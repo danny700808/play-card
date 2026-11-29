@@ -4154,9 +4154,9 @@ function eventRoomId(row) {
 }
 
 function eventStudentIds(row) {
-  return firstArray(row, ['studentIds', 'students', 'student_ids']).concat(
+  return [...new Set(firstArray(row, ['studentIds', 'students', 'student_ids']).concat(
     clean(row.studentId) ? [clean(row.studentId)] : []
-  );
+  ))];
 }
 
 function eventSubjectId(row) {
@@ -4850,7 +4850,17 @@ async function irregularRestoreMode(data, session) {
   const doc = await db.collection('coursePortalIrregularCourses').doc(clean(data.irregularId)).get();
   const mode = doc.exists && doc.data();
   if (!mode || mode.teacherId !== session.teacherId || mode.enabled === false || mode.resumedFrom) throw new HttpsError('permission-denied','這筆不定時課程已變更或不屬於您。');
-  if (mode.blockedSourceCourseId) throw new HttpsError('failed-precondition','團體課須整組一起調課，不能單獨移出一位學生。請從原團體課操作。');
+  if (mode.blockedSourceCourseId) {
+    const [fixed, temporary] = await Promise.all([mirrorRows('fixedCourses'), mirrorRows('temporaryCourses')]);
+    const originals = [...fixed, ...temporary].filter(row => sourceId(row) === mode.blockedSourceCourseId);
+    const solo = originals.length && originals.every(row => {
+      const ids = eventStudentIds(row);
+      return eventTeacherId(row) === session.teacherId && eventSubjectId(row) === mode.subjectId &&
+        ids.length === 1 && mode.studentIds.length === 1 && ids[0] === mode.studentIds[0];
+    });
+    if (!solo) throw new HttpsError('failed-precondition','團體課須整組一起調課，不能單獨移出一位學生。請從原團體課操作。');
+    mode.blockedSourceCourseId = '';
+  }
   const stops = await activeStudentSuspensions();
   const studentIds = (mode.studentIds || []).filter(id => !stops.some(stop => clean(stop.teacherId) === session.teacherId && clean(stop.studentId) === clean(id) && (!clean(stop.subjectId) || clean(stop.subjectId) === clean(mode.subjectId))));
   if (!studentIds.length) throw new HttpsError('failed-precondition','學生已停課，請從停課學生名單選擇。');
