@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     paths:
+      - functions/coursePortal.js
       - teacher-course-portal.html
       - teacher-course-portal-v8.js
       - teacher-course-portal-v8.css
@@ -31,6 +32,7 @@ jobs:
           node-version: 20
       - name: Check teacher entry, session recovery and duplicate-operation protection
         run: |
+          node --test tests/teacher-student-modes.test.cjs
           node --check teacher-course-session-v8.js
           node --check teacher-course-portal-v8.js
           node --test tests/teacher-entry-recovery.test.cjs tests/teacher-read-scope.test.cjs tests/teacher-view-cache.test.cjs tests/teacher-course-portal-mobile.test.js tests/course-session-loading.test.js tests/teacher-operation-speed.test.cjs tests/teacher-week-swipe.test.js tests/login-session-stability.test.cjs tests/teacher-more-pages.test.js tests/teacher-reminder-settings.test.cjs

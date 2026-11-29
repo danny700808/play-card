@@ -11,3 +11,18 @@ test('irregular roster keeps active group members and separates only the stopped
 
 test('a returning group member does not revive their old group slot or hide classmates',()=>{const c={eventStudentIds:r=>r.studentIds,courseSourceIds:r=>[r.fixedCourseId],normalizeScheduleStatus:v=>v,clean:v=>String(v||''),eventTeacherId:r=>r.teacherId,eventSubjectId:r=>r.subjectId,eventDate:r=>r.date};vm.createContext(c);vm.runInContext(extract('function irregularPlaceholder(','async function stoppedRestoreMode('),c);const group={teacherId:'t',subjectId:'p',fixedCourseId:'old-group',studentIds:['s','other'],date:'2026-09-29',type:'fixed',status:'scheduled'};const mode={teacherId:'t',subjectId:'p',studentIds:['s'],effectiveDate:'2026-09-01',resumedFrom:'2026-09-15',blockedSourceCourseId:'old-group'};assert.deepEqual(Array.from(c.applyIrregularStudentModes(group,[mode]).studentIds),['other']);const own={...group,fixedCourseId:'stopped-stop',studentIds:['s']};assert.deepEqual(Array.from(c.applyIrregularStudentModes(own,[mode]).studentIds),['s']);assert.equal(c.applyIrregularStudentModes({...own,date:'2026-09-08'},[mode]),null);assert.deepEqual(Array.from(c.applyIrregularStudentModes({...group,status:'attended'},[mode]).studentIds),['s','other']);});
 test('admin calendar uses the same partial group pause as the teacher portal',()=>{const code=fs.readFileSync('course-scheduler-data.js','utf8'),c={array:v=>Array.isArray(v)?v:[],clean:v=>String(v||''),dateKey:v=>v};vm.createContext(c);const a=code.indexOf('  function isIrregularPlaceholder('),b=code.indexOf('  async function loadCalendarFollowupState',a);vm.runInContext(code.slice(a,b),c);const start=code.indexOf('  function applyCalendarSuspensions(');vm.runInContext(code.slice(start,code.indexOf('  function buildState',start)),c);const group={sourceCourseId:'old',teacherId:'t',subjectId:'p',studentIds:['s','other'],type:'fixed',date:'2026-09-29'};const mode={teacherId:'t',subjectId:'p',studentIds:['s'],effectiveDate:'2026-09-01',resumedFrom:'2026-09-15',blockedSourceCourseId:'old'};const result=c.applyCalendarSuspensions([group],{irregularCourses:[mode]},[{id:'s',name:'S'},{id:'other',name:'Other'}]);assert.deepEqual(Array.from(result[0].studentIds),['other']);assert.deepEqual(Array.from(result[0].studentNames),['Other']);});
+
+test('restoring a fixed lesson counts distinct students across both roster fields', async () => {
+  const {c} = fixture();
+  vm.runInContext(extract('function firstArray(', 'async function readCourseGroups('), c);
+  vm.runInContext(extract('function eventStudentIds(', 'function eventSubjectId('), c);
+  const course = {id:'solo', teacherId:'t', subjectId:'p', studentId:'s', studentIds:['s']};
+  c.mirrorRows = async type => type === 'fixedCourses' ? [course] : [];
+  const request = {suspensionId:'stop', action:'permanent_move'};
+  const session = {teacherId:'t'};
+  const restored = await c.irregularRestoreMode(request, session);
+  assert.deepEqual(Array.from(restored.source.studentIds), ['s']);
+  assert.equal(restored.blockedSourceCourseId, '');
+  course.studentIds.push('other');
+  await assert.rejects(c.irregularRestoreMode(request, session), /團體課須整組一起調課/);
+});
