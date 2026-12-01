@@ -15,4 +15,4 @@ header.mobile-entry-top span{display:block;margin-top:3px;font-size:14px;line-he
 .mobile-entry-card .login-error:empty{display:none}
 .mobile-entry-card .login-error:not(:empty){margin:14px 0 0;min-height:0;font-size:14px;color:#b5433d}
 
-@media(max-width:600px){.mobile-entry-wrap{padding:10px}}
+@media(max-width:420px){.mobile-entry-wrap{padding:10px}}
