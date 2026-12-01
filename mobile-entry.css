@@ -1,6 +1,6 @@
 /* Shared password-only entrance for the three mobile work tools. */
-.mobile-entry-login{display:block;min-height:100vh;padding:0;background:#eef4f7}
-header.mobile-entry-top{display:block;background:#173247;color:#fff;padding:18px 16px;margin:0;border:0;font-family:"Noto Sans TC","Microsoft JhengHei",sans-serif}
+.mobile-entry-login{display:block;place-items:normal;min-height:100vh;padding:0;background:#eef4f7}
+header.mobile-entry-top{box-sizing:border-box;width:100%;display:block;background:#173247;color:#fff;padding:18px 16px;margin:0;border:0;font-family:"Noto Sans TC","Microsoft JhengHei",sans-serif}
 header.mobile-entry-top b{display:block;font-size:20px;line-height:1.5;font-weight:700}
 header.mobile-entry-top span{display:block;margin-top:3px;font-size:14px;line-height:1.5;opacity:.75}
 .mobile-entry-wrap{width:min(620px,100%);margin:auto;padding:14px}
@@ -14,3 +14,5 @@ header.mobile-entry-top span{display:block;margin-top:3px;font-size:14px;line-he
 .mobile-entry-card button:disabled{opacity:.45;cursor:wait}
 .mobile-entry-card .login-error:empty{display:none}
 .mobile-entry-card .login-error:not(:empty){margin:14px 0 0;min-height:0;font-size:14px;color:#b5433d}
+
+@media(max-width:600px){.mobile-entry-wrap{padding:10px}}
