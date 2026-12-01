@@ -6,10 +6,22 @@ const {normalizeUser, accountStatus} = require('./employeeAuth');
 function pickingList(state) {
   const snapshot = state?.snapshot;
   if (!Array.isArray(snapshot?.orders)) throw new HttpsError('unavailable','出貨主機還沒有提供清單。');
-  const orders = [];
+  const orders = [], deskOrders = [];
   let review = 0;
   for (const row of snapshot.orders) {
-    if (['shipped','cancelled'].includes(row.stage) ||
+    if (['shipped','cancelled'].includes(row.stage)) continue;
+    const summary = {};
+    for (const key of ['orderNo','channel','platform','stage','date','handled','handledAt','handlingAction','handlingChanged','stale','shippingDeadlineAt','shippingDeadlineText','shippingDeadlinePrecision','shippingDeadlineSource','shippingDeadlineVerifiedAt','shippingDeadlineNote','deliveryMethod','carrier','carrierCode']) {
+      if (['string','boolean','number'].includes(typeof row[key])) summary[key] = row[key];
+    }
+    summary.items = (row.items || []).map(item => {
+      const raw = row.stage === 'partial' ? item.remaining : item.quantity;
+      const quantity = raw != null && /^\d+$/.test(String(raw)) ? Number(raw) : null;
+      return {name:String(item.name || '品名待核對'), variant:String(item.variant || ''), sku:String(item.sku || ''), quantity,
+        held:Number(item.heldQuantity)>0, image:/^https:\/\//i.test(item.image || '') ? item.image : ''};
+    });
+    deskOrders.push(summary);
+    if (
         (row.handled && !['acquired','arranged'].includes(row.handlingAction))) continue;
     const items = [];
     let uncertain = row.stale || row.handlingChanged || row.stage === 'review';
@@ -26,7 +38,7 @@ function pickingList(state) {
     if (uncertain || !items.length) { review++; continue; }
     orders.push({number:String(row.orderNo || ''), channel:String(row.channel || row.platform || ''), items});
   }
-  return {orders,review,updated:snapshot.updated || null,online: Date.now()-Number(state.agentSeenAt)<90000,
+  return {orders,deskOrders,review,updated:snapshot.updated || null,online: Date.now()-Number(state.agentSeenAt)<90000,
     incomplete:Object.values(snapshot.errors || {}).some(Boolean)};
 }
 exports.shippingPickingList = onCall({region:'asia-east1', maxInstances:3}, async request => {
@@ -47,4 +59,5 @@ exports.shippingPickingList = onCall({region:'asia-east1', maxInstances:3}, asyn
   return pickingList(state.data());
 });
 exports.pickingList = pickingList;
+
 
