@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>柚子樂器｜包貨窗口</title>
+  <title>柚子樂器｜包貨工作台</title>
   <link rel="stylesheet" href="store-agent/shipping-ui/style.css?v=20261120-active-batch-v9">
   <link rel="stylesheet" href="shipping-desk.css?v=20261020-v1">
   <meta name="referrer" content="no-referrer">
@@ -13,9 +13,17 @@
   <script defer src="shipping-shopee-bridge.js?v=20261120-active-batch-v9"></script>
   <script defer src="shipping-local-metadata.js?v=20261120-active-batch-v9"></script>
   <script defer src="store-agent/shipping-ui/app.js?v=20261128-momo-parcels"></script>
+  <link rel="stylesheet" href="mobile-entry.css?v=20261201">
 </head>
 <body>
-  <section id="packingLogin" class="packing-login"><form id="packingLoginForm"><span class="brand">柚子樂器</span><h1>包貨窗口</h1><label>密碼<input id="packingPassword" type="password" autocomplete="current-password" required></label><label class="remember"><input id="packingRemember" type="checkbox" checked>記住這台裝置</label><p id="loginError" class="login-error" role="alert"></p><button id="packingLoginButton" class="primary" type="submit">進入包貨窗口</button></form></section>
+  <section id="packingLogin" class="packing-login mobile-entry-login">
+    <header class="mobile-entry-top"><b>♫ 柚子樂器｜包貨工作台</b><span>手機專用入口</span></header>
+    <div class="mobile-entry-wrap"><form id="packingLoginForm" class="mobile-entry-card"><h1>登入包貨工作台</h1>
+      <label for="packingPassword">密碼</label><input id="packingPassword" type="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" placeholder="請輸入密碼" required>
+      <input id="packingRemember" type="checkbox" hidden checked>
+      <p id="loginError" class="login-error" role="alert"></p><button id="packingLoginButton" class="primary" type="submit">登入</button>
+    </form></div>
+  </section>
   <main id="packingApp" hidden>
     <header><div class="page-title"><h1>包貨窗口</h1><div class="date-actions"><span class="date-range">待包貨 · 已處理保留 24 小時</span>
       <button id="refresh" class="primary compact-refresh" aria-live="polite">更新讀取最新訂單</button></div></div><div class="packing-session"><a href="picking.html" target="_blank" rel="noopener">手機撿貨</a><span id="hostStatus" class="host-status">連接主機中</span><button id="packingLogout" type="button">登出</button></div></header>

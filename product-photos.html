@@ -84,16 +84,16 @@ label{display:block;font-size:12px;font-weight:850;color:#4d6370;margin:12px 0 5
   .result-stock b{font-size:16px}
 }
 </style>
+<link rel="stylesheet" href="mobile-entry.css?v=20261201">
 </head>
 <body>
-<header class="top"><b>♫ 柚子樂器｜實體圖與影片</b><span>手機專用入口</span></header>
+<header class="top mobile-entry-top"><b>♫ 柚子樂器｜實體圖登錄</b><span>手機專用入口</span></header>
 <main class="wrap">
   <div id="message"></div>
-  <section class="card" id="pinScreen">
-    <h1>登入實體圖與影片</h1>
-    <label for="nameInput">姓名</label><input class="field" id="nameInput" autocomplete="name" placeholder="請輸入姓名">
+  <section class="card mobile-entry-card" id="pinScreen">
+    <h1>登入實體圖登錄</h1>
     <label for="pinInput">密碼</label><input class="field" id="pinInput" type="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" placeholder="請輸入密碼">
-    <p class="muted">目前 IP：<span id="currentIp">讀取中…</span></p>
+    <p class="muted" hidden>目前 IP：<span id="currentIp">讀取中…</span></p>
     <button class="btn primary" id="pinButton" style="margin-top:12px">登入</button>
   </section>
   <section id="countScreen" class="hidden">
@@ -179,7 +179,7 @@ async function init(){
   catch(error){$('currentIp').textContent='無法取得';}
 }
 async function verifyPin(){
-  operator=clean($('nameInput').value);if(!operator)return msg('請輸入姓名。','error');const pin=clean($('pinInput').value);if(!pin)return msg('請輸入登入密碼。','error');$('pinButton').disabled=true;
+  operator='實體圖登錄';const pin=clean($('pinInput').value);if(!pin)return msg('請輸入登入密碼。','error');$('pinButton').disabled=true;
   try{const result=await countCall('inventoryCountLoginHttp',{pin});countToken=result.token;sessionStorage.setItem('inventoryCountSession',countToken);msg('正在讀取商品資料…');await loadCountProducts();msg('');sessionStorage.setItem('inventoryCountOperator',operator);$('pinScreen').classList.add('hidden');$('countScreen').classList.remove('hidden');$('skuInput').focus();}
   catch(error){msg(error.message,'error');}finally{$('pinButton').disabled=false;}
 }

@@ -1,0 +1,16 @@
+/* Shared password-only entrance for the three mobile work tools. */
+.mobile-entry-login{display:block;min-height:100vh;padding:0;background:#eef4f7}
+header.mobile-entry-top{display:block;background:#173247;color:#fff;padding:18px 16px;margin:0;border:0;font-family:"Noto Sans TC","Microsoft JhengHei",sans-serif}
+header.mobile-entry-top b{display:block;font-size:20px;line-height:1.5;font-weight:700}
+header.mobile-entry-top span{display:block;margin-top:3px;font-size:14px;line-height:1.5;opacity:.75}
+.mobile-entry-wrap{width:min(620px,100%);margin:auto;padding:14px}
+.mobile-entry-card,.packing-login form.mobile-entry-card{width:100%;margin:0 0 12px;padding:20px 16px;background:#fff;border:1px solid #d7e2e7;border-radius:17px;box-shadow:0 8px 24px rgba(20,48,66,.06);color:#162530;font-family:"Noto Sans TC","Microsoft JhengHei",sans-serif}
+.mobile-entry-card h1,.packing-login .mobile-entry-card h1{font-size:24px;line-height:1.4;letter-spacing:0;margin:0 0 20px;font-weight:700}
+.mobile-entry-card label,.packing-login .mobile-entry-card label{display:block;font-size:14px;line-height:1.5;font-weight:700;color:#4d6370;margin:0 0 6px}
+.mobile-entry-card input[type=password],.packing-login .mobile-entry-card input[type=password]{box-sizing:border-box;width:100%;margin:0;padding:14px;border:1px solid #cbd9df;border-radius:12px;font-size:18px;line-height:1.5;background:#fff;color:#162530;outline:none}
+.mobile-entry-card input[type=password]:focus{border-color:#5aa589;box-shadow:0 0 0 3px rgba(22,132,95,.1)}
+.mobile-entry-card button,.packing-login .mobile-entry-card button{width:100%;min-height:50px;margin:24px 0 0!important;padding:13px 14px;border:1px solid #16845f;border-radius:12px;background:#16845f;color:#fff;font-size:17px;font-weight:700;line-height:1.4;cursor:pointer}
+.mobile-entry-card button:hover{background:#0f6c50}
+.mobile-entry-card button:disabled{opacity:.45;cursor:wait}
+.mobile-entry-card .login-error:empty{display:none}
+.mobile-entry-card .login-error:not(:empty){margin:14px 0 0;min-height:0;font-size:14px;color:#b5433d}
