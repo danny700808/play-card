@@ -2,6 +2,7 @@
 import hashlib
 import io
 import json
+import re
 from pathlib import Path
 from reportlab.pdfgen import canvas
 from reportlab.pdfbase import pdfmetrics
@@ -30,35 +31,96 @@ def build(row):
         raise ValueError('郵局標籤缺少商品明細。')
     if FONT not in pdfmetrics.getRegisteredFontNames():
         pdfmetrics.registerFont(TTFont(FONT, str(Path('C:/Windows/Fonts/msjh.ttc')), subfontIndex=0))
-    def wrap(value, size):
-        result, line = [], ''
-        for char in clean(value):
-            if line and pdfmetrics.stringWidth(line+char, FONT, size) > 90*MM:
-                result.append(line); line = ''
+    output = io.BytesIO()
+    c = canvas.Canvas(output, pagesize=(100*MM,150*MM), invariant=1)
+
+    def page():
+        # Keep the feed direction and PDF page size required by the label helper.
+        c.translate(100*MM, 0)
+        c.rotate(90)
+        c.setLineWidth(.6)
+
+    def put(x, y, text, size=10):
+        c.setFont(FONT, size)
+        c.drawString(x*MM, (100-y)*MM, text)
+
+    def rule(y):
+        c.line(4*MM, (100-y)*MM, 146*MM, (100-y)*MM)
+
+    def check(x, y, text):
+        c.rect(x*MM, (100-y)*MM, 3*MM, 3*MM)
+        put(x+4.5, y, text, 8)
+
+    def postcode(x, y, address):
+        match = re.match(r'^(\d{3}(?:-?\d{2,3})?)(?!\d)', address)
+        digits = match[1].replace('-', '') if match else ''
+        for i in range(6):
+            left = x + i*4.8 + (1.8 if i >= 3 else 0)
+            c.rect(left*MM, (99-y)*MM, 4.8*MM, 5.5*MM)
+            if i < len(digits):
+                put(left+1.2, y, digits[i], 10)
+        return address[match.end():].strip() if match else address
+
+    def wrap(text, width, size):
+        line = ''
+        for char in clean(text):
+            if line and pdfmetrics.stringWidth(line+char, FONT, size) > width*MM:
+                yield line
+                line = ''
             line += char
-        return result+[line] if line else result
-    rows = [('郵局寄件標籤', 15), ('收件人：'+clean(row['recipient']), 14),
-            ('電話：'+clean(row['phone']), 11), (clean(row['address']), 12),
-            ('寄件人：'+SENDER[0], 10), (SENDER[1], 10), ('電話：'+SENDER[2], 10),
-            ('訂單：'+clean(row['orderNo']), 9), ('商品明細', 10)]
+        if line:
+            yield line
+
+    page()
+    put(4, 6, '郵局寄件標籤', 10)
+    put(92, 6, '訂單：'+clean(row['orderNo']), 9)
+    rule(8)
+    put(4, 16, '寄件人：'+SENDER[0], 11)
+    postcode(54, 16, SENDER[1])
+    put(4, 22, '地址：'+SENDER[1], 9)
+    put(4, 28, '電話：'+SENDER[2])
+    put(94, 15, '特約戶編號：____________', 8)
+    check(94, 22, '報值')
+    check(113, 22, '保價')
+    put(94, 28, '金額：________________', 8)
+    rule(31)
+    put(35, 39, '收件人：')
+    address = postcode(55, 39, clean(row['address']))
+    recipient_lines = list(wrap('地址：'+address, 109, 12))
+    recipient_lines.extend(wrap('姓名：'+clean(row['recipient']), 109, 12))
+    phone_lines = list(wrap('收件人電話：'+clean(row['phone']), 52, 10))
+    items = []
     for item in row['items']:
         if not item.get('name') or type(item.get('quantity')) is not int or item['quantity'] < 1:
             raise ValueError('郵局標籤商品資料不完整。')
         label = ' '.join(filter(None, [clean(item['name']), clean(item.get('variant')),
-                                     clean(item.get('sku')), '× '+str(item['quantity'])]))
-        rows.append((label, 9))
-    footer = '郵件條碼由郵局交寄時提供'
-    # Never truncate. Continue items on additional 100x150 labels when necessary.
-    output = io.BytesIO(); c = canvas.Canvas(output, pagesize=(100*MM,150*MM), invariant=1)
-    y = 142*MM
-    for value, size in rows:
-        for line in wrap(value, size):
-            if y-size*1.35 < 14*MM:
-                c.setFont(FONT, 8); c.drawString(5*MM, 6*MM, footer); c.showPage()
-                c.setFont(FONT, 9); c.drawString(5*MM, 142*MM, '商品續頁 · '+clean(row['orderNo'])); y=135*MM
-            c.setFont(FONT, size); c.drawString(5*MM, y, line); y -= size*1.35
-        y -= 2*MM
-    c.setFont(FONT, 8); c.drawString(5*MM, 6*MM, footer); c.save()
+                                       clean(item.get('sku')), '× '+str(item['quantity'])]))
+        items.extend(wrap(label, 84, 9))
+    pages = max((len(recipient_lines)+3)//4, (len(items)+2)//3, (len(phone_lines)+2)//3)
+    for index in range(pages):
+        if index:
+            c.showPage()
+            page()
+            put(4, 15, '郵局寄件標籤 · 續頁', 13)
+            put(4, 23, '訂單：'+clean(row['orderNo']), 11)
+            rule(31)
+            put(35, 39, '收件資料')
+        for i,line in enumerate(recipient_lines[index*4:index*4+4]):
+            put(35, 45+i*5.7, line, 12)
+        rule(65)
+        put(60, 70, '內裝物品／商品明細', 9)
+        for i,line in enumerate(phone_lines[index*3:index*3+3]):
+            put(4, 73+i*4.5, line)
+        for i,line in enumerate(items[index*3:index*3+3]):
+            put(60, 74+i*4.2, line, 9)
+        rule(84)
+        put(4, 90, '無法投遞處理方式', 9)
+        check(32, 90, '退回寄件人（另付退回費）')
+        check(77, 90, '拋棄')
+        check(91, 90, '改投（寄）（改寄另付資費）')
+        put(4, 96, '改寄地址：________________________________', 8)
+        put(102, 96, '郵件條碼由郵局交寄時提供', 8)
+    c.save()
     writer = PdfWriter(); writer.append(PdfReader(io.BytesIO(output.getvalue())))
     binding = hashlib.sha256(json.dumps({k:row.get(k) for k in ('key','orderNo','recipient','phone','address','items')},
         ensure_ascii=False, sort_keys=True).encode()).hexdigest()
