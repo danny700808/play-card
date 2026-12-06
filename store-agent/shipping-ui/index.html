@@ -25,7 +25,7 @@
         <div class="batch-controls" aria-label="批次列印">
           <label class="select-visible"><input id="selectVisible" type="checkbox">全選目前清單</label>
           <button id="clearSelection" type="button">清除勾選</button>
-          <select id="batchMode" aria-label="批次列印方式"><option value="label">只印貨運單</option><option value="packing">包貨明細＋貨運單</option></select>
+          <fieldset id="batchModes" class="batch-mode-options"><legend>列印方式</legend><label><input type="radio" name="batchMode" value="label" checked>只印貨運單</label><label><input type="radio" name="batchMode" value="packing">包貨明細＋貨運單</label></fieldset>
           <button id="batchPrint" type="button" class="primary" disabled>批次列印（0 筆）</button>
           <button id="batchStop" type="button" hidden>本筆完成後停止</button>
           <p id="batchStatus" role="status" aria-live="polite"></p>
@@ -69,6 +69,8 @@
   <section id="packingPrint" aria-label="包貨明細列印"></section>
 </body>
 </html>
+
+
 
 
 

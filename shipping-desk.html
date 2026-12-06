@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>柚子樂器｜包貨工作台</title>
-  <link rel="stylesheet" href="store-agent/shipping-ui/style.css?v=20261120-active-batch-v9">
+  <link rel="stylesheet" href="store-agent/shipping-ui/style.css?v=20261206-batch-stable">
   <link rel="stylesheet" href="shipping-desk.css?v=20261020-v1">
   <meta name="referrer" content="no-referrer">
   <script defer src="shipping-desk.js?v=20261120-active-batch-v9"></script>
@@ -12,7 +12,7 @@
   <script defer src="shipping-local-print.js?v=20261120-active-batch-v9"></script>
   <script defer src="shipping-shopee-bridge.js?v=20261120-active-batch-v9"></script>
   <script defer src="shipping-local-metadata.js?v=20261120-active-batch-v9"></script>
-  <script defer src="store-agent/shipping-ui/app.js?v=20261128-momo-parcels"></script>
+  <script defer src="store-agent/shipping-ui/app.js?v=20261206-batch-stable"></script>
   <link rel="stylesheet" href="mobile-entry.css?v=20261201-v2">
 </head>
 <body>
@@ -39,7 +39,7 @@
         <div class="batch-controls" aria-label="批次列印">
           <label class="select-visible"><input id="selectVisible" type="checkbox">全選目前清單</label>
           <button id="clearSelection" type="button">清除勾選</button>
-          <select id="batchMode" aria-label="批次列印方式"><option value="label">只印貨運單</option><option value="packing">包貨明細＋貨運單</option></select>
+          <fieldset id="batchModes" class="batch-mode-options"><legend>列印方式</legend><label><input type="radio" name="batchMode" value="label" checked>只印貨運單</label><label><input type="radio" name="batchMode" value="packing">包貨明細＋貨運單</label></fieldset>
           <button id="batchPrint" type="button" class="primary" disabled>批次列印（0 筆）</button>
           <button id="batchStop" type="button" hidden>本筆完成後停止</button>
           <p id="batchStatus" role="status" aria-live="polite"></p>
@@ -83,6 +83,9 @@
   <section id="packingPrint" aria-label="包貨明細列印"></section>
 </body>
 </html>
+
+
+
 
 
 

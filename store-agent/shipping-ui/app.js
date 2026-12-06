@@ -104,13 +104,32 @@ function itemHtml(item) {
 }
 function queueRows(){return data.orders.filter(r=>ShippingModel.visibleInQueue(r));}
 function batchEligible(row){return !row.momoTwoBoxes&&!ShippingModel.isHandled(row)&&!row.stale&&!row.handlingChanged&&!['shipped','cancelled','review'].includes(row.stage);}
+function batchMode(){
+  return document.querySelector('input[name="batchMode"]:checked')?.value||$('batchMode')?.value||'label';
+}
+function updateOrderMarkup(markup){
+  const list=$('orders');
+  if(list.innerHTML===markup)return;
+  const top=list.scrollTop;
+  const focused=document.activeElement;
+  const identity=list.contains?.(focused)?focused?.dataset:null;
+  const check=identity?.check,key=identity?.key;
+  list.innerHTML=markup;
+  list.scrollTop=top;
+  if(check||key){
+    const replacement=[...list.querySelectorAll('[data-check],[data-key]')].find(el=>check?el.dataset.check===check:el.dataset.key===key);
+    replacement?.focus({preventScroll:true});
+  }
+}
 function renderBatch(){
   if(!batchRun){const available=new Set(queueRows().filter(batchEligible).map(r=>r.key));for(const key of checkedOrders)if(!available.has(key))checkedOrders.delete(key);}
   const rows=filtered().filter(batchEligible);
   $('selectVisible').checked=rows.length>0&&rows.every(r=>checkedOrders.has(r.key));
   $('selectVisible').indeterminate=rows.some(r=>checkedOrders.has(r.key))&&!$('selectVisible').checked;
   $('selectVisible').disabled=busy||!!batchRun||!rows.length;
-  $('batchMode').disabled=busy||!!batchRun;
+  if($('batchMode'))$('batchMode').disabled=busy||!!batchRun;
+  for(const input of $('batchModes')?.querySelectorAll('input')||[])input.disabled=busy||!!batchRun;
+  for(const input of $('orders').querySelectorAll('[data-check]'))input.checked=checkedOrders.has(input.dataset.check);
   $('batchPrint').disabled=busy||!!batchRun||!checkedOrders.size;
   $('clearSelection').disabled=busy||!!batchRun||!checkedOrders.size;
   $('batchPrint').textContent=`批次列印（${checkedOrders.size} 筆）`;
@@ -123,7 +142,7 @@ async function printBatch(){
   const keys=queueRows().filter(r=>checkedOrders.has(r.key)&&batchEligible(r)).sort(ShippingModel.compareShippingPriority).map(r=>r.key);
   if(!keys.length)return;
   const run={total:keys.length,index:0,orderNo:'',stop:false,submitted:0};batchRun=run;batchSummary='';
-  const packingSheet=$('batchMode').value==='packing';
+  const packingSheet=batchMode()==='packing';
   let issue='';
   try{
     for(const key of keys){
@@ -143,7 +162,7 @@ async function printBatch(){
     }
   }catch(error){issue=error.message;}
   finally{
-    batchRun=null;batchSummary=`本批已送印 ${run.submitted}／${run.total} 筆。${issue?'已暫停：'+issue:run.stop?'已停止，尚未送印的訂單保留勾選。':'列印工作已依序送出。'}`;
+    batchRun=null;$('refresh').disabled=busy;batchSummary=`本批已送印 ${run.submitted}／${run.total} 筆。${issue?'已暫停：'+issue:run.stop?'已停止，尚未送印的訂單保留勾選。':'列印工作已依序送出。'}`;
     activeWork='pending';activeLogistics='all';selected='';render();notice(batchSummary,!!issue);
   }
 }
@@ -175,13 +194,13 @@ function render() {
   $('syncTime').textContent=data.updated?`更新 ${new Date(data.updated).toLocaleTimeString('zh-TW',{hour:'2-digit',minute:'2-digit'})}`:'';
   const groups=activeWork==='pending'?(activeLogistics==='all'?[{label:'依出貨期限排序',rows}]:logistics.slice(1).map(([key,label])=>({label,rows:rows.filter(r=>ShippingModel.logisticsGroup(r)===key)}))):
     channels.slice(1).map(label=>({label,rows:rows.filter(r=>r.channel===label)}));
-  $('orders').innerHTML=rows.length?groups.map(({label,rows:group})=>{
+  updateOrderMarkup(rows.length?groups.map(({label,rows:group})=>{
     if(!group.length)return '';
     return `<section class="platform-group" aria-label="${escapeHtml(label)}訂單"><div class="group-heading"><strong>${escapeHtml(label)}</strong><span>${group.length} 筆</span></div>${group.map(r=>{
       const items=packingItems(r),quantity=items.reduce((n,i)=>n+i.quantity,0);
       return `<div class="order-select-row"><label class="order-check"><input type="checkbox" data-check="${escapeHtml(r.key)}" aria-label="選取訂單 ${escapeHtml(r.orderNo)}" ${checkedOrders.has(r.key)?'checked':''} ${busy||batchRun||!batchEligible(r)?'disabled':''}></label><button class="order-card ${r.key===selected?'selected':''}" data-key="${escapeHtml(r.key)}" aria-pressed="${r.key===selected}"><div class="line"><span class="order-identity">${badge(r)}<span class="order-no">${escapeHtml(r.orderNo)}</span>${paidAmountHtml(r)}</span><span class="status ${ShippingModel.isHandled(r)?'done':'pending'}">${escapeHtml(ShippingModel.status(r))}</span></div>${deadlineHtml(r)}<div class="order-name">${escapeHtml(items[0]?.name || r.items[0]?.name || '未取得商品明細')}${items.length>1?` 等 ${items.length} 項`:''}</div><div class="line order-meta"><strong>${quantity} 件</strong><span>${escapeHtml(localDay(r.date))}</span></div></button></div>`;
     }).join('')}</section>`;
-  }).join(''):'<div class="empty">沒有符合條件的訂單</div>';
+  }).join(''):'<div class="empty">沒有符合條件的訂單</div>');
   renderBatch();renderDetail();
 }
 function renderDetail() {
@@ -557,8 +576,8 @@ async function printPacking(row) {
 $('refresh').addEventListener('click',refresh);
 $('batchPrint').addEventListener('click',printBatch);
 $('batchStop').addEventListener('click',()=>{if(batchRun){batchRun.stop=true;renderBatch();}});
-$('clearSelection').addEventListener('click',()=>{if(!busy&&!batchRun){checkedOrders.clear();render();}});
-$('selectVisible').addEventListener('change',e=>{if(busy||batchRun)return;for(const row of filtered().filter(batchEligible)){if(e.target.checked)checkedOrders.add(row.key);else checkedOrders.delete(row.key);}render();});
+$('clearSelection').addEventListener('click',()=>{if(!busy&&!batchRun){checkedOrders.clear();renderBatch();}});
+$('selectVisible').addEventListener('change',e=>{if(busy||batchRun)return;for(const row of filtered().filter(batchEligible)){if(e.target.checked)checkedOrders.add(row.key);else checkedOrders.delete(row.key);}renderBatch();});
 $('orders').addEventListener('change',e=>{if(busy||batchRun||!e.target.dataset.check)return;const key=e.target.dataset.check;if(e.target.checked)checkedOrders.add(key);else checkedOrders.delete(key);renderBatch();});
 // Keep the older installed helper usable until the packing PC is updated.
 // Normalize its label, but never invoke its click handler automatically.
@@ -609,6 +628,8 @@ setInterval(async()=>{
   try{const latest=await api('/api/orders');if(!busy&&!batchRun&&own===documentGeneration){data=latest;render();}}catch{}
 },300000);
 setInterval(()=>{if(!document.hidden&&!busy&&!batchRun&&!document.querySelector('dialog[open]')&&(!remote||window.ShippingTransport.loggedIn()))render();},60000);
+
+
 
 
 

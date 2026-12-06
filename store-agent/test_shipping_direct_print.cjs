@@ -123,3 +123,32 @@ test('expired unhandled orders are separate, retain both print actions, and can 
  assert.match(h.element('detail').innerHTML,/管理人已處理/);
  h.run('checkedOrders.add(row.key)');await h.run('printBatch()');assert.equal(h.prints.length,1);assert.equal(h.run('checkedOrders.size'),0);
 });
+
+test('visible packing mode survives redraws and is used by the whole batch',async()=>{
+ const h=batchHarness();
+ h.run(`document.querySelector=selector=>selector==='input[name="batchMode"]:checked'?{value:'packing'}:null;render();renderBatch();`);
+ assert.equal(h.prints.length,0);
+ await h.run('printBatch()');
+ assert.equal(h.prints.length,2);assert.ok(h.prints.every(p=>p.options.packingSheet));
+ assert.equal(h.element('refresh').disabled,false);
+});
+
+test('order redraw preserves scroll and focused checkbox; unchanged markup is not replaced',()=>{
+ const h=harness();const list=h.element('orders');let markup='old',writes=0,focusOptions;
+ Object.defineProperty(list,'innerHTML',{get:()=>markup,set:value=>{markup=value;writes++;list.scrollTop=0;}});
+ list.scrollTop=375;list.contains=()=>true;
+ list.querySelectorAll=()=>[{dataset:{check:'MOMO:123'},focus:options=>{focusOptions=options;}}];
+ h.run("document.activeElement={dataset:{check:'MOMO:123'}};updateOrderMarkup('new')");
+ assert.equal(list.scrollTop,375);assert.equal(focusOptions.preventScroll,true);assert.equal(writes,1);
+ h.run("updateOrderMarkup('new')");assert.equal(writes,1);
+});
+
+test('updating selection controls does not rebuild orders or submit printing',()=>{
+ const h=harness();const list=h.element('orders'),input={dataset:{check:h.row.key},checked:false};
+ list.innerHTML='existing list';list.querySelectorAll=()=>[input];list.scrollTop=240;
+ h.run('checkedOrders.add(row.key);renderBatch()');assert.equal(input.checked,true);
+ h.run('checkedOrders.clear();renderBatch()');assert.equal(input.checked,false);
+ assert.equal(list.innerHTML,'existing list');assert.equal(list.scrollTop,240);assert.equal(h.prints.length,0);
+});
+
+
