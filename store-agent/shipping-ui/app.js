@@ -6,6 +6,45 @@ let data = {orders:[],errors:{},connectors:[]}, selected = '', activeChannel = '
 let documentGeneration=0,externalDocumentUrls=[];
 let localMetadataBusy=false,localMetadataTask=null;
 let directPrintKey='',directPrintStatus='';
+let printProgress=null,printProgressTimer=null;
+const printSteps=['核對訂單','取得貨運單','下載原單','準備列印版面','送交印表機','保存處理紀錄'];
+function elapsedText(milliseconds){
+  const seconds=Math.max(0,Math.floor(milliseconds/1000));
+  return `${Math.floor(seconds/60)}:${String(seconds%60).padStart(2,'0')}`;
+}
+function renderPrintProgress(){
+  const panel=$('printProgress');if(!panel)return;
+  panel.hidden=!printProgress;if(!printProgress)return;
+  const p=printProgress,now=p.finishedAt??Date.now();
+  const label=p.state==='running'?`第 ${p.step}／6 步 · ${printSteps[p.step-1]}`:p.state==='done'?'已送交印表機並保存紀錄':'已暫停，請查看原因';
+  panel.className=`print-progress ${p.state}`;
+  const signature=JSON.stringify([label,p.message,p.step,p.state,p.batch]);
+  if(p.rendered===signature){
+    const total=panel.querySelector?.('[data-print-elapsed]'),phase=panel.querySelector?.('[data-print-phase]'),note=panel.querySelector?.('.print-progress-note');
+    if(total&&phase){
+      total.textContent=elapsedText(now-p.startedAt);phase.textContent=elapsedText(now-p.phaseStartedAt);
+      if(note&&p.state==='running'&&now-p.phaseStartedAt>=30000)note.textContent='這個步驟仍在等待回應；時間是已等待時間，請勿重複按列印。';
+      return;
+    }
+  }
+  p.rendered=signature;
+  panel.innerHTML=`<div class="print-progress-heading"><strong>${escapeHtml(p.channel)} · ${escapeHtml(p.orderNo)}</strong><span>${escapeHtml(p.batch||'單筆列印')}</span></div><p class="print-progress-stage" role="status" aria-live="polite">${escapeHtml(label)}</p><p class="print-progress-message">${escapeHtml(p.message)}</p><div class="print-progress-time"><span>已等待 <b data-print-elapsed>${elapsedText(now-p.startedAt)}</b></span><span>本步驟 <b data-print-phase>${elapsedText(now-p.phaseStartedAt)}</b></span></div><ol class="print-progress-steps">${printSteps.map((step,i)=>`<li class="${i+1<p.step||p.state==='done'?'done':i+1===p.step?'current':''}" ${i+1===p.step?'aria-current="step"':''}>${i+1}. ${step}</li>`).join('')}</ol><p class="print-progress-note">${p.state==='running'?(now-p.phaseStartedAt>=30000?'這個步驟仍在等待回應；時間是已等待時間，請勿重複按列印。':'依實際回應更新步驟；等待時間不是預估完成時間。'):p.state==='done'?'已送交 Windows 列印佇列；實際是否出紙請查看印表機。':'已停止後續列印，沒有自動重送；請先核對此筆結果。'}</p>`;
+  if(p.state!=='running')panel.insertAdjacentHTML?.('beforeend','<button type="button" data-dismiss-progress>收起列印進度</button>');
+}
+function startPrintProgress(row){
+  if(printProgressTimer!==null)clearInterval(printProgressTimer);
+  const now=Date.now();
+  printProgress={key:row.key,channel:row.channel,orderNo:row.orderNo,startedAt:now,phaseStartedAt:now,step:1,state:'running',message:'正在核對訂單與商品資料…',batch:batchRun?`批次第 ${batchRun.index}／${batchRun.total} 筆`:''};
+  renderPrintProgress();
+  printProgressTimer=setInterval(renderPrintProgress,1000);
+}
+function finishPrintProgress(outcome){
+  if(printProgressTimer!==null)clearInterval(printProgressTimer);printProgressTimer=null;
+  if(!printProgress)return;
+  printProgress.finishedAt=Date.now();printProgress.state=outcome.submitted&&outcome.recorded?'done':'error';
+  printProgress.message=outcome.error||(outcome.submitted?'貨運單已送出，處理紀錄已保存。':'流程已停止，送印結果尚未確認，請先核對後再操作。');
+  renderPrintProgress();
+}
 const checkedOrders=new Set();
 let batchRun=null,batchSummary='';
 const localMetadataCache=new Map();
@@ -141,29 +180,34 @@ async function printBatch(){
   if(busy||batchRun||!checkedOrders.size)return;
   const keys=queueRows().filter(r=>checkedOrders.has(r.key)&&batchEligible(r)).sort(ShippingModel.compareShippingPriority).map(r=>r.key);
   if(!keys.length)return;
-  const run={total:keys.length,index:0,orderNo:'',stop:false,submitted:0};batchRun=run;batchSummary='';
+  const view={selected,activeChannel,activeWork,activeLogistics,search:$('search').value};
+  const run={total:keys.length,index:0,orderNo:'',currentKey:'',stop:false,submitted:0};batchRun=run;batchSummary='';
   const packingSheet=batchMode()==='packing';
   let issue='';
   try{
     for(const key of keys){
       if(run.stop)break;
       if(remote&&!window.ShippingTransport.loggedIn())throw Error('已登出，批次列印已停止。');
-      run.index++;run.orderNo=data.orders.find(r=>r.key===key)?.orderNo||key;renderBatch();
+      run.index++;run.currentKey=key;run.orderNo=data.orders.find(r=>r.key===key)?.orderNo||key;renderBatch();
+      startPrintProgress(data.orders.find(r=>r.key===key)||{key,orderNo:run.orderNo,channel:''});
+      directProgress('正在讀取主機最新訂單，確認這一筆仍可列印…',1);
       // Refresh the host snapshot for each selected order; acquisition still
       // performs its normal platform validation. Never overlap print jobs.
       data=await api('/api/orders');
       if(run.stop)break;
       const row=data.orders.find(r=>r.key===key);
       if(!row||!batchEligible(row))throw Error(`訂單 ${run.orderNo} 的狀態已變更，請重新核對。`);
-      selected=key;activeChannel='全部';activeLogistics='all';activeWork=ShippingModel.deadlineExpired(row)?'expired':'pending';$('search').value='';render();
+      selected=key;render();
       const result=await printOrder(row,{}, {packingSheet},run);
       if(result?.submitted){run.submitted++;checkedOrders.delete(key);}
       if(!result?.submitted||!result.recorded)throw Error(result?.error||`訂單 ${run.orderNo} 尚未確認送印，已停止。`);
     }
   }catch(error){issue=error.message;}
   finally{
+    if(printProgress?.state==='running')finishPrintProgress({submitted:false,recorded:false,error:issue||(run.stop?'本筆尚未送印，批次已停止。':'本筆尚未送印。')});
     batchRun=null;$('refresh').disabled=busy;batchSummary=`本批已送印 ${run.submitted}／${run.total} 筆。${issue?'已暫停：'+issue:run.stop?'已停止，尚未送印的訂單保留勾選。':'列印工作已依序送出。'}`;
-    activeWork='pending';activeLogistics='all';selected='';render();notice(batchSummary,!!issue);
+    activeChannel=view.activeChannel;activeWork=view.activeWork;activeLogistics=view.activeLogistics;$('search').value=view.search;
+    selected=issue?run.currentKey:view.selected;render();notice(batchSummary,!!issue);
   }
 }
 function filtered() {
@@ -189,7 +233,9 @@ function render() {
   $('logisticsTabs').hidden=activeWork!=='pending';
   $('logisticsTabs').innerHTML=logistics.map(([key,label])=>`<button data-logistics="${key}" aria-pressed="${activeLogistics===key}" class="${activeLogistics===key?'active':''}">${label} <strong>${pendingRows.filter(r=>key==='all'||ShippingModel.logisticsGroup(r)===key).length}</strong></button>`).join('');
   const rows=filtered();
-  if(!rows.some(r=>r.key===selected))selected=rows[0]?.key||'';
+  const printingKey=directPrintKey||batchRun?.currentKey;
+  if(printingKey&&data.orders.some(r=>r.key===printingKey))selected=printingKey;
+  else if(!rows.some(r=>r.key===selected))selected=rows[0]?.key||'';
   $('resultCount').textContent=`${rows.length} 筆`;
   $('syncTime').textContent=data.updated?`更新 ${new Date(data.updated).toLocaleTimeString('zh-TW',{hour:'2-digit',minute:'2-digit'})}`:'';
   const groups=activeWork==='pending'?(activeLogistics==='all'?[{label:'依出貨期限排序',rows}]:logistics.slice(1).map(([key,label])=>({label,rows:rows.filter(r=>ShippingModel.logisticsGroup(r)===key)}))):
@@ -299,11 +345,11 @@ async function recordLocalSubmission(printedRow){
   const submittedAt=new Date().toISOString();
   if(!stronger)Object.assign(row,{handled:true,handlingAction:action,handlingSource:'副機送印',handledAt:submittedAt});
   if(!helperDocument)row.printCount=(row.printCount||0)+1;
-  const following=selected===row.key;
+  const following=selected===row.key&&!batchRun&&!directPrintKey;
   if(following){activeWork='pending';activeLogistics='all';selected='';$('search').value='';}
   render();
   if(following&&$('documentDialog').open)$('documentDialog').close();
-  notice('貨運單已送印，該單已移至「已處理」，目前顯示未處理訂單；正在保存紀錄。');
+  notice('貨運單已送交印表機，正在保存處理紀錄。');
   try{
     // Shopee originals live on this PC, so the host's /print-event endpoint
     // (which requires a host document) cannot be used for these labels.
@@ -348,7 +394,11 @@ async function refresh() {
   }catch(e){notice(e.message,true);}
   finally{busy=false;$('refresh').disabled=false;$('refresh').textContent='更新讀取最新訂單';render();}
 }
-function directProgress(message){
+function directProgress(message,step){
+  if(printProgress?.state==='running'){
+    if(Number.isInteger(step)&&step>=1&&step<=6&&step!==printProgress.step){printProgress.step=step;printProgress.phaseStartedAt=Date.now();}
+    printProgress.message=String(message);renderPrintProgress();
+  }
   directPrintStatus=/等待你/.test(message)?'請在下方確認出貨資料':'列印中，請等待…';
   const buttons=$('detail').querySelectorAll('#prepare,#shopeeDirectPrint,#showProvidedDocument');
   if(selected===directPrintKey)for(const button of buttons){button.textContent=directPrintStatus;button.disabled=true;}
@@ -361,21 +411,26 @@ async function printOrder(original,shipmentOptions={},printOptions={},batchOwner
   }
   if(!window.YouziLocalPrint?.printDocument){notice('列印程式尚未載入，請重新整理頁面後再試。',true);return;}
   busy=true;directPrintKey=original.key;directPrintStatus='正在取得貨運單，請等待…';
+  if(!batchRun||printProgress?.key!==original.key||printProgress.state!=='running')startPrintProgress(original);
   $('refresh').disabled=true;notice('');releaseExternalDocument();window.YouziLocalPrint.reset();renderBatch();renderDetail();
   const own=documentGeneration;
   const active=()=>own===documentGeneration&&(!remote||window.ShippingTransport.loggedIn());
   let row=original,links,needsOptions=false;
   const outcome={submitted:false,recorded:false,error:''};
   try{
+    if(localMetadataTask)directProgress('等待目前的物流資料核對完成，尚未申請出貨…',1);
     await localMetadataTask;
     if(!active())return;
     // Validate items before creating or retrieving a shipment.
+    directProgress('正在核對商品、數量與訂單狀態…',1);
     ShippingModel.packingLabel(row);
     if(ShippingModel.savedDocumentAvailable(row)){
+      directProgress('正在向主機取回已保存的貨運單連結…',2);
       links=await api('/api/document-link',{key:row.key});
     }else if(row.platform==='EasyStore'&&row.channel==='蝦皮'){
       if(!window.YouziShopeeBridge)throw Error('請在副機更新蝦皮取單助手。');
-      const result=await window.YouziShopeeBridge.getDocument(row,directProgress,{direct:true});
+      directProgress('正在連接蝦皮取單助手…',2);
+      const result=await window.YouziShopeeBridge.getDocument(row,message=>directProgress(message,2),{direct:true});
       if(!active())return;
       const current=data.orders.find(r=>r.key===row.key);
       if(current===row)Object.assign(row,{tracking:result.tracking,canDownload:true,canCreate:false});
@@ -385,17 +440,20 @@ async function printOrder(original,shipmentOptions={},printOptions={},batchOwner
     }else{
       if(row.platform==='EasyStore'&&row.documentType!=='postal-address-v1')throw Error('這筆訂單尚未提供正式貨運單，請先在對應平台完成物流資料。');
       if(!row.canCreate&&!row.canDownload)throw Error('這筆訂單尚未提供可列印的貨運單。');
-      await ShippingModel.obtainDocument(api,row,{...shipmentOptions,carrier:row.carrierCode||''},()=>directProgress('正在取得貨運單，請等待…'));
+      directProgress(`${row.channel}：等待主機核對平台最新訂單…`,1);
+      await ShippingModel.obtainDocument(api,row,{...shipmentOptions,carrier:row.carrierCode||''},()=>directProgress(`${row.channel}：已請主機取得正式貨運單，等待主機／平台回應…`,2));
       if(!active())return;
+      directProgress('貨運單取得流程已回覆，正在讀取最新訂單…',2);
       data=await api('/api/orders');
       row=data.orders.find(r=>r.key===original.key);
       if(!row)throw Error('訂單已更新，請重新選取後核對。');
+      directProgress('正在取回正式貨運單的下載連結…',2);
       links=await api('/api/document-link',{key:row.key});
     }
     if(!active())return;
-    directProgress('正在準備列印，請等待…');
+    directProgress('正在連接本機列印助手…',3);
     await window.YouziLocalPrint.printDocument(row,links,async()=>{
-      outcome.submitted=true;outcome.recorded=await recordLocalSubmission(row);
+      outcome.submitted=true;directProgress('已送交印表機，正在保存處理紀錄，請勿重複列印…',6);outcome.recorded=await recordLocalSubmission(row);
       if(!outcome.recorded)outcome.error='貨運單已送印，但處理紀錄未保存；請先核對，勿重複列印。';
     },{...printOptions,isActive:active,onStatus:directProgress});
   }catch(error){
@@ -404,6 +462,7 @@ async function printOrder(original,shipmentOptions={},printOptions={},batchOwner
     notice(error.message,true);
   }
   finally{
+    finishPrintProgress(outcome);
     if(own===documentGeneration)releaseExternalDocument();
     busy=false;directPrintKey='';directPrintStatus='';$('refresh').disabled=!!batchRun;render();
     if(needsOptions&&selected===original.key)showDirectShippingOptions(original,printOptions);
@@ -574,6 +633,8 @@ async function printPacking(row) {
   return printOrder(row, {}, {packingSheet:true});
 }
 $('refresh').addEventListener('click',refresh);
+$('printProgress')?.addEventListener('click',event=>{if(event.target.closest('[data-dismiss-progress]')&&printProgress?.state!=='running'){printProgress=null;renderPrintProgress();}});
+$('packingLogout')?.addEventListener('click',()=>{if(printProgressTimer!==null)clearInterval(printProgressTimer);printProgressTimer=null;printProgress=null;renderPrintProgress();});
 $('batchPrint').addEventListener('click',printBatch);
 $('batchStop').addEventListener('click',()=>{if(batchRun){batchRun.stop=true;renderBatch();}});
 $('clearSelection').addEventListener('click',()=>{if(!busy&&!batchRun){checkedOrders.clear();renderBatch();}});
@@ -628,6 +689,7 @@ setInterval(async()=>{
   try{const latest=await api('/api/orders');if(!busy&&!batchRun&&own===documentGeneration){data=latest;render();}}catch{}
 },300000);
 setInterval(()=>{if(!document.hidden&&!busy&&!batchRun&&!document.querySelector('dialog[open]')&&(!remote||window.ShippingTransport.loggedIn()))render();},60000);
+
 
 
 

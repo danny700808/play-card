@@ -153,10 +153,11 @@
     status.textContent = '檢查本機列印服務…';
     box.append(button, status);
     if(!options.silent)($('localPrintSlot') || $('documentControls')).prepend(box);
-    function report(message){status.textContent=message;if(active())options.onStatus?.(message);}
+    function report(message,step){status.textContent=message;if(active())options.onStatus?.(message,step);}
     // Prepare without submitting paper. Resolve the persisted local print state
     // before enabling the action, so a reprint never needs a discovery click.
     async function preparePreview() {
+      report('正在確認本機列印助手與版型支援…',3);
       const result = await local('/health');
       if (!active()) return;
       if (result.service !== 'youzi-shipping-print') throw Error('本機連線服務不符。');
@@ -176,10 +177,11 @@
         throw Error('副機列印助手需要更新 MOMO 超商單版型，尚未送印。');
       if (momoStore && !links.print)
         throw Error('主機尚未完成這張超商原單的版型與條碼核對，尚未送印。請重新讀取訂單。');
-      report('正在準備貨運單，請等待…');
+      report('正在下載正式貨運單 PDF…',3);
       pdfBase64 = await documentBase64(links.print || links.label);
-      if (options.packingSheet) sheet = await packingSheet(row);
+      if (options.packingSheet) {report('正在讀取商品圖片並整理包貨明細…',4);sheet = await packingSheet(row);}
       if (!active()) return;
+      report('本機助手正在轉換列印版面、核對條碼與頁數…',4);
       preparedJob = checkPrepared(await local('/prepare', prepareBody()));
       if (!active()) return;
       if (!['prepared', 'preview', 'submitted'].includes(preparedJob.status))
@@ -212,7 +214,7 @@
         if (!active() || !ready) return;
         // This explicit button click authorizes one copy, including a reprint.
         // Preparation and network retries never call /print automatically.
-        report(reprint ? '正在準備重印，請等待…' : '正在準備列印，請等待…');
+        report(reprint ? '正在準備重印並核對列印工作…' : '正在完成版面核對並建立列印工作…',4);
         let job = checkPrepared(await local('/prepare', {...prepareBody(), reprint}));
         if (!active()) return;
         if (job.status === 'submitted' && !reprint) {
@@ -221,13 +223,13 @@
         }
         if (job.status !== 'prepared') throw Error('這份單據正在處理或送印結果不明，請先查看印表機。');
         showPrepared(job);
-        report(`${postal?'寄件資料核對完成':'條碼檢查通過'}，正在送印 ${job.pages} 張…`);
+        report(`${postal?'寄件資料核對完成':'條碼檢查通過'}，正在送交印表機 ${job.pages} 張…`,5);
         phase = '副機送交印表機';
         const result = await local('/print', {jobId: job.jobId});
         if (result.status !== 'submitted') throw Error('送印結果不明，請先查看印表機。');
         // Submitted to Windows is not proof that labels physically printed.
         if (generation === own) {
-          status.textContent = `已送出 ${job.pages} 張，正在更新處理紀錄…`;
+          report(`已送出 ${job.pages} 張，正在更新處理紀錄…`,6);
           reprint = true;
           button.textContent = '重印貨運單';
         }
@@ -249,6 +251,7 @@
   }
   window.YouziLocalPrint = {attach, reset, printDocument};
 })();
+
 
 
 

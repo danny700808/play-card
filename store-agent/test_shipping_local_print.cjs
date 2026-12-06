@@ -7,7 +7,7 @@ const model=require('./shipping-ui/model.js');
 function harness({rowChanges={},carrier='7-11店到店',shippingMethod,prepareStatus='prepared',prepareError='',printError='',documentOk=true,
   layouts=['packing-footer-v1'],replyLayout='packing-footer-v1',channel='MOMO',profiles=['momo-cvs-v1'],replyProfile='momo-cvs-v1',replyPages=1,replyBarcodes=1,printLink=true,
   packing=false,sheets=['packing-sheet-v1'],omitBundle=false}={}){
-  const elements=new Map(),calls=[];
+  const elements=new Map(),calls=[],statuses=[];
   function el(){return {style:{},children:[],open:true,disabled:false,textContent:'',setAttribute(){},
     append(...nodes){this.children.push(...nodes);},prepend(node){this.children.unshift(node);elements.set(node.id,node);},
     remove(){elements.delete(this.id);}};}
@@ -28,10 +28,24 @@ function harness({rowChanges={},carrier='7-11店到店',shippingMethod,prepareSt
     }});
   vm.runInContext(fs.readFileSync(__dirname+'/../shipping-local-print.js','utf8'),context);
   window.YouziLocalPrint.attach({channel,items:[{name:'測試商品',variant:'藍色',sku:'2044749-17',quantity:2}],paidAmount:'2070',paidAmountStatus:'confirmed',paidCurrency:'TWD',orderNo:'TEST-ORDER',key:'MOMO:TEST',tracking:'TRACK-TEST',carrier,shippingMethod,...rowChanges},
-    printLink?{print:'https://example.test/label.pdf'}:{label:'https://example.test/label.pdf'},async()=>{printed++;},undefined,{packingSheet:packing});
+    printLink?{print:'https://example.test/label.pdf'}:{label:'https://example.test/label.pdf'},async()=>{printed++;},undefined,{packingSheet:packing,onStatus:(message,step)=>statuses.push({message,step})});
   const box=elements.get('localPrintControls');
-  return {button:box.children[0],status:box.children[1],elements,calls,printed:()=>printed};
+  return {button:box.children[0],status:box.children[1],elements,calls,statuses,printed:()=>printed};
 }
+
+test('progress reports actual download, layout, submission and receipt boundaries in order',async()=>{
+  const h=harness({packing:true});await h.button.onclick();
+  const phases=h.statuses.filter(s=>s.step).map(s=>s.step);
+  assert.deepEqual([...new Set(phases)],[3,4,5,6]);
+  assert.match(h.statuses.find(s=>s.step===5).message,/送交印表機/);
+  assert.match(h.statuses.find(s=>s.step===6).message,/更新處理紀錄/);
+  assert.equal(h.calls.filter(c=>c.url.endsWith('/print')).length,1);
+});
+
+test('failed local preparation never announces submission or receipt progress',async()=>{
+  const h=harness({prepareError:'測試轉換失敗'});await h.button.onclick();
+  assert.equal(h.statuses.some(s=>s.step>=5),false);assert.equal(h.printed(),0);
+});
 
 test('packing sheets use remaining quantities, formatted SKU, and one combined local print',async()=>{
   const items=Array.from({length:4},(_,i)=>({name:'商品'+i,variant:'規格'+i,sku:'2044749-'+i,quantity:8,remaining:i+1}));
@@ -185,4 +199,5 @@ for (const channel of ['官網','LINE']) test(channel+' postal labels require th
   assert.equal(bad.calls.filter(c=>c.url.endsWith('/print')).length,0);
  }
 });
+
 

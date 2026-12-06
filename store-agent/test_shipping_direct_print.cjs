@@ -35,9 +35,12 @@ function harness({channel='MOMO',saved=false,printFailure=false,saveFailure=fals
   }};
   window.YouziShopeeBridge={cancel(){},async getDocument(row,progress,options){calls.push({path:'helper',options});return {tracking:'TRACK',pdf:new Uint8Array([1,2,3])};}};
   window.YouziLocalMetadata={async read(){calls.push({path:'metadata'});if(metadataDelay)await new Promise(resolve=>releases.metadata=resolve);return {results:[],verifiedAt:new Date().toISOString()};}};
-  const context=vm.createContext({window,ShippingModel:model,document:{getElementById:element,querySelector:()=>null,documentElement:{classList:{toggle(){}}}},row,Blob,URL:{createObjectURL:()=>'/blob.pdf',revokeObjectURL(){}},Uint8Array});
+  const timers=new Map();let clock=100000,timerId=0;
+  class Clock extends Date{static now(){return clock;}}
+  const context=vm.createContext({window,ShippingModel:model,document:{getElementById:element,querySelector:()=>null,documentElement:{classList:{toggle(){}}}},row,Blob,URL:{createObjectURL:()=>'/blob.pdf',revokeObjectURL(){}},Uint8Array,
+    Date:Clock,setInterval:callback=>{timers.set(++timerId,callback);return timerId;},clearInterval:id=>timers.delete(id)});
   vm.runInContext(source+'\ndata.orders=[row];selected=row.key;',context);
-  return {row,rows,calls,prints,releases,element,dialogs:()=>dialogs,run:code=>vm.runInContext(code,context)};
+  return {row,rows,calls,prints,releases,element,timers,advance:ms=>{clock+=ms;for(const callback of timers.values())callback();},dialogs:()=>dialogs,run:code=>vm.runInContext(code,context)};
 }
 for(const channel of ['蝦皮','MOMO','酷澎','官網','LINE'])test(channel+' one click acquires and prints without opening a preview, then returns to pending',async()=>{
   const h=harness({channel});await h.run('printOrder(row)');
@@ -150,5 +153,47 @@ test('updating selection controls does not rebuild orders or submit printing',()
  h.run('checkedOrders.clear();renderBatch()');assert.equal(input.checked,false);
  assert.equal(list.innerHTML,'existing list');assert.equal(list.scrollTop,240);assert.equal(h.prints.length,0);
 });
+
+test('waiting progress retains the actual message, counts time, and stops its timer on completion',async()=>{
+ const h=harness({saved:true,delay:true});const task=h.run('printOrder(row)');await tick();
+ h.run("directProgress('本機助手正在核對條碼與頁數…',4)");h.advance(31000);
+ assert.match(h.element('printProgress').innerHTML,/本機助手正在核對條碼與頁數/);
+ assert.match(h.element('printProgress').innerHTML,/0:31/);assert.match(h.element('printProgress').innerHTML,/仍在等待回應/);
+ const list=h.element('orders').innerHTML;h.advance(2000);assert.equal(h.element('orders').innerHTML,list);
+ h.releases.print();await task;
+ assert.equal(h.timers.size,0);assert.equal(h.run('printProgress.state'),'done');
+ assert.match(h.element('printProgress').innerHTML,/實際是否出紙請查看印表機/);
+ const completed=h.element('printProgress').innerHTML;h.advance(90000);assert.equal(h.element('printProgress').innerHTML,completed);
+});
+
+test('failure retains its stage and reason, and never leaves a running timer',async()=>{
+ const h=harness({saved:true,printFailure:true});await h.run('printOrder(row)');
+ assert.equal(h.run('printProgress.state'),'error');assert.equal(h.timers.size,0);
+ assert.match(h.element('printProgress').innerHTML,/送印結果尚未確認/);
+ assert.equal(h.run('printProgress.step'),3);assert.equal(h.row.handled,false);
+});
+
+test('a batch retains filters and pins the submitted order while its receipt is saving',async()=>{
+ const h=batchHarness({delay:true});h.run("activeChannel='MOMO';activeLogistics='hct';activeWork='pending'");h.element('search').value='TEST';
+ let releaseSave;const original=h.run('window.ShippingTransport.api');
+ h.run('window').ShippingTransport.api=async(path,body)=>{if(path==='/api/print-event')await new Promise(resolve=>releaseSave=resolve);return original(path,body);};
+ const task=h.run('printBatch()');await tick();const first=h.prints[0].row.key;
+ h.releases.print();await tick();
+ assert.equal(h.run('selected'),first);assert.equal(h.run('activeChannel'),'MOMO');assert.equal(h.run('activeLogistics'),'hct');assert.equal(h.element('search').value,'TEST');
+ assert.equal(h.run('printProgress.step'),6);assert.equal(h.prints.length,1);
+ h.run('batchRun.stop=true');releaseSave();await task;
+ assert.equal(h.run('activeChannel'),'MOMO');assert.equal(h.run('activeLogistics'),'hct');assert.equal(h.element('search').value,'TEST');
+ assert.equal(h.run('checkedOrders.size'),1);assert.equal(h.timers.size,0);
+});
+
+test('a batch waiting for its fresh snapshot shows a live timer before any print work starts',async()=>{
+ const h=batchHarness();let releaseSnapshot;const original=h.run('window.ShippingTransport.api');
+ h.run('window').ShippingTransport.api=async(path,body)=>{if(path==='/api/orders')await new Promise(resolve=>releaseSnapshot=resolve);return original(path,body);};
+ const task=h.run('printBatch()');await tick();h.advance(12000);
+ assert.match(h.element('printProgress').innerHTML,/主機最新訂單/);assert.match(h.element('printProgress').innerHTML,/0:12/);assert.equal(h.prints.length,0);
+ h.run('batchRun.stop=true');releaseSnapshot();await task;assert.equal(h.timers.size,0);assert.equal(h.prints.length,0);
+ assert.match(h.element('printProgress').innerHTML,/本筆尚未送印/);
+});
+
 
 
