@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="store-agent/shipping-ui/style.css?v=20261206-batch-stable">
   <link rel="stylesheet" href="shipping-desk.css?v=20261020-v1">
   <meta name="referrer" content="no-referrer">
-  <script defer src="shipping-desk.js?v=20261120-active-batch-v9"></script>
+  <script defer src="shipping-desk.js?v=20261206-shared-pin"></script>
   <script defer src="store-agent/shipping-ui/model.js?v=20261120-active-batch-v9"></script>
   <script defer src="shipping-local-print.js?v=20261120-active-batch-v9"></script>
   <script defer src="shipping-shopee-bridge.js?v=20261120-active-batch-v9"></script>
@@ -19,8 +19,7 @@
   <section id="packingLogin" class="packing-login mobile-entry-login">
     <header class="mobile-entry-top"><b>♫ 柚子樂器｜包貨工作台</b><span>手機專用入口</span></header>
     <div class="mobile-entry-wrap"><form id="packingLoginForm" class="mobile-entry-card"><h1>登入包貨工作台</h1>
-      <label for="packingPassword">密碼</label><input id="packingPassword" type="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" placeholder="請輸入密碼" required>
-      <input id="packingRemember" type="checkbox" hidden checked>
+      <label for="packingPassword">密碼</label><input id="packingPassword" type="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" placeholder="請輸入與庫存盤點相同的密碼" required>
       <p id="loginError" class="login-error" role="alert"></p><button id="packingLoginButton" class="primary" type="submit">登入</button>
     </form></div>
   </section>

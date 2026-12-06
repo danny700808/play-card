@@ -1,7 +1,5 @@
 'use strict';
 const crypto = require('node:crypto');
-const {promisify} = require('node:util');
-const scrypt = promisify(crypto.scrypt);
 const hash = value => crypto.createHash('sha256').update(String(value)).digest('hex');
 const equal = (a,b) => /^[a-f0-9]{64}$/.test(a||'') && /^[a-f0-9]{64}$/.test(b||'') &&
   crypto.timingSafeEqual(Buffer.from(a,'hex'),Buffer.from(b,'hex'));
@@ -52,14 +50,20 @@ function createAccess({db,now=Date.now,requireManager}){
       tx.set(ref,{startedAt:recent?r.startedAt:time,count:count+1,expiresAt:new Date(time+30*60000)});
     });
   }
-  async function login(password,remember,ip){
+  async function sharedPin(){
+    const setting=(await db.collection('opsSettings').doc('inventoryCount').get()).data()||{};
+    const pin=String(setting.pinHash||'').trim().toLowerCase();
+    if(setting.enabled===false||!/^[a-f0-9]{64}$/.test(pin))fail('共用密碼入口尚未開放。',503);
+    return pin;
+  }
+  async function login(password,ip){
     await rateLimit(ip);
     const cfg=await settings();
     if(typeof password!=='string'||password.length>200)fail('密碼不正確。',401);
-    const derived=(await scrypt(password,cfg.passwordSalt,32)).toString('hex');
-    if(!equal(derived,cfg.passwordHash))fail('密碼不正確。',401);
-    const token=crypto.randomBytes(32).toString('base64url'),expiresAtMs=now()+(remember?90*86400000:8*3600000);
-    await sessionRef(token).set({scope:'packing',version:cfg.version,expiresAtMs,expiresAt:new Date(expiresAtMs)});
+    const pin=await sharedPin();
+    if(!equal(hash(password.trim()),pin))fail('密碼不正確。',401);
+    const token=crypto.randomBytes(32).toString('base64url'),expiresAtMs=now()+8*3600000;
+    await sessionRef(token).set({scope:'packing',pinVersion:hash(pin),version:cfg.version,expiresAtMs,expiresAt:new Date(expiresAtMs)});
     return {token,expiresAtMs};
   }
   async function session(token){
@@ -81,6 +85,7 @@ function createAccess({db,now=Date.now,requireManager}){
     const [cfg,doc]=await Promise.all([settings(),db.collection('shippingDeskSessions').doc(id).get()]);
     const r=doc.data();
     if(!r||r.scope!=='packing'||r.revoked||r.expiresAtMs<=now()||r.version!==cfg.version)fail('登入已失效，請重新輸入密碼。',401);
+    if(r.source!=='system' && r.pinVersion!==hash(await sharedPin()))fail('請重新輸入包貨密碼。',401);
     return {id,...r};
   }
   async function logout(token){await session(token);await sessionRef(token).set({revoked:true},{merge:true});return {ok:true};}

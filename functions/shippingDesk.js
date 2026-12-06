@@ -35,7 +35,7 @@ async function handler(req,res){
     if(req.headers.origin&&req.headers.origin!==ORIGIN)return res.status(403).json({error:'來源不允許。'});
     if(!req.is('application/json'))return res.status(415).end();
     const d=req.body||{},token=bearer(req);let result;
-    if(d.action==='login')result=await access.login(d.password,d.remember===true,req.ip);
+    if(d.action==='login')result=await access.login(d.password,req.ip);
     else if(d.action==='logout')result=await access.logout(token);
     else if(d.action==='orders')result=await access.orders(token);
     else if(d.action==='enqueue')result=await access.enqueue(token,d);

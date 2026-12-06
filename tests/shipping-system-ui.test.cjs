@@ -32,6 +32,6 @@ test('missing system login stays locked and never calls the API',async()=>{
 });
 test('standalone packing login remains available',()=>{
   const f=fixture(false);f.window.ShippingTransport.ready(()=>{});
-  assert(f.reads()>0);assert.equal(f.elements.packingLogin.innerHTML,undefined);
+  assert.equal(f.reads(),0);assert.equal(f.elements.packingLogin.innerHTML,undefined);
   assert.equal(f.elements.packingLogin.hidden,false);
 });

@@ -6,7 +6,6 @@
   let systemAuth=null,systemUser=null;
   let token='',generation=0,start;
   const $=id=>document.getElementById(id);
-  if(!embedded)try{token=localStorage.getItem(KEY)||sessionStorage.getItem(KEY)||'';}catch(e){}
   function locked(message=''){
     generation++;token='';
     if(!embedded)try{localStorage.removeItem(KEY);sessionStorage.removeItem(KEY);}catch(e){}
@@ -93,9 +92,8 @@
       $('packingLoginForm').addEventListener('submit',async e=>{
         e.preventDefault();const button=$('packingLoginButton');button.disabled=true;$('loginError').textContent='';
         try{
-          const r=await request('login',{password:$('packingPassword').value,remember:$('packingRemember').checked},'');
+          const r=await request('login',{password:$('packingPassword').value},'');
           generation++;token=r.token;$('packingPassword').value='';
-          try{sessionStorage.setItem(KEY,token);if($('packingRemember').checked)localStorage.setItem(KEY,token);else localStorage.removeItem(KEY);}catch(e){}
           $('packingLogin').hidden=true;$('packingApp').hidden=false;await start();
         }catch(e){$('loginError').textContent=e.message;}
         finally{button.disabled=false;}
@@ -104,8 +102,8 @@
         const old=token;locked();
         try{await request('logout',{},old);}catch(e){$('loginError').textContent='此電腦已登出。';}
       });
-      if(token){$('packingLogin').hidden=true;$('packingApp').hidden=false;start();}
-      else locked();
+      window.addEventListener('pageshow',event=>{if(event.persisted)location.reload();});
+      locked();
     }
   };
 })();
