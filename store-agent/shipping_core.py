@@ -537,29 +537,29 @@ class Workbench:
             return
 
     def read_momo(self, start, end):
-        cfg = self.config["momo"]
-        rows = []
-        for page in range(1, 31):
-            res = requests.post("https://api3p.momo.com.tw/VendorApi/OrderQuery",
-                headers=source.momo_headers(cfg["momo_token"]), timeout=30,
-                json={"queryDateType": "OrderDate", "fromDate": start.strftime("%Y-%m-%d"),
-                      "toDate": end.strftime("%Y-%m-%d"), "deliveryType": "All",
-                      "storeDeliveryType": "All", "orderStatus": "All",
-                      "pageIndex": page, "maxPerPage": 100})
-            res.raise_for_status()
-            payload = res.json()
-            if payload.get("errorMessage"):
-                raise ShippingError("MOMO 訂單查詢失敗，請確認平台授權。")
-            orders = source.extract_orders(payload)
-            for o in orders:
-                rows.extend(normalize_momo(o))
-            if len(orders) < 100:
-                seen = {r['orderNo'] for r in rows}
-                for number in dict.fromkeys(r['orderNo'] for r in self.pending_before_refresh('MOMO')):
-                    if number not in seen:
-                        rows.extend(self.momo_order_rows(number))
-                return self.enrich_momo_deadlines(self.queue_candidates(rows), start.date())
-        raise ShippingError("MOMO 超過 30 頁，未完整讀取。")
+        rows = {}
+        for status in ('NotShipped', 'Printed'):
+            # OrderDate precedes payment. Recheck open, unprinted orders over
+            # the supported lookback so a later payment can enter the queue.
+            since = end - timedelta(days=29) if status == 'NotShipped' else start
+            for page in range(1, 31):
+                payload = self.momo_request('OrderQuery', {
+                    'queryDateType': 'OrderDate', 'fromDate': since.strftime('%Y-%m-%d'),
+                    'toDate': end.strftime('%Y-%m-%d'), 'deliveryType': 'All',
+                    'storeDeliveryType': 'All', 'orderStatus': status,
+                    'pageIndex': page, 'maxPerPage': 100})
+                orders = source.extract_orders(payload)
+                for order in orders:
+                    rows.update((r['key'], r) for r in normalize_momo(order))
+                if len(orders) < 100:
+                    break
+            else:
+                raise ShippingError('MOMO 超過 30 頁，未完整讀取。')
+        seen = {r['orderNo'] for r in rows.values()}
+        for number in dict.fromkeys(r['orderNo'] for r in self.pending_before_refresh('MOMO')):
+            if number not in seen:
+                rows.update((r['key'], r) for r in self.momo_order_rows(number))
+        return self.enrich_momo_deadlines(self.queue_candidates(list(rows.values())), start.date())
 
     def enrich_momo_deadlines(self, rows, start):
         pending_keys = {r['key'] for r in self.queue_rows(rows, pending_only=True)}

@@ -14,10 +14,19 @@ def parsed_time(value):
         return None
 
 
+def outside_packing_queue(row):
+    if row.get('stage') in ('shipped', 'cancelled'):
+        return True
+    if row.get('platform') != 'MOMO':
+        return False
+    status = str(row.get('status') or '').replace('（', '(').replace('）', ')')
+    return status != '出貨通知(已付款)'
+
+
 def pending(row, handling=None):
     if handling and handling.get('dismissed'):
         return False
-    if row.get('stage') in ('shipped', 'cancelled'):
+    if outside_packing_queue(row):
         return False
     action = handling.get('action') if handling else ''
     if action == 'reopen':
@@ -31,7 +40,7 @@ def pending(row, handling=None):
 def visible(row, handling=None, at=None):
     if handling and handling.get('dismissed'):
         return False
-    if row.get('stage') in ('shipped', 'cancelled'):
+    if outside_packing_queue(row):
         return False
     if pending(row, handling):
         return True
@@ -43,7 +52,7 @@ def visible(row, handling=None, at=None):
 
 
 def public_visible(row, at=None):
-    if row.get('stage') in ('shipped', 'cancelled'):
+    if outside_packing_queue(row):
         return False
     handled = row.get('handled') and row.get('handlingAction') not in ('acquired', 'arranged', 'reopen')
     if not handled:

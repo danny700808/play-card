@@ -33,7 +33,7 @@ class ShippingTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_momo_two_boxes_blocks_single_label_until_reset(self):
-        item = {"orderSeq": "1", "itemStatus": "出貨通知", "deliveryType": "第三方物流",
+        item = {"orderSeq": "1", "itemStatus": "出貨通知(已付款)", "deliveryType": "第三方物流",
                 "goodsName": "電鋼琴", "quantity": 1}
         row = normalize_momo({"orderNo": "123", "listItem": [item]})[0]
         key = row["key"]
@@ -55,6 +55,15 @@ class ShippingTests(unittest.TestCase):
             with self.assertRaises(ShippingError):
                 self.w.set_momo_boxes(key, 2)
             api.assert_not_called()
+
+    def test_momo_requires_payment_before_entering_packing_queue(self):
+        from shipping_active_queue import pending, visible, public_visible
+        row = {'platform':'MOMO', 'stage':'review', 'status':'訂單接獲(未付款)'}
+        for check in (pending, visible, public_visible):
+            self.assertFalse(check(row))
+            self.assertFalse(check({**row, 'status':'出貨通知'}))
+            self.assertTrue(check({**row, 'stage':'label','status':'出貨通知(已付款)'}))
+            self.assertFalse(check({**row, 'stage':'shipped','status':'出貨確認'}))
 
     def test_source_is_explicit(self):
         self.assertEqual(channel("shopee-taiwan"), "蝦皮")
@@ -307,7 +316,7 @@ class ShippingTests(unittest.TestCase):
 
     def test_momo_reprint_preserves_original_and_combined_documents(self):
         row=normalize_momo({"orderNo":"123","listItem":[{"orderSeq":"001","quantity":1,
-            "deliveryType":"第三方物流","itemStatus":"出貨通知","shipStatus":"供應商已列印宅配單"}]})[0]
+            "deliveryType":"第三方物流","itemStatus":"出貨通知(已付款)","shipStatus":"供應商已列印宅配單"}]})[0]
         label=b"%PDF-1.7\noriginal-label"
         combined=b"%PDF-1.7\noriginal-combined"
         receipt={"printLabel":base64.b64encode(label).decode(),
