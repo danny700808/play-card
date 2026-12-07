@@ -29,6 +29,29 @@ test('admin schedules from the inbox with filtered choices, conflict recovery, e
  $('scheduleAgreement').click();$('confirmSchedule').click();await settled();assert.match($('scheduleError').textContent,/2026-12-05/);assert.equal($('scheduleTime').value,'14:30');assert.equal(schedule,null);
  input('scheduleTime','15:00');$('scheduleAgreement').click();$('confirmSchedule').click();await settled();assert(schedule);assert.equal($('confirmSchedule'),null);assert.match($('detailNotice').textContent,/排課已完成/);assert.match($('scheduleHost').textContent,/LINE：待發送/);assert.match($('scheduleHost').textContent,/15:00–16:00/);assert.match($('records').textContent,/正式：2026-11-28 15:00/);assert.match($('records').textContent,/原偏好：優先安排免費試上/);assert.equal($('trialReminder'),null);assert.equal(authorized,calls.length);assert(!calls.some(c=>['message','admit'].includes(c.action)));assert.deepEqual(errors,[]);w.close();
 });
+test('room recommendation respects subject, teacher changes, drafts and manual overrides; gift requires an explicit selection',()=>{
+ const dom=new JSDOM('<div id="host"></div>',{runScripts:'outside-only'}),w=dom.window;
+ for(const script of ['enrollment-confirmation-message.js','enrollment-scheduling-ui.js'])w.eval(fs.readFileSync(script,'utf8'));
+ const get=id=>w.document.getElementById(id);
+ const change=(id,value)=>{get(id).value=value;get(id).dispatchEvent(new w.Event('input'));};
+ const room=id=>({id,name:id,subjectIds:['guitar']});
+ const plans=require('../functions/enrollmentIntroOffer').introOfferPlans('guitar',[]);
+ const catalog={subjects:[{id:'guitar',name:'木吉他'}],teachers:['A','B','C'].map(id=>({id,name:id,subjectIds:['guitar']})),rooms:[room('前室'),room('後室'),{...room('鼓室'),subjectIds:['drums']}],
+  roomUsage:[['A','guitar','後室',18],['A','guitar','前室',2],['A','drums','前室',50],['A','guitar','鼓室',80],['B','bass','前室',6]].map(([teacherId,subjectId,roomId,count])=>({teacherId,subjectId,roomId,count})),
+  feePlans:[{...plans[0],subjectId:'guitar',periods:plans}]};
+ const row={form:{name:'學生',subjectId:'guitar',preferFreeTrial:true},scheduleDraft:{teacherId:'A',roomId:'前室'}};
+ w.EnrollmentSchedulingUI.mount({host:get('host'),row,candidates:[],catalog,call:()=>{},act:()=>{}});
+ assert.equal(get('scheduleRoom').value,'前室');
+ assert.equal(get('schedulePlan').value,'');
+ change('scheduleTeacher','B');assert.equal(get('scheduleRoom').value,'前室');assert.match(get('roomRecommendation').textContent,/各科目/);
+ change('scheduleTeacher','C');assert.equal(get('scheduleRoom').value,'');
+ change('scheduleTeacher','A');assert.equal(get('scheduleRoom').value,'後室');assert.match(get('roomRecommendation').textContent,/18 堂/);
+ change('scheduleRoom','前室');change('scheduleTime','14:00');assert.equal(get('scheduleRoom').value,'前室');
+ change('schedulePlan',plans[0].id);assert.match(get('offerReview').textContent,/老師 70%.*老師 60%/);
+ assert.match(get('confirmationPreview').textContent,/首堂贈課 NT\$ 0.*第2期 NT\$ 2,800.*第3期 NT\$ 2,800/);
+ assert.doesNotMatch(get('confirmationPreview').textContent,/70%|60%/);assert(get('confirmSchedule').disabled);w.close();
+});
+
 test('native form loads all course image assets from its own asset directory and private data collections are not client allowlisted',()=>{
  const html=fs.readFileSync('enrollment.html','utf8'),js=fs.readFileSync('enrollment-assets/app.js','utf8');
  assert.match(html,/src="enrollment-assets\/app.js\?v=20261121-trial-label"/);assert.match(js,/document.currentScript/);assert(!html.includes('lineDialog'));assert.match(html,/id="accessPanel"/);

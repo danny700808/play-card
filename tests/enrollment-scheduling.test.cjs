@@ -21,7 +21,7 @@ function harness({pair=false,blockers=[]}={}){
   scheduleBundle:async()=>({resourceEvents:blockers,rooms:[{id:'room',name:'鋼琴教室',active:true}],maps:{teachers:{teacher:{active:true,subjectIds:['piano']}},subjects:{piano:{name:'鋼琴'}},students:Object.fromEntries([...docs.entries()].filter(([p])=>p.startsWith('coursePortalStudentProfiles/')).map(([p,v])=>[p.split('/').at(-1),v]))}}),
   rentalPolicySettings:async()=>({}),businessWindow:()=>({closed:false,startMinutes:600,endMinutes:1260}),roomPolicyForSlot:()=>({}),sourceId:r=>r.id,sourceActive:r=>r.active!==false,firstArray:(r,keys)=>r[keys[0]]||[],requestedSubjectResourceIds:()=>[],roomSupportsSubject:()=>true,roomAllowsInterval:()=>true,eventBlocksResource:r=>r.status!=='leave',overlaps:(a,b,c,d)=>minutes(a)<minutes(d)&&minutes(c)<minutes(b),sharedResourceConflict:()=>false,isRoomRentalEvent:r=>r.type==='rental',
   hash:v=>crypto.createHash('sha256').update(v).digest('hex'),cents:v=>{assert(Number.isFinite(v)&&v>=0);},nowText:()=>'',FieldValue:{serverTimestamp:()=>1},scheduleVersionRef:()=>ref('runtime/version'),assertScheduleWritable:s=>{if(s.data().writesBlocked)throw Error('blocked');},normalizeScheduleStatus:v=>v,attendanceLineage:e=>e.fixedCourseId||e.id};
- vm.createContext(c);for(const name of ['function mergePortalTuitionRows(','async function adminSaveSchedule(']){const start=source.indexOf(name);vm.runInContext(source.slice(start,source.indexOf('\n}',start)+2),c);}
+ c.introOfferPlans=require('../functions/enrollmentIntroOffer').introOfferPlans;vm.createContext(c);for(const name of ['function mergePortalTuitionRows(','async function adminSaveSchedule(']){const start=source.indexOf(name);vm.runInContext(source.slice(start,source.indexOf('\n}',start)+2),c);}
  const scheduler={context:async()=>({...structuredClone(catalog),groups:structuredClone(groups())}),commit:(data,integration)=>c.adminSaveSchedule(data,integration)};
  const service=createEnrollmentService({db,catalog:async()=>({courses:[]}),scheduler,now:()=>Date.parse('2026-11-16T01:00:00Z'),stamp:()=>1});
  const call=data=>service.adminApi({auth:{uid:'manager',token:{role:'admin'}},data:{id:'enr-test',...data}});
@@ -85,4 +85,25 @@ test('the existing LINE delivery service sends the exact preview without an extr
  const context={clean:v=>String(v||'').trim(),queueTargetLineUserId:r=>r.targetLineUserId,isValidLinePushTargetId:()=>true,getLineAccessToken:async()=> 'fixture-token',queueTitle:r=>r.title,queueBody:r=>r.body,lineImageUrlFromQueue:()=>'',...require('../functions/trialNotificationNotice'),fetch:async(url,options)=>{assert.equal(url,'https://api.line.me/v2/bot/message/push');pushed=JSON.parse(options.body);return {ok:true,status:200,text:async()=>'{}'};}};
  vm.createContext(context);const start=delivery.indexOf('async function sendLinePush(');vm.runInContext(delivery.slice(start,delivery.indexOf('\n}',start)+2),context);await context.sendLinePush(q);
  assert.equal(pushed.to,h.row().line.lineUserId);assert.equal(pushed.messages.length,1);assert.equal(pushed.messages[0].text,r.expectedMessage);
+});
+
+test('approved intro offer creates three reviewed periods exactly once and preserves the original preference',async()=>{
+ const h=harness(),r=h.request(),periods=h.c.introOfferPlans('piano',h.plans),offer={...periods[0],subjectId:'piano',periods};
+ h.catalog.feePlans=[...h.plans,offer];h.row().form.preferFreeTrial=false;
+ r.draft.planId=offer.id;r.expectedPlan=offer;h.review(r);
+ const changed=structuredClone(r);changed.expectedPlan.periods[2].splitValue=0.9;
+ await assert.rejects(h.call(changed),/三期贈課方案/);assert.equal(h.docs.size,2);
+ const saved=await h.call(r);assert.equal(h.row().form.preferFreeTrial,false);
+ assert.deepEqual(saved.schedule.plan.periods.map(p=>[p.amount,p.lessonCount,p.splitValue]),[[0,1,0],[2800,4,0.7],[2800,4,0.6]]);
+ assert.equal(saved.schedule.tuitionPeriodIds.length,3);assert.equal(h.row().confirmationNotification.body,r.expectedMessage);
+ assert.match(r.expectedMessage,/第2期 NT. 2,800.*第3期 NT. 2,800/);assert.doesNotMatch(r.expectedMessage,/七三|六四|70%|60%/);
+ await h.call(r);assert.equal(h.count('coursePortalTuitionPeriods'),3);assert.equal(h.count('notificationQueue'),1);
+});
+
+test('room counts use resolved teaching slots only and return no student records',async()=>{
+ const event={teacherId:'A',roomId:'R',subjectId:'S',date:'2026-11-29',startTime:'12:00',status:'attended',studentIds:['private']};
+ const resourceEvents=[event,event,{...event,startTime:'13:00',status:'scheduled'},...['leave','absent','cancelled','pending_conflict'].map((status,i)=>({...event,startTime:'0'+i+':00',status})),{...event,startTime:'17:00',type:'rental'}];
+ const c={currentTaipeiDay:()=> '2026-12-07',addDays:(d,n)=>new Date(Date.parse(d)+n*864e5).toISOString().slice(0,10),scheduleBundle:async(from,to,t,options)=>{assert.deepEqual([from,to,options.occupancyOnly],['2026-11-09','2026-12-06',true]);return {resourceEvents};},isRoomRentalEvent:e=>e.type==='rental',normalizeScheduleStatus:s=>s};
+ vm.createContext(c);const start=source.indexOf('async function enrollmentTeacherRoomUsage(');vm.runInContext(source.slice(start,source.indexOf('\n}',start)+2),c);
+ assert.deepEqual(JSON.parse(JSON.stringify(await c.enrollmentTeacherRoomUsage())),[{teacherId:'A',roomId:'R',subjectId:'S',count:2}]);
 });

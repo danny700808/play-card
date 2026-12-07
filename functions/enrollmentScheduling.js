@@ -17,7 +17,7 @@ function createEnrollmentScheduling({db,scheduler,matches,now=Date.now,stamp=()=
   if(!scheduler)fail('排課服務尚未就緒。');
   const ref=db.collection('onlineEnrollmentSubmissions').doc(data.id);
   if(data.action==='scheduleOptions'){
-   const {groups,...catalog}=await scheduler.context();return {catalog};
+   const {groups,...catalog}=await scheduler.context({includeRoomUsage:true});return {catalog};
   }
   if(row.schedule){if(data.action==='confirmSchedule')return {ok:true,duplicate:true,schedule:row.schedule};fail('這份報名已排課，後續調整請到正式課表操作。');}
   if(row.status==='closed')fail('這份報名已結案，請先將處理狀態改回待聯絡。');
@@ -35,6 +35,8 @@ function createEnrollmentScheduling({db,scheduler,matches,now=Date.now,stamp=()=
   if(!teacher.subjectIds.includes(subject.id))fail('老師沒有此科目的授課設定，請重新選擇。');
   if(!room.subjectIds.includes(subject.id))fail('教室不適合所選科目，請重新選擇。');
   if(!data.expectedPlan||!samePlan(plan,data.expectedPlan))fail('收費方案已變更，請重新開啟報名資料確認金額及分成。');
+  const samePeriods=(first,second)=>Array.isArray(second)&&first.length===second.length&&first.every((p,i)=>samePlan(p,second[i]));
+  if(plan.periods&&!samePeriods(plan.periods,data.expectedPlan.periods))fail('三期贈課方案已變更，請重新核對各期學費及分成。');
   if(draft.duration===30&&!draft.halfHourAcknowledged)fail('請先確認 30 分鐘課程的後續補足安排。');
   const candidates=await matches(row),selected=row.studentIds?.length?row.studentIds:draft.studentIds;
   if(selected.length!==names.length)fail('請確認每位學生的建檔方式。');
@@ -72,6 +74,13 @@ function createEnrollmentScheduling({db,scheduler,matches,now=Date.now,stamp=()=
     }
    }
    savedSchedule={courseId:result.id,tuitionPeriodId:result.tuitionPeriod.id,studentIds:ids,studentNames:names,scheduleStudentId,subjectId:subject.id,subjectName:subject.name,teacherId:teacher.id,teacherName:teacher.name,roomId:room.id,roomName:room.name,date:draft.date,time:draft.time,endTime:result.event.endTime,duration:draft.duration,frequency:draft.frequency,plan:planView(result.tuitionPeriod.planSnapshot),confirmedWithStudentAt:now(),confirmedAt:now(),confirmedBy:actor,note:draft.note,studentMessageNote:draft.studentMessageNote};
+   if(plan.periods){
+    const actual=(result.tuitionPeriods||[]).map(period=>planView(period.planSnapshot));
+    if(!samePeriods(plan.periods,actual))fail('三期贈課方案剛剛有變更，請重新確認。');
+    savedSchedule.plan.periods=actual;
+    savedSchedule.tuitionPeriodIds=result.tuitionPeriods.map(period=>period.id);
+    savedSchedule.irregularFrom=result.irregularFrom||'';
+   }
    const body=confirmationMessage(savedSchedule,current.form);
    if(data.expectedMessage!==body)fail('排課資料或通知內容已變更，請重新確認訊息預覽後再送出。');
    if(current.line.lineUserId!==row.line.lineUserId)fail('報名者 LINE 身分已變更，請重新開啟資料。','aborted');

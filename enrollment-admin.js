@@ -43,7 +43,9 @@ async function openDetail(id){
  const field=(label,value,wide=false)=>'<div'+(wide?' class="wide"':'')+'><small>'+esc(label)+'</small>'+esc(value)+'</div>';
  const trialHelp=f.preferFreeTrial===true&&(['closed','ignored'].includes(r.status)||r.schedule)?'已勾選優先安排，僅為原報名偏好':trialStatus(f.preferFreeTrial);
  const details=[field('課程／班別',f.courseName+' · '+f.optionName),field(f.preferFreeTrial===true?'正式課程參考學費':'原報名費用','NT$ '+f.price+'／'+f.lessons+' 堂'),field('第一堂可上課時段',f.times?.join('、')||f.date+' '+f.time),field('免費試上偏好',trialHelp),...(f.preferFreeTrial===true?[field('付費試上偏好',paidTrialStatus(f.willingToDiscussPaidTrial))]:[]),...(f.secondName?[field('第一位上課人',f.name+' · '+f.phone),field('第二位上課人',f.secondName+' · '+(f.secondPhone||'手機未提供'))]:[field('電話',f.phone)]),field('Email',f.email),field('LINE 帳號',r.line.lineDisplayName+'（'+(r.line.lineFriendFlag?'已確認為官方 LINE 好友':'尚未確認加入好友')+'）'),field('LINE 身分驗證',r.consent?.verifiedAt?'已確認 · '+date(r.consent.verifiedAt):'待核對'),field('正式學生資料',r.studentIds?.length?'已建立正式學生及 LINE 綁定':r.status==='ignored'?'已忽略，恢復處理後可繼續建檔':'待你確認排課後，建立正式學生及 LINE 綁定'),field('管理者 LINE 通知',(r.managerNotification?.status||'尚未建立通知')+(r.managerNotification?.error?' · '+r.managerNotification.error:'')),field('其他需求',f.note||'無',true)].join('');
- const original='<details><summary>原報名資料與聯絡方式</summary><div class="detail-grid">'+details+'</div></details>';
+ const preference=f.preferFreeTrial===true?'已勾選，希望先安排免費試上':f.preferFreeTrial===false?(data.trialOfferedForCourse===false?'原單未勾選，目前此班別未開放線上勾選':'未勾選免費試上'):'舊版報名未記錄試上偏好';
+ const registration='<div class="detail-grid" aria-label="原報名摘要">'+field('原報名班別',f.courseName+' · '+f.optionName)+field('免費試上',preference)+'</div>';
+ const original=registration+'<details><summary>原報名資料與聯絡方式</summary><div class="detail-grid">'+details+'</div></details>';
  const ignored=r.status==='ignored',canIgnore=['received','contacted','admitted'].includes(r.status)&&!r.schedule;
  const ignoreActions=ignored
   ? '<div class="actions"><button id="restoreRecord" class="secondary" type="button">恢復處理</button></div><p class="meta">這筆報名已忽略。恢復處理後會回到待辦清單。</p>'

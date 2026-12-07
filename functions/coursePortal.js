@@ -10576,6 +10576,8 @@ async function adminSaveLeaveReason(data) {
   return {ok:true};
 }
 
+const {introOfferPlans} = require('./enrollmentIntroOffer');
+
 async function adminSaveSchedule(data, integration = {}) {
   const raw = data.event || {}, operationId = clean(data.operationId), mode = clean(data.mode || 'save');
   if (!/^[A-Za-z0-9_-]{1,160}$/.test(operationId) || !['save', 'delete', 'permanent_move'].includes(mode)) throw new HttpsError('invalid-argument', '排課操作識別碼無效。');
@@ -10638,16 +10640,7 @@ async function adminSaveSchedule(data, integration = {}) {
     const giftId = 'intro-gift-' + subjectId;
     let selectedPlans;
     if (onlyGift || (enrollment.planId === giftId && type === 'fixed')) {
-      // Fill missing catalog prices only for the two paid periods in the sequence.
-      const paidPlan = ratio => {
-        const match = plans.find(p => Number(p.amount) === 2800 && Number(p.lessonCount) === 4 &&
-          p.splitType === 'ratio' && [ratio, Math.round(ratio * 100)].includes(Number(p.splitValue)) &&
-          !/專職|正職/.test(clean(p.name)) && !Number(p.expiryDays) && p.leaveNoDeduct !== false);
-        return match || {id:'intro-paid-' + Math.round(ratio*100) + '-' + subjectId,
-          name:ratio === 0.7 ? '外聘七三' : '外聘六四',amount:2800,lessonCount:4,splitType:'ratio',splitValue:ratio};
-      };
-      const gift = {id:enrollment.planId,name:'首堂贈課',amount:0,lessonCount:1,splitType:'none',splitValue:0};
-      selectedPlans = onlyGift ? [gift] : [gift,paidPlan(0.7),paidPlan(0.6)];
+      selectedPlans = introOfferPlans(subjectId, plans, enrollment.planId);
     } else {
       selectedPlans = [plans.find(p => sourceId(p) === clean(enrollment.planId))];
     }
@@ -10763,7 +10756,7 @@ async function adminSaveSchedule(data, integration = {}) {
     if (Number(version.data()?.version || 0) !== expectedVersion) throw new HttpsError('aborted', '課表剛剛已更新，請重新載入後再確認空位。');
     // Internal hooks are supplied by the verified enrollment service, never by callable JSON.
     // Complete every integration read before the scheduler starts any writes.
-    const applyIntegration = integration.prepare ? await integration.prepare(tx,{id,event,course:payload,tuitionPeriod:enrollmentPeriod}) : null;
+    const applyIntegration = integration.prepare ? await integration.prepare(tx,{id,event,course:payload,tuitionPeriod:enrollmentPeriod,tuitionPeriods:enrollmentPeriods,irregularFrom}) : null;
     if (enrollmentPeriod) {
       const periodRefs = enrollmentPeriods.map(p => db.collection(TUITION_PERIODS).doc(p.id));
       const existingPeriods = await Promise.all(periodRefs.map(ref => tx.get(ref)));
@@ -13779,13 +13772,40 @@ async function managerScheduleCatalog() {
   return {ok:true,feePlans,subjects,teachers};
 }
 
-async function enrollmentScheduleContext() {
+async function enrollmentTeacherRoomUsage() {
+  const today = currentTaipeiDay();
+  const {resourceEvents} = await scheduleBundle(addDays(today,-28),addDays(today,-1),'',{occupancyOnly:true});
+  const counts = new Map();
+  const slots = new Set();
+  for (const event of resourceEvents) {
+    const {teacherId, subjectId, roomId, date, startTime} = event;
+    if (!teacherId || !subjectId || !roomId || isRoomRentalEvent(event) ||
+        !['scheduled','attended'].includes(normalizeScheduleStatus(event.status))) continue;
+    const key = JSON.stringify([teacherId,subjectId,roomId]);
+    const slot = JSON.stringify([teacherId,roomId,date,startTime]);
+    if (slots.has(slot)) continue;
+    slots.add(slot);
+    const record = counts.get(key) || {teacherId,subjectId,roomId,count:0};
+    record.count++;
+    counts.set(key,record);
+  }
+  return [...counts.values()];
+}
+
+async function enrollmentScheduleContext({includeRoomUsage=false}={}) {
  return withPortalReads(async()=>{
-  const [catalog,rooms,settings,groups]=await Promise.all([managerScheduleCatalog(),mirrorRows('rooms'),db.collection('coursePortalRoomSettings').get(),readCourseGroups()]);
+  const [catalog,rooms,settings,groups,roomUsage]=await Promise.all([managerScheduleCatalog(),mirrorRows('rooms'),db.collection('coursePortalRoomSettings').get(),readCourseGroups(),includeRoomUsage ? enrollmentTeacherRoomUsage() : []]);
   const subjects=catalog.subjects.filter(sourceActive).map(s=>({id:sourceId(s),name:clean(s.name)}));
   const bundle={maps:{subjects:Object.fromEntries(subjects.map(s=>[s.id,s]))}},byRoom=new Map(settings.docs.map(d=>[d.id,d.data()]));
+  const listedPlans=catalog.feePlans.filter(p=>sourceActive(p)&&p.listed!==false);
+  const view=p=>({id:sourceId(p),name:clean(p.name),amount:Number(p.amount),lessonCount:Number(p.lessonCount),splitType:clean(p.splitType),splitValue:Number(p.splitValue||0)});
+  const feePlans=listedPlans.filter(feePlanConfigured).map(p=>({...view(p),subjectId:clean(p.subjectId)}));
+  for(const subject of subjects){
+    const periods=introOfferPlans(subject.id,listedPlans.filter(p=>clean(p.subjectId)===subject.id)).map(view);
+    feePlans.push({...periods[0],subjectId:subject.id,periods});
+  }
   return {subjects,teachers:catalog.teachers.filter(sourceActive).map(t=>({id:sourceId(t),name:clean(t.name),subjectIds:firstArray(t,['subjectIds'])})),
-   feePlans:catalog.feePlans.filter(p=>sourceActive(p)&&p.listed!==false&&feePlanConfigured(p)).map(p=>({id:sourceId(p),subjectId:clean(p.subjectId),name:clean(p.name),amount:Number(p.amount),lessonCount:Number(p.lessonCount),splitType:clean(p.splitType),splitValue:Number(p.splitValue||0)})),
+   feePlans,roomUsage,
    rooms:rooms.filter(r=>sourceActive(r)&&roomKind(r)!=='holding').map(r=>({id:sourceId(r),name:clean(r.name),subjectIds:subjects.filter(s=>roomSupportsSubject(r,s.id,bundle,byRoom.get(sourceId(r))||{})).map(s=>s.id)})),groups};
  })();
 }

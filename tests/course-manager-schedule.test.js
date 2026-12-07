@@ -16,7 +16,7 @@ function fixture(blockers=[]){
  eventBlocksResource:r=>r.status!=='leave',overlaps:(a,b,c,d)=>minutes(a)<minutes(d)&&minutes(c)<minutes(b),sharedResourceConflict:()=>false,
  hash:v=>crypto.createHash('sha256').update(v).digest('hex'),cents:v=>{assert(Number.isFinite(v)&&v>=0);},nowText:()=>'',FieldValue:{serverTimestamp:()=>1},
  scheduleVersionRef:()=>ref('runtime/version'),assertScheduleWritable:s=>{if(s.data().writesBlocked)throw Error('blocked');},normalizeScheduleStatus:v=>v,attendanceLineage:e=>e.fixedCourseId||e.id};
- vm.createContext(c);const mergeStart=source.indexOf('function mergePortalTuitionRows(');vm.runInContext(source.slice(mergeStart,source.indexOf('\n}',mergeStart)+2),c);let start=source.indexOf('async function adminSaveSchedule(');vm.runInContext(source.slice(start,source.indexOf('\n}',start)+2),c);return{c,docs};
+ c.introOfferPlans=require('../functions/enrollmentIntroOffer').introOfferPlans;vm.createContext(c);const mergeStart=source.indexOf('function mergePortalTuitionRows(');vm.runInContext(source.slice(mergeStart,source.indexOf('\n}',mergeStart)+2),c);let start=source.indexOf('async function adminSaveSchedule(');vm.runInContext(source.slice(start,source.indexOf('\n}',start)+2),c);return{c,docs};
 }
 const request=()=>({operationId:'op1',event:{date:'2026-09-07',start:'18:00',duration:60,roomId:'room',teacherId:'teacher',subjectId:'guitar',studentIds:['student'],type:'fixed',frequency:'weekly'},repeatUntil:'2026-09-30'});
 test('recurring schedule is stored in shared cloud data without recording tuition or wages',async()=>{
