@@ -4417,6 +4417,17 @@ function roomPolicyForSlot(room, setting, date, startTime) {
   return policies && policies[day] && policies[day][startTime] || {};
 }
 
+function roomWithinOpeningHours(room, setting, date, start, end, window, allowOverrides) {
+  if (!window.closed && start >= window.startMinutes && end <= window.endMinutes) return true;
+  if (!allowOverrides) return false;
+  for (let minute=start; minute<end; minute+=30) {
+    if (!window.closed && minute>=window.startMinutes && minute+30<=window.endMinutes) continue;
+    const slot=String(Math.floor(minute/60)).padStart(2,'0')+':'+String(minute%60).padStart(2,'0');
+    if (roomPolicyForSlot(room,setting,date,slot).blockSchedule !== false) return false;
+  }
+  return true;
+}
+
 function roomAllowsInterval(room, setting, date, startTime, endTime, subjectId, mode) {
   for (let minute = timeMinutes(startTime); minute < timeMinutes(endTime); minute += 30) {
     const slot = String(Math.floor(minute / 60)).padStart(2, '0') + ':' + String(minute % 60).padStart(2, '0');
@@ -5388,7 +5399,8 @@ function teacherLessonPlanLabels(events, studentData) {
       const planAmount=firstFiniteNumber(period.planSnapshot||{},['amount','expectedAmount','tuitionAmount']);
       return (amount!=null&&amount>0?amount:planAmount)===0;
     }).length;
-    labels.set(event,free?(complete&&free===selected.length?'免費課程':'含免費課程'):'');
+    const intro=selected.filter(p=>p&&/^intro-gift-/.test(clean(p.planId||p.planSnapshot?.id))&&firstFiniteNumber(p.planSnapshot||{},['amount'])===0&&!(firstFiniteNumber(p,['expectedAmount','tuitionAmount','amount'])>0)).length;
+    labels.set(event,intro?(complete&&intro===selected.length?'免費試上':'含免費試上'):free?(complete&&free===selected.length?'免費課程':'含免費課程'):'');
   }
   return events.map(event=>({...event,lessonPlanLabel:labels.get(event)||''}));
 }
@@ -5424,6 +5436,20 @@ async function withTeacherLessonPlanLabels(events, teacherId) {
   return labelled.slice(labelled.length-events.length);
 }
 
+async function teacherScheduleLabels(events,teacherId,options){
+  if(options.includeProjectedPlanLabels===true)return withTeacherLessonPlanLabels(events,teacherId);
+  if(options.includeIntroTrialLabels!==true||!events.length)return events;
+  // Limit the ledger projection to teachers' students with an approved intro offer.
+  const snapshot=await db.collection(TUITION_PERIODS).where('teacherId','==',teacherId).select('studentId','subjectId','planId').get();
+  const key=(student,subject)=>JSON.stringify([student,subject]);
+  const eligible=new Set(snapshot.docs.map(d=>d.data()).filter(p=>/^intro-gift-/.test(clean(p.planId))).map(p=>key(p.studentId,p.subjectId)));
+  const candidates=events.filter(e=>e.studentIds?.some(id=>eligible.has(key(id,e.subjectId))));
+  if(!candidates.length)return events;
+  const labelled=await withTeacherLessonPlanLabels(candidates,teacherId);
+  const byEvent=new Map(candidates.map((e,i)=>[e,labelled[i].lessonPlanLabel]));
+  return events.map(e=>byEvent.get(e)?.includes('免費試上')?{...e,lessonPlanLabel:byEvent.get(e)}:e);
+}
+
 async function teacherPortalData(data) {
   const session = await requireSession(data, ['teacher']);
   if (data.reminderSettings === true) {
@@ -5454,7 +5480,7 @@ async function teacherPortalData(data) {
       const request=requests.find(row=>dateKey(row.date)===event.date && (clean(row.eventId)===clean(event.sourceId||event.id)||clean(row.courseId)===clean(event.fixedCourseId||event.sourceId||event.id)));
       return {...event,attendanceCancellationStatus:clean(request&&request.status),attendanceCancellationId:clean(request&&request.id)};
     });
-    return {ok:true,refreshDates:dates,events:data.includeProjectedPlanLabels === true ? await withTeacherLessonPlanLabels(events,session.teacherId) : events,...(modeBundle?{modeState:teacherFollowupSnapshot(modeBundle,session.teacherId)}:{})};
+    return {ok:true,refreshDates:dates,events:await teacherScheduleLabels(events,session.teacherId,data),...(modeBundle?{modeState:teacherFollowupSnapshot(modeBundle,session.teacherId)}:{})};
   }
   const start = dateKey(data.weekStart);
   if (!start) throw new HttpsError('invalid-argument', '週起始日期格式錯誤。');
@@ -5528,7 +5554,7 @@ async function teacherPortalData(data) {
         .concat(firstArray(room, ['allowedSubjectIds', 'subjectIds']))
     })),
     subjects: bundle.subjects.map((subject) => ({ id: sourceId(subject), name: clean(subject.name) })),
-    events: data.includeProjectedPlanLabels === true ? await withTeacherLessonPlanLabels(ownEvents,session.teacherId) : ownEvents,
+    events: await teacherScheduleLabels(ownEvents,session.teacherId,data),
     ...followupState
   };
   if (includePayroll) {
@@ -10701,16 +10727,8 @@ async function adminSaveSchedule(data, integration = {}) {
     const closedDate = closedDates.find(closed => closed.date === day);
     let failure = closedDate ? new HttpsError('failed-precondition', `${day} 因${closedDate.reason}暫停開放，請選擇其他日期。`) : null;
     const window = businessWindow(policy, day);
-    if (window.closed || timeMinutes(startTime) < window.startMinutes || endMinutes > window.endMinutes) {
-      // Classroom scheduling can explicitly open a slot outside public rental hours.
-      // Missing policies are not an override; every affected half-hour must be opened.
-      let explicitlyOpen = type !== 'rental';
-      for (let minute = timeMinutes(startTime); explicitlyOpen && minute < endMinutes; minute += 30) {
-        if (!window.closed && minute >= window.startMinutes && minute + 30 <= window.endMinutes) continue;
-        const slot = String(Math.floor(minute / 60)).padStart(2, '0') + ':' + String(minute % 60).padStart(2, '0');
-        explicitlyOpen = roomPolicyForSlot(selectedRoom, setting, day, slot).blockSchedule === false;
-      }
-      if (!explicitlyOpen && !failure) failure = new HttpsError('failed-precondition', `${day} 不在開放排課時段內，請在教室設定開放完整上課時段。`);
+    if (!failure && !roomWithinOpeningHours(selectedRoom,setting,day,timeMinutes(startTime),endMinutes,window,type!=='rental')) {
+      failure = new HttpsError('failed-precondition', `${day} 不在開放排課時段內，請在教室設定開放完整上課時段。`);
     }
     if (!failure && !roomAllowsInterval(selectedRoom, setting, day, startTime, endTime, subjectId, type === 'rental' ? 'rental' : 'schedule')) failure = new HttpsError('failed-precondition', `${day} 教室時段規則不允許此安排。`);
     const conflict = bundle.resourceEvents.find(row => row.date === day && eventBlocksResource(row) && (!original || row.id !== original.id) && overlaps(startTime,endTime,row.startTime,row.endTime) && (row.roomId === roomId || teacherId && row.teacherId === teacherId || (row.studentIds || []).some(id => conflictStudentIds.includes(id)) || sharedResourceConflict([row],resourceIds)));
@@ -13806,7 +13824,59 @@ async function enrollmentScheduleContext({includeRoomUsage=false}={}) {
   }
   return {subjects,teachers:catalog.teachers.filter(sourceActive).map(t=>({id:sourceId(t),name:clean(t.name),subjectIds:firstArray(t,['subjectIds'])})),
    feePlans,roomUsage,
-   rooms:rooms.filter(r=>sourceActive(r)&&roomKind(r)!=='holding').map(r=>({id:sourceId(r),name:clean(r.name),subjectIds:subjects.filter(s=>roomSupportsSubject(r,s.id,bundle,byRoom.get(sourceId(r))||{})).map(s=>s.id)})),groups};
+   rooms:rooms.filter(r=>sourceActive(r)&&roomKind(r,byRoom.get(sourceId(r)))!=='holding').map(r=>({id:sourceId(r),name:clean(r.name),subjectIds:subjects.filter(s=>roomSupportsSubject(r,s.id,bundle,byRoom.get(sourceId(r))||{})).map(s=>s.id)})),groups};
+ })();
+}
+
+// The picker offers seven candidate first dates. Ordinary recurring courses must
+// fit the same 180-day window checked at commit; intro offers may defer later lessons.
+async function enrollmentAvailableSlots(draft, studentIds){
+ return withPortalReads(async()=>{
+  const {date,teacherId,subjectId,duration,frequency,planId}=draft;
+  const firstOnly=planId==='intro-gift-'+subjectId;
+  const through=addDays(date,6+(firstOnly?0:180));
+  const [bundle,policy,settings,closures,groups]=await Promise.all([
+   scheduleBundle(date,through,teacherId,{adminWrite:true,studentIds}),
+   rentalPolicySettings(),db.collection('coursePortalRoomSettings').get(),
+   db.collection('courseClassClosures').where('active','==',true).get(),readCourseGroups()
+  ]);
+  const teacher=bundle.maps.teachers[teacherId];
+  if(!teacher||!sourceActive(teacher)||!firstArray(teacher,['subjectIds']).includes(subjectId)||!bundle.maps.subjects[subjectId])
+   throw new HttpsError('failed-precondition','老師或授課科目已變更，請重新開啟報名資料。');
+  const settingsById=new Map(settings.docs.map(d=>[d.id,d.data()]));
+  const rooms=bundle.rooms.filter(sourceActive).map(room=>({room,id:sourceId(room),setting:settingsById.get(sourceId(room))||{}}))
+   .filter(({room,setting})=>roomKind(room,setting)!=='holding'&&roomSupportsSubject(room,subjectId,bundle,setting));
+  const closed=new Map(closures.docs.map(d=>[d.id,clean(d.data().reason)||'停課']));
+  const students=new Set([...studentIds,...studentIds.map(id=>canonicalStudentId(id,groups))]);
+  const resources=requestedSubjectResourceIds(subjectId,bundle),busyByDay=new Map();
+  for(const event of bundle.resourceEvents.filter(eventBlocksResource)){
+   const busy=busyByDay.get(event.date)||[];
+   busy.push({start:timeMinutes(event.startTime),end:timeMinutes(event.endTime),roomId:event.roomId,
+    all:event.teacherId===teacherId||event.studentIds.some(id=>students.has(id))||sharedResourceConflict([event],resources)});
+   busyByDay.set(event.date,busy);
+  }
+  const format=m=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
+  const days=[],now=Date.now();
+  for(let offset=0;offset<7;offset++){
+   const day=addDays(date,offset),dates=[];
+   for(let n=0;n<=(firstOnly?0:180);n+=frequency==='biweekly'?14:7){
+    const occurrence=addDays(day,n);
+    dates.push({date:occurrence,window:businessWindow(policy,occurrence),busy:busyByDay.get(occurrence)||[]});
+   }
+   const blocked=dates.find(d=>closed.has(d.date)),slots=[];
+   if(!blocked){
+    for(let start=0;start+duration<1440;start+=30){
+     const end=start+duration,time=format(start),endTime=format(end);
+     if(taipeiDateTimeMillis(day,time)<=now)continue;
+     const ids=rooms.filter(({room,id,setting})=>dates.every(d=>
+      roomWithinOpeningHours(room,setting,d.date,start,end,d.window,true)&&roomAllowsInterval(room,setting,d.date,time,endTime,subjectId,'schedule')&&
+      !d.busy.some(b=>start<b.end&&end>b.start&&(b.all||b.roomId===id)))).map(r=>r.id);
+     if(ids.length)slots.push({time,endTime,roomIds:ids});
+    }
+   }
+   days.push({date:day,slots,reason:blocked?blocked.date+' '+closed.get(blocked.date):''});
+  }
+  return {days};
  })();
 }
 
@@ -14217,6 +14287,7 @@ function registerCoursePortal(exportsObject, helpers = {}) {
 
 module.exports = {
   enrollmentScheduleContext,
+  enrollmentAvailableSlots,
   commitEnrollmentSchedule,
   mobileTeacherRoster,
   mobileTeacherRead,

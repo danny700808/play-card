@@ -40,3 +40,9 @@ test('teacher calendar and signing menu display free label while keeping the sig
   Object.assign(scope,{teacherOperations:{busy:()=>false},operationKey:()=>'',});
   vm.runInContext(card,scope);assert.match(scope.lessonCard({...event('2026-10-21'),lessonPlanLabel:'免費課程'}),/免費課程/);
 });
+
+test('only the approved first gift period appears as a trial on the actual lesson card',()=>{
+ const intro=free();intro.planId='intro-gift-guitar';
+ const original=JSON.stringify(intro);const rows=label([event('2026-10-21'),event('2026-10-28')],{s:{periods:[intro,paid()],attendance:[]}});
+ assert.deepEqual(rows.map(r=>r.lessonPlanLabel),['免費試上','']);assert.equal(JSON.stringify(intro),original);
+});

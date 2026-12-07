@@ -220,6 +220,7 @@ test('paid-trial willingness is a strict separate boolean only for an eligible f
   const record=(await h.manager({action:'detail',id:r.receiptId})).record;
   assert.equal(record.form.willingToDiscussPaidTrial,willingness);
   const queue=h.rows.get('notificationQueue/'+record.managerNotification.queueId);
+  assert.match(queue.body,/^【新課程報名｜已勾選免費試上】/);
   assert.match(queue.body,willingness?/願意先討論一堂付費試上.*先告知單堂費用，經同意再安排/:/未表示可接受付費試上/);
   assert.equal(r.price,'2800～3000');assert.equal(record.schedule,undefined);assert.deepEqual(record.studentIds,[]);
  }

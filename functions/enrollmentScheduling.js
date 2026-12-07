@@ -1,5 +1,6 @@
 'use strict';
 const crypto=require('crypto'),{HttpsError}=require('firebase-functions/v2/https');
+const {bindingTarget}=require('./payrollNotices');
 const confirmationMessage=require('./enrollmentConfirmationMessage');
 const clean=v=>String(v??'').trim(),hash=v=>crypto.createHash('sha256').update(String(v)).digest('hex');
 const fail=(message,code='failed-precondition')=>{throw new HttpsError(code,message);};
@@ -13,16 +14,54 @@ function normalizeDraft(value={}){
  return d;
 }
 function createEnrollmentScheduling({db,scheduler,matches,now=Date.now,stamp=()=>Date.now()}){
+ async function teacherBindings(tx){
+  const query=db.collection('coursePortalTeacherBindings').where('status','==','active');
+  return (await (tx?tx.get(query):query.get())).docs.map(d=>d.data());
+ }
+ async function prepareTeacherNotice(tx,id,schedule,body,actor){
+  const queueId='enrollment-teacher-'+id,ref=db.collection('notificationQueue').doc(queueId);
+  const [existing,bindings]=await Promise.all([tx.get(ref),teacherBindings(tx)]);
+  if(existing.exists)fail('老師通知已建立，請重新整理。','aborted');
+  const target=bindingTarget(bindings,schedule.teacherId);
+  if(!target.line)return {record:{body,status:'待補送',error:target.reason}};
+  return {record:{queueId,body,status:'待發送',queuedAt:now()},write:writer=>writer.create(ref,{
+   queueId,channel:'line',status:'待發送',source:'online-enrollment-teacher',eventCode:'online_enrollment_teacher',
+   targetLineUserId:target.line,targetName:schedule.teacherName,title:'柚子樂器｜新生排課通知',body,lineText:body,
+   emailFallbackEnabled:false,enrollmentId:id,courseId:schedule.courseId,createdAt:stamp(),createdBy:actor
+  })};
+ }
  async function run(data,row,actor){
   if(!scheduler)fail('排課服務尚未就緒。');
   const ref=db.collection('onlineEnrollmentSubmissions').doc(data.id);
   if(data.action==='scheduleOptions'){
-   const {groups,...catalog}=await scheduler.context({includeRoomUsage:true});return {catalog};
+   const [context,bindings]=await Promise.all([scheduler.context({includeRoomUsage:true}),teacherBindings()]);
+   const {groups,...catalog}=context;
+   return {catalog:{...catalog,teachers:catalog.teachers.map(t=>({...t,lineIssue:bindingTarget(bindings,t.id).reason}))}};
+  }
+  if(data.action==='retryTeacherNotice'){
+   await db.runTransaction(async tx=>{
+    const current=(await tx.get(ref)).data();
+    if(current?.teacherNotification?.queueId)return;
+    if(!current?.schedule||current.teacherNotification?.status!=='待補送')fail('這筆報名沒有待補送的老師通知。');
+    const notice=await prepareTeacherNotice(tx,data.id,current.schedule,current.teacherNotification.body,actor);
+    if(!notice.write)fail(notice.record.error);
+    notice.write(tx);tx.update(ref,{teacherNotification:notice.record});
+   });
+   return {ok:true};
   }
   if(row.schedule){if(data.action==='confirmSchedule')return {ok:true,duplicate:true,schedule:row.schedule};fail('這份報名已排課，後續調整請到正式課表操作。');}
   if(row.status==='closed')fail('這份報名已結案，請先將處理狀態改回待聯絡。');
   if(!row.consent?.verifiedAt||!/^U[a-f0-9]{32}$/i.test(row.line?.lineUserId||''))fail('學生尚未完成 LINE 同意與驗證。');
   const draft=normalizeDraft(data.draft),names=[row.form.name,...(row.form.secondName?[row.form.secondName]:[])];
+  if(data.action==='scheduleAvailability'){
+   if(!draft.date||!draft.teacherId||!draft.subjectId)fail('請先選擇老師、科目和查詢起日。');
+   const ids=(row.studentIds?.length?row.studentIds:draft.studentIds).filter(id=>id&&id!=='new');
+   if(ids.length&&!row.studentIds?.length){
+    const eligible=await matches(row);
+    if(ids.some(id=>!eligible.some(r=>r.id===id)))fail('請重新核對學生資料。');
+   }
+   return scheduler.availability(draft,ids);
+  }
   if(data.action==='saveScheduleDraft'){
    await db.runTransaction(async tx=>{const current=(await tx.get(ref)).data();if(current?.version!==data.version||current.schedule||current.status==='ignored')fail('資料已更新，請重新開啟這筆報名。','aborted');tx.update(ref,{scheduleDraft:draft,version:current.version+1,updatedAt:now(),updatedBy:actor});});
    return {ok:true};
@@ -37,6 +76,7 @@ function createEnrollmentScheduling({db,scheduler,matches,now=Date.now,stamp=()=
   if(!data.expectedPlan||!samePlan(plan,data.expectedPlan))fail('收費方案已變更，請重新開啟報名資料確認金額及分成。');
   const samePeriods=(first,second)=>Array.isArray(second)&&first.length===second.length&&first.every((p,i)=>samePlan(p,second[i]));
   if(plan.periods&&!samePeriods(plan.periods,data.expectedPlan.periods))fail('三期贈課方案已變更，請重新核對各期學費及分成。');
+  if(row.form.preferFreeTrial===true&&data.trialArrangementAgreed!==true)fail('這位學生有勾選免費試上，請先與學生確認首堂安排，再勾選確認。');
   if(draft.duration===30&&!draft.halfHourAcknowledged)fail('請先確認 30 分鐘課程的後續補足安排。');
   const candidates=await matches(row),selected=row.studentIds?.length?row.studentIds:draft.studentIds;
   if(selected.length!==names.length)fail('請確認每位學生的建檔方式。');
@@ -81,11 +121,19 @@ function createEnrollmentScheduling({db,scheduler,matches,now=Date.now,stamp=()=
     savedSchedule.tuitionPeriodIds=result.tuitionPeriods.map(period=>period.id);
     savedSchedule.irregularFrom=result.irregularFrom||'';
    }
+   if(current.form.preferFreeTrial===true){
+    if(data.trialArrangementAgreed!==true)fail('請重新確認首堂試上安排。');
+    savedSchedule.trialArrangementConfirmedAt=now();
+    savedSchedule.trialArrangementConfirmedBy=actor;
+   }
    const body=confirmationMessage(savedSchedule,current.form);
    if(data.expectedMessage!==body)fail('排課資料或通知內容已變更，請重新確認訊息預覽後再送出。');
    if(current.line.lineUserId!==row.line.lineUserId)fail('報名者 LINE 身分已變更，請重新開啟資料。','aborted');
    const queueId='enrollment-confirmed-'+data.id,queueRef=db.collection('notificationQueue').doc(queueId);
    if((await tx.get(queueRef)).exists)fail('報名確認通知已建立，請重新開啟確認排課結果。','aborted');
+   const teacherBody=confirmationMessage(savedSchedule,current.form,'teacher');
+   if(data.expectedTeacherMessage!==teacherBody)fail('請重新整理報名資料，核對老師的新生通知後再送出。');
+   const teacherNotice=await prepareTeacherNotice(tx,data.id,savedSchedule,teacherBody,actor);
    const confirmationNotification={queueId,body,queuedAt:now()};
    return write=>{
     ids.forEach((sid,n)=>{
@@ -94,7 +142,8 @@ function createEnrollmentScheduling({db,scheduler,matches,now=Date.now,stamp=()=
     });
     if(groupRef)write.create(groupRef,{...group,sourceCourseIds:[courseId],updatedAt:stamp(),createdBy:actor});
     write.create(queueRef,{queueId,channel:'line',status:'待發送',source:'online-enrollment-confirmed',eventCode:'online_enrollment_confirmed',targetLineUserId:current.line.lineUserId,targetName:names.join('、'),title:'柚子樂器｜報名確認',body,lineText:body,emailFallbackEnabled:false,enrollmentId:data.id,courseId:result.id,createdAt:stamp(),createdBy:actor});
-    write.update(ref,{studentIds:ids,schedule:savedSchedule,scheduleDraft:{...draft,studentIds:ids},confirmationNotification,status:'scheduled',version:current.version+1,updatedAt:now(),updatedBy:actor});
+    teacherNotice.write?.(write);
+    write.update(ref,{teacherNotification:teacherNotice.record,studentIds:ids,schedule:savedSchedule,scheduleDraft:{...draft,studentIds:ids},confirmationNotification,status:'scheduled',version:current.version+1,updatedAt:now(),updatedBy:actor});
    };
   }});
   const final=(await ref.get()).data();if(!final?.schedule)fail('排課結果需要重新確認，請重新開啟這筆報名。');

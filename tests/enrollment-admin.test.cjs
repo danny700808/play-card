@@ -12,6 +12,7 @@ test('admin schedules from the inbox with filtered choices, conflict recovery, e
   if(data.action==='list')result={records:[row()],nextCursor:''};
   else if(data.action==='detail')result={record:row(),matches:[]};
   else if(data.action==='scheduleOptions')result={catalog};
+  else if(data.action==='scheduleAvailability')result={days:[{date:'2099-11-28',slots:['13:00','14:00','14:30','15:00'].map(time=>({time,endTime:(Number(time.slice(0,2))+1)+time.slice(2),roomIds:['room']}))}]};
   else if(data.action==='confirmSchedule'){assert.deepEqual(Array.from(data.draft.studentIds),['new']);assert.equal(data.confirmedWithStudent,true);assert.equal(data.expectedPlan.amount,2800);assert.equal(data.expectedPlan.splitValue,.6);assert.equal(data.draft.frequency,'weekly');assert.equal(data.expectedMessage,$('confirmationPreview').textContent);assert(!/60%|40%|6\/4|內部用/.test(data.expectedMessage));if(++attempts===1)throw Error('2026-12-05 的老師已被占用。');schedule={subjectName:'鋼琴',teacherName:'測試老師',roomName:'平台鋼琴教室',date:data.draft.date,time:data.draft.time,endTime:'16:00',frequency:'weekly',plan};notification={body:data.expectedMessage,status:'待發送'};result={ok:true,schedule};}
   else throw Error('Unexpected operation '+data.action);
   return {data:result};
@@ -24,12 +25,12 @@ test('admin schedules from the inbox with filtered choices, conflict recovery, e
  assert.match($('records').querySelector('.trial-tag').textContent,/優先安排免費試上（待確認）/);assert.match($('trialReminder').textContent,/告知一堂試上的費用並確認意願.*未取得同意，不要正式排課或收費/);assert.match($('records').textContent,/可先討論付費試上一堂/);assert.match($('detailContent').textContent,/尚未同意費用/);assert.match($('detailContent').textContent,/正式課程參考學費/);assert(!calls.some(c=>c.action==='confirmSchedule'));
  assert.equal($('scheduleSubject').value,'piano');assert.equal($('scheduleFrequency').value,'weekly');assert.equal($('scheduleTeacher').querySelector('[value="wrong-teacher"]'),null);assert.equal($('scheduleRoom').querySelector('[value="wrong-room"]'),null);assert($('confirmSchedule').disabled);
  const input=(id,value)=>{$(id).value=value;$(id).dispatchEvent(new w.Event('input'));};
- input('scheduleTeacher','teacher');input('scheduleRoom','room');input('schedulePlan','plan');input('scheduleDate','2026-11-28');input('scheduleTime','14:00');
- assert.match($('schedulePlan').textContent,/2,800.*老師 60%.*教室 40%/);assert.match($('confirmationPreview').textContent,/2026\/11\/28（星期六） 14:00–15:00/);input('scheduleNote','內部用');input('studentMessageNote','請帶筆記本');assert.match($('confirmationPreview').textContent,/請帶筆記本/);assert(!$('extraContact').open);assert.equal($('confirmSchedule').textContent,'確認排課並傳送 LINE');$('scheduleAgreement').click();assert(!$('confirmSchedule').disabled);input('scheduleTime','14:30');assert(!$('scheduleAgreement').checked);assert($('confirmSchedule').disabled);
- $('scheduleAgreement').click();$('confirmSchedule').click();await settled();assert.match($('scheduleError').textContent,/2026-12-05/);assert.equal($('scheduleTime').value,'14:30');assert.equal(schedule,null);
- input('scheduleTime','15:00');$('scheduleAgreement').click();$('confirmSchedule').click();await settled();assert(schedule);assert.equal($('confirmSchedule'),null);assert.match($('detailNotice').textContent,/排課已完成/);assert.match($('scheduleHost').textContent,/LINE：待發送/);assert.match($('scheduleHost').textContent,/15:00–16:00/);assert.match($('records').textContent,/正式：2026-11-28 15:00/);assert.match($('records').textContent,/原偏好：優先安排免費試上/);assert.equal($('trialReminder'),null);assert.equal(authorized,calls.length);assert(!calls.some(c=>['message','admit'].includes(c.action)));assert.deepEqual(errors,[]);w.close();
+ input('availabilityFrom','2099-11-28');input('scheduleTeacher','teacher');await settled();input('scheduleDate','2099-11-28');input('scheduleTime','14:00');input('scheduleRoom','room');input('schedulePlan','plan');
+ assert.match($('schedulePlan').textContent,/2,800.*老師 60%.*教室 40%/);assert.match($('confirmationPreview').textContent,/2099\/11\/28（星期六） 14:00–15:00/);input('scheduleNote','內部用');input('studentMessageNote','請帶筆記本');assert.match($('confirmationPreview').textContent,/請帶筆記本/);assert(!$('extraContact').open);assert.equal($('confirmSchedule').textContent,'確認排課並傳送 LINE');$('scheduleAgreement').click();assert($('confirmSchedule').disabled);$('trialAgreed').click();$('scheduleAgreement').click();assert(!$('confirmSchedule').disabled);input('scheduleTime','14:30');assert(!$('scheduleAgreement').checked);assert($('confirmSchedule').disabled);
+ $('trialAgreed').click();$('scheduleAgreement').click();$('confirmSchedule').click();await settled();assert.match($('scheduleError').textContent,/2026-12-05/);assert.equal($('scheduleTime').value,'14:30');assert.equal(schedule,null);
+ input('scheduleTime','15:00');$('trialAgreed').click();$('scheduleAgreement').click();$('confirmSchedule').click();await settled();assert(schedule);assert.equal($('confirmSchedule'),null);assert.match($('detailNotice').textContent,/排課已完成/);assert.match($('scheduleHost').textContent,/LINE：待發送/);assert.match($('scheduleHost').textContent,/15:00–16:00/);assert.match($('records').textContent,/正式：2099-11-28 15:00/);assert.match($('records').textContent,/原偏好：優先安排免費試上/);assert.equal($('trialReminder'),null);assert.equal(authorized,calls.length);assert(!calls.some(c=>['message','admit'].includes(c.action)));assert.deepEqual(errors,[]);w.close();
 });
-test('room recommendation respects subject, teacher changes, drafts and manual overrides; gift requires an explicit selection',()=>{
+test('room recommendation respects subject, teacher changes, drafts and manual overrides; gift requires an explicit selection',async()=>{
  const dom=new JSDOM('<div id="host"></div>',{runScripts:'outside-only'}),w=dom.window;
  for(const script of ['enrollment-confirmation-message.js','enrollment-scheduling-ui.js'])w.eval(fs.readFileSync(script,'utf8'));
  const get=id=>w.document.getElementById(id);
@@ -39,15 +40,16 @@ test('room recommendation respects subject, teacher changes, drafts and manual o
  const catalog={subjects:[{id:'guitar',name:'木吉他'}],teachers:['A','B','C'].map(id=>({id,name:id,subjectIds:['guitar']})),rooms:[room('前室'),room('後室'),{...room('鼓室'),subjectIds:['drums']}],
   roomUsage:[['A','guitar','後室',18],['A','guitar','前室',2],['A','drums','前室',50],['A','guitar','鼓室',80],['B','bass','前室',6]].map(([teacherId,subjectId,roomId,count])=>({teacherId,subjectId,roomId,count})),
   feePlans:[{...plans[0],subjectId:'guitar',periods:plans}]};
- const row={form:{name:'學生',subjectId:'guitar',preferFreeTrial:true},scheduleDraft:{teacherId:'A',roomId:'前室'}};
- w.EnrollmentSchedulingUI.mount({host:get('host'),row,candidates:[],catalog,call:()=>{},act:()=>{}});
+ const row={form:{name:'學生',subjectId:'guitar',preferFreeTrial:true},scheduleDraft:{teacherId:'A',roomId:'前室',date:'2099-12-15',time:'14:00'}};
+ w.EnrollmentSchedulingUI.mount({host:get('host'),row,candidates:[],catalog,call:async()=>({days:[{date:'2099-12-15',slots:[{time:'14:00',endTime:'15:00',roomIds:['前室','後室']},{time:'15:00',endTime:'16:00',roomIds:['前室']}]}]}),act:()=>{}});
+ const settle=()=>new Promise(r=>setImmediate(r));await settle();
  assert.equal(get('scheduleRoom').value,'前室');
  assert.equal(get('schedulePlan').value,'');
- change('scheduleTeacher','B');assert.equal(get('scheduleRoom').value,'前室');assert.match(get('roomRecommendation').textContent,/各科目/);
- change('scheduleTeacher','C');assert.equal(get('scheduleRoom').value,'');
- change('scheduleTeacher','A');assert.equal(get('scheduleRoom').value,'後室');assert.match(get('roomRecommendation').textContent,/18 堂/);
+ change('scheduleTeacher','B');await settle();assert.equal(get('scheduleRoom').value,'前室');assert.match(get('roomRecommendation').textContent,/各科目/);
+ change('scheduleTeacher','C');await settle();assert.equal(get('scheduleRoom').value,'');
+ change('scheduleTeacher','A');await settle();assert.equal(get('scheduleRoom').value,'後室');assert.match(get('roomRecommendation').textContent,/18 堂/);
  change('scheduleRoom','前室');change('scheduleTime','14:00');assert.equal(get('scheduleRoom').value,'前室');
- change('schedulePlan',plans[0].id);assert.match(get('offerReview').textContent,/老師 70%.*老師 60%/);
+ change('scheduleTime','15:00');assert.equal(get('scheduleRoom').querySelector('[value="後室"]'),null);change('schedulePlan',plans[0].id);await settle();assert.match(get('offerReview').textContent,/老師 70%.*老師 60%/);
  assert.match(get('confirmationPreview').textContent,/首堂贈課 NT\$ 0.*第2期 NT\$ 2,800.*第3期 NT\$ 2,800/);
  assert.doesNotMatch(get('confirmationPreview').textContent,/70%|60%/);assert(get('confirmSchedule').disabled);w.close();
 });

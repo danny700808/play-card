@@ -9,7 +9,7 @@
 
   const SESSION_KEY = 'youzi.coursePortal.teacher.session.v1';
   const TEACHER_MORE_AUTH_CACHE_KEY = 'youzi.teacherMore.authorization.v4';
-  const CACHE_PREFIX = 'youzi.teacherCourseApp.v8.scopedCache4.';
+  const CACHE_PREFIX = 'youzi.teacherCourseApp.v8.scopedCache5.';
   const CACHE_TTL = 15 * 60 * 1000;
   const TEACHER_UTILITY_STATUS_TTL = 2 * 60 * 1000;
   const PAYROLL_MIN_MONTH = '2026-07';
@@ -200,7 +200,7 @@
     const sessionToken = token;
     const revision = viewCache.revision();
     return viewCache.load('fiveDays:' + week, () => invoke('coursePortalTeacherData', {
-      sessionToken, weekStart: week, scheduleDays: 5, includePayroll: false
+      sessionToken, weekStart: week, scheduleDays: 5, includePayroll: false, includeIntroTrialLabels:true
     })).then(result => {
       if (sessionToken === token && revision === viewCache.revision()) {
         verifiedWeeks.set(week, {account: sessionToken, revision, at: Date.now()});
@@ -710,7 +710,7 @@
       groupLabel ? 'group-lesson' : '',
       conflict ? 'conflict-lesson' : ''
     ].filter(Boolean).join(' ');
-    return `<button class="${classes}" type="button" data-event="${escapeHtml(event.id)}"><span class="lesson-time">${escapeHtml(event.startTime)}～${escapeHtml(event.endTime)}${groupLabel ? `<em>${groupLabel}</em>` : ''}</span><strong class="lesson-student-subject"><span>${escapeHtml(names)}${event.subjectName ? `・${escapeHtml(event.subjectName)}` : ''}</span></strong><small class="lesson-room-status" title="${escapeHtml(details)}"><span class="lesson-room-name">${escapeHtml(shortRoom)}</span>${stateLabel ? `<span class="lesson-state">${shortRoom ? '・' : ''}${escapeHtml(stateLabel)}</span>` : ''}</small></button>`;
+    return `<button class="${classes}" type="button" data-event="${escapeHtml(event.id)}"><span class="lesson-time">${escapeHtml(event.startTime)}～${escapeHtml(event.endTime)}${event.lessonPlanLabel?.includes('免費試上') ? `<span class="intro-trial-label">${escapeHtml(event.lessonPlanLabel)}</span>` : ''}${groupLabel ? `<em>${groupLabel}</em>` : ''}</span><strong class="lesson-student-subject"><span>${escapeHtml(names)}${event.subjectName ? `・${escapeHtml(event.subjectName)}` : ''}</span></strong><small class="lesson-room-status" title="${escapeHtml(details)}"><span class="lesson-room-name">${escapeHtml(shortRoom)}</span>${stateLabel ? `<span class="lesson-state">${shortRoom ? '・' : ''}${escapeHtml(stateLabel)}</span>` : ''}</small></button>`;
   }
 
   function overlapGroups(rows) {
@@ -1538,7 +1538,7 @@
   }
   let refreshRosterAfterSync=false;
   const teacherOperations=global.YouziTeacherOperations.create({
-    read:dates=>invoke('coursePortalTeacherData',{sessionToken:token,refreshDates:dates,...(refreshRosterAfterSync?{includeModes:true,modeWeekStart:weekStart}:{})}),
+    read:dates=>invoke('coursePortalTeacherData',{sessionToken:token,refreshDates:dates,includeIntroTrialLabels:true,...(refreshRosterAfterSync?{includeModes:true,modeWeekStart:weekStart}:{})}),
     apply:snapshot=>{
       const dates=new Set(snapshot.refreshDates||[]);
       data.events=data.events.filter(row=>!dates.has(row.date)).concat((snapshot.events||[]).filter(row=>row.date>=weekStart && row.date<=addDays(weekStart,4)));

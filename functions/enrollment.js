@@ -190,14 +190,16 @@ function createEnrollmentService({db,catalog,scheduler,now=Date.now,stamp=()=>Da
    return {ok:true};
   }
   if(d.action!=='detail')assertActive(r);
-  if(['scheduleOptions','saveScheduleDraft','confirmSchedule'].includes(d.action))return require('./enrollmentScheduling').createEnrollmentScheduling({db,scheduler,matches,now,stamp}).run(d,r,actor);
+  if(['scheduleOptions','scheduleAvailability','saveScheduleDraft','confirmSchedule','retryTeacherNotice'].includes(d.action))return require('./enrollmentScheduling').createEnrollmentScheduling({db,scheduler,matches,now,stamp}).run(d,r,actor);
   if(d.action==='detail'){
    const messages=await Promise.all((r.messages||[]).slice(-30).map(async m=>{const q=(await db.collection('notificationQueue').doc(m.queueId).get()).data()||{};return {...m,status:q.status||'待發送',error:q.lastError||''};}));
    const notice=r.managerNotification?.queueId?(await db.collection('notificationQueue').doc(r.managerNotification.queueId).get()).data():null;
    const managerNotification={queueId:r.managerNotification?.queueId||'',status:notice?.status||'尚未建立通知',error:notice?.lastError||'',sentAt:notice?.sentAt||null};
    const confirmation=r.confirmationNotification?.queueId?(await db.collection('notificationQueue').doc(r.confirmationNotification.queueId).get()).data():null;
    const confirmationNotification={...r.confirmationNotification,status:confirmation?.status||'尚未建立通知',error:confirmation?.lastError||'',sentAt:confirmation?.sentAt||null};
-   return {record:{id:d.id,...r,messages,managerNotification,confirmationNotification},trialOfferedForCourse:FREE_TRIAL_COURSES.some(c=>c.courseId===Number(r.form.courseId)&&c.subjectId===r.form.subjectId),matches:await matches(r)};
+   const teacherDelivery=r.teacherNotification?.queueId?(await db.collection('notificationQueue').doc(r.teacherNotification.queueId).get()).data():null;
+   const teacherNotification=r.teacherNotification?{...r.teacherNotification,status:teacherDelivery?.status||r.teacherNotification.status||'待發送',error:teacherDelivery?.lastError||r.teacherNotification.error||''}:null;
+   return {record:{id:d.id,...r,messages,managerNotification,confirmationNotification,teacherNotification},trialOfferedForCourse:FREE_TRIAL_COURSES.some(c=>c.courseId===Number(r.form.courseId)&&c.subjectId===r.form.subjectId),matches:await matches(r)};
   }
   if(d.action==='update'){
    if(!['received','contacted','admitted','scheduled','closed'].includes(d.status)||(d.status==='admitted'&&!r.studentIds?.length)||(d.status==='scheduled'&&!r.schedule)||(r.schedule&&!['scheduled','closed'].includes(d.status)))fail('處理狀態無效。');
@@ -250,7 +252,7 @@ function createEnrollmentService({db,catalog,scheduler,now=Date.now,stamp=()=>Da
 let service;
 function instance(){
  if(service)return service;const admin=require('firebase-admin');if(!admin.apps.length)admin.initializeApp();const db=admin.firestore();
- service=createEnrollmentService({db,catalog:require('./enrollmentCatalog').createEnrollmentCatalog({db}),scheduler:{context:options=>require('./coursePortal').enrollmentScheduleContext(options),commit:(data,integration)=>require('./coursePortal').commitEnrollmentSchedule(data,integration)},stamp:()=>admin.firestore.FieldValue.serverTimestamp()});return service;
+ service=createEnrollmentService({db,catalog:require('./enrollmentCatalog').createEnrollmentCatalog({db}),scheduler:{context:options=>require('./coursePortal').enrollmentScheduleContext(options),availability:(draft,students)=>require('./coursePortal').enrollmentAvailableSlots(draft,students),commit:(data,integration)=>require('./coursePortal').commitEnrollmentSchedule(data,integration)},stamp:()=>admin.firestore.FieldValue.serverTimestamp()});return service;
 }
 function register(exports){
  const origins=['https://danny700808.github.io',new URL(SITE).origin,/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/];
