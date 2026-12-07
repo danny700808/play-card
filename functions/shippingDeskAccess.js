@@ -4,7 +4,7 @@ const hash = value => crypto.createHash('sha256').update(String(value)).digest('
 const equal = (a,b) => /^[a-f0-9]{64}$/.test(a||'') && /^[a-f0-9]{64}$/.test(b||'') &&
   crypto.timingSafeEqual(Buffer.from(a,'hex'),Buffer.from(b,'hex'));
 const fail = (message,status=400) => {const e=new Error(message);e.status=status;throw e;};
-const commands = new Set(['refresh','preview','process','handling','momo-parcels','document-link','print-event']);
+const commands = new Set(['refresh','preview','process','handling','momo-parcels','document-link','print-event','es-print-sync']);
 const validKey = key => /^(?:(?:EasyStore|Coupang):\d{1,30}|MOMO:\d{1,30}:\d{1,6}(?:,\d{1,6}){0,99})$/.test(key||'');
 
 function validateCommand(action,body={}) {
@@ -12,6 +12,17 @@ function validateCommand(action,body={}) {
   if(action==='refresh')return {days:3};
   if(!validKey(body.key))fail('訂單編號不正確。');
   const result={key:body.key};
+  if(action==='es-print-sync'||(action==='document-link'&&body.receipt)){
+    if(!body.key.startsWith('EasyStore:')||!/^([0-9a-f]{8}-)([0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(body.receipt)||
+      typeof body.orderNo!=='string'||body.orderNo.length>100||typeof body.tracking!=='string'||body.tracking.length>150||
+      !Array.isArray(body.lines)||!body.lines.length||body.lines.length>200)fail('送印紀錄不完整。');
+    const lines=body.lines.map(({id,sku,total,before,quantity})=>{
+      if(!/^\d{1,30}$/.test(id)||typeof sku!=='string'||sku.length>200||![total,before,quantity].every(Number.isSafeInteger)||
+        quantity<0||quantity>before||before>total)fail('送印商品數量有誤。');
+      return {id,sku,total,before,quantity};
+    });
+    return {...result,receipt:body.receipt,orderNo:body.orderNo,tracking:body.tracking,lines};
+  }
   if(action==='momo-parcels'){
     if(!body.key.startsWith('MOMO:')||![1,2].includes(body.boxes))fail('包裹數或平台不正確。');
     result.boxes=body.boxes;

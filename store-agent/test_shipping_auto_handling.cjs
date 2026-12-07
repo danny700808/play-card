@@ -5,7 +5,7 @@ function harness({channel='蝦皮',action='',fail=false}={}){
   const elements=new Map(),calls=[],renders=[];let release;
   const waiting=new Promise(r=>release=r);
   function element(id){if(!elements.has(id))elements.set(id,{value:'',textContent:'',hidden:false,open:id==='documentDialog',
-    classList:{toggle(){}},close(){this.open=false;}});return elements.get(id);}
+    classList:{toggle(){}},querySelectorAll:()=>[],close(){this.open=false;}});return elements.get(id);}
   const row={key:'TEST:123',orderNo:'TEST1234567890',platform:channel==='蝦皮'?'EasyStore':'MOMO',channel,
     tracking:'TRACK1',stage:'label',handled:!!action,handlingAction:action,items:[],date:'2026-11-11',printCount:2};
   const window={ShippingTransport:{async api(path,body){calls.push({path,body});await waiting;if(fail)throw Error('offline');return {ok:true};}}};

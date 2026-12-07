@@ -141,6 +141,55 @@ function itemHtml(item) {
     : '<div class="image-placeholder">尚無圖片</div>';
   return `<div class="item">${image}<div class="item-info"><div class="sku"><span>SKU</span> ${escapeHtml(ShippingModel.formatSku(item.sku)||'未提供')}</div><div class="item-name">${escapeHtml(item.name)}</div><div class="item-variant">${escapeHtml(item.variant || '未提供規格')}</div>${item.heldQuantity ? '<div class="item-variant">有取消申請，請先核對</div>':''}</div><div class="qty">${Number(item.quantity)}<small>件</small></div></div>`;
 }
+function webShipment(row){return row.platform==='EasyStore'&&row.channel==='官網';}
+const syncStorage='youzi-es-submitted-v1';
+const shipmentSelections=new Map(), parcelTracking=new Map();
+const sessionReceipts={};
+function localReceipts(){try{return {...JSON.parse(globalThis.localStorage?.getItem(syncStorage)||'{}'),...sessionReceipts};}catch{return {...sessionReceipts};}}
+function receipts(){return {...Object.fromEntries((data.pendingReceipts||[]).map(r=>[r.receipt,r])),...localReceipts()};}
+function saveReceipt(body){sessionReceipts[body.receipt]=body;try{localStorage.setItem(syncStorage,JSON.stringify(localReceipts()));}catch{}}
+function clearReceipt(id){delete sessionReceipts[id];const all=localReceipts();delete all[id];try{localStorage.setItem(syncStorage,JSON.stringify(all));}catch{}}
+function makeManifest(row){
+  const lines=shipmentLines(row);
+  if(!lines.some(l=>l.quantity>0))throw Error('請選擇本次出貨商品。');
+  return {key:row.key,orderNo:row.orderNo,tracking:parcelTracking.get(row.key)??(row.stage==='partial'?'':row.tracking||''),receipt:crypto.randomUUID(),lines};
+}
+function shipmentLines(row){
+  const selected=shipmentSelections.get(row.key)||{};
+  return row.items.map(i=>{
+    const before=i.remaining??(row.stage==='pending'?i.quantity:row.stage==='shipped'?0:null);
+    const quantity=selected[i.id]??before;
+    if(!Number.isInteger(before)||!Number.isInteger(quantity)||quantity<0||quantity>before)throw Error('請重新核對本次包裹數量。');
+    return {id:String(i.id),sku:String(i.sku||''),total:i.quantity,before,quantity};
+  });
+}
+function renderShipmentOptions(row){
+  if(!webShipment(row)||row.stage==='shipped')return '';
+  return '<details><summary>本次出貨商品與數量</summary>'+row.items.map(i=>{
+    const max=i.remaining??i.quantity;
+    return '<label>'+escapeHtml(i.name)+' '+escapeHtml(i.sku)+' <input type="number" min="0" max="'+max+'" value="'+(shipmentSelections.get(row.key)?.[i.id]??max)+'" data-shipment-line="'+escapeHtml(i.id)+'" '+(busy?'disabled':'')+'></label>';
+  }).join('')+'<label>本包裹物流單號（如有）<input id="parcelTracking" maxlength="150" value="'+escapeHtml(parcelTracking.get(row.key)??(row.stage==='partial'?'':row.tracking||''))+'"></label></details>';
+}
+function renderSyncRetries(){
+  let box=$('esSyncRetries');
+  if(!box)return;
+  box.textContent='';
+  for(const body of Object.values(receipts())){
+    const button=document.createElement('button');button.textContent=body.orderNo+' · 重試更新出貨狀態';button.disabled=busy||!!batchRun;
+    button.onclick=async()=>{if(busy||batchRun)return;busy=true;button.disabled=true;notice('正在重新核對官網出貨狀態…');
+      try{await reconcileShipment(body);}catch(e){notice('已送印，官網出貨狀態更新失敗：'+e.message,true);}
+      finally{busy=false;render();}};
+    box.append(button);
+  }
+}
+async function reconcileShipment(body){
+  const result=await api('/api/es-print-sync',body);
+  if(!result.ok||!['partial','shipped'].includes(result.stage))throw Error('官網尚未確認出貨。');
+  data=await api('/api/orders');
+  clearReceipt(body.receipt);data.pendingReceipts=(data.pendingReceipts||[]).filter(r=>r.receipt!==body.receipt);shipmentSelections.delete(body.key);parcelTracking.delete(body.key);
+  if(result.stage==='shipped')data.orders=data.orders.filter(r=>r.key!==body.key);
+  notice(result.stage==='shipped'?'已送印，官網已確認整筆出貨。':'已送印，官網已確認本次商品出貨，剩餘商品仍待出貨。');
+}
 function queueRows(){return data.orders.filter(r=>ShippingModel.visibleInQueue(r));}
 function batchEligible(row){return !row.momoTwoBoxes&&!ShippingModel.isHandled(row)&&!row.stale&&!row.handlingChanged&&!['shipped','cancelled','review'].includes(row.stage);}
 function batchMode(){
@@ -222,6 +271,7 @@ function filtered() {
       b.date.localeCompare(a.date)||b.orderNo.localeCompare(a.orderNo));
 }
 function render() {
+  renderSyncRetries();
   applyLocalMetadata();
   $('channels').innerHTML=channels.map(c=>`<button data-channel="${escapeHtml(c)}" aria-pressed="${c===activeChannel}" class="${c===activeChannel?'active':''}">${escapeHtml(c)}</button>`).join('');
   const channelRows=queueRows().filter(r=>activeChannel==='全部'||r.channel===activeChannel);
@@ -282,6 +332,7 @@ function renderDetail() {
   const packingNote=(row.note||'').split('\n').filter(line=>!/^買家帳號[：:]/.test(line.trim())).join('\n').trim();
   $('detail').innerHTML=`<div class="detail-header"><div>${badge(row)}<span class="status ${ShippingModel.isHandled(row)?'done':'pending'}">${escapeHtml(ShippingModel.status(row))}</span></div><div class="packing-total">共 <strong>${quantity}</strong> 件</div></div>
     ${ShippingModel.isHandled(row)?`<div class="handling-summary">✓ 已處理 · ${escapeHtml(ShippingModel.status(row))}${row.handledAt?' · '+escapeHtml(new Date(row.handledAt).toLocaleString('zh-TW',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})):''}<span>${escapeHtml(row.handlingSource)}</span></div>`:''}
+    ${renderShipmentOptions(row)}
     <div class="detail-section packing-section">${items.map(itemHtml).join('')||'<div class="empty">沒有可包貨的商品</div>'}</div>
     ${packingNote?`<div class="note order-note">${escapeHtml(packingNote)}</div>`:''}
     <div class="detail-order-summary"><div class="order-identity detail-identity"><h2>${escapeHtml(row.orderNo)}</h2>${paidAmountHtml(row)}</div>${deadlineHtml(row)}</div>
@@ -304,6 +355,11 @@ function renderDetail() {
       notice('包裹設定已儲存。');
     }catch(error){notice(error.message,true);}
     finally{busy=false;render();}
+  });
+  $('parcelTracking')?.addEventListener?.('change',e=>parcelTracking.set(row.key,e.target.value.trim()));
+  $('detail').querySelectorAll('[data-shipment-line]').forEach(input=>input.onchange=()=>{
+    const values=shipmentSelections.get(row.key)||{};values[input.dataset.shipmentLine]=input.valueAsNumber;
+    shipmentSelections.set(row.key,values);
   });
   $('prepare')?.addEventListener('click',()=>printOrder(row));
   $('shopeeDirectPrint')?.addEventListener('click',()=>printOrder(row));
@@ -329,7 +385,13 @@ async function markHandled(key,action){
   }catch(e){notice(e.message,true);}
   finally{busy=false;render();}
 }
-async function recordLocalSubmission(printedRow){
+async function recordLocalSubmission(printedRow,manifest){
+  if(webShipment(printedRow)){
+    const body=manifest||makeManifest(printedRow);
+    saveReceipt(body);
+    await reconcileShipment(body);
+    return true;
+  }
   // A confirmed Windows submission is enough for the packing work queue;
   // it does not assert that paper came out or that the parcel was handed over.
   const row=data.orders.find(r=>r.key===printedRow.key);
@@ -424,7 +486,13 @@ async function printOrder(original,shipmentOptions={},printOptions={},batchOwner
     // Validate items before creating or retrieving a shipment.
     directProgress('正在核對商品、數量與訂單狀態…',1);
     ShippingModel.packingLabel(row);
-    if(ShippingModel.savedDocumentAvailable(row)){
+    let manifest=null,printRow=row;
+    if(webShipment(row)){
+      if(Object.values(receipts()).some(r=>r.key===row.key))throw Error('前次已送印，請按「重試更新出貨狀態」。');
+      manifest=makeManifest(row);
+      links=await api('/api/document-link',manifest);
+      printRow={...row,tracking:row.documentType==='postal-address-v1'?'':manifest.tracking,items:row.items.map((i,n)=>({...i,quantity:manifest.lines[n].quantity,remaining:manifest.lines[n].quantity}))};
+    }else if(ShippingModel.savedDocumentAvailable(row)){
       directProgress('正在向主機取回已保存的貨運單連結…',2);
       links=await api('/api/document-link',{key:row.key});
     }else if(row.platform==='EasyStore'&&row.channel==='蝦皮'){
@@ -452,14 +520,15 @@ async function printOrder(original,shipmentOptions={},printOptions={},batchOwner
     }
     if(!active())return;
     directProgress('正在連接本機列印助手…',3);
-    await window.YouziLocalPrint.printDocument(row,links,async()=>{
-      outcome.submitted=true;directProgress('已送交印表機，正在保存處理紀錄，請勿重複列印…',6);outcome.recorded=await recordLocalSubmission(row);
+    await window.YouziLocalPrint.printDocument(manifest?printRow:row,links,async()=>{
+      outcome.submitted=true;directProgress('已送交印表機，正在保存處理紀錄，請勿重複列印…',6);if(manifest)directProgress('已送印，正在更新並核對官網出貨狀態…',6);
+      outcome.recorded=await recordLocalSubmission(row,manifest);
       if(!outcome.recorded)outcome.error='貨運單已送印，但處理紀錄未保存；請先核對，勿重複列印。';
     },{...printOptions,isActive:active,onStatus:directProgress});
   }catch(error){
-    outcome.error=error.message;
+    outcome.error=outcome.submitted&&webShipment(row)?'已送印，官網出貨狀態更新失敗：'+error.message:error.message;
     needsOptions=row.platform==='Coupang'&&/出貨地址代碼|退貨地址代碼/.test(error.message);
-    notice(error.message,true);
+    notice(outcome.error,true);
   }
   finally{
     finishPrintProgress(outcome);
@@ -578,7 +647,11 @@ function presentDocument(row,links,recordPrint){
   const combined=row?.documentKinds?.includes('combined');
   $('combinedDocument').hidden=!combined;$('combinedDocument').href=links.combined;
   $('openDocument').onclick=recordPrint;$('combinedDocument').onclick=recordPrint;
-  window.YouziLocalPrint?.attach(row,links,recordPrint,()=>recordLocalSubmission(row));
+  if(webShipment(row)){
+    const button=$('localPrintSlot')||$('documentControls');button.querySelector('[data-es-print]')?.remove();
+    const direct=document.createElement('button');direct.className='primary';direct.dataset.esPrint='1';direct.textContent='列印貨運單';
+    direct.onclick=()=>{$('documentDialog').close();printOrder(row);};button.prepend(direct);
+  }else window.YouziLocalPrint?.attach(row,links,recordPrint,()=>recordLocalSubmission(row));
   $('confirmPrinted').onclick=()=>markHandled(key,'printed');
   $('shipmentOptions').hidden=true;$('documentStatus').textContent='貨運單已備妥。';
   $('documentControls').hidden=false;

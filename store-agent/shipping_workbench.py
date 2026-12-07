@@ -145,6 +145,11 @@ def make_handler(workbench, port):
                     content = base64.b64decode(body["base64"], validate=True)
                     return self.send(workbench.provide_document(body["key"], content, body["binding"]))
                 if self.path == "/api/document-link":
+                    if body.get("receipt"):
+                        from shipping_es_fulfill import prepare_parcel
+                        pdf = prepare_parcel(workbench, body)
+                        if pdf is not None:
+                            return self.send({"label":"data:application/pdf;base64,"+base64.b64encode(pdf).decode("ascii")})
                     workbench.revalidate_queued_document(body["key"])
                     workbench.document(body["key"])
                     links = {kind: document_link(body["key"], kind) for kind in ("label", "combined")}
@@ -155,6 +160,9 @@ def make_handler(workbench, port):
                         except ShippingError:
                             pass
                     return self.send(links)
+                if self.path == "/api/es-print-sync":
+                    from shipping_es_fulfill import fulfill
+                    return self.send(fulfill(workbench, body))
                 if self.path == "/api/print-event":
                     workbench.document(body["key"])
                     workbench.mark_handled(body["key"], "print_requested")

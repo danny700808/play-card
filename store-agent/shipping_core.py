@@ -128,7 +128,7 @@ def normalize_es(o):
                                if f.get("tracking_number")),
             "items": items, "canCreate": False, "canDownload": False,
             "blockReason": "尚待接通 EasyStore／蝦皮正式貨運單服務；讀取訂單不會申請出貨。"}
-    if row['channel'] in ('官網', 'LINE') and not row['tracking'] and stage == 'pending':
+    if row['channel'] in ('官網', 'LINE') and ((not row['tracking'] and stage == 'pending') or (row['channel']=='官網' and stage=='partial')):
         row.update(selected_delivery(o))
         if row.get('shippingMethod') == 'postal':
             row['canCreate'] = bool(row['recipient'] and row['phone'] and row['address'] and items)
@@ -827,7 +827,8 @@ class Workbench:
                     if row['momoTwoBoxes']:
                         row['canCreate'] = row['canDownload'] = row['documentReady'] = False
                 rows.append(row)
-            return {"orders": rows, "errors": self.errors, "updated": self.updated, "days": self.days, "queuePolicy":POLICY,
+            from shipping_es_fulfill import pending_receipts
+            return {"pendingReceipts":pending_receipts(self), "orders": rows, "errors": self.errors, "updated": self.updated, "days": self.days, "queuePolicy":POLICY,
                     "connectors": [
                         {"name": "酷澎", "status": "已接備貨與取單", "detail": "付款完成可確認備貨後取單；新出貨待實單驗收。"},
                         {"name": "MOMO", "status": "既有貨運單已驗證", "detail": "新出貨待實單驗收；部分 PDF 需輸入供應商統編。"},

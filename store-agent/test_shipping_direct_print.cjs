@@ -4,9 +4,9 @@ const source=fs.readFileSync(__dirname+'/shipping-ui/app.js','utf8').split("$('r
 const tick=()=>new Promise(setImmediate);
 function harness({channel='MOMO',saved=false,printFailure=false,saveFailure=false,delay=false,refreshFailure=false,metadataDelay=false}={}){
   const elements=new Map(),calls=[],prints=[];let releases={},dialogs=0;
-  function element(id){if(!elements.has(id))elements.set(id,{value:'',innerHTML:'',textContent:'',hidden:false,disabled:false,open:false,
+  function element(id){if(!elements.has(id))elements.set(id,{value:'',innerHTML:'',textContent:'',hidden:false,disabled:false,open:false,append(){},
     classList:{toggle(){}},querySelectorAll:()=>[],addEventListener(){},showModal(){dialogs++;this.open=true;},close(){this.open=false;}});return elements.get(id);}
-  const row={key:channel==='蝦皮'?'EasyStore:123':channel+':123',externalId:'123',orderNo:'TEST1234567890',platform:['蝦皮','官網','LINE'].includes(channel)?'EasyStore':channel==='酷澎'?'Coupang':'MOMO',
+  const row={key:['官網','蝦皮'].includes(channel)?'EasyStore:123':channel+':123',externalId:'123',orderNo:'TEST1234567890',platform:['蝦皮','官網','LINE'].includes(channel)?'EasyStore':channel==='酷澎'?'Coupang':'MOMO',
     channel,stage:'pending',date:'2026-11-20',handled:false,tracking:saved?'TRACK':'',documentReady:saved,canCreate:!saved,canDownload:saved,
     carrierCode:'TWL_HCT',items:[{id:'1',name:'TEST ITEM',quantity:1,sku:'123'}],paidAmountStatus:'confirmed',paidAmount:'1800',paidCurrency:'TWD',
     ...(['官網','LINE'].includes(channel)?{documentType:'postal-address-v1',shippingMethod:'postal'}:{})};
@@ -20,6 +20,7 @@ function harness({channel='MOMO',saved=false,printFailure=false,saveFailure=fals
       if(refreshFailure)throw Error('host offline');return snapshot();
     }
     if(path==='/api/orders')return snapshot();
+    if(path==='/api/es-print-sync'){if(saveFailure&&!releases.allowSync)throw Error('offline');row.handled=true;return {ok:true,stage:'shipped'};}
     const current=rows.find(r=>r.key===body?.key)||row;
     if(path==='/api/preview')return {...current,action:'create',fingerprint:'F'};
     if(path==='/api/process'){current.documentReady=true;current.handlingAction='acquired';current.handled=true;return {};}
@@ -37,15 +38,15 @@ function harness({channel='MOMO',saved=false,printFailure=false,saveFailure=fals
   window.YouziLocalMetadata={async read(){calls.push({path:'metadata'});if(metadataDelay)await new Promise(resolve=>releases.metadata=resolve);return {results:[],verifiedAt:new Date().toISOString()};}};
   const timers=new Map();let clock=100000,timerId=0;
   class Clock extends Date{static now(){return clock;}}
-  const context=vm.createContext({window,ShippingModel:model,document:{getElementById:element,querySelector:()=>null,documentElement:{classList:{toggle(){}}}},row,Blob,URL:{createObjectURL:()=>'/blob.pdf',revokeObjectURL(){}},Uint8Array,
-    Date:Clock,setInterval:callback=>{timers.set(++timerId,callback);return timerId;},clearInterval:id=>timers.delete(id)});
+  const context=vm.createContext({window,ShippingModel:model,document:{createElement:id=>element(id),getElementById:element,querySelector:()=>null,documentElement:{classList:{toggle(){}}}},row,Blob,URL:{createObjectURL:()=>'/blob.pdf',revokeObjectURL(){}},Uint8Array,
+    crypto:require('node:crypto'),localStorage:{items:new Map(),getItem(k){return this.items.get(k);},setItem(k,v){this.items.set(k,v);}},Date:Clock,setInterval:callback=>{timers.set(++timerId,callback);return timerId;},clearInterval:id=>timers.delete(id)});
   vm.runInContext(source+'\ndata.orders=[row];selected=row.key;',context);
   return {row,rows,calls,prints,releases,element,timers,advance:ms=>{clock+=ms;for(const callback of timers.values())callback();},dialogs:()=>dialogs,run:code=>vm.runInContext(code,context)};
 }
 for(const channel of ['蝦皮','MOMO','酷澎','官網','LINE'])test(channel+' one click acquires and prints without opening a preview, then returns to pending',async()=>{
   const h=harness({channel});await h.run('printOrder(row)');
   assert.equal(h.prints.length,1);assert.equal(h.dialogs(),0);assert.equal(h.run('activeWork'),'pending');assert.equal(h.row.handled,true);
-  assert.ok(h.calls.some(c=>c.path===(channel==='蝦皮'?'/api/handling':'/api/print-event')));
+  assert.ok(h.calls.some(c=>c.path===(channel==='蝦皮'?'/api/handling':channel==='官網'?'/api/es-print-sync':'/api/print-event')));
   if(channel==='蝦皮')assert.equal(h.calls.find(c=>c.path==='helper').options.direct,true);
   assert.equal(h.run('busy'),false);
 });
@@ -197,3 +198,28 @@ test('a batch waiting for its fresh snapshot shows a live timer before any print
 
 
 
+
+test('website retry reconciles the submitted parcel without printing again',async()=>{
+  const h=harness({channel:'官網',saveFailure:true});
+  const outcome=await h.run('printOrder(row)');
+  assert.match(outcome.error,/已送印，官網出貨狀態更新失敗/);
+  assert.equal(h.run('Object.keys(receipts()).length'),1);
+  h.releases.allowSync=true;
+  await h.run('reconcileShipment(Object.values(receipts())[0])');
+  assert.equal(h.calls.filter(c=>c.path==='/api/es-print-sync').length,2);
+  assert.equal(h.run('Object.keys(receipts()).length'),0);
+  assert.equal(h.prints.length,1);
+});
+test('combined postal print uses selected quantity and forwards its tracking on writeback',async()=>{
+  const h=harness({channel:'官網'});
+  h.row.items[0].quantity=4;
+  await h.run("shipmentSelections.set(row.key,{'1':2});parcelTracking.set(row.key,'TRACK123');printPacking(row)");
+  assert.equal(h.prints.length,1);
+  assert.equal(h.prints[0].row.items[0].quantity,2);
+  assert.equal(h.prints[0].row.tracking,'');
+  const body=h.calls.find(c=>c.path==='/api/es-print-sync').body;
+  assert.equal(body.lines[0].before,4);
+  assert.equal(body.lines[0].quantity,2);
+  assert.equal(body.tracking,'TRACK123');
+  assert.equal(body.receipt,h.calls.find(c=>c.path==='/api/document-link').body.receipt);
+});

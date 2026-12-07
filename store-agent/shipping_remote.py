@@ -35,7 +35,7 @@ def packing_snapshot(workbench):
         if not public_visible(row):
             continue
         rows.append({k: row[k] for k in fields if k in row})
-    return {"orders": rows, "updated": payload.get("updated"), "days": 3, "queuePolicy":POLICY,
+    return {"pendingReceipts":payload.get("pendingReceipts", []), "orders": rows, "updated": payload.get("updated"), "days": 3, "queuePolicy":POLICY,
             "errors": payload.get("errors", {}), "connectors": []}
 
 
@@ -44,6 +44,9 @@ def execute(workbench, command, body):
         workbench.refresh(3)
         return packing_snapshot(workbench), None
     key = body.get("key", "")
+    if command == "es-print-sync":
+        from shipping_es_fulfill import fulfill
+        return fulfill(workbench, body), None
     if not KEY.fullmatch(key) or not any(r["key"] == key for r in packing_snapshot(workbench)["orders"]):
         raise ShippingError("此訂單已不在包貨工作清單內，請重新讀取。")
     if command in ("preview", "process"):
@@ -64,6 +67,11 @@ def execute(workbench, command, body):
         workbench.mark_handled(key, "print_requested", "包貨窗口")
         return {"ok": True}, None
     if command == "document-link":
+        if body.get("receipt"):
+            from shipping_es_fulfill import prepare_parcel
+            pdf = prepare_parcel(workbench, body)
+            if pdf is not None:
+                return {}, {"label":{"mime":"application/pdf","base64":base64.b64encode(pdf).decode("ascii")}}
         workbench.revalidate_queued_document(key)
         files = {}
         row = next(r for r in workbench.snapshot()["orders"] if r["key"] == key)
