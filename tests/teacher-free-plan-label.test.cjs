@@ -2,7 +2,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('fs'),path=require('path'),Module=require('module'),vm=require('vm');
 const root=path.resolve(__dirname,'..');
 const fixture=fs.readFileSync(path.join(__dirname,'course-portal.test.js'),'utf8');
-const backend=fs.readFileSync(path.join(root,'functions/coursePortal.js'),'utf8')+'\nmodule.exports.labels=teacherLessonPlanLabels;';
+const backend=fs.readFileSync(path.join(root,'functions/coursePortal.js'),'utf8')+'\nmodule.exports.labels=teacherLessonPlanLabels;module.exports.historyStart=teacherPlanHistoryStart;';
 const context={root,backend,Module,require,module,path};vm.createContext(context);
 vm.runInContext(fixture.slice(fixture.indexOf('function backendFixtureDocument('),fixture.indexOf('function mirrorFixture(')),context);
 const label=context.loadBackendForScheduleTests({collections:{}}).labels;
@@ -45,4 +45,17 @@ test('only the approved first gift period appears as a trial on the actual lesso
  const intro=free();intro.planId='intro-gift-guitar';
  const original=JSON.stringify(intro);const rows=label([event('2026-10-21'),event('2026-10-28')],{s:{periods:[intro,paid()],attendance:[]}});
  assert.deepEqual(rows.map(r=>r.lessonPlanLabel),['免費試上','']);assert.equal(JSON.stringify(intro),original);
+});
+
+test('normal teacher entry ignores old free credits outside pending trial lessons, for every teacher',()=>{
+ const start=context.loadBackendForScheduleTests({collections:{}}).historyStart;
+ const old={...free(),startDate:'2025-11-01'}, intro={...free(),planId:'intro-gift-guitar'};
+ const events=[event('2026-10-28')];
+ const credits=periods=>({s:{periods,attendance:[]}});
+ assert.equal(start(events,credits([old]),true),'');
+ assert.equal(start(events,credits([old,{...intro,usedCount:1}]),true),'');
+ assert.equal(start(events,credits([{...old,subjectId:'drums'},{...old,teacherId:'elsewhere'},intro]),true),intro.startDate);
+ assert.equal(start(events,credits([old,intro]),true),old.startDate);
+ assert.equal(start([{...events[0],status:'attended'}],credits([intro]),true),'');
+ assert.equal(start(events,credits([old]),false),old.startDate);
 });

@@ -5405,7 +5405,32 @@ function teacherLessonPlanLabels(events, studentData) {
   return events.map(event=>({...event,lessonPlanLabel:labels.get(event)||''}));
 }
 
-async function withTeacherLessonPlanLabels(events, teacherId) {
+function teacherPlanHistoryStart(events, studentData, introOnly) {
+  const starts = [];
+  for (const [studentId, record] of Object.entries(studentData)) {
+    const freePeriods = record.periods.filter(period =>
+      tuitionPeriodAvailable(period) && firstFiniteNumber(period.planSnapshot || {}, ['amount']) === 0 &&
+      !(firstFiniteNumber(period, ['expectedAmount', 'tuitionAmount', 'amount']) > 0));
+    let relevant = freePeriods;
+    if (introOnly) {
+      // Historical attendance is already labelled from its recorded allocation. Only an
+      // unconsumed trial for a visible upcoming course can require a calendar projection.
+      const trials = freePeriods.filter(p => clean(p.planId || p.planSnapshot?.id).startsWith('intro-gift-'));
+      const lessons = events.filter(e => !e.specialLesson && e.portalAction !== 'teacher_gift' &&
+        ['', 'scheduled'].includes(clean(e.status)) && e.studentIds?.includes(studentId) &&
+        trials.some(p => attendancePeriodMatches(p, e, studentId, e.date)));
+      relevant = freePeriods.filter(p => lessons.some(e =>
+        attendancePeriodMatches(p, e, studentId, e.date, {ignoreDate:true})));
+    }
+    for (const p of relevant) {
+      const start = dateKey(p.startDate);
+      if (start) starts.push(start);
+    }
+  }
+  return starts.sort()[0] || '';
+}
+
+async function withTeacherLessonPlanLabels(events, teacherId, introOnly = false) {
   const studentIds=[...new Set(events.flatMap(event=>event.studentIds||[]))];
   const data=Object.fromEntries(await Promise.all(studentIds.map(async studentId=>{
     const value=await memoPortalRead('teacher-plan-label:'+studentId,async()=>{
@@ -5423,12 +5448,9 @@ async function withTeacherLessonPlanLabels(events, teacherId) {
   // otherwise the first free lesson would appear free again in every week.
   const dates=events.map(event=>event.date).filter(Boolean).sort();
   let projectedEvents=events;
-  const freeStarts=Object.values(data).flatMap(value=>value.periods).filter(period=>
-    tuitionPeriodAvailable(period) && firstFiniteNumber(period.planSnapshot||{},['amount'])===0 &&
-    !(firstFiniteNumber(period,['expectedAmount','tuitionAmount','amount'])>0)
-  ).map(period=>dateKey(period.startDate)).filter(Boolean).sort();
-  if(dates.length&&freeStarts.length&&freeStarts[0]<dates[0]){
-    const context=await scheduleBundle(freeStarts[0],dates[dates.length-1],teacherId,{teacherHome:true});
+  const historyStart=teacherPlanHistoryStart(events,data,introOnly);
+  if(dates.length&&historyStart&&historyStart<dates[0]){
+    const context=await scheduleBundle(historyStart,dates[dates.length-1],teacherId,{teacherHome:true});
     const visible=new Set(events.map(event=>event.id+'|'+event.date));
     projectedEvents=context.events.filter(event=>event.teacherId===teacherId&&!visible.has(event.id+'|'+event.date)).concat(events);
   }
@@ -5445,7 +5467,7 @@ async function teacherScheduleLabels(events,teacherId,options){
   const eligible=new Set(snapshot.docs.map(d=>d.data()).filter(p=>/^intro-gift-/.test(clean(p.planId))).map(p=>key(p.studentId,p.subjectId)));
   const candidates=events.filter(e=>e.studentIds?.some(id=>eligible.has(key(id,e.subjectId))));
   if(!candidates.length)return events;
-  const labelled=await withTeacherLessonPlanLabels(candidates,teacherId);
+  const labelled=await withTeacherLessonPlanLabels(candidates,teacherId,true);
   const byEvent=new Map(candidates.map((e,i)=>[e,labelled[i].lessonPlanLabel]));
   return events.map(e=>byEvent.get(e)?.includes('免費試上')?{...e,lessonPlanLabel:byEvent.get(e)}:e);
 }
