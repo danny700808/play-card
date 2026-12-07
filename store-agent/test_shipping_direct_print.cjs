@@ -155,22 +155,29 @@ test('updating selection controls does not rebuild orders or submit printing',()
  assert.equal(list.innerHTML,'existing list');assert.equal(list.scrollTop,240);assert.equal(h.prints.length,0);
 });
 
-test('waiting progress retains the actual message, counts time, and stops its timer on completion',async()=>{
+test('progress stays in the disabled shipping button with simple steps until actual completion',async()=>{
  const h=harness({saved:true,delay:true});const task=h.run('printOrder(row)');await tick();
  h.run("directProgress('本機助手正在核對條碼與頁數…',4)");h.advance(31000);
- assert.match(h.element('printProgress').innerHTML,/本機助手正在核對條碼與頁數/);
- assert.match(h.element('printProgress').innerHTML,/0:31/);assert.match(h.element('printProgress').innerHTML,/仍在等待回應/);
+ assert.equal(h.element('printProgress').hidden,true);
+ assert.match(h.element('showProvidedDocument').innerHTML,/準備列印中/);
+ assert.doesNotMatch(h.element('showProvidedDocument').innerHTML,/本機助手|0:31|已等待/);
+ assert.match(h.element('showProvidedDocument').className,/running/);
+ assert.equal(h.element('showProvidedDocument').disabled,true);
+ h.run('renderDetail()');assert.match(h.element('showProvidedDocument').innerHTML,/準備列印中/);
  const list=h.element('orders').innerHTML;h.advance(2000);assert.equal(h.element('orders').innerHTML,list);
  h.releases.print();await task;
  assert.equal(h.timers.size,0);assert.equal(h.run('printProgress.state'),'done');
- assert.match(h.element('printProgress').innerHTML,/實際是否出紙請查看印表機/);
- const completed=h.element('printProgress').innerHTML;h.advance(90000);assert.equal(h.element('printProgress').innerHTML,completed);
+ assert.match(h.element('showProvidedDocument').innerHTML,/已送交印表機/);
+ assert.doesNotMatch(h.element('showProvidedDocument').className,/running/);
+ const completed=h.element('showProvidedDocument').innerHTML;h.advance(90000);assert.equal(h.element('showProvidedDocument').innerHTML,completed);
 });
 
 test('failure retains its stage and reason, and never leaves a running timer',async()=>{
  const h=harness({saved:true,printFailure:true});await h.run('printOrder(row)');
  assert.equal(h.run('printProgress.state'),'error');assert.equal(h.timers.size,0);
- assert.match(h.element('printProgress').innerHTML,/送印結果尚未確認/);
+ assert.match(h.element('showProvidedDocument').innerHTML,/列印暫停/);
+ assert.match(h.element('printActionHint').textContent,/送印結果尚未確認/);
+ assert.equal(h.element('printActionHint').hidden,false);
  assert.equal(h.run('printProgress.step'),3);assert.equal(h.row.handled,false);
 });
 
@@ -187,13 +194,13 @@ test('a batch retains filters and pins the submitted order while its receipt is 
  assert.equal(h.run('checkedOrders.size'),1);assert.equal(h.timers.size,0);
 });
 
-test('a batch waiting for its fresh snapshot shows a live timer before any print work starts',async()=>{
+test('a batch waiting for its snapshot shows its item number in the current shipping button',async()=>{
  const h=batchHarness();let releaseSnapshot;const original=h.run('window.ShippingTransport.api');
  h.run('window').ShippingTransport.api=async(path,body)=>{if(path==='/api/orders')await new Promise(resolve=>releaseSnapshot=resolve);return original(path,body);};
  const task=h.run('printBatch()');await tick();h.advance(12000);
- assert.match(h.element('printProgress').innerHTML,/主機最新訂單/);assert.match(h.element('printProgress').innerHTML,/0:12/);assert.equal(h.prints.length,0);
+ assert.match(h.element('showProvidedDocument').innerHTML,/第 1／2 筆.*核對訂單中/);assert.equal(h.prints.length,0);
  h.run('batchRun.stop=true');releaseSnapshot();await task;assert.equal(h.timers.size,0);assert.equal(h.prints.length,0);
- assert.match(h.element('printProgress').innerHTML,/本筆尚未送印/);
+ assert.match(h.element('printActionHint').textContent,/本筆尚未送印/);
 });
 
 

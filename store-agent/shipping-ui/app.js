@@ -6,42 +6,33 @@ let data = {orders:[],errors:{},connectors:[]}, selected = '', activeChannel = '
 let documentGeneration=0,externalDocumentUrls=[];
 let localMetadataBusy=false,localMetadataTask=null;
 let directPrintKey='',directPrintStatus='';
-let printProgress=null,printProgressTimer=null;
-const printSteps=['核對訂單','取得貨運單','下載原單','準備列印版面','送交印表機','保存處理紀錄'];
-function elapsedText(milliseconds){
-  const seconds=Math.max(0,Math.floor(milliseconds/1000));
-  return `${Math.floor(seconds/60)}:${String(seconds%60).padStart(2,'0')}`;
+let printProgress=null;
+const printSteps=['核對訂單中…','取得貨運單中…','讀取貨運單中…','準備列印中…','送交印表機中…','更新處理狀態中…'];
+function printButtonContent(p){
+  const label=p.state==='running'?(/等待你/.test(p.message)?'請確認下方出貨資料':printSteps[p.step-1]):p.state==='done'?'已送交印表機':p.submitted?'已送印，狀態更新未完成':'列印暫停，請查看提示';
+  const width=p.state==='done'?100:Math.round(p.step/6*100);
+  return `<span class="print-button-fill" aria-hidden="true" style="width:${width}%"></span><span class="print-button-label" role="status" aria-live="polite">${escapeHtml(p.batch?p.batch+' · ':'')}${escapeHtml(label)}</span>`;
 }
 function renderPrintProgress(){
-  const panel=$('printProgress');if(!panel)return;
-  panel.hidden=!printProgress;if(!printProgress)return;
-  const p=printProgress,now=p.finishedAt??Date.now();
-  const label=p.state==='running'?`第 ${p.step}／6 步 · ${printSteps[p.step-1]}`:p.state==='done'?'已送交印表機並保存紀錄':'已暫停，請查看原因';
-  panel.className=`print-progress ${p.state}`;
-  const signature=JSON.stringify([label,p.message,p.step,p.state,p.batch]);
-  if(p.rendered===signature){
-    const total=panel.querySelector?.('[data-print-elapsed]'),phase=panel.querySelector?.('[data-print-phase]'),note=panel.querySelector?.('.print-progress-note');
-    if(total&&phase){
-      total.textContent=elapsedText(now-p.startedAt);phase.textContent=elapsedText(now-p.phaseStartedAt);
-      if(note&&p.state==='running'&&now-p.phaseStartedAt>=30000)note.textContent='這個步驟仍在等待回應；時間是已等待時間，請勿重複按列印。';
-      return;
-    }
+  // Also hide the old panel when a cached HTML shell loads the newer script.
+  const oldPanel=$('printProgress');if(oldPanel)oldPanel.hidden=true;
+  const p=printProgress;if(!p||selected!==p.key)return;
+  for(const id of ['prepare','shopeeDirectPrint','showProvidedDocument']){
+    const button=$(id);if(!button)continue;
+    button.className=`primary print-button-progress ${p.state}`;
+    button.innerHTML=printButtonContent(p);
+    if(p.state==='running')button.disabled=true;
   }
-  p.rendered=signature;
-  panel.innerHTML=`<div class="print-progress-heading"><strong>${escapeHtml(p.channel)} · ${escapeHtml(p.orderNo)}</strong><span>${escapeHtml(p.batch||'單筆列印')}</span></div><p class="print-progress-stage" role="status" aria-live="polite">${escapeHtml(label)}</p><p class="print-progress-message">${escapeHtml(p.message)}</p><div class="print-progress-time"><span>已等待 <b data-print-elapsed>${elapsedText(now-p.startedAt)}</b></span><span>本步驟 <b data-print-phase>${elapsedText(now-p.phaseStartedAt)}</b></span></div><ol class="print-progress-steps">${printSteps.map((step,i)=>`<li class="${i+1<p.step||p.state==='done'?'done':i+1===p.step?'current':''}" ${i+1===p.step?'aria-current="step"':''}>${i+1}. ${step}</li>`).join('')}</ol><p class="print-progress-note">${p.state==='running'?(now-p.phaseStartedAt>=30000?'這個步驟仍在等待回應；時間是已等待時間，請勿重複按列印。':'依實際回應更新步驟；等待時間不是預估完成時間。'):p.state==='done'?'已送交 Windows 列印佇列；實際是否出紙請查看印表機。':'已停止後續列印，沒有自動重送；請先核對此筆結果。'}</p>`;
-  if(p.state!=='running')panel.insertAdjacentHTML?.('beforeend','<button type="button" data-dismiss-progress>收起列印進度</button>');
+  const hint=$('printActionHint');
+  if(hint){hint.hidden=p.state!=='error';hint.textContent=p.state==='error'?p.message:'';}
 }
 function startPrintProgress(row){
-  if(printProgressTimer!==null)clearInterval(printProgressTimer);
-  const now=Date.now();
-  printProgress={key:row.key,channel:row.channel,orderNo:row.orderNo,startedAt:now,phaseStartedAt:now,step:1,state:'running',message:'正在核對訂單與商品資料…',batch:batchRun?`批次第 ${batchRun.index}／${batchRun.total} 筆`:''};
+  printProgress={key:row.key,step:1,state:'running',message:'',batch:batchRun?`第 ${batchRun.index}／${batchRun.total} 筆`:''};
   renderPrintProgress();
-  printProgressTimer=setInterval(renderPrintProgress,1000);
 }
 function finishPrintProgress(outcome){
-  if(printProgressTimer!==null)clearInterval(printProgressTimer);printProgressTimer=null;
   if(!printProgress)return;
-  printProgress.finishedAt=Date.now();printProgress.state=outcome.submitted&&outcome.recorded?'done':'error';
+  printProgress.submitted=!!outcome.submitted;printProgress.state=outcome.submitted&&outcome.recorded?'done':'error';
   printProgress.message=outcome.error||(outcome.submitted?'貨運單已送出，處理紀錄已保存。':'流程已停止，送印結果尚未確認，請先核對後再操作。');
   renderPrintProgress();
 }
@@ -238,6 +229,7 @@ async function printBatch(){
       if(run.stop)break;
       if(remote&&!window.ShippingTransport.loggedIn())throw Error('已登出，批次列印已停止。');
       run.index++;run.currentKey=key;run.orderNo=data.orders.find(r=>r.key===key)?.orderNo||key;renderBatch();
+      selected=key;render();
       startPrintProgress(data.orders.find(r=>r.key===key)||{key,orderNo:run.orderNo,channel:''});
       directProgress('正在讀取主機最新訂單，確認這一筆仍可列印…',1);
       // Refresh the host snapshot for each selected order; acquisition still
@@ -341,11 +333,12 @@ function renderDetail() {
     ${row.jobError||row.stale||row.blockReason&&row.platform!=='EasyStore'?`<div class="block-note">${escapeHtml(row.stale?'資料尚未更新，請重新讀取。':row.jobError||row.blockReason)}</div>`:''}
     ${expired?'<p class="block-note">已超過平台出貨期限，仍可嘗試取得及列印貨運單；不需繼續追蹤時，可標記管理人已處理。</p>':''}
     ${row.momoTwoBoxes?'<div class="block-note"><strong>同一件商品分兩箱</strong><p>到 momo 店＋的「訂單管理」找到這筆訂單，核對是否能分別取得兩箱的正式貨運單。若只有一張，請先向 momo 確認第二箱的寄法。</p><button id="copyMomoOrder" class="quiet">複製訂單編號</button> <a class="action-link" href="https://3p.momo.com.tw/" target="_blank" rel="noopener noreferrer">開啟 momo 店＋ ↗</a></div>':''}
-    <div class="actions">${row.canSelectMomoBoxes?`<button id="momoBoxes" class="quiet" ${busy||batchRun?'disabled':''}>${row.momoTwoBoxes?'改回單箱':'同一件商品分兩箱'}</button>`:''}${row.momoTwoBoxes?'':shippingAction}<button id="packing" ${row.momoTwoBoxes?'hidden disabled':''} title="先印包貨明細，最後接著印同筆訂單的貨運單" ${busy||['cancelled','review'].includes(row.stage)?'disabled':''}>列印包貨明細</button>${row.documentReady?'<button id="showDocument" '+(busy?'disabled':'')+'>預覽正式貨運單</button>':''}${!remote&&row.platform==='EasyStore'?'<button id="provideDocument">提供貨運單給副機</button>':''}${expired?`<button id="resolveExpired" ${busy?'disabled':''}>管理人已處理</button>`:''}</div><div id="directShipmentOptions"></div>`;
+    <div class="actions">${row.canSelectMomoBoxes?`<button id="momoBoxes" class="quiet" ${busy||batchRun?'disabled':''}>${row.momoTwoBoxes?'改回單箱':'同一件商品分兩箱'}</button>`:''}${row.momoTwoBoxes?'':shippingAction}<button id="packing" ${row.momoTwoBoxes?'hidden disabled':''} title="先印包貨明細，最後接著印同筆訂單的貨運單" ${busy||['cancelled','review'].includes(row.stage)?'disabled':''}>列印包貨明細</button>${row.documentReady?'<button id="showDocument" '+(busy?'disabled':'')+'>預覽正式貨運單</button>':''}${!remote&&row.platform==='EasyStore'?'<button id="provideDocument">提供貨運單給副機</button>':''}${expired?`<button id="resolveExpired" ${busy?'disabled':''}>管理人已處理</button>`:''}</div><p id="printActionHint" class="print-action-hint" role="alert" hidden></p><div id="directShipmentOptions"></div>`;
   $('copyMomoOrder')?.addEventListener('click',async()=>{
     try{await navigator.clipboard.writeText(row.orderNo);notice('已複製 momo 訂單編號。');}
     catch(error){notice('訂單編號 '+row.orderNo);}
   });
+  renderPrintProgress();
   $('momoBoxes')?.addEventListener('click',async()=>{
     if(busy||batchRun)return;
     busy=true;renderDetail();
@@ -458,12 +451,10 @@ async function refresh() {
 }
 function directProgress(message,step){
   if(printProgress?.state==='running'){
-    if(Number.isInteger(step)&&step>=1&&step<=6&&step!==printProgress.step){printProgress.step=step;printProgress.phaseStartedAt=Date.now();}
+    if(Number.isInteger(step)&&step>=1&&step<=6)printProgress.step=step;
     printProgress.message=String(message);renderPrintProgress();
   }
   directPrintStatus=/等待你/.test(message)?'請在下方確認出貨資料':'列印中，請等待…';
-  const buttons=$('detail').querySelectorAll('#prepare,#shopeeDirectPrint,#showProvidedDocument');
-  if(selected===directPrintKey)for(const button of buttons){button.textContent=directPrintStatus;button.disabled=true;}
 }
 async function printOrder(original,shipmentOptions={},printOptions={},batchOwner=null){
   if(busy||batchRun&&batchOwner!==batchRun)return;
@@ -706,8 +697,7 @@ async function printPacking(row) {
   return printOrder(row, {}, {packingSheet:true});
 }
 $('refresh').addEventListener('click',refresh);
-$('printProgress')?.addEventListener('click',event=>{if(event.target.closest('[data-dismiss-progress]')&&printProgress?.state!=='running'){printProgress=null;renderPrintProgress();}});
-$('packingLogout')?.addEventListener('click',()=>{if(printProgressTimer!==null)clearInterval(printProgressTimer);printProgressTimer=null;printProgress=null;renderPrintProgress();});
+$('packingLogout')?.addEventListener('click',()=>{printProgress=null;renderPrintProgress();});
 $('batchPrint').addEventListener('click',printBatch);
 $('batchStop').addEventListener('click',()=>{if(batchRun){batchRun.stop=true;renderBatch();}});
 $('clearSelection').addEventListener('click',()=>{if(!busy&&!batchRun){checkedOrders.clear();renderBatch();}});
