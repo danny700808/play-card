@@ -7,7 +7,6 @@
   var FORMAL_DB_KEY = 'latest';
   var FORMAL_CACHE_KEY = 'youzi.courseScheduler.formalCache.v1';
   var snapshot = null;
-  var productQuery = '';
   var observer = null;
   var scheduled = false;
   var scheduleWeekOffset = 0;
@@ -321,47 +320,82 @@
     }
   }
 
-  function productImage(product) {
-    var images = [];
-    if (Array.isArray(product.images)) images = images.concat(product.images);
-    if (Array.isArray(product.imageUrls)) images = images.concat(product.imageUrls);
-    images.push(product.imageUrl, product.photoUrl, product.onlineImageUrl, product.storeImageUrl);
-    return clean(images.find(function (value) { return clean(value); }));
-  }
 
-  function productName(product) {
-    return clean(product.originalName || product.onlineName || product.name) || '未命名商品';
-  }
-
-  function productRows() {
-    var state = operationsState() || {};
-    var term = clean(productQuery).toLowerCase();
-    return (state.catalog || []).filter(function (product) {
-      if (!term) return true;
-      return [productName(product), product.sku, product.barcode].some(function (value) {
-        return clean(value).toLowerCase().includes(term);
-      });
-    }).slice(0, 6);
-  }
-
-  function productListHtml() {
-    var rows = productRows();
-    if (!rows.length) return '<div class="ops-approved-schedule-empty">找不到符合的商品。</div>';
-    return '<div class="ops-approved-product-list">' + rows.map(function (product) {
-      var image = productImage(product);
-      var stock = numberOf(product.currentStock);
-      return '<button type="button" class="ops-approved-product" data-approved-product="' + attr(product.id) + '" data-approved-sku="' + attr(product.sku) + '">'
-        + (image ? '<img src="' + attr(image) + '" alt="">' : '<span class="placeholder">商品</span>')
-        + '<span><b>' + esc(productName(product)) + '</b><span>' + esc((clean(product.sku) ? clean(product.sku) + ' · ' : '') + '庫存 ' + stock) + '</span></span></button>';
-    }).join('') + '</div>';
+  function openProductSearch(value) {
+    const query = clean(value), state = operationsState();
+    if (!query || !state) return;
+    state.productSearch = query;
+    state.productSeries = 'all';
+    state.productFilter = 'all';
+    state.productRecentOnly = false;
+    state.productArchivedOnly = false;
+    global.location.hash = 'products';
   }
 
   function productsHtml() {
-    return '<section class="ops-card ops-approved-products-card"><div class="ops-card-head"><div><h2>快速找商品</h2></div><button type="button" class="ops-approved-link-button" data-nav="products">全部商品</button></div>'
-      + '<div class="ops-approved-product-search"><input id="opsApprovedProductSearch" type="search" autocomplete="off" placeholder="搜尋商品名稱、編號或條碼" value="' + attr(productQuery) + '"></div>'
-      + '<div id="opsApprovedProductResults">' + productListHtml() + '</div></section>';
+    return '<section class="ops-card ops-approved-products-card"><div class="ops-card-head"><h2>快速找商品</h2></div>'
+      + '<form class="ops-approved-product-search" id="homeCatalogQuery"><input id="opsApprovedProductSearch" type="search" required autocomplete="off" enterkeyhint="search" aria-label="搜尋商品名稱、編號或條碼" placeholder="搜尋商品名稱、編號或條碼">'
+      + '<button class="ops-approved-link-button" type="submit">搜尋</button></form></section>'
+      + '<section class="ops-card ops-home-orders"><div class="ops-card-head"><h2>網路訂單</h2><a class="ops-approved-link-button" href="portal.html#shipping">出貨工作台</a></div>'
+      + '<div id="homeShippingQueue" aria-live="polite">正在讀取待出貨商品…</div></section>';
   }
 
+  function shippingSummary(data) {
+    const model = global.ShippingModel, now = new Date();
+    const rows = data.orders.filter(row => ['pending','partial','label'].includes(row.stage) &&
+      !row.stale && !row.handlingChanged && !model.isHandled(row) && !model.deadlineExpired(row,now.getTime())).sort((a,b) => model.compareShippingPriority(a,b,now));
+    const cards = [];
+    for (const row of rows) {
+      const deadline = model.shippingDeadline(row,now);
+      for (const item of row.items || []) {
+        const qty = Number(row.stage === 'partial' ? item.remaining : item.quantity);
+        if (!(qty > 0)) continue;
+        const name = clean(item.name) || clean(item.sku) || '商品';
+        cards.push('<li><details data-line="' + attr(JSON.stringify([row.key,item.id,item.sku,item.variant,item.name])) + '"><summary><small>' + (cards.length+1) + ' · ' + esc(row.channel || row.platform)
+          + '</small><b>' + esc(name) + '</b><span>' + qty + ' 件</span><span class="deadline-' + attr(deadline.tone) + '">' + esc(deadline.text)
+          + '</span></summary><div class="home-order-item">' + (item.image && /^https:\/\//i.test(item.image) ? '<img loading="lazy" referrerpolicy="no-referrer" alt="" src="' + attr(item.image) + '">' : '')
+          + '<div>訂單 ' + esc(row.orderNo) + '</div>' + (item.sku ? '<div>貨號 ' + esc(item.sku) + '</div>' : '')
+          + (item.variant ? '<div>' + esc(item.variant) + '</div>' : '') + '<button type="button" data-shipping-product="' + attr(item.sku || item.name) + '">查看商品資訊</button></div></details></li>');
+      }
+    }
+    const warnings = [];
+    if (!data.agentOnline) warnings.push('出貨主機未連線');
+    if (Object.keys(data.errors || {}).length || data.orders.some(row=>row.stale)) warnings.push('部分平台資料尚未更新');
+    const updated = new Date(data.updated);
+    const stamp = data.updated && Number.isFinite(+updated) ? updated.toLocaleString('zh-TW',{timeZone:'Asia/Taipei',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}) : '';
+    const note = warnings.concat(stamp ? ['工作台更新 '+stamp] : []).join(' · ');
+    return (note ? '<div class="home-order-note">'+esc(note)+'</div>' : '') +
+      (cards.length ? '<ol>'+cards.join('')+'</ol>' : '<p>'+(warnings.length || !data.updated ? '目前尚無可確認的待出貨商品。' : '目前沒有待出貨商品。')+'</p>');
+  }
+
+  async function loadHomeOrders(box) {
+    if (box.dataset.loading || document.hidden) return;
+    box.dataset.loading = '1';
+    try {
+      const auth = global.firebase.auth(), user = auth.currentUser;
+      if (!user) throw Error('登入後即可查看出貨工作台。');
+      const token = await user.getIdToken();
+      const response = await fetch('https://asia-east1-youzi-c1b74.cloudfunctions.net/shippingDeskApi',{
+        method:'POST',cache:'no-store',signal:AbortSignal.timeout(20000),
+        headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({action:'orders'})
+      });
+      if (response.status===401 || response.status===403) throw Error('目前帳號無法讀取出貨工作台。');
+      if (!response.ok) throw Error();
+      const data = await response.json();
+      if (!box.isConnected || auth.currentUser!==user) return;
+      const html = shippingSummary(data);
+      if (box.lastSummary!==html) {
+        const opened = new Set(Array.from(box.querySelectorAll('details[open]')).map(el=>el.dataset.line));
+        box.innerHTML=html;
+        box.querySelectorAll('details').forEach(el=>{el.open=opened.has(el.dataset.line);});
+        box.lastSummary=html;
+      }
+    } catch (error) {
+      if (!box.isConnected) return;
+      box.lastSummary=null;
+      box.innerHTML='<p>' + esc(error.message && /帳號|登入後/.test(error.message) ? error.message : '暫時無法讀取出貨工作台。') + ' <button type="button" data-shipping-retry>重新讀取</button></p>';
+    } finally { delete box.dataset.loading; }
+  }
   function enhanceMobileHome() {
     var content = document.getElementById('opsContent');
     var mobile = global.matchMedia ? global.matchMedia('(max-width: 820px)').matches : global.innerWidth <= 820;
@@ -375,7 +409,7 @@
     if (content.querySelector('.ops-loading')) return;
 
     content.dataset.approvedMobileHome = VERSION;
-    content.querySelectorAll('.ops-approved-mobile-head,.ops-approved-schedule-card,.ops-approved-products-card').forEach(function (node) {
+    content.querySelectorAll('.ops-approved-mobile-head,.ops-approved-schedule-card,.ops-approved-products-card,.ops-home-orders').forEach(function (node) {
       node.remove();
     });
     content.insertAdjacentHTML('afterbegin', '<header class="ops-approved-mobile-head"><span class="mark">營</span><span class="copy"><h1>營運總覽</h1></span></header>');
@@ -412,28 +446,21 @@
       });
     });
     updateApprovedWeekViewport(false);
-    var search = document.getElementById('opsApprovedProductSearch');
-    if (search && !search.dataset.bound) {
-      search.dataset.bound = '1';
-      search.addEventListener('input', function () {
-        productQuery = search.value;
-        var results = document.getElementById('opsApprovedProductResults');
-        if (results) results.innerHTML = productListHtml();
-      });
+    const form=document.getElementById('homeCatalogQuery');
+    if(form && !form.dataset.bound){
+      form.dataset.bound='1';
+      form.onsubmit=function(event){event.preventDefault();openProductSearch(form.querySelector('input').value);};
     }
-    document.querySelectorAll('[data-approved-product]').forEach(function (button) {
-      if (button.dataset.bound) return;
-      button.dataset.bound = '1';
-      button.addEventListener('click', function () {
-        var state = operationsState();
-        if (state) {
-          state.productSearch = clean(button.dataset.approvedSku);
-          state.productFilter = 'all';
-          state.productSeries = 'all';
-        }
-        global.location.hash = 'products';
-      });
-    });
+    const box=document.getElementById('homeShippingQueue');
+    if(box && !box.dataset.bound){
+      box.dataset.bound='1';
+      box.onclick=function(event){
+        const button=event.target.closest('button');
+        if(button?.hasAttribute('data-shipping-retry'))loadHomeOrders(box);
+        else if(button?.dataset.shippingProduct)openProductSearch(button.dataset.shippingProduct);
+      };
+      loadHomeOrders(box);
+    }
   }
 
   function scheduleEnhance() {
@@ -446,6 +473,12 @@
   }
 
   function start() {
+    function refreshVisibleOrders(){
+      const box=document.getElementById('homeShippingQueue');
+      if(box && box.offsetWidth && currentView()==='overview')loadHomeOrders(box);
+    }
+    global.setInterval(refreshVisibleOrders,60000);
+    document.addEventListener('visibilitychange',refreshVisibleOrders);
     observer = new MutationObserver(scheduleEnhance);
     observer.observe(document.body, {childList: true, subtree: true});
     global.addEventListener('hashchange', scheduleEnhance);
