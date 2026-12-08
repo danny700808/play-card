@@ -20,7 +20,7 @@
     <section id="lineCard" class="card">
       <h1 class="title">請綁定 LINE</h1>
       <div class="lead">請完成下面步驟</div>
-      <div class="note">1. 請先點選「複製官方 LINE 配對文字」。<br>2. 請點選「加入柚子樂器 LINE」，開啟官方 LINE 聊天室。<br>3. 請在官方 LINE 的聊天室，直接貼上複製文字。</div>
+      <div class="note">1. 請先點選「複製官方 LINE 配對文字」。<br>2. 請點選「加入柚子樂器 LINE」，開啟官方 LINE 聊天室。<br>3. 請在官方 LINE 聊天室貼上以下配對文字並送出：<br>（<strong id="lineInstructionText"></strong>）</div>
       <textarea id="lineConfirmText" class="mono" readonly></textarea>
       <div class="btn-row">
         <button id="copyLineTextBtn" class="btn" type="button">複製官方 LINE 配對文字</button>
@@ -83,6 +83,7 @@
       if(needEmail == null) needEmail=R.wantsEmail(pref, stored.customerEmail);
       lineText=normalizeLineConfirmText(lineText, appNo);
       setText('applicationNo', appNo);
+      setText('lineInstructionText', lineText);
       setValue('lineConfirmText', lineText);
       setVisible('lineCard', !!needLine);
       setVisible('emailCard', !!needEmail);

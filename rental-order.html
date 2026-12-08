@@ -140,7 +140,7 @@
       <section class="card2"><h2 class="section-title">送出申請</h2><div class="small">送出後會產生申請編號。系統會依您選擇的通知方式，提示完成 LINE 配對或 Email 確認。</div><div class="submit-actions"><button id="submitBtn" class="btn" type="submit"><span class="btn-progress-fill" id="submitBtnProgressFill"></span><span class="btn-progress-label" id="submitBtnLabel">送出租賃申請</span></button></div><div id="submitProgressBox" class="submit-progress-box"><div id="submitProgressText" class="submit-progress-text">準備送出…</div><div class="submit-progress-track"><div id="submitProgressBar" class="submit-progress-bar"></div></div></div><div id="msg"></div></section>
     </form>
     <section id="successBox" class="success-box"><h2 style="margin-top:0">申請已送出</h2><p>您的租賃申請編號：</p><div id="applicationNo" class="mono"></div>
-      <div id="lineNextBox" class="note-box success-section" style="margin-top:12px"><b>下一步請完成官方 LINE 配對：</b><br>1. 先點選「複製官方 LINE 配對文字」。<br>2. 再點選「加入柚子樂器 LINE」加入官方 LINE。<br>3. 到官方 LINE 聊天室貼上剛剛複製的那一行文字。</div>
+      <div id="lineNextBox" class="note-box success-section" style="margin-top:12px"><b>下一步請完成官方 LINE 配對：</b><br>1. 先點選「複製官方 LINE 配對文字」。<br>2. 再點選「加入柚子樂器 LINE」加入官方 LINE。<br>3. 請在官方 LINE 聊天室貼上以下配對文字並送出：<br>（<strong id="lineInstructionText"></strong>）</div>
       <textarea id="lineConfirmText" class="mono success-section" readonly style="width:100%;box-sizing:border-box;min-height:48px;white-space:normal;margin:12px 0 8px;resize:none"></textarea>
       <div id="emailNextBox" class="note-box success-section" style="margin-top:12px"><b>請確認 Email：</b><br>系統已寄出 Email 確認信，請到信箱點選確認連結。完成確認後，後續租賃通知會依您選擇的方式寄送。<br><span class="small">若沒有看到信件，請檢查垃圾郵件、促銷內容或所有郵件。</span></div>
       <div class="small">正式租用確認後，店家才會提供正式填寫 / 簽署連結；正式階段才需要身分證證明上傳。</div><div class="btn-row" style="margin-top:12px"><button class="btn success-section" id="copyLineTextBtn" type="button">複製官方 LINE 配對文字</button><a class="btn secondary success-section" id="lineAddBtn" href="https://lin.ee/Fx5Y2mL" target="_blank">加入柚子樂器 LINE</a><a class="btn secondary" href="index.html">返回首頁</a></div></section>
@@ -265,6 +265,7 @@
       const pref=R.notificationPreference(payload.notificationPreference, payload.customerEmail);
       const lineText=normalizeLineConfirmText(res.lineConfirmText, appNo);
       R.qs('applicationNo').textContent=appNo;
+      R.qs('lineInstructionText').textContent=lineText;
       R.qs('lineConfirmText').value=lineText;
       const needLine=R.wantsLine(pref, payload.customerEmail);
       const needEmail=R.wantsEmail(pref, payload.customerEmail);
