@@ -1110,8 +1110,17 @@ function isCustomerEmailVerified(row = {}) {
 function customerEmailOf(row = {}) {
   return queueTargetEmail(row);
 }
+function rentalCaseMessage(row,body,contractId) {
+  const application = clean(row.applicationNo || row.applicationId);
+  const contract = clean(row.contractNo || row.contractId || contractId);
+  const lines = String(body || '').split(/\r?\n/);
+  const numbers = [application && '申請單號：' + application, contract && '契約編號：' + contract];
+  return [...numbers.filter(line => line && !lines.includes(line)), body].filter(Boolean).join('\n');
+}
+
 async function createCustomerNotificationQueues({ row, title, body, source, contractId, applicationId, sendAfterAt, sendAfterMs, signUrl, officialContractUrl, initialStatus }, writer) {
   row = row || {};
+  body = rentalCaseMessage(row,body,contractId);
   const email = customerEmailOf(row);
   const pref = normalizeNotificationPreference(row.notificationPreference || row.preferredContactMethod, email);
   const rawLineId = queueTargetLineUserId(row);
@@ -1845,6 +1854,7 @@ exports.rentalVerifyEmailHttp = httpEndpoint(async (data) => {
         `姓名：${clean(app.customerName)}`,
         `Email：${clean(app.customerEmail)}`,
         `申請編號：${clean(app.applicationNo || snap.id)}`,
+        ...contractSnap.docs.map(doc => '契約編號：' + clean(doc.get('contractNo') || doc.id)),
         '',
         '請進入系統處理這一筆租賃申請：',
         adminUrl
@@ -1933,6 +1943,7 @@ exports.rentalSaveContractHttp = managerHttpEndpoint(async (data) => {
   const safeData = withoutRentalBinding(stripRentalInlineAssets(data || {}));
   const row = stripUndefined(Object.assign({}, current, safeData, linePatch, {
     applicationId:app.id,
+    applicationNo:clean((app.row && app.row.applicationNo) || current.applicationNo || safeData.applicationNo || app.id),
     contractId,
     contractNo,
     signToken,
@@ -2113,6 +2124,7 @@ exports.rentalSignContractHttp = httpEndpoint(async (data) => {
       customerIdNumber: update.customerIdNumber,
       idImageUrl: update.customerIdImageUrl || update.idImageUrl,
       signatureUrl: update.customerSignatureUrl || update.signatureUrl,
+      applicationNo: clean(signedContract.applicationNo || signedContract.applicationId),
       contractNo: clean(contract.contractNo || contract.contractId || contractId),
       statusText: '待付款確認',
       adminUrl
@@ -2162,7 +2174,7 @@ exports.rentalSubmitRenewalRequestHttp = httpEndpoint(async (data) => {
   const adminUrl = `${webBaseUrl()}rental-admin.html?contractId=${encodeURIComponent(contract.contractId || contract.__id)}`;
   await queueManagerNotification({
     title: '租賃續約申請',
-    body: [`客人送出續約申請`, `姓名：${clean(contract.customerName)}`, `契約：${clean(contract.contractNo || contract.contractId || contract.__id)}`, `續約期數：${periods}`, `備註：${note || '無'}`, '', `查看契約：${adminUrl}`].join('\n'),
+    body: rentalCaseMessage(contract,[`客人送出續約申請`, `姓名：${clean(contract.customerName)}`, `續約期數：${periods}`, `備註：${note || '無'}`, '', `查看契約：${adminUrl}`].join('\n'),contract.__id),
     source: 'rental-renewal-request',
     contractId: contract.contractId || contract.__id,
   },tx);
@@ -2202,7 +2214,7 @@ exports.rentalSubmitReturnRequestHttp = httpEndpoint(async (data) => {
   const adminUrl = `${webBaseUrl()}rental-admin.html?contractId=${encodeURIComponent(contract.contractId || contract.__id)}`;
   await queueManagerNotification({
     title: '租賃退租申請',
-    body: [`客人送出退租申請`, `姓名：${clean(contract.customerName)}`, `契約：${clean(contract.contractNo || contract.contractId || contract.__id)}`, `希望日期：${returnDate} ${returnTime}`.trim(), `備註：${note || '無'}`, '', `查看契約：${adminUrl}`].join('\n'),
+    body: rentalCaseMessage(contract,[`客人送出退租申請`, `姓名：${clean(contract.customerName)}`, `希望日期：${returnDate} ${returnTime}`.trim(), `備註：${note || '無'}`, '', `查看契約：${adminUrl}`].join('\n'),contract.__id),
     source: 'rental-return-request',
     contractId: contract.contractId || contract.__id,
   },tx);

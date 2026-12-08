@@ -43,8 +43,7 @@
       R.esc(row.status || '租賃中') + '｜紙本簽署</span><br><b>客戶：</b>' +
       R.esc(row.customerName || '') + '<br><b>租期：</b>' +
       R.esc(row.startDate || '') + ' ～ ' + R.esc(row.endDate || '') +
-      '<br><b>契約編號：</b>' +
-      R.esc(row.contractNo || row.contractId || row.__id || '') + '</div>';
+      '<br>' + R.caseNumbersHtml(row) + '</div>';
   }
 
   function buildPaperView(row) {

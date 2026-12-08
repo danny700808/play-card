@@ -259,6 +259,20 @@
     };
   }
 
+  function caseNumberLines(row,kind){
+    const isApplication=kind==='application';
+    const application=clean(row.applicationNo||row.applicationId||(isApplication&&row.__id)||'');
+    const contract=clean(row.contractNo||row.contractId||row.linkedContractId||(!isApplication&&row.__id)||'');
+    return [application&&'申請單號：'+application,contract&&'契約編號：'+contract].filter(Boolean);
+  }
+  function caseNumbersHtml(row,kind){
+    return caseNumberLines(row,kind).map(esc).join('<br>');
+  }
+  function caseMessage(row,body){
+    const lines=String(body||'').split(/\r?\n/);
+    const missing=caseNumberLines(row).filter(line=>!lines.includes(line));
+    return [...missing,body].filter(Boolean).join('\n');
+  }
   function renderContractHtml(contract, opts){
     contract=contract||{}; opts=opts||{};
     const type=clean(contract.rentalType||contract.type);
@@ -342,6 +356,7 @@
       while(rows.length<12) rows.push({method:'',start:'',end:'',days:'',note:''});
       return rows.slice(0,16).map(r=>`<tr><td>${esc(r.method)}</td><td>${esc(r.start)}</td><td>${esc(r.end)}</td><td>${esc(r.days)}</td><td>${esc(r.note)}</td></tr>`).join('');
     }
+    const caseNumbers=caseNumberLines(contract).map(esc).join('　');
     const sealHtml = `<div class="official-stamps-rental"><img class="seal-company-rental" src="company_seal_contract_transparent.png" onerror="this.style.display='none'"><img class="seal-owner-rental" src="red_stamp_transparent.png" onerror="this.style.display='none'"></div>`;
     const idCardBlock = `<div class="id-card-block"><div class="id-card-title">甲方身分證資料備查</div><div class="id-card-meta">身分證字號 / 統編：${esc(identity || '客人正式填寫後顯示')}</div><div class="id-card-body">${idImage?`<img class="id-card-img" src="${esc(idImage)}" alt="身分證證明圖片">`:`<div class="id-placeholder">客人正式填寫連結上傳身分證證明後，此處會顯示加浮水印後的圖片。</div>`}</div></div>`;
     return `
@@ -352,6 +367,7 @@
       </style>
       <div class="rental-contract-sheet">
         <h1>${esc(title)}</h1>
+        ${caseNumbers?'<div class="party-line">'+caseNumbers+'</div>':''}
         <div class="party-line">立契約書人：${esc(partyAName || '__________')}（以下簡稱甲方）</div>
         <div class="party-line">立契約書人：尚品樂器行（以下簡稱乙方）</div>
         <p class="intro">甲方向乙方租賃設備，雙方同意簽訂本契約，條款如下：</p>
@@ -382,6 +398,6 @@
         <div class="contract-date">中華民國 ${esc(dateText)}</div><div class="rental-page-no">第 2 頁 / 共 2 頁</div>
       </div>`;
   }
-  Object.assign(Rental,{clean,num,ymd,rocDate,addDays,fmtMoney,normalizeDeliveryMethod,esc,qs,val,checked,setVal,show,hide,toast,user,isManager,requireManager,db,call,all,get,set,nowText,contractStatus,applicationStatus,rentalTypeLabel,defaultIncludedItems,parseEquipmentItems,defaultTitle,calcEndDate,inclusiveDays,syncLinkedRentalDates,signUrl,myContractUrl,officialContractUrl,renderContractHtml,deliveryLabelPair,functionUrl,notificationPreference,notificationPreferenceLabel,wantsLine,wantsEmail,emailVerified});
+  Object.assign(Rental,{caseNumberLines,caseNumbersHtml,caseMessage,clean,num,ymd,rocDate,addDays,fmtMoney,normalizeDeliveryMethod,esc,qs,val,checked,setVal,show,hide,toast,user,isManager,requireManager,db,call,all,get,set,nowText,contractStatus,applicationStatus,rentalTypeLabel,defaultIncludedItems,parseEquipmentItems,defaultTitle,calcEndDate,inclusiveDays,syncLinkedRentalDates,signUrl,myContractUrl,officialContractUrl,renderContractHtml,deliveryLabelPair,functionUrl,notificationPreference,notificationPreferenceLabel,wantsLine,wantsEmail,emailVerified});
   global.YZRental = Rental;
 })(window);

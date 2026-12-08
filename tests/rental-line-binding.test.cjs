@@ -77,21 +77,25 @@ test('all admin inline scripts remain valid JavaScript',()=>{
 });
 test('signing, payment, renewal, return and expiry queues keep the repaired LINE recipient',async()=>{
   const source=fs.readFileSync(require.resolve('../functions/index.js'),'utf8');
-  const start=source.indexOf('async function createCustomerNotificationQueues('),end=source.indexOf('function lineImageUrlFromQueue',start);
+  const start=source.indexOf('function rentalCaseMessage('),end=source.indexOf('function lineImageUrlFromQueue',start);
   const queued=[],ctx={clean:v=>String(v||'').trim(),customerEmailOf:r=>r.customerEmail,normalizeNotificationPreference:v=>v,queueTargetLineUserId:r=>r.customerLineUserId||r.lineUserId,isValidCustomerLineUserId:v=>/^U.{32}$/.test(v),wantsLineByPreference:p=>p!=='email',wantsEmailByPreference:p=>p!=='line',safeId:v=>v,stripUndefined:x=>x,isCustomerEmailVerified:()=>true,createNotificationQueue:async row=>queued.push(row)};
   vm.runInNewContext(source.slice(start,end),ctx);
   for(const stage of ['rental-sign-link','rental-formal-received','rental-renewal-customer-ack','rental-return-customer-ack','rental-expiry-reminder','rental-return-completed']){
     queued.length=0;
-    const result=await ctx.createCustomerNotificationQueues({row:{...bound,customerEmail:'test@example.test',notificationPreference:'both'},source:stage,contractId:'c',title:'test',body:'test'});
+    const result=await ctx.createCustomerNotificationQueues({row:{...bound,applicationId:'RA0001',customerEmail:'test@example.test',notificationPreference:'both'},source:stage,contractId:'c',title:'test',body:'test'});
     assert.equal(result.line,true);assert.equal(queued.length,1);assert.equal(queued[0].targetLineUserId,id);assert.equal(queued[0].channel,'line');
+    assert.equal(queued[0].body,'申請單號：RA0001\n契約編號：c\ntest');
   }
 });
 test('official contract and admin renewal notices keep the repaired LINE recipient',async()=>{
   const html=fs.readFileSync(require.resolve('../rental-admin.html'),'utf8'),start=html.indexOf('    async function queueCustomerNotice('),end=html.indexOf('    function channelSendResult',start);
-  const queued=[],ctx={R:{clean:v=>String(v||'').trim(),wantsLine:p=>p!=='email',wantsEmail:p=>p!=='line',emailVerified:()=>true,nowText:()=> 'now',db:()=>({collection:()=>({doc:()=>({set:async row=>queued.push(row)})})})},notifyPref:r=>r.notificationPreference,isValidCustomerLineId:v=>/^U.{32}$/.test(v),firebase:{firestore:{FieldValue:{serverTimestamp:()=> 'now'}}}};
+  const browser={window:{}};
+  vm.runInNewContext(fs.readFileSync(require.resolve('../rental-common.js'),'utf8'),browser);
+  const queued=[],ctx={R:{caseMessage:browser.window.YZRental.caseMessage,clean:v=>String(v||'').trim(),wantsLine:p=>p!=='email',wantsEmail:p=>p!=='line',emailVerified:()=>true,nowText:()=> 'now',db:()=>({collection:()=>({doc:()=>({set:async row=>queued.push(row)})})})},notifyPref:r=>r.notificationPreference,isValidCustomerLineId:v=>/^U.{32}$/.test(v),firebase:{firestore:{FieldValue:{serverTimestamp:()=> 'now'}}}};
   vm.runInNewContext(html.slice(start,end),ctx);
   for(const stage of ['rental-official-contract','rental-renewal-return-link','rental-renewal-confirmed']){
-    queued.length=0;await ctx.queueCustomerNotice({...bound,contractId:'c',notificationPreference:'both',customerEmail:'test@example.test'},{source:stage,body:'test'});
+    queued.length=0;await ctx.queueCustomerNotice({...bound,applicationNo:'RA0001',contractId:'c',notificationPreference:'both',customerEmail:'test@example.test'},{source:stage,body:'test'});
     assert.equal(queued.filter(q=>q.channel==='line').length,1);assert.equal(queued.find(q=>q.channel==='line').targetLineUserId,id);
+    assert.equal(queued.find(q=>q.channel==='line').body,'申請單號：RA0001\n契約編號：c\ntest');
   }
 });

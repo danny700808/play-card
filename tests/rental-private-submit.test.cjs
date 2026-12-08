@@ -13,7 +13,8 @@ function handler(name,fixture,failNotice=false){
     createCustomerNotificationQueues:async(data,writer)=>writer.set(fixture.db.collection('notificationQueue').doc('customer'),data),
     require:name=>name.startsWith('./')?require(path.join(__dirname,'../functions',name)):require(name)
   };
-  vm.runInNewContext(source.slice(start,end),context);return context.exports[name];
+  const numbers=source.slice(source.indexOf('function rentalCaseMessage('),source.indexOf('async function createCustomerNotificationQueues('));
+  vm.runInNewContext(numbers+source.slice(start,end),context);return context.exports[name];
 }
 const row={signToken:'secret',status:'待簽名',endDate:'2026-09-30',rentalType:'digitalPiano'};
 const url=name=>'https://us-central1-youzi-c1b74.cloudfunctions.net/privateContractAssetHttp?'+new URLSearchParams({kind:'rental',id:'c1',token:'secret',path:'rental-contracts/c1/private/'+name+'.png'});

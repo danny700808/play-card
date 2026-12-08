@@ -49,7 +49,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-storage-compat.js"></script>
-  <script src="rental-common.js?v=20261101-identity-gate-v2"></script>
+  <script src="rental-common.js?v=rental-case-numbers-v1"></script>
   <script>
     const R=window.YZRental;
 
@@ -92,13 +92,13 @@ let signed=false; let watermarkedIdImage='';
       const deposit=moneyNumber(c.depositFee,c.deposit,c.depositAmount,c.depositMoney);
       const shipping=moneyNumber(c.shippingFee,c.deliveryFee,c.freight,c.transportFee,c.shippingAmount);
       const total=rent+deposit+shipping;
-      const contractNo=R.clean(c.contractNo||c.contractId||contractId);
+      const caseNumbers=R.caseNumberLines(Object.assign({contractId},c));
       const equipment=R.clean(c.equipmentName||c.rentalItem||c.equipmentCategory||c.rentalType)||'租賃設備';
       return `柚子樂器租賃付款資訊
 
 您的租賃資料已完成補填，請依下方金額完成付款。
 
-契約編號：${contractNo||'未填'}
+${caseNumbers.join('\n')}
 租用設備：${equipment}
 
 本期租金：${moneyText(rent)}

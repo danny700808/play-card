@@ -32,7 +32,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore-compat.js"></script>
-  <script src="rental-common.js?v=20261101-identity-gate-v2"></script>
+  <script src="rental-common.js?v=rental-case-numbers-v1"></script>
   <script>
     const R=window.YZRental;
     const params=new URLSearchParams(location.search);
@@ -78,7 +78,7 @@
           throw new Error('這份契約尚未正式確認成立，暫時無法查看正式契約。');
         }
         const display=Object.assign({_officialPreview:true}, contract);
-        R.qs('summary').innerHTML=`<div class="summary-line"><span class="status">${R.esc(contract.status||'租賃中')}</span><br><b>客戶：</b>${R.esc(contract.customerName||'')}<br><b>租期：</b>${R.esc(contract.startDate||'')} ～ ${R.esc(contract.endDate||'')}<br><b>契約編號：</b>${R.esc(contract.contractNo||contract.contractId||contract.__id||contractId)}</div>`;
+        R.qs('summary').innerHTML=`<div class="summary-line"><span class="status">${R.esc(contract.status||'租賃中')}</span><br><b>客戶：</b>${R.esc(contract.customerName||'')}<br><b>租期：</b>${R.esc(contract.startDate||'')} ～ ${R.esc(contract.endDate||'')}<br>${R.caseNumbersHtml(Object.assign({contractId},contract))}</div>`;
         R.qs('contractPreview').innerHTML=R.renderContractHtml(display,{officialView:true});
         R.qs('contractPreview').querySelectorAll('img').forEach(img=>{ img.addEventListener('load', fitContractToA4); img.addEventListener('error', fitContractToA4); });
         setTimeout(fitContractToA4, 80);
@@ -92,7 +92,7 @@
     }
     load();
   </script>
-  <script src="rental-paper-contract-view-v1.js?v=20260804-paper-view-v2"></script>
+  <script src="rental-paper-contract-view-v1.js?v=rental-case-numbers-v1"></script>
 
   <script src="ui-action-feedback.js?v=20260701safe3"></script>
 </body>
