@@ -140,18 +140,40 @@
     @media screen and (min-width:761px) and (max-width:1100px){.layout{grid-template-columns:1fr}}
     @media(max-width:760px){.rental-toolbar-heading{gap:6px}.rental-toolbar .rental-search-box{max-width:none;flex-basis:100%}}
 
+    #customerReturnDialog{border:1px solid #ccd7d1;border-radius:16px;padding:20px;width:min(92vw,460px);max-height:88vh;box-sizing:border-box;color:#203b34}
+    #customerReturnDialog::backdrop{background:rgba(20,38,33,.45)}
+    #customerReturnDialog h2{margin:0}
+    #customerReturnDialog [hidden]{display:none}
+    #returnReviewText{white-space:pre-wrap;background:#f3f7f5;padding:14px;border-radius:10px}
+    #returnError{color:#963636}
   </style>
 <!-- rental-period-line-removed-final2 -->
   <link rel="stylesheet" href="internal-workspace.css?v=20261031-mobile1">
 </head>
 <body>
+  <dialog id="customerReturnDialog" aria-labelledby="returnHeading">
+    <h2 id="returnHeading">選擇退租日期</h2>
+    <p id="returnCustomer"></p>
+    <div id="returnDateStep"><label for="actualReturnDate">退租日期</label>
+      <input type="date" id="actualReturnDate" required></div>
+    <section id="returnReviewStep" hidden>
+      <p id="returnReviewDate"></p><strong id="returnReviewLabel"></strong>
+      <p id="returnReviewText"></p>
+    </section>
+    <p id="returnError" role="alert"></p>
+    <div class="btn-row">
+      <button type="button" class="btn secondary" id="returnCancel">取消</button>
+      <button type="button" class="btn secondary" id="returnBack" hidden>修改日期</button>
+      <button type="button" class="btn" id="returnNext">下一步：預覽通知</button>
+    </div>
+  </dialog>
   <div class="yz-global-nav" data-yz-global-nav><button class="yz-nav-btn yz-nav-back" type="button" data-yz-nav-back>回到上一頁</button><button class="yz-nav-btn yz-nav-logout" type="button" data-yz-nav-logout>登出</button></div>
   <div class="wrap">
     <section class="card2 rental-toolbar"><div class="rental-toolbar-heading"><h1 class="title">設備租賃管理</h1><div class="rental-search-box"><div class="rental-search-row"><input id="rentalSearchInput" class="rental-search-input" type="search" autocomplete="off" inputmode="search" placeholder="姓名、申請單號或契約編號" aria-label="搜尋租賃案件" oninput="rentalSearchChanged(this)"><button id="rentalSearchClear" class="rental-search-clear" type="button" onclick="clearRentalSearch()" disabled>清除</button></div></div><div id="msg" role="status"></div></div><div class="tabs"><button class="tab" data-filter="pending">待我處理</button><button class="tab" data-filter="all">全部案件</button><button class="tab" data-filter="overdue">已逾期</button><button class="tab" data-filter="reminder">到期提醒中</button><button class="tab" data-filter="new">待確認申請</button><button class="tab" data-filter="sign">待客人補資料</button><button class="tab" data-filter="payment">待付款確認</button><button class="tab" data-filter="active">租用中</button><button class="tab" data-filter="renewal">續約待處理</button><button class="tab" data-filter="return">退租待處理</button><button class="tab" data-filter="returned">已退租</button><button class="tab" data-filter="cancelled">已取消／封存</button></div><div id="stats" hidden></div></section>
     <div class="layout"><section class="card2 rental-list-panel" aria-label="租賃案件列表"><div id="list" class="list">正在讀取租賃案件…</div></section><main><section class="card2" id="detailBox"><h2 style="margin-top:0">請先選擇案件</h2></section><section class="card2 print-area"><div id="contractPreview"></div></section></main></div>
   </div>
   <script src="config.js?v=20260919-taiwan-storage-v3"></script><script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script><script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore-compat.js"></script><script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-storage-compat.js"></script><script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js" referrerpolicy="no-referrer"></script><script src="firebase-client.js?v=20260919-taiwan-v2"></script><script src="app.js?v=20260802-security-phase1"></script><script src="rental-common.js?v=rental-case-numbers-v1"></script><script src="global-nav.js?v=20260603unified1"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script><script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore-compat.js"></script><script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-storage-compat.js"></script><script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js" referrerpolicy="no-referrer"></script><script src="firebase-client.js?v=20260919-taiwan-v2"></script><script src="app.js?v=20260802-security-phase1"></script><script src="rental-common.js?v=return-date-line-v1"></script><script src="global-nav.js?v=20260603unified1"></script>
   <script src="management-pending-records.js?v=20261116-audit1"></script>
 <script>
     let rentalDataState='loading';
@@ -466,7 +488,7 @@
       }
       if(isPendingRenewal){
         b('','confirmRenewal()','確認續約成立');
-        b('danger','markCustomerReturned()','客人退租','id="customerReturnBtn" title="直接完成退租，包含提前退租"');
+        b('danger','markCustomerReturned()','客人退租','id="customerReturnBtn" title="選擇退租日期及確認通知"');
         b('secondary','printRentalContract()','預覽 / 列印');
         deleteWholeCase();
         return `<div class="btn-row">${parts.join('')}</div>`;
@@ -475,7 +497,7 @@
         b('','openPaidRenewal()','登記已收款續租');
         if((c.renewalEntries||[]).some(e=>e.incomeSource==='admin-paid-renewal' && e.note!=='續約 '+e.periods+' 期')) b('secondary','normalizePaidRenewalNotes()','套用標準續約備註');
         b('','sendRenewalReturnLink()','傳送續約 / 退租連結給客人');
-        b('danger','markCustomerReturned()','客人退租','id="customerReturnBtn" title="直接完成退租，包含提前退租"');
+        b('danger','markCustomerReturned()','客人退租','id="customerReturnBtn" title="選擇退租日期及確認通知"');
         b('secondary','printRentalContract()','預覽 / 列印');
         deleteWholeCase();
         return `<div class="btn-row">${parts.join('')}</div>`;
@@ -508,7 +530,7 @@
     function formatMoneyInline(v){ const n=R.num(v); return n ? n.toLocaleString('zh-TW')+' 元' : '未填'; }
     function renewalAdminHtml(c){
       c=c||{};
-      if(['已退租','returned'].includes(R.clean(c.status))) return `<div class="msg ok"><b>已退租</b>${c.returnedAtText?`<br>退租登記時間：${R.esc(c.returnedAtText)}`:''}</div>`;
+      if(['已退租','returned'].includes(R.clean(c.status))) return `<div class="msg ok"><b>已退租</b>${c.actualReturnDate?`<br>退租日期：${R.esc(c.actualReturnDate)}`:''}${c.returnLineSkipReason?`<br>${R.esc(c.returnLineSkipReason)}`:''}${c.returnedAtText?`<br>退租登記時間：${R.esc(c.returnedAtText)}`:''}</div>`;
       const p=c.pendingRenewal||{};
       const r=c.returnRequest||{};
       const blocks=[];
@@ -1513,52 +1535,87 @@ ${url}
       }catch(error){R.toast(error.message||String(error),false);}
     };
 
-    let customerReturnSaving=false;
-    window.markCustomerReturned=async function(){
-      const id=R.val('contractId');
-      if(!id) return R.toast('請先選擇正式契約。',false);
-      if(customerReturnSaving) return;
-      customerReturnSaving=true;
-      const btn=R.qs('customerReturnBtn');
-      if(btn){btn.disabled=true;btn.textContent='退租儲存中…';}
-      let saved=false;
-      try{
-        const db=R.db();
-        const ref=db.collection('rentalContracts').doc(id);
-        // Read the latest record and merge only return metadata; early return has no date or fee prerequisite.
-        const returned=await db.runTransaction(async tx=>{
-          const snap=await tx.get(ref);
-          if(!snap.exists) throw Error('找不到契約資料。');
-          const current=snap.data();
-          if(R.clean(current.status)==='已退租') return current;
-          const now=R.nowText();
-          const stamp=firebase.firestore.FieldValue.serverTimestamp();
-          const patch={status:'已退租',returnedAt:stamp,returnedAtText:now,returnSource:'admin-direct-return',updatedAt:stamp,updatedAtText:now};
-          tx.set(ref,patch,{merge:true});
-          return Object.assign({},current,patch);
-        });
-        saved=true;
-        selected=Object.assign({__id:id},returned);
-        contracts=contracts.map(c=>c.__id===id?Object.assign({},c,returned):c);
-        filter='returned';
-        searchKeyword='';
-        const search=R.qs('rentalSearchInput');
-        if(search) search.value='';
-        document.querySelectorAll('.tab').forEach(tab=>tab.classList.toggle('active',tab.dataset.filter==='returned'));
-        updateRentalSearchHint();
-        renderStats();
-        renderList();
-        renderContract(selected);
-        await loadAll();
-        R.toast('已登記客人退租，已移至「已退租」。',true);
-      }catch(e){
-        R.toast((saved?'退租已儲存，請重新整理頁面查看。':'退租儲存失敗：')+(e.message||String(e)),false);
-      }finally{
-        customerReturnSaving=false;
-        if(btn){btn.disabled=false;btn.textContent='客人退租';}
-      }
+    function showReturnedCase(id, result){
+      const current=contracts.find(c=>c.__id===id)||selected;
+      if(!current)return;
+      selected=Object.assign({},current,{status:'已退租',actualReturnDate:result.returnDate,returnedAtText:result.returnedAtText,
+        returnLineQueueId:result.queueId,returnLineSkipReason:result.noticeReason});
+      contracts=contracts.map(c=>c.__id===id?selected:c);
+      filter='returned';
+      searchKeyword='';
+      const search=R.qs('rentalSearchInput');
+      if(search)search.value='';
+      document.querySelectorAll('.tab').forEach(tab=>tab.classList.toggle('active',tab.dataset.filter==='returned'));
+      updateRentalSearchHint();
+      renderStats();
+      renderList();
+      renderContract(selected);
+    }
+
+    window.markCustomerReturned=window.completeReturn=async function(){
+      const id=R.val('contractId'), dialog=R.qs('customerReturnDialog');
+      if(!id)return R.toast('請先選擇正式契約。',false);
+      if(dialog.open)return;
+      const field=R.qs('actualReturnDate'), next=R.qs('returnNext'), back=R.qs('returnBack'), cancel=R.qs('returnCancel');
+      const error=R.qs('returnError'), heading=R.qs('returnHeading'), recipient=R.qs('returnCustomer');
+      let preview=null, busy=false;
+      const nextLabel=()=>preview?(preview.noticeReason?'確認只登記退租':'確認退租並傳送 LINE'):'下一步：預覽通知';
+      const setStep=()=>{
+        heading.textContent=preview?'確認退租':'選擇退租日期';
+        R.qs('returnDateStep').hidden=!!preview;
+        R.qs('returnReviewStep').hidden=!preview;
+        back.hidden=!preview;
+        next.textContent=nextLabel();
+        error.textContent='';
+      };
+      const setBusy=value=>{
+        busy=value;
+        field.disabled=next.disabled=back.disabled=cancel.disabled=value;
+        next.textContent=value?(preview?'處理中…':'讀取預覽…'):nextLabel();
+      };
+      const finish=result=>{
+        dialog.close();
+        showReturnedCase(id,result);
+        const message=result.alreadyReturned?'這筆契約已退租。':result.queueId?'已完成退租，LINE 通知已排入發送。':'已完成退租。'+result.noticeReason;
+        R.toast(message,true);
+      };
+      const today=rentalTodayTaiwan();
+      field.max=today;
+      field.value=today;
+      recipient.textContent='承租人：'+R.clean(selected?.customerName||selected?.partyAName||'未填姓名');
+      cancel.onclick=()=>{if(!busy)dialog.close();};
+      dialog.oncancel=e=>{if(busy)e.preventDefault();};
+      back.onclick=()=>{if(busy)return;preview=null;setStep();field.focus();};
+      next.onclick=async()=>{
+        if(busy)return;
+        if(!preview&&!field.reportValidity())return;
+        setBusy(true);
+        error.textContent='';
+        try{
+          if(preview){
+            const result=await R.call('rentalCompleteReturnHttp',{contractId:id,returnDate:preview.returnDate,previewKey:preview.previewKey});
+            finish(result);
+          }else{
+            const result=await R.call('rentalPreviewReturnHttp',{contractId:id,returnDate:field.value});
+            if(result.alreadyReturned){finish(result);return;}
+            preview=result;
+            recipient.textContent='承租人：'+(result.customerName||'未填姓名');
+            R.qs('returnReviewDate').textContent='退租日期：'+result.returnDate;
+            R.qs('returnReviewLabel').textContent=result.noticeReason?'此次只登記退租':'客人將收到的 LINE';
+            R.qs('returnReviewText').textContent=result.noticeReason||result.message;
+            setStep();
+
+          }
+        }catch(e){error.textContent=e.message||'暫時無法處理，請再試一次。';}
+        finally{
+          setBusy(false);
+          if(dialog.open&&preview&&!error.textContent)back.focus();
+        }
+      };
+      setBusy(false);
+      setStep();
+      dialog.showModal();
     };
-    window.completeReturn=async function(){ const id=R.val('contractId'); if(!id) return R.toast('請先儲存合約。', false); if(!confirm('確認已收回設備並完成退租？')) return; if(!confirm('再次確認：此操作會將契約標記為已退租，確定繼續？')) return; try{ await R.call('rentalCompleteReturnHttp',{contractId:id}); R.toast('已完成退租並通知客人。', true); await loadAll(); }catch(e){ R.toast(e.message||String(e), false); } };
   </script>
   <script>document.addEventListener('DOMContentLoaded',initPage,{once:true});</script>
   <script src="rental-admin-enhancements-v1.js?v=20261101-fast-counts"></script>

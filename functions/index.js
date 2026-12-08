@@ -32,6 +32,10 @@ const { registerExternalTeacherWork, pendingCountsForIdentity } = require('./ext
 
 if (!admin.apps.length) admin.initializeApp();
 const db = admin.firestore();
+const rentalReturn = require('./rentalReturn').createRentalReturn({
+  db, today:todayYmdTaipei, nowText, timestamp:()=>admin.firestore.FieldValue.serverTimestamp(),
+  createNotificationQueue, normalizePreference:normalizeNotificationPreference
+});
 const LINE_CHANNEL_SECRET = defineSecret('LINE_CHANNEL_SECRET');
 registerGoodsInquiryNotifications(exports, { db, admin, managerRecipient: getPrimaryManagerLineRecipient });
 
@@ -2223,31 +2227,8 @@ exports.rentalSubmitReturnRequestHttp = httpEndpoint(async (data) => {
   return { requestId };
 });
 
-exports.rentalCompleteReturnHttp = managerHttpEndpoint(async (data) => {
-  const contractId = clean(data.contractId || data.id);
-  if (!contractId) throw new Error('缺少契約編號。');
-  const ref = db.collection('rentalContracts').doc(contractId);
-  const snap = await ref.get();
-  if (!snap.exists) throw new Error('找不到契約資料。');
-  const contract = Object.assign({ __id: snap.id }, snap.data() || {});
-  await ref.set({
-    status: '已退租',
-    returnedAt: admin.firestore.FieldValue.serverTimestamp(),
-    returnedAtText: nowText(),
-    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    updatedAtText: nowText(),
-  }, { merge: true });
-
-  const body = [`您的租賃設備已完成退租收回。`, `契約編號：${clean(contract.contractNo || contract.contractId || snap.id)}`, `完成時間：${nowText()}`, '', '感謝您使用柚子樂器設備租賃服務。'].join('\n');
-  const notifyResult = await createCustomerNotificationQueues({
-    row: Object.assign({}, contract, { contractId }),
-    title: '租賃退租完成通知',
-    body,
-    source: 'rental-complete-return',
-    contractId,
-  });
-  return { contractId, status: '已退租', queueId: notifyResult.queueIds[0] || '', notificationResult: notifyResult };
-});
+exports.rentalPreviewReturnHttp = managerHttpEndpoint(rentalReturn.preview);
+exports.rentalCompleteReturnHttp = managerHttpEndpoint(rentalReturn.complete);
 
 function validLineWebhookSignature(req) {
   const secret = normalizeText(LINE_CHANNEL_SECRET.value() || process.env.LINE_CHANNEL_SECRET);
