@@ -2256,8 +2256,8 @@ function renderOverviewV7(){
   const balanceClass=costMissing||costDataIncomplete?'is-unconfirmed':replenishmentBalance>0?'is-positive':replenishmentBalance<0?'is-negative':'is-zero';
   const balanceText=costMissing||costDataIncomplete?'待確認':(costEstimated?'約 ':'')+(replenishmentBalance>0?'＋':replenishmentBalance<0?'−':'')+money(Math.abs(replenishmentBalance));
   const costSummaryHtml='<div class="ops-overview-cost-summary"><div class="ops-overview-cost-grid" role="group" aria-label="商品成本與進貨">'
-    +'<div class="ops-overview-cost-box is-sold"><span>'+costPeriod+'售出商品成本</span><strong data-overview-cost="sold">'+(costDataIncomplete?'待確認':money(soldProductCost))+'</strong></div>'
-    +'<div class="ops-overview-cost-box is-purchased"><span>'+costPeriod+'進貨金額</span><strong data-overview-cost="purchased">'+(costDataIncomplete?'待確認':money(purchaseCost))+'</strong></div>'
+    +'<div class="ops-overview-cost-box is-sold"><span>'+costPeriod+'售出<span class="ops-cost-label-suffix">商品成本</span></span><strong data-overview-cost="sold">'+(costDataIncomplete?'待確認':money(soldProductCost))+'</strong></div>'
+    +'<div class="ops-overview-cost-box is-purchased"><span>'+costPeriod+'進貨<span class="ops-cost-label-suffix">金額</span></span><strong data-overview-cost="purchased">'+(costDataIncomplete?'待確認':money(purchaseCost))+'</strong></div>'
     +'<div class="ops-overview-cost-foot"><span>補貨差額</span><strong data-overview-cost="balance" class="'+balanceClass+'">'+balanceText+'</strong></div>'
     +'</div></div>';
 
