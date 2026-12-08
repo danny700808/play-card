@@ -8505,6 +8505,11 @@ function rerenderKeepingFocus(id,value){
     }
   }
 
-  global.OperationsCenterV1={init:init,reload:function(){return loadAll(false);},state:state};
+  function backFromProductEditor(){
+    if(state.view!=='products'||!state.productEditId)return false;
+    if(closeProductEditorForListChange())renderKeepingViewport();
+    return true;
+  }
+  global.OperationsCenterV1={backFromProductEditor,init:init,reload:function(){return loadAll(false);},state:state};
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
 })(window);

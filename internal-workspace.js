@@ -6,6 +6,9 @@
   let user;try{user=JSON.parse(localStorage.getItem('employeeUser')||'null');}catch(e){return;}
   if(!user || user.portalSessionBridge===true || user.identityType==='external')return;
   const manager=typeof hasSettingsZoneAccess==='function'?hasSettingsZoneAccess(user):Boolean(user.showSettingsZone||String(user.role||'').toLowerCase()==='admin');
+  if(manager && window.top===window){
+    const footer=document.createElement('script');footer.src='manager-mobile-nav.js?v=1';document.head.appendChild(footer);
+  }
   const file=location.pathname.split('/').pop();
   const groupKey=routes.resolve(location.pathname,location.search);
   if(!groupKey&&file!=='settings.html')return;
