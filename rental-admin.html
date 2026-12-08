@@ -146,6 +146,38 @@
     #customerReturnDialog [hidden]{display:none}
     #returnReviewText{white-space:pre-wrap;background:#f3f7f5;padding:14px;border-radius:10px}
     #returnError{color:#963636}
+    #list .item{display:block;width:100%;min-width:0;text-align:left;font:inherit;color:inherit;white-space:normal}
+    .case-heading{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+    .case-detail-link{flex:none;font-size:12px;font-weight:700;color:#176852}
+    #list .item-sub{display:block;overflow-wrap:anywhere}
+    .mobile-case-nav,.equipment-remove-icon{display:none}
+    @media screen and (max-width:760px){
+      body:not(.rental-case-open) .layout>main,
+      body.rental-case-open .layout>.rental-list-panel,
+      body.rental-case-open .rental-toolbar .title,
+      body.rental-case-open .rental-toolbar .rental-search-box,
+      body.rental-case-open .rental-toolbar .tabs{display:none!important}
+      body.rental-case-open .mobile-case-nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+      .mobile-case-nav button{min-height:42px;padding:6px 12px;border:1px solid #bdd3cb;border-radius:10px;background:white;color:#176852;font-weight:700}
+      #detailBox .editor-section{padding:9px 8px;margin-bottom:8px}
+      #detailBox .editor-section :is(.row2,.row3){grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:0 8px!important}
+      #detailBox .editor-section .field{margin-bottom:6px!important}
+      #detailBox .editor-section .field label{margin-bottom:2px!important}
+      #detailBox .editor-section .field :is(input,select,textarea){font-size:16px!important;padding:6px!important;min-height:40px}
+      #detailBox .editor-section .field-wide{grid-column:1/-1}
+      #detailBox #deliveryInstallExtraFields[style*="display:none"],#detailBox #deliveryInstallExtraFields[style*="display: none"]{display:none!important}
+      #detailBox #equipmentRows{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;margin:6px 0 8px}
+      #equipmentRows .equipment-row{grid-template-columns:minmax(0,1fr) auto!important;align-items:center!important;gap:2px!important;box-sizing:border-box;padding:0!important;margin:0!important;border:0!important;background:transparent!important}
+      #detailBox #equipmentRows .field{margin:0!important}
+      #equipmentRows .field label,#equipmentRows .equipment-remove-text{display:none}
+      #equipmentRows .equipment-remove-icon{display:inline;font-size:20px;line-height:1}
+      #equipmentRows .equipment-row .btn{min-height:40px;min-width:34px;padding:3px!important;margin:0}
+      #detailBox .rental-type-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+      #detailBox .rental-type-choice:last-child{grid-column:auto}
+    }
+    @media screen and (min-width:375px) and (max-width:760px){
+      #detailBox #equipmentRows{grid-template-columns:repeat(2,minmax(0,1fr))}
+    }
   </style>
 <!-- rental-period-line-removed-final2 -->
   <link rel="stylesheet" href="internal-workspace.css?v=20261031-mobile1">
@@ -169,7 +201,7 @@
   </dialog>
   <div class="yz-global-nav" data-yz-global-nav><button class="yz-nav-btn yz-nav-back" type="button" data-yz-nav-back>回到上一頁</button><button class="yz-nav-btn yz-nav-logout" type="button" data-yz-nav-logout>登出</button></div>
   <div class="wrap">
-    <section class="card2 rental-toolbar"><div class="rental-toolbar-heading"><h1 class="title">設備租賃管理</h1><div class="rental-search-box"><div class="rental-search-row"><input id="rentalSearchInput" class="rental-search-input" type="search" autocomplete="off" inputmode="search" placeholder="姓名、申請單號或契約編號" aria-label="搜尋租賃案件" oninput="rentalSearchChanged(this)"><button id="rentalSearchClear" class="rental-search-clear" type="button" onclick="clearRentalSearch()" disabled>清除</button></div></div><div id="msg" role="status"></div></div><div class="tabs"><button class="tab" data-filter="pending">待我處理</button><button class="tab" data-filter="all">全部案件</button><button class="tab" data-filter="overdue">已逾期</button><button class="tab" data-filter="reminder">到期提醒中</button><button class="tab" data-filter="new">待確認申請</button><button class="tab" data-filter="sign">待客人補資料</button><button class="tab" data-filter="payment">待付款確認</button><button class="tab" data-filter="active">租用中</button><button class="tab" data-filter="renewal">續約待處理</button><button class="tab" data-filter="return">退租待處理</button><button class="tab" data-filter="returned">已退租</button><button class="tab" data-filter="cancelled">已取消／封存</button></div><div id="stats" hidden></div></section>
+    <section class="card2 rental-toolbar"><div class="rental-toolbar-heading"><div class="mobile-case-nav"><button id="rentalListBack" type="button" onclick="returnToRentalList()">← 返回清單</button><strong id="mobileCaseName"></strong></div><h1 class="title">設備租賃管理</h1><div class="rental-search-box"><div class="rental-search-row"><input id="rentalSearchInput" class="rental-search-input" type="search" autocomplete="off" inputmode="search" placeholder="姓名、申請單號或契約編號" aria-label="搜尋租賃案件" oninput="rentalSearchChanged(this)"><button id="rentalSearchClear" class="rental-search-clear" type="button" onclick="clearRentalSearch()" disabled>清除</button></div></div><div id="msg" role="status"></div></div><div class="tabs"><button class="tab" data-filter="pending">待我處理</button><button class="tab" data-filter="all">全部案件</button><button class="tab" data-filter="overdue">已逾期</button><button class="tab" data-filter="reminder">到期提醒中</button><button class="tab" data-filter="new">待確認申請</button><button class="tab" data-filter="sign">待客人補資料</button><button class="tab" data-filter="payment">待付款確認</button><button class="tab" data-filter="active">租用中</button><button class="tab" data-filter="renewal">續約待處理</button><button class="tab" data-filter="return">退租待處理</button><button class="tab" data-filter="returned">已退租</button><button class="tab" data-filter="cancelled">已取消／封存</button></div><div id="stats" hidden></div></section>
     <div class="layout"><section class="card2 rental-list-panel" aria-label="租賃案件列表"><div id="list" class="list">正在讀取租賃案件…</div></section><main><section class="card2" id="detailBox"><h2 style="margin-top:0">請先選擇案件</h2></section><section class="card2 print-area"><div id="contractPreview"></div></section></main></div>
   </div>
   <script src="config.js?v=20260919-taiwan-storage-v3"></script><script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
@@ -251,7 +283,10 @@
         sheet.style.transform='scale('+scale.toFixed(4)+')';
       });
     }
-    async function initPage(){ renderStats(); const initialTab=document.querySelector('.tab[data-filter="all"]'); if(initialTab)initialTab.classList.add('active'); if(typeof fillHeader==='function') fillHeader(); setupContractPreviewScaler(); const u=R.requireManager(); if(!u) return; document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{ const input=R.qs('rentalSearchInput'); if(input) input.value=''; searchKeyword=''; document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active')); b.classList.add('active'); filter=b.dataset.filter; updateRentalSearchHint(); renderList();}); void loadLineRuntimeStatus(true); await loadAll(); const params=new URLSearchParams(location.search); const urlFilter=params.get('filter')||params.get('tab'); if(urlFilter){ const tab=Array.from(document.querySelectorAll('.tab')).find(x=>x.dataset.filter===urlFilter); if(tab){ document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active')); tab.classList.add('active'); filter=urlFilter; renderList(); } } const appId=params.get('applicationId')||params.get('appId'); const contractId=params.get('contractId'); const anyId=params.get('id'); if(appId){ openRentalApplication(appId); } else if(contractId){ selectItem('contract', contractId); } else if(anyId){ const app=applications.find(x=>x.__id===anyId||x.applicationNo===anyId); const c=contracts.find(x=>x.__id===anyId||x.contractNo===anyId); if(app) openRentalApplication(app.__id); else if(c) selectItem('contract', c.__id); } }
+    async function initPage(){ renderStats(); const initialTab=document.querySelector('.tab[data-filter="all"]'); if(initialTab)initialTab.classList.add('active'); if(typeof fillHeader==='function') fillHeader(); setupContractPreviewScaler(); const u=R.requireManager(); if(!u) return; document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{ const input=R.qs('rentalSearchInput'); if(input) input.value=''; searchKeyword=''; document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active')); b.classList.add('active'); filter=b.dataset.filter; updateRentalSearchHint(); renderList();}); void loadLineRuntimeStatus(true); await loadAll(); const params=new URLSearchParams(location.search); const urlFilter=params.get('filter')||params.get('tab'); if(urlFilter){ const tab=Array.from(document.querySelectorAll('.tab')).find(x=>x.dataset.filter===urlFilter); if(tab){ document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active')); tab.classList.add('active'); filter=urlFilter; renderList(); } } const appId=params.get('applicationId')||params.get('appId'); const contractId=params.get('contractId'); const anyId=params.get('id'); const restored=history.state?.rentalDetail;
+      if(restored?.kind==='draft') startAdminDraft();
+      else if(restored && (restored.kind==='application'?applications:contracts).some(row=>row.__id===restored.id)) selectItem(restored.kind,restored.id);
+      else if(appId){ openRentalApplication(appId); } else if(contractId){ selectItem('contract', contractId); } else if(anyId){ const app=applications.find(x=>x.__id===anyId||x.applicationNo===anyId); const c=contracts.find(x=>x.__id===anyId||x.contractNo===anyId); if(app) openRentalApplication(app.__id); else if(c) selectItem('contract', c.__id); } }
     async function loadLineRuntimeStatus(silent){ try{ const r=await R.call('rentalLineRuntimeStatusHttp',{}); lineRuntime=Object.assign({loaded:true,error:''},r||{}); }catch(e){ lineRuntime={loaded:true,error:e.message||String(e),lineTokenConfigured:null,managerLineConfigured:null}; if(!silent) R.toast('LINE 狀態檢查失敗：'+lineRuntime.error,false); } return lineRuntime; }
     window.refreshRentalLineRuntime=async function(){ await loadLineRuntimeStatus(false); const box=R.qs('rentalLineRuntimeBox'); if(box) box.outerHTML=lineRuntimeHtml(currentNotificationContext({})); if(!lineRuntime.error) R.toast(lineRuntime.lineTokenConfigured?'通知狀態已重新檢查。':'LINE 系統設定尚未完成，請先檢查部署設定。',!!lineRuntime.lineTokenConfigured); };
     async function loadAll(){ rentalDataState='loading'; renderStats(); renderList(); try{ const rows=await Promise.all([R.all('rentalApplications',800),R.all('rentalContracts',800)]); [applications,contracts]=rows;
@@ -262,7 +297,7 @@
       }
       contracts=contracts.map(c=>{
         const app=byApplication.get(c.applicationId)||byApplication.get(c.applicationNo)||byContract.get(c.__id)||byContract.get(c.contractNo);
-        return app?Object.assign({},c,{applicationNo:app.applicationNo||c.applicationNo||app.__id}):c;
+        return app?Object.assign({},c,{applicationNo:app.applicationNo||c.applicationNo||app.__id, listAddress:R.clean(app.customerAddress)||R.clean(app.address), listShippingAddress:R.clean(app.shippingAddress)}):c;
       });
        rentalDataState='ready'; applications.sort((a,b)=>R.clean(b.createdAtText||'').localeCompare(R.clean(a.createdAtText||''))); contracts.sort((a,b)=>R.clean(b.updatedAtText||b.createdAtText||'').localeCompare(R.clean(a.updatedAtText||a.createdAtText||''))); renderStats(); renderList(); R.toast('資料已更新。', true); }catch(e){ rentalDataState='error'; renderStats(); renderList(); R.toast('租賃資料尚未載入，畫面上的數量尚未確認。'+(e.message||''), false); } }
     window.retryRentalLoad=loadAll;
@@ -293,7 +328,7 @@
     function passFilter(x,filterName=filter){ const st=R.clean(x.status); const converted=(x.kind==='application' && (['已轉正式契約','converted'].includes(st) || x.linkedContractId || x.contractId)); if(filterName==='pending')return window.ManagementPendingRecords.rentalPending(x); if(filterName==='all') return !converted && !['已取消','取消申請','已封存','封存','archived'].includes(st); if(filterName==='new') return x.kind==='application' && !converted && !['已取消','取消申請'].includes(st) && (['待店家確認','主管確認中','新申請','草稿',''].includes(st)||!st); if(filterName==='send') return false; if(filterName==='sign') return isWaitingSendFormalLink(x) || (x.kind==='contract' && ['待客人補資料','待客人簽署','待簽署','formal_sent','pending_customer','待紙本簽署','紙本已上傳待確認'].includes(st)); if(filterName==='payment') return isPaymentPendingContract(x); if(filterName==='reminder') return isReminderRental(x); if(filterName==='overdue') return isOverdueRental(x); if(filterName==='active') return isActiveRentalContract(x); if(filterName==='renewal') return isRenewalPendingContract(x); if(filterName==='return') return x.kind==='contract' && ['退租申請中','退租待安排','待收回'].includes(st); if(filterName==='returned') return x.kind==='contract' && st==='已退租'; if(filterName==='cancelled') return ['已取消','取消申請','已封存','封存','archived'].includes(st); return true; }
     function normalizedRentalSearchPart(value){ return R.clean(value).toLowerCase(); }
     function compactRentalSearchPart(value){ return normalizedRentalSearchPart(value).replace(/[\s\-－—–_\/|｜()（）.,，。:：]+/g,''); }
-    function rentalSearchText(r){ r=r||{}; const equipmentItems=Array.isArray(r.equipmentItems)?r.equipmentItems.map(x=>[x&&x.name,x&&x.equipmentName,x&&x.note].filter(Boolean).join(' ')).join(' '):''; const typeLabel=R.rentalTypeLabel(r.rentalType); const typeAliases=r.rentalType==='digitalPiano'?'電鋼琴 數位鋼琴 電子琴 piano digitalpiano':(r.rentalType==='electronicDrum'?'電子鼓 電子爵士鼓 drum electronicdrum':'其他設備'); return [r.customerName,r.partyAName,r.companyName,r.customerPhone,r.phone,r.mobile,r.customerEmail,r.email,r.customerAddress,r.shippingAddress,r.address,r.customerIdNumber,r.applicationNo,r.contractNo,r.applicationId,r.contractId,r.__id,r.status,typeLabel,typeAliases,r.rentalItem,r.equipmentCategory,r.equipmentBrand,r.brand,r.equipmentModel,r.modelName,r.equipmentName,r.serialNo,r.includedItems,equipmentItems,r.internalAssetName,r.internalEquipmentCode,r.internalEquipmentName,r.buildingName,r.floorNote,r.shippingMethod,r.deliveryMethod,r.preferredDate,r.deliveryDate,r.startDate,r.endDate,r.adminNote,r.note].filter(v=>v!==undefined&&v!==null&&v!=='').join(' '); }
+    function rentalSearchText(r){ r=r||{}; const equipmentItems=Array.isArray(r.equipmentItems)?r.equipmentItems.map(x=>[x&&x.name,x&&x.equipmentName,x&&x.note].filter(Boolean).join(' ')).join(' '):''; const typeLabel=R.rentalTypeLabel(r.rentalType); const typeAliases=r.rentalType==='digitalPiano'?'電鋼琴 數位鋼琴 電子琴 piano digitalpiano':(r.rentalType==='electronicDrum'?'電子鼓 電子爵士鼓 drum electronicdrum':'其他設備'); return [r.customerName,r.partyAName,r.companyName,r.customerPhone,r.phone,r.mobile,r.customerEmail,r.email,r.customerAddress,r.shippingAddress,r.address,r.listAddress,r.listShippingAddress,r.customerIdNumber,r.applicationNo,r.contractNo,r.applicationId,r.contractId,r.__id,r.status,typeLabel,typeAliases,r.rentalItem,r.equipmentCategory,r.equipmentBrand,r.brand,r.equipmentModel,r.modelName,r.equipmentName,r.serialNo,r.includedItems,equipmentItems,r.internalAssetName,r.internalEquipmentCode,r.internalEquipmentName,r.buildingName,r.floorNote,r.shippingMethod,r.deliveryMethod,r.preferredDate,r.deliveryDate,r.startDate,r.endDate,r.adminNote,r.note].filter(v=>v!==undefined&&v!==null&&v!=='').join(' '); }
     function matchesRentalSearch(r,query){ let cached=rentalSearchCache.get(r); if(!cached){const full=normalizedRentalSearchPart(rentalSearchText(r));cached={full,compact:compactRentalSearchPart(full)};rentalSearchCache.set(r,cached);} const {full,compact}=cached; const tokens=normalizedRentalSearchPart(query).split(/\s+/).filter(Boolean); return tokens.length>0 && tokens.every(token=>full.includes(token)||compact.includes(compactRentalSearchPart(token))); }
     function isConvertedApplicationRow(r){ const st=R.clean((r&&r.status)||''); return !!(r&&r.kind==='application'&&(['已轉正式契約','converted'].includes(st)||r.linkedContractId||r.contractId)); }
     function updateRentalSearchHint(){ const input=R.qs('rentalSearchInput'); const clear=R.qs('rentalSearchClear'); const q=R.clean((input&&input.value)||searchKeyword); searchKeyword=q; if(clear) clear.disabled=!q; }
@@ -349,7 +384,10 @@
         const actionNote=isPaymentPendingContract(r)?'<br><span class="admin-action-note">客人已補資料，待確認付款</span>':'';
         const deliveryLine=deliverySummaryText(r);
         const expiry=rentalExpiryLabel(r);
-        return `<div class="item" onclick="selectItem('${r.kind}','${R.esc(r.__id)}')"><div class="item-title">${r.kind==='application'?'申請':'合約'}｜${R.esc(r.customerName||r.partyAName||'未填姓名')}</div><div class="item-sub"><span class="status ${cls}">${R.esc(displayStatus)}</span> ${R.esc(R.rentalTypeLabel(r.rentalType))}<br>${R.caseNumbersHtml(r,r.kind)}<br>${R.esc(r.customerPhone||'')}｜${R.esc(deliveryLine)}${actionNote}${expiry?'<br><strong class="'+(isOverdueRental(r)?'admin-action-note':'')+'">'+R.esc(expiry)+'</strong>':''}${internal?'<br>'+R.esc(internal):''}</div></div>`;
+        const home=R.clean(r.customerAddress)||R.clean(r.address)||r.listAddress;
+        const shipping=R.clean(r.shippingAddress)||r.listShippingAddress;
+        const address=home?'住址：'+home:shipping?'配送地址：'+shipping:'住址未填';
+        return `<button type="button" class="item" data-kind="${R.esc(r.kind)}" data-id="${R.esc(r.__id)}" onclick="selectItem(this.dataset.kind,this.dataset.id)"><span class="case-heading"><span class="item-title">${r.kind==='application'?'申請':'合約'}｜${R.esc(r.customerName||r.partyAName||'未填姓名')}</span><span class="case-detail-link">詳細資料 ›</span></span><span class="item-sub"><span class="status ${cls}">${R.esc(displayStatus)}</span> ${R.esc(R.rentalTypeLabel(r.rentalType))}<br>${R.caseNumbersHtml(r,r.kind)}<br>${R.esc(r.customerPhone||'')}｜${R.esc(deliveryLine)}<br>${R.esc(address)}${actionNote}${expiry?'<br><strong class="'+(isOverdueRental(r)?'admin-action-note':'')+'">'+R.esc(expiry)+'</strong>':''}${internal?'<br>'+R.esc(internal):''}</span></button>`;
       }).join('');
     }
     function openRentalApplication(id){
@@ -358,7 +396,48 @@
       if(contract) selectItem('contract',contract.__id);
       else if(app) selectItem('application',app.__id);
     }
-    window.selectItem=function(kind,id){ selected=kind==='application'?applications.find(x=>x.__id===id):contracts.find(x=>x.__id===id); if(!selected) return; if(kind==='application') renderApplication(selected); else renderContract(selected); const pane=document.querySelector('.layout>main'); if(pane)pane.scrollTop=0; };
+    let rentalListScroll=0, lastRentalCard=null;
+    function openCaseView(kind,id,name){
+      const mobile=window.matchMedia('(max-width:760px)').matches;
+      if(mobile && !document.body.classList.contains('rental-case-open')){
+        rentalListScroll=window.scrollY;
+        lastRentalCard={kind,id};
+        if(!history.state?.rentalDetail) history.pushState({...history.state,rentalDetail:{kind,id}},'');
+      }
+      document.body.classList.add('rental-case-open');
+      R.qs('mobileCaseName').textContent=name||'租賃詳細資料';
+      const pane=document.querySelector('.layout>main');
+      pane.scrollTop=0;
+      if(mobile){
+        window.scrollTo(0,0);
+        R.qs('rentalListBack').focus({preventScroll:true});
+      }
+    }
+    function displayRentalList(){
+      document.body.classList.remove('rental-case-open');
+      if(!window.matchMedia('(max-width:760px)').matches) return;
+      const card=lastRentalCard && Array.from(R.qs('list').querySelectorAll('[data-kind]')).find(
+        row=>row.dataset.kind===lastRentalCard.kind && row.dataset.id===lastRentalCard.id);
+      (card||R.qs('rentalSearchInput')).focus({preventScroll:true});
+      window.scrollTo(0,rentalListScroll);
+    }
+    function returnToRentalList(){
+      if(history.state?.rentalDetail) history.back();
+      else displayRentalList();
+    }
+    window.addEventListener('popstate',event=>{
+      const target=event.state?.rentalDetail;
+      if(target?.kind==='draft') startAdminDraft();
+      else if(target) selectItem(target.kind,target.id);
+      else displayRentalList();
+    });
+    window.selectItem=function(kind,id){
+      selected=(kind==='application'?applications:contracts).find(row=>row.__id===id);
+      if(!selected) return;
+      openCaseView(kind,id,selected.customerName||selected.partyAName);
+      if(kind==='application') renderApplication(selected);
+      else renderContract(selected);
+    };
     function equipmentFromNeed(app){ const type=R.clean(app.rentalType); const t=R.clean(app.otherEquipmentNeed); if(type==='other' && t) return [{name:t,note:'客人初步需求'}]; const defaults=R.parseEquipmentItems({rentalType:type}); if(t && !defaults.some(x=>R.clean(x.name)===t)) defaults.unshift({name:t,note:'客人初步需求'}); return defaults; }
     function normalizeLineConfirmText(text, appNo){ const raw=String(text||'').trim(); const key=String(appNo||'').trim(); if(raw && /^設備租賃申請\s+\S+$/i.test(raw)) return raw; const m=raw.match(/(?:設備租賃申請|租賃申請|租賃申請編號|申請編號|訂單編號|訂單)\s*[:：]?\s*([A-Za-z0-9_-]+)/i); return '設備租賃申請 '+((m&&m[1])?m[1].trim():key); }
 
@@ -420,7 +499,7 @@
       const floorExtraFee=Number(app.floorExtraFee||adminFloorExtraFee(floorNote)||0);
       return {
         applicationId:app.__id, applicationNo:app.applicationNo, source:'application', stage:'formal-draft', rentalType:type, contractTitle:R.defaultTitle(type),
-        customerName:app.customerName, customerPhone:app.customerPhone, customerEmail:app.customerEmail, customerAddress:app.customerAddress,
+        customerName:app.customerName, customerPhone:app.customerPhone, customerEmail:app.customerEmail, customerAddress:app.customerAddress||app.address,
         buildingName:app.buildingName||'', floorNote, floorExtraFee, floorExtraFeeText:app.floorExtraFeeText||adminFloorFeeText(floorNote),
         notificationPreference:app.notificationPreference||app.preferredContactMethod||'', emailVerified:app.emailVerified===true, emailLinkStatus:app.emailLinkStatus||'', emailVerifyToken:app.emailVerifyToken||'',
         customerIdNumber:app.customerIdNumber||'', customerLineUserId:app.customerLineUserId||app.lineUserId||'', lineDisplayName:app.lineDisplayName,
@@ -430,10 +509,10 @@
         equipmentItems:equipmentFromNeed(app), includedItems:app.otherEquipmentNeed||R.defaultIncludedItems(type), status:'待客人補資料', adminNote:app.note||''
       };
     }
-    function startAdminDraft(){ const c={source:'admin',stage:'draft',rentalType:'digitalPiano',contractTitle:R.defaultTitle('digitalPiano'),customerName:'',customerPhone:'',customerEmail:'',notificationPreference:'both',emailVerified:false,emailLinkStatus:'',customerAddress:'',periods:1,periodDays:90,rentalMethod:'實體租用',startDate:'',endDate:'',rentFee:'',shippingFee:0,depositFee:'',equipmentItems:R.parseEquipmentItems({rentalType:'digitalPiano'}),status:'草稿'}; renderContract(c); R.toast('已開啟店家代填租賃單。',true); }
+    function startAdminDraft(){ const c={source:'admin',stage:'draft',rentalType:'digitalPiano',contractTitle:R.defaultTitle('digitalPiano'),customerName:'',customerPhone:'',customerEmail:'',notificationPreference:'both',emailVerified:false,emailLinkStatus:'',customerAddress:'',periods:1,periodDays:90,rentalMethod:'實體租用',startDate:'',endDate:'',rentFee:'',shippingFee:0,depositFee:'',equipmentItems:R.parseEquipmentItems({rentalType:'digitalPiano'}),status:'草稿'}; openCaseView('draft','','店家代填租賃單'); renderContract(c); R.toast('已開啟店家代填租賃單。',true); }
     function renderApplication(app){ const c=applicationToContract(app); initializeRentalDateManualState(c); R.qs('detailBox').innerHTML=editorHtml(c, 'application'); R.qs('contractPreview').innerHTML=R.renderContractHtml(c); bindEditorPreview(); }
     function renderContract(c){ initializeRentalDateManualState(c); R.qs('detailBox').innerHTML=editorHtml(c, c.__id||c.contractId?'contract':'adminDraft'); R.qs('contractPreview').innerHTML=R.renderContractHtml(c); bindEditorPreview(); }
-    function equipmentRows(items){ items=Array.isArray(items)&&items.length?items:[{name:'',note:''}]; return items.map((x,i)=>`<div class="equipment-row" data-eq-row><div class="field"><label>設備名稱</label><input class="eq-name" value="${R.esc(x.name||x.equipmentName||'')}" placeholder="例如：電鋼琴主機"></div><button class="btn danger" type="button" onclick="removeEquipmentRow(this)">刪除</button></div>`).join(''); }
+    function equipmentRows(items){ items=Array.isArray(items)&&items.length?items:[{name:'',note:''}]; return items.map((x,i)=>`<div class="equipment-row" data-eq-row><div class="field"><label>設備名稱</label><input class="eq-name" aria-label="設備名稱" value="${R.esc(x.name||x.equipmentName||'')}" placeholder="例如：電鋼琴主機"></div><button class="btn danger" type="button" aria-label="刪除設備" title="刪除設備" onclick="removeEquipmentRow(this)"><span class="equipment-remove-text">刪除</span><span class="equipment-remove-icon" aria-hidden="true">×</span></button></div>`).join(''); }
 
     function countValueOrNull(v){ const raw=R.clean(v); if(raw==='') return null; const n=Number(raw); return Number.isFinite(n) && n>=0 ? Math.floor(n) : null; }
     function positivePeriodCount(v){ const n=Number(R.clean(v)); return Math.max(1, Math.min(10, Number.isFinite(n)?Math.floor(n):1)); }
@@ -589,7 +668,7 @@
       <input type="hidden" id="status" value="${R.esc(c.status||'草稿')}">
       <section class="editor-section section-contract"><h3 class="section-title">① 合約與客人資料</h3>
         <div class="rental-type-selector"><span class="rental-type-selector-title">租賃設備類別（請先選擇）</span><div class="rental-type-grid"><button class="rental-type-choice ${currentType==='digitalPiano'?'active':''}" type="button" data-rental-type-choice="digitalPiano" aria-pressed="${currentType==='digitalPiano'?'true':'false'}" onclick="setAdminRentalType('digitalPiano')">電鋼琴</button><button class="rental-type-choice ${currentType==='electronicDrum'?'active':''}" type="button" data-rental-type-choice="electronicDrum" aria-pressed="${currentType==='electronicDrum'?'true':'false'}" onclick="setAdminRentalType('electronicDrum')">電子鼓</button><button class="rental-type-choice ${currentType==='other'?'active':''}" type="button" data-rental-type-choice="other" aria-pressed="${currentType==='other'?'true':'false'}" onclick="setAdminRentalType('other')">其他設備</button></div><select id="rentalType" class="rental-type-native" aria-hidden="true" tabindex="-1"><option value="digitalPiano" ${currentType==='digitalPiano'?'selected':''}>電鋼琴</option><option value="electronicDrum" ${currentType==='electronicDrum'?'selected':''}>電子鼓</option><option value="other" ${currentType==='other'?'selected':''}>其他設備</option></select></div>
-        <div class="row2"><div class="field"><label>客人姓名 / 公司</label><input id="customerName" value="${R.esc(c.customerName)}"></div><div class="field"><label>電話</label><input id="customerPhone" value="${R.esc(c.customerPhone)}"></div></div><input type="hidden" id="notificationPreference" value="${R.esc(pref)}"><div class="field"><label>Email</label><input id="customerEmail" value="${R.esc(c.customerEmail)}"></div><input type="hidden" id="customerLineUserId" value="${R.esc(c.customerLineUserId||c.lineUserId||'')}"><input type="hidden" id="emailVerified" value="${R.emailVerified(c)?'true':'false'}"><input type="hidden" id="emailLinkStatus" value="${R.esc(c.emailLinkStatus||'')}"><input type="hidden" id="emailVerifyToken" value="${R.esc(c.emailVerifyToken||'')}"><div class="row2"><div class="field"><label>身分證 / 統編</label><input id="customerIdNumber" value="${R.esc(c.customerIdNumber)}"></div><div class="field"><label>地址</label><input id="customerAddress" value="${R.esc(c.customerAddress)}"></div></div>
+        <div class="row2"><div class="field"><label>客人姓名 / 公司</label><input id="customerName" value="${R.esc(c.customerName)}"></div><div class="field"><label>電話</label><input id="customerPhone" value="${R.esc(c.customerPhone)}"></div></div><input type="hidden" id="notificationPreference" value="${R.esc(pref)}"><div class="field"><label>Email</label><input id="customerEmail" value="${R.esc(c.customerEmail)}"></div><input type="hidden" id="customerLineUserId" value="${R.esc(c.customerLineUserId||c.lineUserId||'')}"><input type="hidden" id="emailVerified" value="${R.emailVerified(c)?'true':'false'}"><input type="hidden" id="emailLinkStatus" value="${R.esc(c.emailLinkStatus||'')}"><input type="hidden" id="emailVerifyToken" value="${R.esc(c.emailVerifyToken||'')}"><div class="row2"><div class="field field-wide"><label>身分證 / 統編</label><input id="customerIdNumber" value="${R.esc(c.customerIdNumber)}"></div><div class="field field-wide"><label>地址</label><input id="customerAddress" value="${R.esc(c.customerAddress||c.address||c.listAddress)}"></div></div>
       </section>
       <section class="editor-section section-equipment"><h3 class="section-title">② 主要出租設備與租賃條件</h3>
         <div class="row3"><div class="field"><label>主要租賃品項</label><input id="rentalItem" value="${R.esc(c.rentalItem||c.equipmentCategory||R.rentalTypeLabel(c.rentalType))}"></div><div class="field"><label>品牌</label><input id="equipmentBrand" value="${R.esc(c.equipmentBrand||c.brand||'')}"></div><div class="field"><label>型號</label><input id="equipmentModel" value="${R.esc(c.equipmentModel||c.modelName||c.equipmentName||'')}"></div></div>
@@ -1215,6 +1294,7 @@ ${url}
         await loadAll();
         R.qs('detailBox').innerHTML='<h2 style="margin-top:0">請選擇左側案件</h2><div class="muted">申請已取消，可在「已取消」分頁查看。</div>';
         R.qs('contractPreview').innerHTML='';
+        if(document.body.classList.contains('rental-case-open')) returnToRentalList();
       }catch(e){ R.toast(e.message||String(e), false); }
     };
     function confirmPermanentDelete(label, extra){
@@ -1238,6 +1318,7 @@ ${url}
         await loadAll();
         R.qs('detailBox').innerHTML='<h2 style="margin-top:0">請選擇左側案件</h2><div class="muted">申請已永久刪除。</div>';
         R.qs('contractPreview').innerHTML='';
+        if(document.body.classList.contains('rental-case-open')) returnToRentalList();
       }catch(e){ R.toast(e.message||String(e), false); }
     };
     window.deleteContract=async function(){
@@ -1251,6 +1332,7 @@ ${url}
         await loadAll();
         R.qs('detailBox').innerHTML='<h2 style="margin-top:0">請選擇左側案件</h2><div class="muted">合約已永久刪除。</div>';
         R.qs('contractPreview').innerHTML='';
+        if(document.body.classList.contains('rental-case-open')) returnToRentalList();
       }catch(e){ R.toast(e.message||String(e), false); }
     };
 
@@ -1385,6 +1467,7 @@ ${url}
         await loadAll();
         R.qs('detailBox').innerHTML='<h2 style="margin-top:0">請選擇左側案件</h2><div class="muted">案件已完全刪除。</div>';
         R.qs('contractPreview').innerHTML='';
+        if(document.body.classList.contains('rental-case-open')) returnToRentalList();
       }catch(e){ R.toast(e.message||String(e), false); }
     };
 
