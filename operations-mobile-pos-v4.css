@@ -299,3 +299,82 @@
     grid-template-columns:1fr 1fr!important;
   }
 }
+
+@media(max-width:600px){
+  body.ops-body .ops-v10-sales-top,
+  body.ops-body .ops-v10-sales-body{
+    padding:7px;
+  }
+  body.ops-body .ops-v10-sales-top-grid,
+  body.ops-body .ops-v8-sales-workspace{
+    gap:7px!important;
+  }
+  body.ops-body .ops-v10-sales-type-block{
+    padding-top:6px!important;
+  }
+  body.ops-body .ops-v10-sales-label{
+    margin-bottom:3px;
+  }
+  body.ops-body .ops-v10-sales-customer-block>.ops-pos-customer-v5{
+    padding:0;
+    margin:0;
+  }
+  body.ops-body .ops-v10-sales-customer-block .ops-customer-mode-grid,
+  body.ops-body .ops-v10-sales-type-block .ops-v8-sales-modes{
+    grid-template-columns:repeat(3,minmax(0,1fr))!important;
+    gap:4px!important;
+  }
+  body.ops-body .ops-v10-sales-customer-block .ops-customer-mode-grid button,
+  body.ops-body .ops-v10-sales-type-block .ops-v8-sales-modes button{
+    min-height:36px;
+    padding:3px;
+    font-size:13px;
+    overflow-wrap:anywhere;
+  }
+  body.ops-body .ops-v8-sales-search-card,
+  body.ops-body .ops-v8-sales-cart-card{
+    padding:8px;
+  }
+  body.ops-body .ops-v8-sales-workspace .ops-v8-section-head{
+    align-items:center;
+    margin-bottom:5px;
+  }
+  body.ops-body .ops-v8-sales-workspace .ops-v8-section-head h2{
+    font-size:16px;
+  }
+  body.ops-body .ops-v8-sales-searchbar{
+    margin-bottom:4px!important;
+  }
+  body.ops-body #posSearch{
+    font-size:16px;
+  }
+  body.ops-body .ops-v8-sales-search-grid .ops-pos-number-pad{
+    grid-template-rows:repeat(2,36px)!important;
+    gap:4px!important;
+    margin:4px 0!important;
+  }
+  body.ops-body .ops-v8-sales-search-grid .ops-pos-number-pad button{
+    height:36px!important;
+    min-height:36px!important;
+  }
+  body.ops-body .ops-v8-sales-search-grid .ops-pos-products{
+    margin-top:4px!important;
+  }
+  body.ops-body .ops-v8-sales-search-empty,
+  body.ops-body .ops-v8-cart-empty{
+    min-height:32px;
+    padding:5px 8px;
+  }
+  body.ops-body .ops-v8-sales-search-empty b,
+  body.ops-body .ops-v8-cart-empty b{
+    margin:0;
+  }
+  body.ops-body .ops-v8-sales-cart-card .ops-inline-checkout{
+    margin-top:8px;
+    padding-top:8px;
+  }
+  body.ops-body .ops-inline-checkout .ops-checkout-block,
+  body.ops-body .ops-inline-checkout .ops-checkout-fields{
+    margin-bottom:7px;
+  }
+}
