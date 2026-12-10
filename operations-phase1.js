@@ -3348,7 +3348,7 @@ function posCustomerBarV5(){
       const buyer=mode==='company'?'<div class="ops-checkout-fields"><label>公司統編<input class="ops-input" name="invoiceBuyer" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" required value="'+attr(state.checkoutInvoiceBuyer)+'"></label><label>公司抬頭<input class="ops-input" name="invoiceBuyerName" maxlength="60" required value="'+attr(state.checkoutInvoiceName)+'"></label></div>':'';
       const delivery=ready&&mode!=='none'?'<div class="ops-checkout-fields"><label>載具條碼（選填）<input class="ops-input" name="invoiceCarrier" autocapitalize="characters" maxlength="16" value="'+attr(state.invoiceDelivery?.carrier||'')+'" placeholder="手機條碼或自然人憑證條碼"></label>'+(mode==='personal'?'<label>捐贈碼（選填）<input class="ops-input" name="invoiceDonation" inputmode="numeric" pattern="[0-9]{3,8}" maxlength="8" value="'+attr(state.invoiceDelivery?.donation||'')+'"></label>':'')+'</div>':'';
       const audit=state.invoiceTransport?.audit;
-      const auditMessage=!sandbox&&audit?.review?'<p role="alert">發票對帳有 '+Number(audit.review)+' 批需核對，請至 Turnkey 查看逐批回執及日彙總。</p>':'';
+      const auditMessage=!sandbox&&audit&&(audit.review||audit.missing)?'<p role="alert">發票對帳待核對：逐批回執或日彙總 '+Number(audit.review||0)+' 批，昨日尚未傳出的單據 '+Number(audit.missing||0)+' 筆。請查看 Turnkey 傳輸紀錄。</p>':'';
       return (sandbox?'<input type="hidden" name="invoiceTest" value="yes">':'')+'<div class="ops-checkout-block" role="group" aria-label="電子發票"><b>電子發票</b><div class="ops-choice-grid">'+options+'</div>'+buyer+delivery+auditMessage+(!ready?'<p>正式開票服務尚未啟用或已離線，目前僅能結帳。</p>':'')+'</div>';
     }
   }

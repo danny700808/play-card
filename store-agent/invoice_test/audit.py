@@ -1,6 +1,7 @@
 """Reconcile a day's archived Turnkey uploads against both official receipt types."""
 import argparse
 import json
+from collections import Counter
 from datetime import date
 from pathlib import Path
 from xml.etree import ElementTree as ET
@@ -37,6 +38,38 @@ def reconcile(root, day):
                 status = "雙回執相符" if counts == [str(count),str(count),"0"] else "日彙總筆數需核對"
             rows.append(dict(batch=token, count=count, processCode=code, status=status))
     return rows
+
+
+def unmatched_local(root, db, day):
+    """Identify exact locally reserved XML documents absent from the signed upload archive."""
+    expected = db.execute("SELECT kind, payload FROM outbox WHERE date=?", (day,)).fetchall()
+    if not expected:
+        return 0
+    def signature(node):
+        return tuple((el.tag,el.text or "") for el in node.iter() if len(el)==0)
+    sent = Counter()
+    folder = root / "Pack/B2SSTORAGE/BAK"
+    sent_folder = root / "SendFile/B2SSTORAGE/BAK"
+    # A late transmission can belong to a prior-day checkout.
+    for archive in sorted(folder.glob("[0-9]*")):
+        if archive.name < day:
+            continue
+        for path in archive.rglob("*"):
+            if not path.is_file() or not (sent_folder/path.relative_to(folder)).is_file():
+                continue
+            content = path.read_bytes().strip()
+            if content.startswith(b"<?xml"):
+                content = content.split(b"?>",1)[1]
+            for item in ET.fromstring(b"<batch>"+content+b"</batch>"):
+                sent[signature(item)] += 1
+    missing = 0
+    for _, payload in expected:
+        key = signature(ET.fromstring(payload))
+        if sent[key]:
+            sent[key] -= 1
+        else:
+            missing += 1
+    return missing
 
 
 if __name__ == "__main__":

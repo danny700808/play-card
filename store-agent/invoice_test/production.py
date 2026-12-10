@@ -103,16 +103,19 @@ class ProductionWorker(Worker):
         public_status = {"environment":"production", "enabled":enabled,
                          "availableUntil":int((time.time()+120)*1000)}
         if time.monotonic() >= getattr(self, "audit_due", 0):
-            from audit import reconcile
+            from audit import reconcile, unmatched_local
             from datetime import timedelta
             rows = []
             for day in (today - timedelta(days=1), today):
                 rows.extend(reconcile(self.root, day.strftime("%Y%m%d")))
+            overdue = unmatched_local(self.root,self.sql,(today-timedelta(days=1)).strftime("%Y%m%d"))
             public_status["audit"] = {
+                "missing":overdue,
                 "review": sum("需核對" in item["status"] for item in rows),
                 "waiting": sum(item["status"].startswith("待") for item in rows),
                 "checkedAt": int(time.time()*1000),
             }
+            self.status.collection("dailyAudit").document(today.strftime("%Y%m%d")).set(public_status["audit"])
             self.audit_due = time.monotonic() + 300
         self.status.set(public_status, merge=True)
 
