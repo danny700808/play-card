@@ -1165,6 +1165,7 @@ async function createCustomerNotificationQueues({ row, title, body, source, cont
     await createNotificationQueue(Object.assign({}, common, {
       queueId,
       channel: 'line',
+      ...(source === 'rental-formal-received' ? {lineImageUrl: 'https://danny700808.github.io/play-card/rental-payment-info.jpg'} : {}),
       targetLineUserId: lineId,
       targetEmail: email,
       emailFallbackEnabled: !!email,
