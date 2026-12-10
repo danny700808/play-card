@@ -3339,26 +3339,52 @@ function posCustomerBarV5(){
   function invoiceSandbox(){return !!global.YouziInvoiceTest;}
   function invoiceCheckoutFields(preorder){
     if(preorder)return '';
-    if(!invoiceSandbox()){
-      const ready=global.YouziPosInvoice?.ready(state.invoiceTransport);
+    {
+      const sandbox=invoiceSandbox();
+      const ready=sandbox||global.YouziPosInvoice?.ready(state.invoiceTransport);
       const mode=state.checkoutInvoiceMode||(ready?'personal':'none');
-      const choices=[['none','僅結帳'],['personal','個人發票（無統編）'],['company','公司發票（有統編）']];
+      const choices=[...(!sandbox?[['none','僅結帳']]:[]),['personal','個人發票（無統編）'],['company','公司發票（有統編）']];
       const options=choices.map(([value,label])=>'<label class="ops-radio-tile"><input type="radio" name="invoiceMode" value="'+value+'" '+(mode===value?'checked ':'')+(!ready&&value!=='none'?'disabled':'')+'><span>'+label+'</span></label>').join('');
       const buyer=mode==='company'?'<div class="ops-checkout-fields"><label>公司統編<input class="ops-input" name="invoiceBuyer" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" required value="'+attr(state.checkoutInvoiceBuyer)+'"></label><label>公司抬頭<input class="ops-input" name="invoiceBuyerName" maxlength="60" required value="'+attr(state.checkoutInvoiceName)+'"></label></div>':'';
-      return '<div class="ops-checkout-block" role="group" aria-label="電子發票"><b>電子發票</b><div class="ops-choice-grid">'+options+'</div>'+buyer+(!ready?'<p>正式開票服務尚未啟用或已離線，目前僅能結帳。</p>':'')+'</div>';
+      const delivery=ready&&mode!=='none'?'<div class="ops-checkout-fields"><label>載具條碼（選填）<input class="ops-input" name="invoiceCarrier" autocapitalize="characters" maxlength="16" value="'+attr(state.invoiceDelivery?.carrier||'')+'" placeholder="手機條碼或自然人憑證條碼"></label>'+(mode==='personal'?'<label>捐贈碼（選填）<input class="ops-input" name="invoiceDonation" inputmode="numeric" pattern="[0-9]{3,8}" maxlength="8" value="'+attr(state.invoiceDelivery?.donation||'')+'"></label>':'')+'</div>':'';
+      const audit=state.invoiceTransport?.audit;
+      const auditMessage=!sandbox&&audit?.review?'<p role="alert">發票對帳有 '+Number(audit.review)+' 批需核對，請至 Turnkey 查看逐批回執及日彙總。</p>':'';
+      return (sandbox?'<input type="hidden" name="invoiceTest" value="yes">':'')+'<div class="ops-checkout-block" role="group" aria-label="電子發票"><b>電子發票</b><div class="ops-choice-grid">'+options+'</div>'+buyer+delivery+auditMessage+(!ready?'<p>正式開票服務尚未啟用或已離線，目前僅能結帳。</p>':'')+'</div>';
     }
-    return '<input type="hidden" name="invoiceTest" value="yes"><label>買方統編（選填）<input class="ops-input" name="invoiceBuyer" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" placeholder="一般消費者留白"></label>';
   }
   function invoiceDetail(sale){
     const live=!!sale.posInvoice, inv=sale.posInvoice||sale.testInvoice, labels={issue:'開票',cancel:'作廢',reissue:'重開',allowance:'折讓'};
     const ok=inv.state==='accepted';
-    const message=ok?'平台已確認':inv.state==='failed'?'檢核失敗':'待平台回覆';
+    const message=ok?'平台已確認':inv.state==='failed'?'檢核失敗':inv.state==='review'?'回執待人工核對':'待平台回覆';
     const history=(inv.history||[]).map(row=>'<li>'+escapeHtml(labels[row.action]+' '+row.number+' ・ '+row.code)+'</li>').join('');
     const edit=ok&&!sale.returnedAmount?'<button class="ops-button" data-action="invoice-test-amount" data-id="'+attr(sale.id)+'">更正商品、數量或價格並重開</button>':'';
+    const formats=ok&&!inv.carrier&&!inv.donation?(inv.printFormats||[]):[];
+    const proofButtons=formats.map(format=>'<button type="button" class="ops-button" data-action="invoice-proof" data-format="'+attr(format)+'" data-id="'+attr(sale.id)+'">'+(format==='a4'?'A4 公司證明聯':'57 mm 熱感證明聯')+'</button>').join('');
     const printLink=live&&ok?'<a class="ops-button ghost" href="https://www.einvoice.nat.gov.tw/dashboard/btb/btb411w/online" target="_blank" rel="noopener">至財政部查詢／列印</a>':'';
     const buttons=ok&&Number(sale.returnedAmount||0)<sale.total?'<button type="button" class="ops-button" data-action="sale-return" data-id="'+attr(sale.id)+'">客人退貨／開立折讓</button>':'';
     const correction=ok&&!sale.returnedAmount?'<details><summary>更正統編或抬頭並重開</summary><form id="invoiceCorrectionForm" data-id="'+attr(sale.id)+'" data-revision="'+Number(inv.revision)+'"><label>更正後買方統編（一般消費者留白）<input class="ops-input" name="buyer" pattern="[0-9]{8}" maxlength="8" value="'+attr(inv.buyer==='0000000000'?'':inv.buyer)+'"></label>'+(live?'<label>更正後買方名稱<input class="ops-input" name="buyerName" maxlength="60" value="'+attr(inv.buyer==='0000000000'?'':inv.buyerName)+'"></label>':'')+'<label>更正原因<input class="ops-input" name="reason" required maxlength="20"></label><button type="submit" class="ops-button">作廢並重開'+(live?'電子':'測試')+'發票</button></form></details>':'';
-    openDrawer(live?'銷售單與電子發票':'銷售單與測試發票',sale.saleNo,'<p>銷售金額 '+money(sale.total)+' ・ 已退款 '+money(sale.returnedAmount||0)+'</p><p>'+escapeHtml(labels[inv.action]+' ・ '+message)+'</p><ol>'+history+'</ol>'+escapeHtml(inv.error||'')+printLink+correction+edit+buttons+'<button class="ops-button ghost" data-action="invoice-test-refresh" data-id="'+attr(sale.id)+'">更新回執</button>');
+    openDrawer(live?'銷售單與電子發票':'銷售單與測試發票',sale.saleNo,'<p>銷售金額 '+money(sale.total)+' ・ 已退款 '+money(sale.returnedAmount||0)+'</p><p>'+escapeHtml(labels[inv.action]+' ・ '+message)+'</p><ol>'+history+'</ol>'+escapeHtml(inv.error||inv.printError||'')+proofButtons+printLink+correction+edit+buttons+'<button class="ops-button ghost" data-action="invoice-test-refresh" data-id="'+attr(sale.id)+'">更新回執</button>');
+  }
+  async function openInvoiceProof(id,format){
+    const tab=global.open('about:blank','_blank');
+    if(!tab)throw Error('請允許開啟列印視窗');
+    tab.opener=null;
+    try{
+      const saleRef=state.db.collection(COLLECTIONS.sales).doc(id);
+      const pdf=await state.db.runTransaction(async tx=>{
+        const sale=(await tx.get(saleRef)).data(),invoice=sale?.posInvoice||sale?.testInvoice;
+        if(!invoice||invoice.state!=='accepted'||invoice.carrier||invoice.donation||!invoice.printFormats?.includes(format))throw Error('這張發票目前無法列印');
+        const folder=saleRef.collection('invoiceProofs'),ledger=folder.doc(invoice.number+'-opened');
+        const history=await tx.get(ledger),copy=history.exists;
+        const file=await tx.get(folder.doc(invoice.number+'-'+format+(copy?'-copy':'')));
+        if(!file.exists)throw Error('尚未取得列印檔');
+        tx.set(ledger,{count:(history.data()?.count||0)+1,format,openedAt:serverTimestamp(),openedBy:userLabel()});
+        return file.data().pdf.toUint8Array();
+      });
+      const url=URL.createObjectURL(new Blob([pdf],{type:'application/pdf'}));
+      tab.location.replace(url);
+      setTimeout(()=>URL.revokeObjectURL(url),600000);
+    }catch(err){tab.close();throw err;}
   }
   async function refreshInvoiceDetail(id){
     const doc=await state.db.collection(COLLECTIONS.sales).doc(id).get();
@@ -6928,10 +6954,11 @@ executionPolicy:{workflowVersion:PRODUCT_LISTING_WORKFLOW_VERSION,imageStandardV
     if(!preorder&&paymentChoice!=='paid'&&requestedPoints>0)throw new Error('未收款不能使用點數');
     const testCheckout=data.get('invoiceTest')==='yes'&&!preorder;
     const invoiceMode=data.get('invoiceMode')||'none';
-    const liveCheckout=!preorder && (invoiceMode==='personal'||invoiceMode==='company'||data.get('invoiceLive')==='yes');
+    const liveCheckout=!preorder && !testCheckout && (invoiceMode==='personal'||invoiceMode==='company'||data.get('invoiceLive')==='yes');
     const buyer=invoiceMode==='personal'?'':clean(data.get('invoiceBuyer'));
     const buyerName=invoiceMode==='personal'?'':clean(data.get('invoiceBuyerName'));
-    if(liveCheckout&&invoiceMode==='company'&&!buyer)throw Error('請填寫八碼公司統編');
+    const carrier=clean(data.get('invoiceCarrier')),donation=clean(data.get('invoiceDonation'));
+    if((liveCheckout||testCheckout)&&invoiceMode==='company'&&!buyer)throw Error('請填寫八碼公司統編');
     if(!preorder&&!testCheckout&&!liveCheckout&&state.checkoutInvoiceMode&&state.checkoutInvoiceMode!=='none')throw Error('開票狀態已變動，請重新選擇結帳方式');
     if(liveCheckout && (invoiceSandbox() || !global.YouziPosInvoice))throw Error('正式開票服務尚未就緒');
     const withInvoice=testCheckout||liveCheckout;
@@ -6939,9 +6966,9 @@ executionPolicy:{workflowVersion:PRODUCT_LISTING_WORKFLOW_VERSION,imageStandardV
     let testSaleId;
     if(withInvoice){
       if(testCheckout&&!invoiceSandbox())throw Error('請使用發票測試櫃台');
-      if(testCheckout)global.YouziInvoiceTest.initial(data.get('invoiceBuyer'),1);
-      else global.YouziPosInvoice.initial(buyer,buyerName,1);
-      const key=JSON.stringify([state.cart,customerId,paymentChoice,discount,requestedPoints,data.get('invoiceBuyer'),data.get('invoiceBuyerName'),data.get('paymentMethod'),data.get('receivedAmount')]);
+      if(testCheckout)global.YouziInvoiceTest.initial(buyer,1,buyerName,carrier,donation);
+      else global.YouziPosInvoice.initial(buyer,buyerName,1,carrier,donation);
+      const key=JSON.stringify([state.cart,customerId,paymentChoice,discount,requestedPoints,carrier,donation,data.get('invoiceBuyer'),data.get('invoiceBuyerName'),data.get('paymentMethod'),data.get('receivedAmount')]);
       const previous=JSON.parse(sessionStorage.getItem(retryKey)||'null');
       testSaleId=previous&&previous.key===key?previous.id:crypto.randomUUID();
       sessionStorage.setItem(retryKey,JSON.stringify({key,id:testSaleId}));
@@ -6954,7 +6981,7 @@ executionPolicy:{workflowVersion:PRODUCT_LISTING_WORKFLOW_VERSION,imageStandardV
       const refs=state.cart.map(function(item){return state.db.collection(COLLECTIONS.products).doc(item.productId);}),readResults=await Promise.all(refs.map(function(ref){return tx.get(ref);}).concat(customerRef?[tx.get(customerRef)]:[])),snaps=readResults.slice(0,refs.length);const customerSnap=customerRef?readResults[refs.length]:null,customerRaw=customerSnap&&customerSnap.exists?(customerSnap.data()||{}):null;if(customerRef&&!customerRaw)throw new Error('找不到客戶');
       const prepared=[];let subtotal=0,costTotal=0,unknownCostQty=0;snaps.forEach(function(snap,index){if(!snap.exists)throw new Error('商品主檔不存在：'+state.cart[index].name);const raw=snap.data()||{},item=state.cart[index],current=Number(raw.currentStock||0),qty=Math.max(1,Math.round(Number(item.qty||0))),unitPrice=Math.max(0,Number(item.unitPrice||0)),fifo=preorder?estimatePreorderCost(raw,qty):consumeFifo(raw,qty,true);if(preorder&&fifo.unknownCostQty>0)throw new Error(item.name+' 尚未設定成本，請先在商品主檔填入成本再建立預購');subtotal+=qty*unitPrice;costTotal+=fifo.costTotal;unknownCostQty+=fifo.unknownCostQty;prepared.push({ref:refs[index],raw:raw,item:item,qty:qty,current:current,unitPrice:unitPrice,fifo:fifo});});
       const customer=customerRaw?normalizeCustomer(Object.assign({__id:customerId},customerRaw)):null,maxPoints=preorder?0:maxRedeemablePoints(customer,Math.max(0,subtotal-discount)),activeRule=membershipRuleForDate(soldAt),redeemStep=Math.max(1,Math.floor(Number(activeRule.redeemPoints||1)));if(requestedPoints>maxPoints)throw new Error('可使用點數不足');if(requestedPoints%redeemStep!==0)throw new Error('點數請依設定單位使用');const pointsRedeemed=requestedPoints,pointValue=pointDiscount(pointsRedeemed,soldAt),orderTotal=Math.max(0,subtotal-discount-pointValue),enteredReceived=numberOrNull(data.get('receivedAmount')),receivedAmount=preorder?Math.min(orderTotal,Math.max(0,enteredReceived||0)):(paymentChoice==='paid'?orderTotal:Math.min(orderTotal,Math.max(0,enteredReceived||0))),actualStatus=receivedAmount>=orderTotal?'paid':receivedAmount>0?'partial':'unpaid',pendingPoints=earnPointsEnabled&&customer&&customer.customerType==='member'?calculatePreparedRewardPoints(prepared,orderTotal,subtotal,soldAt):0,pointsEarned=!preorder&&actualStatus==='paid'?pendingPoints:0,grossProfit=orderTotal-costTotal;
-      tx.set(saleRef,{...(testCheckout?global.YouziInvoiceTest.initial(data.get('invoiceBuyer'),orderTotal):liveCheckout?global.YouziPosInvoice.initial(buyer,buyerName,orderTotal):{}),saleNo:saleNo,soldAt:soldAt,preorderAt:preorder?soldAt:'',deliveredAt:preorder?'':soldAt,saleType:preorder?'preorder':'sale',fulfillmentStatus:preorder?'waiting_stock':'delivered',items:prepared.map(function(x){return {productId:x.item.productId,name:x.item.name,sku:x.item.sku,imageUrl:x.item.imageUrl||'',qty:x.qty,unitPrice:x.unitPrice,lineTotal:x.qty*x.unitPrice,lineCost:x.fifo.costTotal,fifoBreakdown:preorder?[]:x.fifo.breakdown,estimatedCostBreakdown:preorder?x.fifo.breakdown:[],costEstimated:preorder,unknownCostQty:x.fifo.unknownCostQty,rewardPercent:productRewardPercent(x.raw,soldAt)};}),subtotal:subtotal,manualDiscount:discount,pointDiscount:pointValue,discount:discount+pointValue,orderTotal:orderTotal,total:orderTotal,costTotal:costTotal,costEstimated:preorder,costSource:preorder?'preorderEstimate':'product.averageCost',grossProfit:grossProfit,unknownCostQty:unknownCostQty,costMethod:'MANUAL_AVERAGE',paymentMethod:clean(data.get('paymentMethod')),paymentStatus:actualStatus,receivedAmount:receivedAmount,customerId:customer?customer.id:'',customerName:customer?customer.name:'',customerType:customer?customer.customerType:'walk_in',memberNo:customer?customer.memberNo:'',pricingTier:customer?customer.pricingTier:'retail',pointsRuleYear:activeRule.year,pointsRulePercent:activeRule.rewardPercent,earnPointsEnabled:earnPointsEnabled,pointsEarned:pointsEarned,pendingPointsEarned:preorder?pendingPoints:(actualStatus==='paid'?0:pendingPoints),pointsRedeemed:pointsRedeemed,note:preorder?'預購成交已成立；收款與交貨分開追蹤':'',status:preorder?'awaiting_fulfillment':'completed',createdAt:serverTimestamp(),createdBy:userLabel(),version:VERSION});
+      tx.set(saleRef,{...(testCheckout?global.YouziInvoiceTest.initial(buyer,orderTotal,buyerName,carrier,donation):liveCheckout?global.YouziPosInvoice.initial(buyer,buyerName,orderTotal,carrier,donation):{}),saleNo:saleNo,soldAt:soldAt,preorderAt:preorder?soldAt:'',deliveredAt:preorder?'':soldAt,saleType:preorder?'preorder':'sale',fulfillmentStatus:preorder?'waiting_stock':'delivered',items:prepared.map(function(x){return {productId:x.item.productId,name:x.item.name,sku:x.item.sku,imageUrl:x.item.imageUrl||'',qty:x.qty,unitPrice:x.unitPrice,lineTotal:x.qty*x.unitPrice,lineCost:x.fifo.costTotal,fifoBreakdown:preorder?[]:x.fifo.breakdown,estimatedCostBreakdown:preorder?x.fifo.breakdown:[],costEstimated:preorder,unknownCostQty:x.fifo.unknownCostQty,rewardPercent:productRewardPercent(x.raw,soldAt)};}),subtotal:subtotal,manualDiscount:discount,pointDiscount:pointValue,discount:discount+pointValue,orderTotal:orderTotal,total:orderTotal,costTotal:costTotal,costEstimated:preorder,costSource:preorder?'preorderEstimate':'product.averageCost',grossProfit:grossProfit,unknownCostQty:unknownCostQty,costMethod:'MANUAL_AVERAGE',paymentMethod:clean(data.get('paymentMethod')),paymentStatus:actualStatus,receivedAmount:receivedAmount,customerId:customer?customer.id:'',customerName:customer?customer.name:'',customerType:customer?customer.customerType:'walk_in',memberNo:customer?customer.memberNo:'',pricingTier:customer?customer.pricingTier:'retail',pointsRuleYear:activeRule.year,pointsRulePercent:activeRule.rewardPercent,earnPointsEnabled:earnPointsEnabled,pointsEarned:pointsEarned,pendingPointsEarned:preorder?pendingPoints:(actualStatus==='paid'?0:pendingPoints),pointsRedeemed:pointsRedeemed,note:preorder?'預購成交已成立；收款與交貨分開追蹤':'',status:preorder?'awaiting_fulfillment':'completed',createdAt:serverTimestamp(),createdBy:userLabel(),version:VERSION});
       if(customer&&!preorder){let balance=Math.max(0,Number(customerRaw.pointBalance||0));if(pointsRedeemed){balance-=pointsRedeemed;const pointRef=state.db.collection(COLLECTIONS.points).doc();tx.set(pointRef,{customerId:customer.id,saleId:saleRef.id,type:'redeem',points:-pointsRedeemed,balanceAfter:balance,note:saleNo,createdAt:serverTimestamp(),createdBy:userLabel(),version:VERSION});}if(pointsEarned){balance+=pointsEarned;const pointRef=state.db.collection(COLLECTIONS.points).doc();tx.set(pointRef,{customerId:customer.id,saleId:saleRef.id,type:'earn',points:pointsEarned,balanceAfter:balance,note:saleNo,createdAt:serverTimestamp(),createdBy:userLabel(),version:VERSION});}if(pointsRedeemed||pointsEarned)tx.update(customerRef,{pointBalance:balance,updatedAt:serverTimestamp()});}
       if(actualStatus!=='paid')tx.set(receivableRef,{receivableNo:uid('AR'),sourceType:'sale',saleId:saleRef.id,saleNo:saleNo,customerId:customer.id,customerName:customer.name,totalAmount:orderTotal,receivedAmount:receivedAmount,outstandingAmount:orderTotal-receivedAmount,status:actualStatus,createdAt:serverTimestamp(),createdBy:userLabel(),version:VERSION});
       if(preorder&&receivedAmount>0)tx.set(depositPaymentRef,{receivableId:actualStatus!=='paid'?receivableRef.id:'',sourceType:'sale',saleId:saleRef.id,customerId:customer.id,amount:receivedAmount,paymentMethod:clean(data.get('paymentMethod')),paidAt:soldAt,note:'預購訂金｜'+saleNo,createdAt:serverTimestamp(),createdBy:userLabel(),version:VERSION});
@@ -6963,7 +6990,7 @@ executionPolicy:{workflowVersion:PRODUCT_LISTING_WORKFLOW_VERSION,imageStandardV
     });
     if(withInvoice)sessionStorage.removeItem(retryKey);
     applyCheckoutChanges(changes);
-    writeAudit(preorder?'建立預購成交單':'完成現場銷售',preorder?'preorder':'storeSale',saleRef.id,saleNo);state.checkoutInvoiceMode='';state.checkoutInvoiceBuyer='';state.checkoutInvoiceName='';state.cart=[];state.posSearch='';state.selectedCustomerId='';state.posCustomerMode='walkin';state.posMemberSearch='';state.posMemberPickerOpen=false;state.checkoutPaymentMethod='現金';state.checkoutPaymentStatus='paid';state.checkoutOrderType='sale';state.checkoutDiscount=0;state.checkoutPoints=0;state.checkoutPointsTouched=false;state.checkoutEarnPoints=true;state.checkoutActualCash='';state.checkoutReceived='';toast(preorder?'預購成交已記錄':'現場銷售完成',preorder?saleNo+'｜收款與交貨分開追蹤':saleNo,'success');closeDrawer();render();saveFastStateCache();if(withInvoice)await refreshInvoiceDetail(saleRef.id);
+    writeAudit(preorder?'建立預購成交單':'完成現場銷售',preorder?'preorder':'storeSale',saleRef.id,saleNo);state.invoiceDelivery={};state.checkoutInvoiceMode='';state.checkoutInvoiceBuyer='';state.checkoutInvoiceName='';state.cart=[];state.posSearch='';state.selectedCustomerId='';state.posCustomerMode='walkin';state.posMemberSearch='';state.posMemberPickerOpen=false;state.checkoutPaymentMethod='現金';state.checkoutPaymentStatus='paid';state.checkoutOrderType='sale';state.checkoutDiscount=0;state.checkoutPoints=0;state.checkoutPointsTouched=false;state.checkoutEarnPoints=true;state.checkoutActualCash='';state.checkoutReceived='';toast(preorder?'預購成交已記錄':'現場銷售完成',preorder?saleNo+'｜收款與交貨分開追蹤':saleNo,'success');closeDrawer();render();saveFastStateCache();if(withInvoice)await refreshInvoiceDetail(saleRef.id);
   }
   async function saveStockUsage(form){
     if(!state.cart.length)throw new Error('耗用清單是空的');
@@ -7876,6 +7903,7 @@ async function syncPlatformOrdersNow(){
   }
 
   function handleAction(action,el){
+    if(action==='invoice-proof')return openInvoiceProof(el.dataset.id,el.dataset.format);
     if(action==='invoice-test-amount')return openSaleEdit(el.dataset.id,true);
     if(action==='invoice-test-refresh')return refreshInvoiceDetail(el.dataset.id);
     if(action==='sync-easystore-api'){ syncEasyStoreApi(); return; }
@@ -8118,10 +8146,10 @@ async function syncPlatformOrdersNow(){
     if(action==='product-detail') return openProductDetail(el.dataset.id);
     if(action==='load-more-products'){state.productVisible+=PRODUCT_PAGE_SIZE;return render();}
     if(action==='cart-add') return addCartProduct(el.dataset.id);
-    if(action==='cart-remove'){state.cart.splice(Number(el.dataset.index),1);if(!state.cart.length){state.checkoutInvoiceMode='';state.checkoutInvoiceBuyer='';state.checkoutInvoiceName='';}return renderKeepingViewport();}
+    if(action==='cart-remove'){state.cart.splice(Number(el.dataset.index),1);if(!state.cart.length){state.invoiceDelivery={};state.checkoutInvoiceMode='';state.checkoutInvoiceBuyer='';state.checkoutInvoiceName='';}return renderKeepingViewport();}
     if(action==='pos-load-more'){state.posVisible=(state.posVisible||POS_PAGE_SIZE)+POS_PAGE_SIZE;return replaceLiveSearchHtml('posSearchResults',posSearchResultsHtml());}
     if(action==='pos-clear-search')return applySearchKeyInput('posSearch','clear');
-      if(action==='cart-clear'){state.checkoutInvoiceMode='';state.checkoutInvoiceBuyer='';state.checkoutInvoiceName='';state.cart=[];state.checkoutActualCash='';state.checkoutDiscount=0;return renderKeepingViewport();}
+      if(action==='cart-clear'){state.invoiceDelivery={};state.checkoutInvoiceMode='';state.checkoutInvoiceBuyer='';state.checkoutInvoiceName='';state.cart=[];state.checkoutActualCash='';state.checkoutDiscount=0;return renderKeepingViewport();}
     if(action==='checkout') return;
     if(action==='customer-new') return openCustomerV4();
     if(action==='pos-customer-new') return openCustomerV4('',true,'member');
@@ -8409,6 +8437,7 @@ function rerenderKeepingFocus(id,value){
       scheduleLiveSearchRender(event.target.id==='productDockSearch'?'productSearch':event.target.id,event.target.value,true);
     },true);
     document.addEventListener('input',function(event){
+      if(event.target.matches('#checkoutFormInline [name="invoiceCarrier"],#checkoutFormInline [name="invoiceDonation"]')){state.invoiceDelivery||={};state.invoiceDelivery[event.target.name==='invoiceCarrier'?'carrier':'donation']=event.target.value;}
       if(event.target.matches('#checkoutFormInline [name="invoiceBuyer"]'))state.checkoutInvoiceBuyer=event.target.value;
       if(event.target.matches('#checkoutFormInline [name="invoiceBuyerName"]'))state.checkoutInvoiceName=event.target.value;
       const listingCaseForm=event.target.closest&&event.target.closest('#productListingCaseForm');if(listingCaseForm)listingCaseForm.dataset.dirty='1';
@@ -8452,6 +8481,8 @@ function rerenderKeepingFocus(id,value){
     document.addEventListener('change',function(event){
       if(event.target.matches('#checkoutFormInline [name="invoiceMode"]')){
         state.checkoutInvoiceMode=event.target.value;
+        if(state.invoiceDelivery&&event.target.value!=='personal')state.invoiceDelivery.donation='';
+        if(event.target.value==='none')state.invoiceDelivery={};
         if(event.target.value!=='company'){state.checkoutInvoiceBuyer='';state.checkoutInvoiceName='';}
         renderKeepingViewport();
         if(event.target.value==='company')query('#checkoutFormInline [name="invoiceBuyer"]')?.focus();

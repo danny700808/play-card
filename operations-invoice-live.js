@@ -13,9 +13,16 @@
     if (id && (!name || name.length > 60)) throw Error('請填寫買方完整名稱（最多 60 字）');
     return {buyer:id || '0000000000', buyerName:id ? name : '消費者'};
   }
-  function initial(id, name, amount) {
+  function delivery(carrier, donation, buyer) {
+    carrier=String(carrier||'').trim().toUpperCase();
+    donation=String(donation||'').trim();
+    if(carrier&&!/^(?:\/[A-Z0-9.+-]{7}|[A-Z]{2}[0-9]{14})$/.test(carrier))throw Error('請核對手機條碼或自然人憑證條碼');
+    if(donation&&(buyer&&buyer!=='0000000000'||!/^\d{3,8}$/.test(donation)))throw Error('請核對買方身分與捐贈碼');
+    return {carrier,donation};
+  }
+  function initial(id, name, amount, carrier, donation) {
     if (!Number.isSafeInteger(amount) || amount <= 0) throw Error('請核對發票金額');
-    return {invoicePending:true, posInvoice:{...buyerFields(id,name), environment:'production',
+    return {invoicePending:true, posInvoice:{...buyerFields(id,name), ...delivery(carrier,donation,id), environment:'production',
       action:'issue', state:'pending', revision:1, history:[]}};
   }
   function accepted(sale) {
@@ -28,6 +35,7 @@
     const inv = accepted(sale);
     if (inv.revision !== revision || sale.returnedAmount > 0) throw Error('原單已有異動，請重新開啟');
     const next = buyerFields(id,name);
+    delivery(inv.carrier,inv.donation,id);
     if (!String(reason || '').trim()) throw Error('請填寫更正原因');
     return {invoicePending:true, posInvoice:{...inv, action:'cancel',state:'pending',
       revision:revision+1,newBuyer:next.buyer,newBuyerName:next.buyerName,reason:reason.trim()}};
@@ -42,5 +50,5 @@
     const status = await transaction.get(readyDocument(db));
     if (!status.exists || !ready(status.data())) throw Error('正式開票服務尚未啟用或已離線，這次結帳未送出。');
   }
-  global.YouziPosInvoice = {readyDocument,ready,initial,accepted,correction,allowance,requireReady};
+  global.YouziPosInvoice = {delivery,readyDocument,ready,initial,accepted,correction,allowance,requireReady};
 })(window);

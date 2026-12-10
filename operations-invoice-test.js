@@ -10,9 +10,9 @@
     if (id && !/^\d{8}$/.test(id)) throw Error('測試買方統編須為八碼');
     return id || '0000000000';
   }
-  function initial(value,total) {
+  function initial(value,total,name,carrier,donation) {
     if (!Number.isSafeInteger(total) || total <= 0) throw Error('測試開票金額必須是正整數');
-    return {invoiceTestPending:true,testInvoice:{revision:1,action:'issue',state:'pending',buyer:buyer(value),history:[]}};
+    return {invoiceTestPending:true,testInvoice:{revision:1,action:'issue',state:'pending',buyer:buyer(value),buyerName:name||(value?"測試買受人":"測試消費者"),...window.YouziPosInvoice.delivery(carrier,donation,value),history:[]}};
   }
   function available(sale) {
     if (!sale.testInvoice || sale.testInvoice.state!=='accepted' || sale.invoiceTestPending)

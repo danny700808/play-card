@@ -9,7 +9,7 @@ from google.cloud import firestore
 
 BASE=Path(__file__).resolve().parents[2]
 SDK=["firebase-app-compat.js","firebase-firestore-compat.js"]
-SCRIPTS=["operations-invoice-test.js","functions/inventoryAverageCost.js","operations-phase1.js"]
+SCRIPTS=["operations-invoice-live.js","operations-invoice-test.js","functions/inventoryAverageCost.js","operations-phase1.js"]
 STYLES=["operations-phase1.css","operations-mobile-pos-v4.css"]
 def run(data):
     assert_test()

@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import secrets
 import sqlite3
 import time
@@ -45,9 +46,29 @@ def unit(amount, qty):
 def party(parent, tag, ban, seller, buyer_name=None):
     person = ET.SubElement(parent, tag)
     if tag == "Seller":
-        fields(person, [(key, seller[key]) for key in ("Identifier", "Name", "Address")])
+        fields(person, [(key, seller[key]) for key in ("Identifier", "Name", "Address", "PersonInCharge", "TelephoneNumber", "FacsimileNumber") if seller.get(key)])
     else:
         fields(person, [("Identifier", ban), ("Name", buyer_name or ("測試消費者" if ban == CONSUMER else "測試買受人"))])
+
+def delivery_fields(job, buyer):
+    carrier = job.get("carrier", "")
+    donation = job.get("donation", "")
+    if carrier:
+        if re.fullmatch(r"/[0-9A-Z.+-]{7}", carrier):
+            kind = "3J0002"
+        elif re.fullmatch(r"[A-Z]{2}[0-9]{14}", carrier):
+            kind = "CQ0001"
+        else:
+            raise ValueError("載具條碼格式錯誤")
+    if donation and (buyer != CONSUMER or not re.fullmatch(r"[0-9]{3,8}", donation)):
+        raise ValueError("請核對買方身分與捐贈碼")
+    values = [("DonateMark", "1" if donation else "0")]
+    if carrier:
+        values.extend([("CarrierType", kind), ("CarrierId1", carrier), ("CarrierId2", carrier)])
+    values.append(("PrintMark", "N" if carrier or donation else "Y"))
+    if donation:
+        values.append(("NPOBAN", donation))
+    return values
 
 def xml_for(sale, job, number, now, seller):
     action = job["action"]
@@ -68,7 +89,7 @@ def xml_for(sale, job, number, now, seller):
         fields(main,[("InvoiceNumber",number),("InvoiceDate",date),("InvoiceTime",clock)])
         party(main,"Seller",seller["Identifier"],seller)
         party(main,"Buyer",buyer,seller,buyer_name)
-        fields(main,[("InvoiceType","07"),("DonateMark","0"),("PrintMark","Y"),("RandomNumber",f"{secrets.randbelow(10000):04}")])
+        fields(main,[("InvoiceType","07"),*delivery_fields(job,buyer),("RandomNumber",f"{secrets.randbelow(10000):04}")])
         details = ET.SubElement(root,"Details")
         total = int(sale["total"])
         amounts = divide(total,[i["lineTotal"] for i in sale["items"]])
@@ -116,6 +137,10 @@ class Worker:
     def __init__(self, data, prefix, first, last, period):
         assert_test()
         self.checkpoint_due = True
+        self.proof_config={"qrKeyHex":"00000000000000000000000000000000","businessFormat":"25","a4Eligible":True}
+        settings = data / "print-settings.json"
+        if settings.is_file():
+            self.proof_config.update(json.loads(settings.read_text(encoding="utf-8-sig")))
         self.data=data
         self.seller=json.loads((data/"seller.json").read_text(encoding="utf8"))
         data.mkdir(parents=True,exist_ok=True)
@@ -126,7 +151,8 @@ class Worker:
         self.prefix,self.first,self.last,self.period=prefix,first,last,period
 
     def next_number(self):
-        used={r[0] for r in self.sql.execute("SELECT number FROM outbox WHERE kind='F0401'")}
+        self.sql.execute("CREATE TABLE IF NOT EXISTS blank_numbers(number TEXT PRIMARY KEY)")
+        used={r[0] for r in self.sql.execute("SELECT number FROM outbox WHERE kind='F0401' UNION SELECT number FROM blank_numbers")}
         for p in (self.root/"UpCast/B2SSTORAGE/F0401").rglob("*.xml"):
             used.add(ET.parse(p).findtext(".//{*}InvoiceNumber"))
         for n in range(self.first,self.last+1):
@@ -140,6 +166,31 @@ class Worker:
         date=now.strftime("%Y%m%d")
         payload=xml_for(sale,job,number,now,self.seller)
         return number,date,payload
+
+    def sent_batch(self, filename, kind, payload):
+        # Turnkey names a batch after its first input, even when it contains several invoices.
+        sent_root=self.root/"SendFile/B2SSTORAGE/BAK"
+        single=next(sent_root.rglob(filename+"_*_1"),None)
+        if single:
+            return single
+        batch_root=self.root/"Pack/B2SSTORAGE/BAK"
+        expected=ET.fromstring(payload)
+        ns="{urn:GEINV:eInvoiceMessage:"+kind+":4.1}"
+        field={"F0401":"Main/InvoiceNumber","F0501":"CancelInvoiceNumber","G0401":"Main/AllowanceNumber"}[kind]
+        path="./"+"/".join(ns+x for x in field.split("/"))
+        identifier=expected.findtext(path)
+        def content(element):
+            return [(node.tag,node.text) for node in element.iter() if len(node)==0]
+        original=content(expected)
+        for packed in sorted(batch_root.rglob("*_"+self.seller["Identifier"]+"_*_"+ "v41-"+kind+"-*"),reverse=True):
+            count=packed.name.rsplit("_",1)[-1]
+            if not count.isdigit() or int(count)<2:continue
+            sent=sent_root/packed.relative_to(batch_root)
+            if not sent.is_file():continue
+            parts=ET.fromstring(b"<batch>"+packed.read_bytes()+b"</batch>")
+            if len(parts)==int(count) and any(part.findtext(path)==identifier and content(part)==original for part in parts):
+                return sent
+        return None
 
     def process(self,snap):
         sale=snap.to_dict()
@@ -174,14 +225,22 @@ class Worker:
                 try: tmp.rename(src)
                 except FileExistsError: pass
             with self.sql:self.sql.execute("UPDATE outbox SET dispatched=1 WHERE id=?",(key,))
-        archive=self.root/"SendFile/B2SSTORAGE/BAK"
-        sent=next(archive.rglob(filename+"_*"),None)
+        sent=self.sent_batch(filename,kind,payload)
         if not sent:return
         token=sent.name.split("_")[-2]
         receipt=next((self.root/"Unpack/BAK/ProcessResult").rglob(token+".ProcessResult"),None)
         if not receipt:return
         reply=ET.parse(receipt)
         code=reply.findtext(".//{*}Code")
+        if reply.findtext(".//{*}MessageType")!=kind or reply.findtext(".//{*}Id")!=token:
+            return
+        expected_count = sent.name.rsplit("_",1)[-1]
+        if code == "00000" and reply.findtext(".//{*}Parameter0") != expected_count:
+            self.finish(snap,job,"review","平台回覆筆數與上傳筆數不同，請核對回執")
+            return
+        if code!="00000" and expected_count!="1":
+            self.finish(snap,job,"review","批次含錯誤，請依回執逐筆核對："+token)
+            return
         if code!="00000":
             self.finish(snap,job,"failed",f"{code} {reply.findtext('.//{*}Description')}")
             return
@@ -194,8 +253,30 @@ class Worker:
             if kind=="F0401":
                 if "newBuyerName" in job:new["buyerName"]=job["newBuyerName"]
                 new.update(number=number,date=date,buyer=job.get("newBuyer",job.get("buyer") or CONSUMER))
+                self.attach_proofs(snap,new,payload)
             if kind=="G0401":new["allowanceNumber"]=number
         self.save(snap,new,action=="cancel")
+
+    def attach_proofs(self,snap,job,payload):
+        job["printFormats"]=[]
+        if ET.fromstring(payload).findtext(".//{*}PrintMark")!="Y":
+            return
+        config=self.proof_config
+        targets=["thermal"]
+        if job["buyer"]!=CONSUMER and config.get("a4Eligible"):
+            targets.append("a4")
+        for layout in targets:
+            try:
+                from proof import render
+                for copy in (False,True):
+                    doc=snap.reference.collection("invoiceProofs").document(job["number"]+"-"+layout+("-copy" if copy else ""))
+                    data=render(payload,layout,config,test=self.invoice_field=="testInvoice",copy=copy)
+                    if len(data)>950000: raise ValueError("檔案超過列印服務容量")
+                    doc.set({"number":job["number"],"layout":layout,"pdf":data})
+                job["printFormats"].append(layout)
+            except Exception as err:
+                # Delivery or rendering can be retried independently of fiscal acceptance.
+                job["printError"]="列印檔待確認："+str(err)[:120]
 
     def save(self,snap,new,pending):
         snap.reference.update({self.invoice_field:new,self.pending_field:pending},option=self.db.write_option(last_update_time=snap.update_time))

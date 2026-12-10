@@ -33,6 +33,11 @@ class ProductionWorker(Worker):
                 and re.fullmatch(r"\d{8}",self.seller["Identifier"])
                 and all(self.seller.get(key) for key in ("Name","Address"))):
             raise ValueError("正式字軌、期別或賣方資料不完整")
+        self.proof_config=config.get("print",{})
+        key = self.proof_config.get("qrKeyHex", "")
+        if (not re.fullmatch(r"[0-9A-Fa-f]{32}", key) or key == "0" * 32
+                or not re.fullmatch(r"[0-9]{2}", self.proof_config.get("businessFormat",""))):
+            raise ValueError("請先設定營業人的電子發票條碼金鑰及申報格式")
         self.station = config["stationId"]
         self.assert_environment()
         self.db = firestore.Client(project=PROJECT)
@@ -95,8 +100,21 @@ class ProductionWorker(Worker):
         period = f"{today.year}{(today.month+1)//2:02}"
         seq = self.sequence.get().to_dict() or {}
         enabled = period == self.period and seq.get("next",self.first) <= self.last
-        self.status.set({"environment":"production", "enabled":enabled,
-                         "availableUntil":int((time.time()+120)*1000)})
+        public_status = {"environment":"production", "enabled":enabled,
+                         "availableUntil":int((time.time()+120)*1000)}
+        if time.monotonic() >= getattr(self, "audit_due", 0):
+            from audit import reconcile
+            from datetime import timedelta
+            rows = []
+            for day in (today - timedelta(days=1), today):
+                rows.extend(reconcile(self.root, day.strftime("%Y%m%d")))
+            public_status["audit"] = {
+                "review": sum("需核對" in item["status"] for item in rows),
+                "waiting": sum(item["status"].startswith("待") for item in rows),
+                "checkedAt": int(time.time()*1000),
+            }
+            self.audit_due = time.monotonic() + 300
+        self.status.set(public_status, merge=True)
 
 
 if __name__ == "__main__":
