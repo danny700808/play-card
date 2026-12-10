@@ -11,11 +11,28 @@ def reconcile(root, day):
     receipts = root / "Unpack/BAK"
     results = {p.stem: p for p in (receipts / "ProcessResult").rglob("*.ProcessResult") if day in p.stem}
     summaries = {}
-    for path in (receipts / "SummaryResult").rglob("*.SummaryResult"):
+    summary_groups = {}
+    final_counts = {}
+    ambiguous = set()
+    directory = receipts / "SummaryResult"
+    for path in sorted(directory.rglob("*.SummaryResult")):
+        # Official file names group files by sender, recipient, routing codes and upload date.
+        group, sep, suffix = path.stem.rpartition("_")
+        if not sep or group.rsplit("_", 1)[-1] != day:
+            continue
+        if suffix.endswith("-Final"):
+            raw = path.read_text(encoding="utf-8-sig").strip()
+            value = int(raw) if raw.isascii() and raw.isdecimal() else None
+            if group in final_counts and final_counts[group] != value:
+                ambiguous.add(group)
+            final_counts[group] = value
+            continue
         for entry in ET.parse(path).findall(".//{*}DetailList/{*}Message"):
             token = entry.findtext("./{*}Info/{*}Id", "")
-            if day in token:
-                summaries[token] = entry
+            if token in summary_groups:
+                ambiguous.update((summary_groups[token], group))
+            summaries[token] = entry
+            summary_groups[token] = group
     rows = []
     for category in ("B2SSTORAGE", "B2PMESSAGE"):
         folder = root / "SendFile" / category / "BAK" / day
@@ -33,10 +50,30 @@ def reconcile(root, day):
             matched = process is not None and process.findtext(".//{*}MessageInfo/{*}Id") == token
             confirmed = matched and code == "00000" and declared == str(count)
             status = "待逐批回執" if process is None else ("待日彙總" if confirmed else "逐批回執需核對")
-            if summary is not None and confirmed:
+            if category == "B2PMESSAGE" and any(codeword in token.split("-") for codeword in ("E0401", "E0402")) and confirmed:
+                status = "逐批回執相符（字軌檔免日彙總）"
+            elif summary is not None and confirmed:
                 counts = [summary.findtext("./{*}ResultType/{*}"+key+"/{*}ResultDetailType/{*}Count") for key in ("Total","Good","Failed")]
                 status = "雙回執相符" if counts == [str(count),str(count),"0"] else "日彙總筆數需核對"
             rows.append(dict(batch=token, count=count, processCode=code, status=status))
+    archived = {row["batch"]: row for row in rows}
+    grouped = Counter()
+    for token, group in summary_groups.items():
+        if token in archived:
+            grouped[group] += archived[token]["count"]
+        else:
+            ambiguous.add(group)
+    for row in rows:
+        group = summary_groups.get(row["batch"])
+        if group is None or row["status"] != "雙回執相符":
+            continue
+        if group in ambiguous or (group in final_counts and final_counts[group] != grouped[group]):
+            row["status"] = "日彙總總數需核對"
+        elif group not in final_counts:
+            row["status"] = "待日彙總總數檔"
+    for group in sorted((set(final_counts) | ambiguous) - set(grouped)):
+        if final_counts.get(group) != 0 or group in ambiguous:
+            rows.append(dict(batch=group, count=0, processCode=None, status="日彙總缺少對應傳送資料需核對"))
     return rows
 
 
