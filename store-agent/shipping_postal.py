@@ -47,8 +47,14 @@ def build(row):
     def rule(y):
         c.line(4*MM, (100-y)*MM, 146*MM, (100-y)*MM)
 
-    def check(x, y, text):
+    def check(x, y, text, checked=False):
         c.rect(x*MM, (100-y)*MM, 3*MM, 3*MM)
+        if checked:
+            c.saveState()
+            c.setLineWidth(1.2)
+            c.line((x+.5)*MM, (100-y+1.5)*MM, (x+1.2)*MM, (100-y+.6)*MM)
+            c.line((x+1.2)*MM, (100-y+.6)*MM, (x+2.6)*MM, (100-y+2.5)*MM)
+            c.restoreState()
         put(x+4.5, y, text, 8)
 
     def postcode(x, y, address):
@@ -115,7 +121,7 @@ def build(row):
             put(60, 74+i*4.2, line, 9)
         rule(84)
         put(4, 90, '無法投遞處理方式', 9)
-        check(32, 90, '退回寄件人（另付退回費）')
+        check(32, 90, '退回寄件人（另付退回費）', checked=True)
         check(77, 90, '拋棄')
         check(91, 90, '改投（寄）（改寄另付資費）')
         put(4, 96, '改寄地址：________________________________', 8)

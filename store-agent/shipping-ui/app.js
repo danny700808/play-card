@@ -174,7 +174,13 @@ function renderSyncRetries(){
   }
 }
 async function reconcileShipment(body){
-  const result=await api('/api/es-print-sync',body);
+  let result;
+  try{result=await api('/api/es-print-sync',body);}
+  catch(error){
+    // Packing progress is durable even when the platform update fails.
+    try{data=await api('/api/orders');render();}catch{}
+    throw error;
+  }
   if(!result.ok||!['partial','shipped'].includes(result.stage))throw Error('官網尚未確認出貨。');
   data=await api('/api/orders');
   clearReceipt(body.receipt);data.pendingReceipts=(data.pendingReceipts||[]).filter(r=>r.receipt!==body.receipt);shipmentSelections.delete(body.key);parcelTracking.delete(body.key);

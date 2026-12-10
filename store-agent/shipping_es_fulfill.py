@@ -54,6 +54,37 @@ def pending_receipts(w):
         return [json.loads(row["payload"]) for row in db.execute("SELECT payload FROM es_print_sync WHERE phase<>'done'")]
 
 
+
+def record_packing_submission(w, body):
+    """Persist full-parcel print handling independently of platform fulfillment.
+
+    Partial parcels retain their unprinted remainder in the packing queue.
+    Retries must not reset the handling timestamp or increase the print count.
+    Only a stored preflight matching the current order can change handling.
+    """
+    with w.lock, w.connect() as db:
+        plan = db.execute("SELECT payload FROM es_print_plan WHERE receipt=?", (body["receipt"],)).fetchone()
+        if not plan or json.loads(plan[0]) != body:
+            return False
+        row = w.rows.get(body["key"])
+        if not row or row["orderNo"] != body["orderNo"] or row["channel"] != "官網":
+            return False
+        try:
+            lines = body["lines"]
+            expected = {l["id"]:(l["sku"],l["total"],l["before"]) for l in lines}
+            if (len(expected) != len(lines) or expected != item_map(row) or
+                not any(l["quantity"] > 0 for l in lines) or
+                any(type(l["quantity"]) is not int or l["quantity"] != l["before"] for l in lines)):
+                return False
+        except (KeyError, TypeError, ValueError):
+            return False
+        old = db.execute("SELECT * FROM handling WHERE order_key=?", (body["key"],)).fetchone()
+        if old and old["binding"] == w.handling_binding(row) and old["action"] in ("print_requested", "printed", "processed", "shipped"):
+            return True
+        w.mark_handled(body["key"], "print_requested", "列印助手送印")
+        return True
+
+
 def fulfill(w, body):
     from shipping_core import ShippingError
     key = body["key"]
@@ -84,6 +115,8 @@ def fulfill(w, body):
             db.execute("INSERT INTO es_print_sync VALUES(?,?,?,?)",(receipt,key,json.dumps(body),"ready"))
             db.commit()
         phase = saved["phase"] if saved else "ready"
+        db.commit()
+        record_packing_submission(w, body)
         fresh = w.fresh_es(key)
         if fresh["orderNo"] != body["orderNo"] or fresh["channel"] != "官網" or fresh["stage"] not in ("pending","partial","shipped"):
             raise ShippingError("官網訂單狀態已變更。")
