@@ -9,3 +9,35 @@
 .personal-preview-frame{height:clamp(500px,calc(100dvh - 260px),780px)}.is-preview .personal-body:has(.personal-preview-frame){min-height:0;padding:6px}
 
 .personal-day-record{border:1px solid #d9e5e9;border-radius:8px;padding:9px 10px;margin-top:8px}.personal-day-record>strong{font-size:14px}.personal-day-record .personal-row{border:0;padding:5px 0}
+
+@media screen and (max-width:820px) {
+  html.has-manager-nav body.is-preview:has(.teacher-course-preview) {
+    display:flex;
+    flex-direction:column;
+    height:100dvh;
+  }
+  .has-manager-nav .is-preview .personal-shell:has(.teacher-course-preview) {
+    display:flex;
+    flex-direction:column;
+    flex:1;
+    width:100%;
+    min-height:0;
+    margin-block:0;
+  }
+  .has-manager-nav .is-preview .personal-body:has(.teacher-course-preview) {
+    display:flex;
+    flex-direction:column;
+    flex:1;
+  }
+  .has-manager-nav .is-preview .teacher-course-preview {
+    flex:1;
+    height:0;
+    min-height:0;
+  }
+  .has-manager-nav .is-preview .personal-shell:has(.teacher-course-preview) .personal-bottom {
+    position:static;
+  }
+  .has-manager-nav .is-preview .personal-shell:has(.teacher-course-preview) .personal-bottom:empty {
+    display:none;
+  }
+}

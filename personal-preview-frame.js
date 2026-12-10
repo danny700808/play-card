@@ -66,6 +66,7 @@
    if(role==='employee'){const style=doc.createElement('link');style.rel='stylesheet';style.href='personal-embedded.css?v=20261031-mobile3';doc.head.append(style);doc.body.classList.add('personal-embedded');}
    if(!memoryStorage)memoryStorage=new Map(Object.entries(storage));
    const script=doc.createElement('script');script.textContent='('+childBootstrap.toString()+')('+JSON.stringify({channel,storage:Object.fromEntries(memoryStorage),page:url.href,role,user}).replace(/</g,'\\u003c')+');';doc.head.insertBefore(script,base.nextSibling);
+   frame.classList.toggle('teacher-course-preview', name === 'teacher-course-portal.html');
    frame.srcdoc='<!doctype html>'+doc.documentElement.outerHTML;status.textContent='唯讀';
   }
   const listener=async event=>{
