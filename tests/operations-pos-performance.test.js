@@ -7,8 +7,8 @@ function harness({retry=false,fail=false}={}){
  function ref(collection,id='new'+(++seq)){return {id,path:collection+'/'+id,parent:{id:collection}};}
  const state={cart:[{productId:'p1',qty:2,unitPrice:100,sku:'101',name:'琴弦'},{productId:'p2',qty:1,unitPrice:50,sku:'102',name:'琴袋'}],internalProducts:[],sales:[],inventory:[],customers:[],pointTransactions:[],receivables:[],receivablePayments:[]};
  state.db={collection:name=>({doc:id=>ref(name,id)}),runTransaction:async callback=>{
-  async function attempt(){const pending=[];const tx={get:async r=>{reads++;return {exists:dbRows.has(r.path),data:()=>({...dbRows.get(r.path)})};},set:(r,d)=>pending.push([r,d]),update:(r,d)=>pending.push([r,{...dbRows.get(r.path),...d}])};const result=await callback(tx);return {pending,result};}
-  if(retry)await attempt();const a=await attempt();if(fail)throw new Error('offline');a.pending.forEach(([r,d])=>dbRows.set(r.path,d));commits++;return a.result;
+  async function attempt(){const pending=[];const tx={get:async r=>{reads++;return {exists:dbRows.has(r.path),data:()=>({...dbRows.get(r.path)})};},set:(r,d,options)=>pending.push([r,d,options?.merge]),update:(r,d)=>pending.push([r,d,true])};const result=await callback(tx);return {pending,result};}
+  if(retry)await attempt();const a=await attempt();if(fail)throw new Error('offline');a.pending.forEach(([r,d,merge])=>dbRows.set(r.path,merge?{...dbRows.get(r.path),...d}:d));commits++;return a.result;
  }};
  const normalize=raw=>({...raw,id:raw.__id});
  const ctx={state,COLLECTIONS,Map,Array,Date,Number,Math,FormData:class{constructor(form){this.form=form;}get(k){return this.form[k]??null;}},clean:v=>String(v??'').trim(),numberOrNull:v=>v==null||v===''?null:Number(v),uid:()=>String(++seq),sum:(a,f)=>a.reduce((n,r)=>n+f(r),0),consumeFifo:(raw,qty)=>({costTotal:raw.averageCost*qty,unknownCostQty:0,layers:[],inventoryValue:(raw.currentStock-qty)*raw.averageCost,averageCost:raw.averageCost,costIncomplete:false,breakdown:[]}),estimatePreorderCost:(raw,qty)=>({costTotal:raw.averageCost*qty,unknownCostQty:0,breakdown:[]}),normalizeCustomer:normalize,maxRedeemablePoints:c=>c?.pointBalance||0,membershipRuleForDate:()=>({redeemPoints:1,year:2026,rewardPercent:1}),pointDiscount:n=>n,calculatePreparedRewardPoints:()=>5,productRewardPercent:()=>1,serverTimestamp:()=>({serverTime:true}),userLabel:()=>'測試',VERSION:'test',writeAudit:()=>Promise.resolve(),toast:()=>{},closeDrawer:()=>{},render:()=>renders++,saveFastStateCache:()=>{},mergeCatalog:()=>{},normalizeInternal:raw=>({...raw,docId:raw.__id}),normalizeSale:normalize,normalizeInventory:normalize,normalizePointTransaction:normalize,normalizeReceivable:normalize,normalizeReceivablePayment:normalize};
@@ -64,4 +64,47 @@ test('live invoice checkout uses the same sale and verifies the production trans
  assert.equal(allowance.posInvoice.refund,100);
  assert.equal(allowance.posInvoice.returnId,'return1');
  assert.throws(()=>api.allowance({...issued,...allowance},[],100,'return2'),/回執/);
+});
+
+function enableInvoiceHarness(h) {
+ const storage=new Map();
+ Object.assign(h.ctx,{window:h.ctx,global:h.ctx,invoiceSandbox:()=>false,
+   crypto:{randomUUID:()=>'invoice-sale'},refreshInvoiceDetail:async()=>{},
+   sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)}});
+ vm.runInContext(fs.readFileSync('operations-invoice-live.js','utf8'),h.ctx);
+ h.dbRows.set('opsSettings/posInvoiceTransport',{environment:'production',enabled:true,availableUntil:Date.now()+120000});
+}
+test('company checkout requires the UBN and name before the sale commits; personal ignores stale company fields',async()=>{
+ const h=harness();enableInvoiceHarness(h);
+ await assert.rejects(h.submit({invoiceMode:'company'}),/公司統編/);
+ await assert.rejects(h.submit({invoiceMode:'company',invoiceBuyer:'12345678'}),/完整名稱/);
+ assert.equal(h.stats().commits,0);
+ await h.submit({invoiceMode:'company',invoiceBuyer:'12345678',invoiceBuyerName:'測試公司'});
+ const company=h.dbRows.get('sales/invoice-sale').posInvoice;
+ assert.equal(company.buyer,'12345678');assert.equal(company.buyerName,'測試公司');
+ const other=harness();enableInvoiceHarness(other);
+ await other.submit({invoiceMode:'personal',invoiceBuyer:'12345678',invoiceBuyerName:'舊抬頭'});
+ assert.equal(other.dbRows.get('sales/invoice-sale').posInvoice.buyer,'0000000000');
+});
+test('correcting the product on an accepted invoice restores the wrong SKU and consumes the correct one',async()=>{
+ const h=harness();enableInvoiceHarness(h);
+ await h.submit({invoiceMode:'personal'});
+ const sale=h.dbRows.get('sales/invoice-sale');
+ Object.assign(sale,{invoicePending:false,posInvoice:{...sale.posInvoice,state:'accepted',number:'AB00000001'}});
+ h.dbRows.set('products/p3',{internalSku:'103',internalName:'琴架',averageCost:25,currentStock:3});
+ h.state.catalog=[{docId:'p3',sku:'103'}];
+ const form={dataset:{id:'invoice-sale',invoiceRevision:'1'},paymentStatus:'paid',paymentMethod:'現金'};
+ const rows=[{productId:'p1',replacementSku:'103',qty:2,unitPrice:115},{productId:'p2',qty:1,unitPrice:50}];
+ Object.assign(h.ctx,{queryAll:()=>rows,query:(selector,row)=>({value:row[selector.split('"')[1]]||''}),
+   productDisplayImage:()=>'',loadAll:async()=>{},restoreSaleItemToStock:(raw,item)=>({raw:{...raw,currentStock:raw.currentStock+item.qty},stock:raw.currentStock+item.qty}),
+   YouziInventoryAverageCost:{snapshot:(raw,stock)=>({layers:[],inventoryValue:raw.averageCost*stock})}});
+ vm.runInContext(code('saveSaleEdit'),h.ctx);
+ await h.ctx.saveSaleEdit(form);
+ const edited=h.dbRows.get('sales/invoice-sale');
+ assert.deepEqual(Array.from(edited.items,x=>x.productId),['p3','p2']);
+ assert.equal(edited.items[0].name,'琴架');assert.equal(edited.orderTotal,280);assert.equal(edited.total,280);
+ assert.equal(h.dbRows.get('products/p1').currentStock,10);assert.equal(h.dbRows.get('products/p3').currentStock,1);
+ assert.equal(edited.posInvoice.action,'cancel');assert.equal(edited.posInvoice.number,'AB00000001');
+ await assert.rejects(h.ctx.saveSaleEdit(form),/原單|回執/);
+ assert.equal(h.dbRows.get('products/p1').currentStock,10);
 });
