@@ -94,9 +94,12 @@ let signed=false; let watermarkedIdImage='';
       const total=rent+deposit+shipping;
       const caseNumbers=R.caseNumberLines(Object.assign({contractId},c));
       const equipment=R.clean(c.equipmentName||c.rentalItem||c.equipmentCategory||c.rentalType)||'租賃設備';
+      const delivery = R.clean(c.shippingMethod || c.deliveryMethod);
+      const method = delivery && R.normalizeDeliveryMethod(delivery);
+      const cashTiming = method === '自取自運' ? '取件時' : method === '到府安裝' ? '等設備送到時' : '設備交付時';
       return `柚子樂器租賃付款資訊
 
-您的租賃資料已完成補填，請依下方金額完成付款。
+您好，以下是本次租用明細：
 
 ${caseNumbers.join('\n')}
 租用設備：${equipment}
@@ -107,21 +110,19 @@ ${caseNumbers.join('\n')}
 
 應付款總額：${moneyText(total)}
 
-付款方式可擇一：
+您可以選擇以下任一種方式付款：
 
-【方式一｜先行匯款】
+① 轉帳付款
 台新銀行（812）敦南分行（0023）
 戶名：黃銘廷
 帳號：2888-1010-149-129
 
-匯款完成後，請將匯款截圖回傳至柚子樂器官方 LINE。
-我們確認款項後，會正式成立租賃契約並提供正式契約連結。
+轉帳後，請將轉帳截圖傳到「柚子樂器官方 LINE」，方便我們核對款項。
 
-【方式二｜現場付款】
-若選擇現場付款，請於到府安裝或自取交付時完成付款。
-店家確認付款後，租賃契約正式成立。
+② 現場付現
+選擇付現，您不用回覆這則訊息。請準備現金 ${moneyText(total)}，${cashTiming}再交給現場人員即可。
 
-提醒：款項確認前，租賃契約尚未正式成立。`;
+待我們確認收款後，租賃契約即正式成立，我們會再將正式契約連結傳給您。`;
     }
     function currentPaymentInfoText(row){ return buildPaymentInfoText(row||contract||{}); }
     function paymentInfoHtml(){ return `<div class="paymentNotice">${R.esc(currentPaymentInfoText(contract||{})).replace(/\n/g,'<br>')}<br><br><img src="${PAYMENT_IMAGE_URL}" alt="柚子樂器收款帳號" style="max-width:100%;border-radius:14px;border:1px solid #cbd5e1"></div>`; }
