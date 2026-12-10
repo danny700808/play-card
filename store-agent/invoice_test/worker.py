@@ -42,12 +42,12 @@ def divide(total, weights):
 def unit(amount, qty):
     return format((Decimal(amount)/Decimal(qty)).quantize(Decimal("0.0000001")).normalize(), "f")
 
-def party(parent, tag, ban, seller):
+def party(parent, tag, ban, seller, buyer_name=None):
     person = ET.SubElement(parent, tag)
     if tag == "Seller":
         fields(person, [(key, seller[key]) for key in ("Identifier", "Name", "Address")])
     else:
-        fields(person, [("Identifier", ban), ("Name", "測試消費者" if ban == CONSUMER else "測試買受人")])
+        fields(person, [("Identifier", ban), ("Name", buyer_name or ("測試消費者" if ban == CONSUMER else "測試買受人"))])
 
 def xml_for(sale, job, number, now, seller):
     action = job["action"]
@@ -56,6 +56,9 @@ def xml_for(sale, job, number, now, seller):
     root = ET.Element({"F0401":"Invoice","F0501":"CancelInvoice","G0401":"Allowance"}[kind],
                       xmlns=f"urn:GEINV:eInvoiceMessage:{kind}:4.1")
     buyer = job.get("buyer") or CONSUMER
+    buyer_name = job.get("newBuyerName",job.get("buyerName")) if kind=="F0401" else job.get("buyerName")
+    if job.get("environment")=="production" and not buyer_name:
+        raise ValueError("缺少正式買方名稱")
     if kind=="F0501":
         fields(root,[("CancelInvoiceNumber",job["number"]),("InvoiceDate",job["date"]),("BuyerId",buyer),
                      ("SellerId",seller["Identifier"]),("CancelDate",date),("CancelTime",clock),("CancelReason",job["reason"])])
@@ -64,7 +67,7 @@ def xml_for(sale, job, number, now, seller):
         main = ET.SubElement(root,"Main")
         fields(main,[("InvoiceNumber",number),("InvoiceDate",date),("InvoiceTime",clock)])
         party(main,"Seller",seller["Identifier"],seller)
-        party(main,"Buyer",buyer,seller)
+        party(main,"Buyer",buyer,seller,buyer_name)
         fields(main,[("InvoiceType","07"),("DonateMark","0"),("PrintMark","Y"),("RandomNumber",f"{secrets.randbelow(10000):04}")])
         details = ET.SubElement(root,"Details")
         total = int(sale["total"])
@@ -81,7 +84,7 @@ def xml_for(sale, job, number, now, seller):
         main=ET.SubElement(root,"Main")
         fields(main,[("AllowanceNumber",number),("AllowanceDate",date)])
         party(main,"Seller",seller["Identifier"],seller)
-        party(main,"Buyer",buyer,seller)
+        party(main,"Buyer",buyer,seller,buyer_name)
         fields(main,[("AllowanceType","2")])
         details=ET.SubElement(root,"Details")
         amount=int(job["refund"])
@@ -105,6 +108,11 @@ def assert_test():
         raise RuntimeError("必須使用指定的本機測試資料庫")
 
 class Worker:
+    invoice_field = "testInvoice"
+    pending_field = "invoiceTestPending"
+    root = ROOT
+    assert_environment = staticmethod(assert_test)
+
     def __init__(self, data, prefix, first, last, period):
         assert_test()
         self.checkpoint_due = True
@@ -119,16 +127,23 @@ class Worker:
 
     def next_number(self):
         used={r[0] for r in self.sql.execute("SELECT number FROM outbox WHERE kind='F0401'")}
-        for p in (ROOT/"UpCast/B2SSTORAGE/F0401").rglob("*.xml"):
+        for p in (self.root/"UpCast/B2SSTORAGE/F0401").rglob("*.xml"):
             used.add(ET.parse(p).findtext(".//{*}InvoiceNumber"))
         for n in range(self.first,self.last+1):
             number=f"{self.prefix}{n:08}"
             if number not in used:return number
         raise ValueError("這期測試字軌已用完")
 
+    def reserve(self,snap,sale,job,ident,now):
+        kind=TYPES[job["action"]]
+        number=self.next_number() if kind=="F0401" else ("A"+ident[:15].upper() if kind=="G0401" else job["number"])
+        date=now.strftime("%Y%m%d")
+        payload=xml_for(sale,job,number,now,self.seller)
+        return number,date,payload
+
     def process(self,snap):
         sale=snap.to_dict()
-        job=sale["testInvoice"]
+        job=sale[self.invoice_field]
         action=job["action"]
         kind=TYPES[action]
         key=f"{snap.id}-{job['revision']}-{action}"
@@ -139,33 +154,31 @@ class Worker:
             self.sql.execute("BEGIN IMMEDIATE")
             row=self.sql.execute("SELECT number,date,payload,dispatched FROM outbox WHERE id=?",(key,)).fetchone()
             if not row:
-                if now.strftime("%Y")+f"{(now.month+1)//2:02}"!=self.period:
-                    raise ValueError("測試字軌期別與今天不符")
-                number=self.next_number() if kind=="F0401" else ("A"+ident[:15].upper() if kind=="G0401" else job["number"])
-                date=now.strftime("%Y%m%d")
-                payload=xml_for(sale,job,number,now,self.seller)
+                if kind=="F0401" and now.strftime("%Y")+f"{(now.month+1)//2:02}"!=self.period:
+                    raise ValueError("字軌期別與今天不符")
+                number,date,payload=self.reserve(snap,sale,job,ident,now)
                 self.sql.execute("INSERT INTO outbox(id,kind,number,date,payload) VALUES(?,?,?,?,?)",(key,kind,number,date,payload))
                 row=(number,date,payload,0)
         number,date,payload,dispatched=row
-        work=ROOT/"UpCast/B2SSTORAGE"/kind
+        work=self.root/"UpCast/B2SSTORAGE"/kind
         if any((work/"ERR").rglob(filename)):
             self.finish(snap,job,"failed","Turnkey 本機檢核失敗："+filename)
             return
         if not dispatched:
-            assert_test()
+            self.assert_environment()
             src=work/"SRC"/filename
             if not src.exists() and not any((work/"BAK").rglob(filename)):
-                tmp=self.data/(filename+".tmp")
+                tmp=work/(filename+".tmp")
                 tmp.write_bytes(payload)
                 # Same E: volume, Windows rename fails if the target already exists.
                 try: tmp.rename(src)
                 except FileExistsError: pass
             with self.sql:self.sql.execute("UPDATE outbox SET dispatched=1 WHERE id=?",(key,))
-        archive=ROOT/"SendFile/B2SSTORAGE/BAK"
+        archive=self.root/"SendFile/B2SSTORAGE/BAK"
         sent=next(archive.rglob(filename+"_*"),None)
         if not sent:return
         token=sent.name.split("_")[-2]
-        receipt=next((ROOT/"Unpack/BAK/ProcessResult").rglob(token+".ProcessResult"),None)
+        receipt=next((self.root/"Unpack/BAK/ProcessResult").rglob(token+".ProcessResult"),None)
         if not receipt:return
         reply=ET.parse(receipt)
         code=reply.findtext(".//{*}Code")
@@ -179,12 +192,13 @@ class Worker:
         else:
             new.update(state="accepted")
             if kind=="F0401":
+                if "newBuyerName" in job:new["buyerName"]=job["newBuyerName"]
                 new.update(number=number,date=date,buyer=job.get("newBuyer",job.get("buyer") or CONSUMER))
             if kind=="G0401":new["allowanceNumber"]=number
         self.save(snap,new,action=="cancel")
 
     def save(self,snap,new,pending):
-        snap.reference.update({"testInvoice":new,"invoiceTestPending":pending},option=self.db.write_option(last_update_time=snap.update_time))
+        snap.reference.update({self.invoice_field:new,self.pending_field:pending},option=self.db.write_option(last_update_time=snap.update_time))
 
         self.checkpoint_due = True
 
@@ -203,9 +217,9 @@ class Worker:
         self.save(snap,dict(job,state=state,error=error),False)
 
     def run(self):
-        for snap in self.db.collection("opsStoreSales").where(filter=FieldFilter("invoiceTestPending","==",True)).stream():
+        for snap in self.db.collection("opsStoreSales").where(filter=FieldFilter(self.pending_field,"==",True)).stream():
             try:self.process(snap)
-            except ValueError as err:self.finish(snap,snap.to_dict()["testInvoice"],"failed",str(err))
+            except ValueError as err:self.finish(snap,snap.to_dict()[self.invoice_field],"failed",str(err))
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser()

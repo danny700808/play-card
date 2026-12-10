@@ -37,3 +37,31 @@ test('media status only fetches visible cards, caps concurrency at two and reuse
  let observer,active=0,maxActive=0,requests=0;const finish=[];const cards=Array.from({length:24},(_,i)=>({dataset:{id:String(i)},isConnected:true}));const products=new Map(cards.map(c=>[c.dataset.id,{docId:c.dataset.id}]));const ctx={state:{view:'products',db:{}},Map,Date,Array,global:{IntersectionObserver:class{constructor(cb){this.cb=cb;observer=this;}observe(){}unobserve(){}disconnect(){}}},queryAll:()=>cards,catalogById:id=>products.get(id),refreshProductInlineMedia:()=>{},normalizeProductVideoRecords:v=>v,loadProductMediaReceipt:async p=>{requests++;active++;maxActive=Math.max(maxActive,active);await new Promise(r=>finish.push(r));active--;vm.runInContext(`productMediaCache.set('${p.docId}',{at:Date.now(),raw:{}})`,ctx);}};
  vm.createContext(ctx);const start=source.indexOf('  let productMediaObserver='),end=source.indexOf('  function productCreatedTime',start);vm.runInContext(source.slice(start,end),ctx);ctx.loadVisibleProductMediaPresence();assert.equal(requests,0);observer.cb(cards.slice(0,3).map(target=>({target,isIntersecting:true})));assert.equal(requests,2);finish.shift()();await new Promise(r=>setImmediate(r));assert.equal(requests,3);while(finish.length)finish.shift()();await new Promise(r=>setImmediate(r));assert.equal(maxActive,2);ctx.loadVisibleProductMediaPresence();observer.cb(cards.slice(0,3).map(target=>({target,isIntersecting:true})));assert.equal(requests,3);
 });
+
+test('live invoice checkout uses the same sale and verifies the production transport before committing',async()=>{
+ const h=harness({retry:true});
+ const storage=new Map();
+ Object.assign(h.ctx,{window:h.ctx,global:h.ctx,invoiceSandbox:()=>false,
+  crypto:{randomUUID:()=>'sale-with-invoice'},refreshInvoiceDetail:async()=>{},
+  sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)}});
+ vm.runInContext(fs.readFileSync('operations-invoice-live.js','utf8'),h.ctx);
+ const checkout={invoiceLive:'yes',invoiceBuyer:'',invoiceBuyerName:''};
+ await assert.rejects(h.submit(checkout),/正式開票服務尚未啟用/);
+ assert.equal(h.dbRows.get('products/p1').currentStock,10);
+ assert.equal(h.stats().commits,0);
+ h.dbRows.set('opsSettings/posInvoiceTransport',{environment:'production',enabled:true,availableUntil:Date.now()+120000});
+ await h.submit(checkout);
+ const sale=h.dbRows.get('sales/sale-with-invoice');
+ assert.equal(sale.posInvoice.environment,'production');
+ assert.equal(sale.invoicePending,true);assert.equal(sale.testInvoice,undefined);
+ assert.equal(sale.total,250);assert.equal(h.dbRows.get('products/p1').currentStock,8);
+ const issued={...sale,invoicePending:false,posInvoice:{...sale.posInvoice,state:'accepted',number:'AB00000001'}};
+ const api=h.ctx.YouziPosInvoice;
+ const correction=api.correction(issued,1,'','','更正');
+ assert.equal(correction.posInvoice.action,'cancel');
+ assert.equal(correction.posInvoice.number,issued.posInvoice.number);
+ const allowance=api.allowance(issued,[{qty:1,lineAmount:100}],100,'return1');
+ assert.equal(allowance.posInvoice.refund,100);
+ assert.equal(allowance.posInvoice.returnId,'return1');
+ assert.throws(()=>api.allowance({...issued,...allowance},[],100,'return2'),/回執/);
+});
