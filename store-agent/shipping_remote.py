@@ -47,8 +47,11 @@ def execute(workbench, command, body):
     if command == "es-print-sync":
         from shipping_es_fulfill import fulfill
         return fulfill(workbench, body), None
-    if not KEY.fullmatch(key) or not any(r["key"] == key for r in packing_snapshot(workbench)["orders"]):
+    if not KEY.fullmatch(key):
         raise ShippingError("此訂單已不在包貨工作清單內，請重新讀取。")
+    current = next((r for r in packing_snapshot(workbench)["orders"] if r["key"] == key),None)
+    if current is None or (current.get("recentWebsitePrint") and (command != "document-link" or body.get("receipt"))):
+        raise ShippingError("此訂單已不在待處理清單內；已送印的包裹只能取回原單。")
     if command in ("preview", "process"):
         options = body.get("options") or {}
         if any(k not in ("carrier", "outboundShippingPlaceCode", "returnCenterCode") for k in options):

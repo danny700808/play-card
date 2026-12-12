@@ -188,6 +188,7 @@
       return Number.isFinite(completed)&&now-completed<86400000;
     },
     deadlineExpired(row,now=Date.now()){
+      if(row.recentWebsitePrint)return false;
       const parsed=model.parseShippingDeadline(String(row.shippingDeadlineText||''),row.shippingDeadlineVerifiedAt,/EasyStore.*蝦皮/.test(row.shippingDeadlineSource||''));
       const at=Date.parse(row.shippingDeadlineAt||parsed?.at||''),precision=row.shippingDeadlinePrecision||parsed?.precision;
       if(!row.shippingDeadlineSource||!Number.isFinite(at)||!['date','minute'].includes(precision))return false;
