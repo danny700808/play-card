@@ -73,3 +73,18 @@ test('portal cancellation overlay prevents a mirrored newer plan from masking cu
  const h=deletionHarness([{id:'new',source:{id:'new',studentId:'s',subjectId:'guitar',planId:'external',startDate:'2026-01-01'}}],[{id:'old',studentId:'s',subjectId:'guitar',planId:'p',startDate:'2025-01-01',lessonCount:4},{id:'new',active:false}]);
  await assert.rejects(deleteFeePlan(h.options),/不能刪除/);
 });
+
+test('fee plan save returns the committed subject and plan without a post-commit scope error',async()=>{
+ const source=fs.readFileSync('functions/coursePortal.js','utf8'),writes=[];
+ const plan={id:'violin-plan',subjectId:'violin',name:'外聘團(7/3)3200',amount:3200,splitValue:0.7};
+ const ctx={clean:x=>String(x||''),sourceId:x=>x.id,
+  mirrorRowsIncludingInactive:async kind=>kind==='subjects'?[{id:'violin',name:'小提琴'}]:[plan],
+  normalizeAdminFeePlan:()=>plan,feePlanConfigured:()=>true,normalizedSubjectName:x=>x,
+  FEE_PLAN_COLLECTION:'plans',SUBJECT_CATALOG_COLLECTION:'subjects',scheduleVersionRef:()=>({id:'version'}),
+  FieldValue:{serverTimestamp:()=>123,increment:n=>n},nowText:()=> 'now',adminMutationResultRow:x=>x,
+  db:{collection:collection=>({doc:id=>({id,collection,get:async()=>({exists:false})})}),
+   runTransaction:async fn=>fn({get:async()=>({data:()=>({})}),set:(ref,row)=>writes.push({ref,row})})}};
+ vm.createContext(ctx);vm.runInContext(source.slice(source.indexOf('async function adminSaveFeePlan(data)'),source.indexOf('function replaceAssignmentSubject')),ctx);
+ const result=await ctx.adminSaveFeePlan({id:'violin-plan'});
+ assert.equal(result.ok,true);assert.equal(result.feePlan.amount,3200);assert.equal(result.subject.name,'小提琴');assert.equal(writes.length,3);
+});

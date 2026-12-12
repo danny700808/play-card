@@ -11732,7 +11732,7 @@ async function adminSaveFeePlan(data) {
   const catalogRef = db.collection(SUBJECT_CATALOG_COLLECTION).doc(plan.subjectId);
   const catalogSnapshot = await catalogRef.get();
   const catalogExisting = catalogSnapshot.exists ? catalogSnapshot.data() || {} : {};
-  await db.runTransaction(async batch => {
+  const subjectPatch = await db.runTransaction(async batch => {
   const savedPlan = await batch.get(db.collection(FEE_PLAN_COLLECTION).doc(plan.id));
   if (savedPlan.data()?.deleted === true) throw new HttpsError('failed-precondition','這個方案已刪除，請重新選擇方案。');
   const planWrite = Object.assign({}, plan);
@@ -11762,6 +11762,7 @@ async function adminSaveFeePlan(data) {
     updatedAt: FieldValue.serverTimestamp(),
     updatedBy: 'admin-fee-plan'
   }, { merge: true });
+  return subjectPatch;
   });
   return {
     ok: true,
