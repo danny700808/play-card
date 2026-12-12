@@ -4,12 +4,14 @@
   const desktop=()=>global.matchMedia('(min-width: 1100px)').matches;
   const restricted=new Set(['overview','purchases','purchase-entry','stocktake']);
   const sensitive=/成本|毛利|損益|淨利|賺多少|庫存價值/;
-  let activeView='',grantedView='',dialog=null;
+  const sessionKey='youzi-desktop-financial-unlocked-v1';
+  let unlocked=false,dialog=null,renderCurrent=null;
+  try{unlocked=global.sessionStorage.getItem(sessionKey)==='yes';}catch(_){}
   const masks=new Map();
   function ask(done){
     if(dialog)return;
     dialog=document.createElement('dialog');dialog.className='ops-privacy-dialog';
-    dialog.innerHTML='<form><h2>輸入查看密碼</h2><label>密碼<input type="password" name="privacyPassword" inputmode="numeric" autocomplete="off" required autofocus></label><p role="alert"></p><div><button type="button">取消</button><button type="submit">確認</button></div></form>';
+    dialog.innerHTML='<form><h2>解除鎖定</h2><label>密碼<input type="password" name="privacyPassword" inputmode="numeric" autocomplete="off" required autofocus></label><p role="alert"></p><div><button type="button">取消</button><button type="submit">確認</button></div></form>';
     const current=dialog,close=()=>{current.close();current.remove();dialog=null;};
     current.querySelector('button[type="button"]').onclick=close;
     current.addEventListener('cancel',event=>{event.preventDefault();close();});
@@ -19,15 +21,14 @@
   function mask(element){
     if(!element||element.closest('[data-privacy-masked]')||masks.has(element))return;
     if(element.matches('input,select,textarea')){const wrapper=document.createElement('span');element.replaceWith(wrapper);wrapper.append(element);element=wrapper;}
-    const saved=[...element.childNodes],hidden=document.createElement('span'),button=document.createElement('button');
+    const saved=[...element.childNodes],hidden=document.createElement('span'),button=document.createElement('span');
     hidden.className='ops-private-value';saved.forEach(node=>hidden.append(node));
-    button.type='button';button.className='ops-private-reveal';button.textContent='輸入密碼查看';
-    button.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();ask(()=>{hidden.hidden=false;button.hidden=true;});});
+    button.className='ops-private-reveal';button.textContent='鎖定中';
     hidden.hidden=true;element.dataset.privacyMasked='true';element.append(hidden,button);masks.set(element,{hidden,button});
   }
   function restore(){masks.forEach(({hidden,button},element)=>{if(element.isConnected){hidden.replaceWith(...hidden.childNodes);button.remove();delete element.dataset.privacyMasked;}});masks.clear();}
   function protect(root){
-    if(!root||!desktop()||(restricted.has(activeView)&&grantedView===activeView))return;
+    if(!root||!desktop()||unlocked)return;
     for(const [element] of masks)if(!element.isConnected)masks.delete(element);
     root.querySelectorAll('table').forEach(table=>{
       const headers=[...table.querySelectorAll('thead tr:first-child th')];
@@ -50,16 +51,30 @@
     });
   }
   function guardView(view,content,render){
-    if(activeView!==view){restore();grantedView='';activeView=view;}
-    if(!desktop()||!restricted.has(view)||grantedView===view)return true;
-    content.innerHTML='<section class="ops-card ops-privacy-gate"><h2>此頁需要密碼</h2><form><label>密碼<input class="ops-input" type="password" inputmode="numeric" autocomplete="off" required></label><p role="alert"></p><button type="submit" class="ops-button">確認進入</button></form></section>';
-    content.querySelector('form').addEventListener('submit',event=>{event.preventDefault();event.stopPropagation();if(content.querySelector('input').value!=='0000'){content.querySelector('[role="alert"]').textContent='密碼不正確，請重新輸入';return;}grantedView=view;render();},true);return false;
+    renderCurrent=render;
+    if(!desktop()||!restricted.has(view)||unlocked)return true;
+    content.innerHTML='<section class="ops-card ops-privacy-gate"><h2>鎖定中</h2><p>請使用左側 Logo 下方的「解除鎖定」。</p></section>';
+    return false;
   }
-  function scan(){if(!desktop()){restore();return;}protect(document.getElementById('opsContent'));protect(document.getElementById('opsDrawerBody'));}
+  function setUnlocked(value){
+    unlocked=value;
+    try{if(value)global.sessionStorage.setItem(sessionKey,'yes');else global.sessionStorage.removeItem(sessionKey);}catch(_){}
+    restore();updateControl();
+    // Revealing values must not rerender an in-progress product or checkout form.
+    if(document.querySelector('.ops-privacy-gate')||(restricted.has((global.location.hash||'').slice(1))&&!value)){if(renderCurrent)renderCurrent();}
+    scan();
+  }
+  function updateControl(){
+    let control=document.getElementById('opsPrivacyControl');
+    if(!control){const brand=document.querySelector('#opsSidebar .ops-brand');if(!brand)return;control=document.createElement('div');control.id='opsPrivacyControl';control.innerHTML='<span></span><button type="button"></button>';brand.after(control);control.querySelector('button').addEventListener('click',event=>{event.preventDefault();event.stopPropagation();if(unlocked)setUnlocked(false);else ask(()=>setUnlocked(true));});}
+    const status=unlocked?'已解除鎖定':'鎖定中',label=unlocked?'鎖定':'解除鎖定';
+    if(control.querySelector('span').textContent!==status)control.querySelector('span').textContent=status;
+    if(control.querySelector('button').textContent!==label)control.querySelector('button').textContent=label;
+  }
+  function scan(){updateControl();if(!desktop()||unlocked){restore();return;}protect(document.getElementById('opsContent'));protect(document.getElementById('opsDrawerBody'));}
   const observer=new MutationObserver(scan);
   function start(){observer.observe(document.body,{childList:true,subtree:true});scan();}
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start);else start();
-  global.addEventListener('hashchange',()=>{grantedView='';restore();});
-  global.matchMedia('(min-width: 1100px)').addEventListener('change',()=>{grantedView='';restore();global.dispatchEvent(new HashChangeEvent('hashchange'));});
+  global.matchMedia('(min-width: 1100px)').addEventListener('change',()=>{restore();global.dispatchEvent(new HashChangeEvent('hashchange'));});
   global.YouziFinancialPrivacy={protect,guardView};
 })(window);
