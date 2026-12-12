@@ -24,6 +24,12 @@ function validateCommand(action,body={}) {
     return {...result,receipt:body.receipt,orderNo:body.orderNo,tracking:body.tracking,lines};
   }
   if(action==='momo-parcels'){
+    if(body.selectedSeqs!==undefined){
+      const seqs=body.selectedSeqs;
+      if(!body.key.startsWith('MOMO:')||!Array.isArray(seqs)||!seqs.length||seqs.length>100||new Set(seqs).size!==seqs.length||
+         !seqs.every(s=>typeof s==='string'&&/^\d{1,6}$/.test(s)&&body.key.split(':')[2].split(',').includes(s)))fail('商品明細不正確。');
+      return {...result,selectedSeqs:seqs};
+    }
     if(!body.key.startsWith('MOMO:')||![1,2].includes(body.boxes))fail('包裹數或平台不正確。');
     result.boxes=body.boxes;
   }

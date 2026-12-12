@@ -105,8 +105,9 @@
     const carrierMethod = /7-11/.test(row.carrier || '') ? 'seven' : /全家/.test(row.carrier || '') ? 'family' : '';
     const shippingMethod = row.shippingMethod || carrierMethod;
     const momoStore = row.channel === 'MOMO' && ['seven', 'family'].includes(shippingMethod);
-    const postal = row.documentType === 'postal-address-v1' && shippingMethod === 'postal' && ['官網','LINE'].includes(row.channel);
-    const printProfile = postal ? 'postal-address-v1' : momoStore ? 'momo-cvs-v1' : '';
+    const vendor=row.channel==='MOMO' && shippingMethod==='vendor' && row.documentType==='momo-address-v1';
+    const postal = vendor || row.documentType === 'postal-address-v1' && shippingMethod === 'postal' && ['官網','LINE'].includes(row.channel);
+    const printProfile = vendor ? 'momo-address-v1' : postal ? 'postal-address-v1' : momoStore ? 'momo-cvs-v1' : '';
     const prepareBody = () => ({channel: row.channel, pdfBase64,
       orderKey: row.key, orderNo: row.orderNo, tracking: row.tracking || '',
       packingFooter: window.ShippingModel.packingLabel(row),
@@ -170,7 +171,7 @@
         throw Error('物流方式與列印版型不一致，請先重新讀取最新訂單。');
       if (postal && !result.printProfiles?.includes(printProfile))
         throw Error('副機列印助手需要更新郵局寄件標籤版型，尚未送印。');
-      $('printerHint').textContent = postal ? '郵局寄件標籤 · 100 × 150 mm；郵件條碼由郵局交寄時提供。' : row.channel === 'MOMO'
+      $('printerHint').textContent = vendor ? '自訂物流寄件單 · 100 × 150 mm' : postal ? '郵局寄件標籤 · 100 × 150 mm；郵件條碼由郵局交寄時提供。' : row.channel === 'MOMO'
         ? momoStore ? 'MOMO 超商單：單張原單，100 × 150 mm；底部放品名、貨號、數量。'
           : 'MOMO：左右雙聯共兩張 100 × 150 mm；第一張底部放商品資料，第二張底部留白。'
         : '100 × 150 mm；原單置中，底部放品名、貨號、數量。';
@@ -255,7 +256,8 @@
     if(!result)return null;
     return {pdf:Uint8Array.from(atob(result.pdfBase64),c=>c.charCodeAt(0)),tracking:row.tracking};
   }
-  window.YouziLocalPrint = {attach, reset, printDocument, savedShopeeDocument};
+  window.YouziLocalPrint = {attach, reset, printDocument, savedShopeeDocument,
+    async supportsMomoAddress(){try{return (await local('/health')).printProfiles?.includes('momo-address-v1')===true;}catch{return false;}}};
 })();
 
 

@@ -113,9 +113,9 @@ def prepare_shipping(job, channel, password, print_profile='', shipping_method='
         raise ValueError("PDF 密碼不正確，請確認本機 MOMO 密碼設定。")
     if not 1 <= len(reader.pages) <= 25:
         raise ValueError("每次只接受 1 至 25 頁原單。")
-    if print_profile == 'postal-address-v1':
+    if print_profile in ('postal-address-v1','momo-address-v1'):
         from postal_label import prepare_postal
-        if shipping_method != 'postal' or not footer or footer['orderNo'] != order_no:
+        if shipping_method != ('vendor' if print_profile=='momo-address-v1' else 'postal') or not footer or footer['orderNo'] != order_no:
             raise ValueError('郵局標籤與訂單資料不一致。')
         return prepare_postal(job, reader, channel, tracking, order_key, order_no)
     cvs = print_profile == 'momo-cvs-v1'

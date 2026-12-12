@@ -21,6 +21,11 @@ function harness({channel='MOMO',saved=false,printFailure=false,saveFailure=fals
     }
     if(path==='/api/orders')return snapshot();
     if(path==='/api/es-print-sync'){if(saveFailure&&!releases.allowSync)throw Error('offline');row.handled=true;return {ok:true,stage:'shipped'};}
+    if(path==='/api/momo-parcels' && body.selectedSeqs){
+      const selected=row.items.filter(i=>body.selectedSeqs.includes(i.id)),left=row.items.filter(i=>!body.selectedSeqs.includes(i.id));
+      const make=items=>({...row,key:'MOMO:123:'+items.map(i=>i.id).join(','),items});
+      const batch=make(selected);rows.splice(0,1,batch,make(left));return {key:batch.key};
+    }
     const current=rows.find(r=>r.key===body?.key)||row;
     if(path==='/api/preview')return {...current,action:'create',fingerprint:'F'};
     if(path==='/api/process'){current.documentReady=true;current.handlingAction='acquired';current.handled=true;return {};}
@@ -244,4 +249,17 @@ test('when original is missing, a reprint rejects a new shipment',async()=>{
   await h.run('printOrder(row)');
   assert.equal(h.prints.length,0);
   assert.deepEqual(h.calls.map(c=>c.path),['/api/preview']);
+});
+
+test('momo prints only checked lines and leaves the other lines pending',async()=>{
+  const h=harness();h.row.canSelectMomoItems=true;
+  h.row.items=Array.from({length:6},(_,i)=>({id:String(i+1),sku:String(i+1),name:'Product'+i,quantity:1}));
+  assert.equal(h.run('selectedMomoItems(row).length'),6);
+  h.run("momoSelections.set(row.key,new Set(['1','2','3']))");
+  await h.run('printOrder(row)');
+  assert.equal(h.prints.length,1);
+  assert.deepEqual(h.prints[0].row.items.map(i=>i.id),['1','2','3']);
+  assert.equal(h.calls.find(c=>c.path==='/api/print-event').body.key,'MOMO:123:1,2,3');
+  assert.deepEqual(h.rows[1].items.map(i=>i.id),['4','5','6']);
+  assert.equal(h.rows[1].handled,false);
 });

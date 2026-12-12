@@ -37,6 +37,17 @@ function finishPrintProgress(outcome){
   renderPrintProgress();
 }
 const checkedOrders=new Set();
+const momoSelections=new Map();
+function selectedMomoItems(row){
+  const saved=momoSelections.get(row.key);
+  return row.items.filter(i=>!saved || saved.has(i.id)).map(i=>i.id);
+}
+function momoItemControls(row){
+  const checked=new Set(selectedMomoItems(row));
+  return '<fieldset><legend>本次寄送商品（已選 '+checked.size+'／'+row.items.length+' 項）</legend>'+row.items.map(i=>
+    `<label class="momo-parcel-item"><input type="checkbox" aria-label="本次寄送 ${escapeHtml(i.name)}，明細 ${escapeHtml(i.id)}" data-momo-seq="${escapeHtml(i.id)}" ${checked.has(i.id)?'checked':''} ${busy||batchRun?'disabled':''}>${itemHtml(i)}</label>`
+  ).join('')+'</fieldset>';
+}
 let batchRun=null,batchSummary='';
 const localMetadataCache=new Map();
 const sessionToken=document.querySelector('meta[name="youzi-session"]')?.content||'';
@@ -319,7 +330,7 @@ function renderDetail() {
   const postal = row.documentType === 'postal-address-v1';
   const shippingAction = row.platform==='EasyStore' ? (savedDocument?`<button id="showProvidedDocument" class="primary" ${busy?'disabled':''}>${escapeHtml(printLabel)}</button>`:postal?`<button id="prepare" class="primary" ${!enabled||busy?'disabled':''}>${escapeHtml(printLabel)}</button>`:externalAction)
     : `<button id="prepare" class="primary" ${(!enabled&&!savedDocument)||busy?'disabled':''}>${escapeHtml(printLabel)}</button>`;
-  const shippingNote = postal ? row.blockReason || '依原訂單產生郵局寄件標籤，郵件條碼由郵局交寄時提供。' : row.platform==='EasyStore' && !row.documentReady
+  const shippingNote = row.documentType==='momo-address-v1' ? '列印本批寄件單後，交寄時請依承運商提供的單號回填 momo。' : postal ? row.blockReason || '依原訂單產生郵局寄件標籤，郵件條碼由郵局交寄時提供。' : row.platform==='EasyStore' && !row.documentReady
     ? row.stale?'訂單資料尚未更新，請先讀取最新訂單。'
       : ['cancelled','review'].includes(row.stage)?'此訂單已取消或需要核對，暫不開啟出貨。'
       : shopeeViaEasyStore?''
@@ -332,7 +343,7 @@ function renderDetail() {
     ${ShippingModel.isHandled(row)?`<div class="handling-summary">✓ 已處理 · ${escapeHtml(ShippingModel.status(row))}${row.handledAt?' · '+escapeHtml(new Date(row.handledAt).toLocaleString('zh-TW',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})):''}<span>${escapeHtml(row.handlingSource)}</span></div>`:''}
     ${row.platform==='MOMO' && !['seven','family'].includes(row.shippingMethod)?`<div class="detail-section"><strong>收件地址</strong><div>${escapeHtml(row.address||'平台未提供地址')}</div>${!row.shippingMethod && row.carrier==='郵局'?'<small>廠商自寄郵局，請於 momo 店＋核對寄件資料。</small> <a class="action-link" href="https://3p.momo.com.tw/" target="_blank" rel="noopener noreferrer">開啟 momo 店＋</a>':''}${/[○◯●＊*]/.test(row.address||'')?'<small>momo 已遮蔽部分地址，寄件前請核對完整地址。</small>':''}</div>`:''}
     ${renderShipmentOptions(row)}
-    <div class="detail-section packing-section">${items.map(itemHtml).join('')||'<div class="empty">沒有可包貨的商品</div>'}</div>
+    <div class="detail-section packing-section">${row.canSelectMomoItems?momoItemControls(row):items.map(itemHtml).join('')||'<div class="empty">沒有可包貨的商品</div>'}</div>
     ${packingNote?`<div class="note order-note">${escapeHtml(packingNote)}</div>`:''}
     <div class="detail-order-summary"><div class="order-identity detail-identity"><h2>${escapeHtml(row.orderNo)}</h2>${paidAmountHtml(row)}</div>${deadlineHtml(row)}</div>
     ${shippingNote?`<p class="muted shipping-note">${escapeHtml(shippingNote)}</p>`:''}
@@ -361,6 +372,14 @@ function renderDetail() {
     const values=shipmentSelections.get(row.key)||{};values[input.dataset.shipmentLine]=input.valueAsNumber;
     shipmentSelections.set(row.key,values);
   });
+  $('detail').querySelectorAll('[data-momo-seq]').forEach(input=>input.onchange=()=>{
+    const ids=new Set(selectedMomoItems(row));
+    if(input.checked)ids.add(input.dataset.momoSeq);else ids.delete(input.dataset.momoSeq);
+    momoSelections.set(row.key,ids);renderDetail();
+  });
+  if(row.canSelectMomoItems && !selectedMomoItems(row).length){
+    for(const id of ['prepare','packing'])if($(id))$(id).disabled=true;
+  }
   $('prepare')?.addEventListener('click',()=>printOrder(row));
   $('shopeeDirectPrint')?.addEventListener('click',()=>printOrder(row));
   $('showProvidedDocument')?.addEventListener('click',()=>printOrder(row));
@@ -476,13 +495,13 @@ async function printOrder(original,shipmentOptions={},printOptions={},batchOwner
   if(original.stale||original.handlingChanged||['cancelled','review'].includes(original.stage)){
     notice('這筆訂單需要先更新並核對，尚未送印。',true);return;
   }
-  if(!window.YouziLocalPrint?.printDocument){
+  if(original.documentType!=='momo-address-v1' && !window.YouziLocalPrint?.printDocument){
     if(!remote){window.location.replace('https://danny700808.github.io/play-card/'+(embedded?'shipping-desk.html?embedded=1':'portal.html#shipping'));return;}
     notice('列印元件載入失敗，請重新開啟營運中心的出貨工作台。',true);return;
   }
   busy=true;directPrintKey=original.key;directPrintStatus='正在取得貨運單，請等待…';
   if(!batchRun||printProgress?.key!==original.key||printProgress.state!=='running')startPrintProgress(original);
-  $('refresh').disabled=true;notice('');releaseExternalDocument();window.YouziLocalPrint.reset();renderBatch();renderDetail();
+  $('refresh').disabled=true;notice('');releaseExternalDocument();window.YouziLocalPrint?.reset();renderBatch();renderDetail();
   const own=documentGeneration;
   const active=()=>own===documentGeneration&&(!remote||window.ShippingTransport.loggedIn());
   let row=original,links,needsOptions=false;
@@ -491,6 +510,20 @@ async function printOrder(original,shipmentOptions={},printOptions={},batchOwner
     if(localMetadataTask)directProgress('等待目前的物流資料核對完成，尚未申請出貨…',1);
     await localMetadataTask;
     if(!active())return;
+    if(row.canSelectMomoItems){
+      const seqs=selectedMomoItems(row);
+      if(!seqs.length)throw Error('請勾選本次要印的商品。');
+      if(seqs.length!==row.items.length){
+        const group=await api('/api/momo-parcels',{key:row.key,selectedSeqs:seqs});
+        data=await api('/api/orders');
+        const parcel=data.orders.find(r=>r.key===group.key);
+        if(!parcel || parcel.channel!=='MOMO' || parcel.items.length!==seqs.length || !parcel.items.every(i=>seqs.includes(i.id)))
+          throw Error('請重新整理並核對分批後的訂單，尚未送印。');
+        momoSelections.delete(row.key);checkedOrders.delete(row.key);
+        original=row=parcel;selected=directPrintKey=row.key;
+        if(printProgress)printProgress.key=row.key;
+      }
+    }
     // Validate items before creating or retrieving a shipment.
     directProgress('正在核對商品、數量與訂單狀態…',1);
     ShippingModel.packingLabel(row);
@@ -531,6 +564,13 @@ async function printOrder(original,shipmentOptions={},printOptions={},batchOwner
     }
     if(!active())return;
     directProgress('正在連接本機列印助手…',3);
+    if(row.documentType==='momo-address-v1' && !(await window.YouziLocalPrint?.supportsMomoAddress?.())){
+      beginDocument(row);
+      presentDocument(row,links,()=>{});
+      outcome.manual=true;
+      outcome.error='寄件單已備妥。請開啟 PDF 列印，確認出紙後按「已印好」。';
+      notice(outcome.error);return outcome;
+    }
     await window.YouziLocalPrint.printDocument(manifest?printRow:row,links,async()=>{
       outcome.submitted=true;directProgress('已送交印表機，正在保存處理紀錄，請勿重複列印…',6);if(manifest)directProgress('已送印，正在更新並核對官網出貨狀態…',6);
       if(reprinting){
@@ -553,7 +593,7 @@ async function printOrder(original,shipmentOptions={},printOptions={},batchOwner
     }
   }
   finally{
-    finishPrintProgress(outcome);
+    if(outcome.manual)printProgress=null;else finishPrintProgress(outcome);
     if(own===documentGeneration)releaseExternalDocument();
     busy=false;directPrintKey='';directPrintStatus='';$('refresh').disabled=!!batchRun;render();
     if(needsOptions&&selected===original.key)showDirectShippingOptions(original,printOptions);
@@ -673,7 +713,15 @@ function presentDocument(row,links,recordPrint){
     const button=$('localPrintSlot')||$('documentControls');button.querySelector('[data-es-print]')?.remove();
     const direct=document.createElement('button');direct.className='primary';direct.dataset.esPrint='1';direct.textContent=ShippingModel.wasPrinted(row)?'再次列印貨運單':'列印貨運單';
     direct.onclick=()=>{$('documentDialog').close();printOrder(row);};button.prepend(direct);
-  }else window.YouziLocalPrint?.attach(row,links,recordPrint,()=>ShippingModel.wasPrinted(row)?notice('原貨運單已再次送印。'):recordLocalSubmission(row));
+  }else if(row.documentType!=='momo-address-v1')window.YouziLocalPrint?.attach(row,links,recordPrint,()=>ShippingModel.wasPrinted(row)?notice('原貨運單已再次送印。'):recordLocalSubmission(row));
+  const vendor=row.documentType==='momo-address-v1';
+  $('openDocument').textContent=vendor?'開啟寄件單列印':'開啟原單列印';
+  $('confirmPrinted').textContent=vendor?'本批已印好':'已印好';
+  $('momoPasswordHint').hidden=vendor || row.channel!=='MOMO';
+  if(vendor){
+    $('documentMore').open=true;$('momoPasswordHint').hidden=true;
+    $('printerHint').textContent='寄件單含本批商品明細，請選擇 100 × 150 mm 紙張。';
+  }
   $('confirmPrinted').onclick=()=>markHandled(key,'printed');
   $('shipmentOptions').hidden=true;$('documentStatus').textContent='貨運單已備妥。';
   $('documentControls').hidden=false;
@@ -684,7 +732,7 @@ function presentDocument(row,links,recordPrint){
     $('previewCaption').hidden=false;$('documentPlaceholder').hidden=true;
   }else{
     $('documentPlaceholder').hidden=false;
-    $('documentPlaceholder').textContent=row?.channel==='MOMO'?'這張 PDF 有加密，請開啟原單並輸入公司統編。':'請按「開啟原單列印」查看完整貨運單。';
+    $('documentPlaceholder').textContent=row?.channel==='MOMO'&&!vendor?'這張 PDF 有加密，請開啟原單並輸入公司統編。':'請按「開啟原單列印」查看完整貨運單。';
   }
 }
 function releaseExternalDocument(){
