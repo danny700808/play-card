@@ -11430,12 +11430,19 @@ async function adminSaveTuitionPeriods(data) {
     const portalPeers = await tx.get(db.collection(TUITION_PERIODS).where('studentId', 'in', studentIds));
     const existing = [];
     for (const ref of refs) existing.push(await tx.get(ref));
+    const selectedPlans = new Map();
+    for (const planId of [...new Set(rows.map(item=>item.row.planId).filter(Boolean))]) {
+      selectedPlans.set(planId,(await tx.get(db.collection(FEE_PLAN_COLLECTION).doc(planId))).data()||{});
+    }
     assertScheduleWritable(version);
     // Inactive mirror history is retained for audit, but cannot reserve a new period number.
     const bases = new Map(mirror.docs.filter(doc => doc.data().sourceActive !== false).map(doc => [sourceId(doc.data().source), doc.data().source]));
     const peers = mergePortalTuitionRows([...bases.values()], portalPeers.docs, []);
     const result = rows.map((item, index) => {
       const prior = existing[index].exists ? existing[index].data() : bases.get(item.row.id);
+      if (selectedPlans.get(item.row.planId)?.deleted === true && (data.edit !== true || clean(prior?.planId) !== item.row.planId)) {
+        throw new HttpsError('failed-precondition','所選收費方案已刪除，請重新選擇方案。');
+      }
       if (data.edit !== true && prior) {
         if (prior.creationOperationId !== operationId) throw new HttpsError('already-exists', '期別已存在，請重新載入。');
         return { id: item.row.id, duplicate: true };
@@ -11708,6 +11715,9 @@ async function adminSaveFeePlan(data) {
     mirrorRowsIncludingInactive('feePlans')
   ]);
   const existing = requestedId ? feePlans.find((row) => sourceId(row) === requestedId) || {} : {};
+  if (data.action === 'delete') return require('./feePlanDeletion').deleteFeePlan({db,id:requestedId,existing,
+    planCollection:FEE_PLAN_COLLECTION,periodCollection:TUITION_PERIODS,mirrorCollection:MIRROR.tuitionPeriods,
+    versionRef:scheduleVersionRef(),assertWritable:assertScheduleWritable,stamp:()=>FieldValue.serverTimestamp(),ErrorType:HttpsError});
   const plan = normalizeAdminFeePlan(data, existing);
   const subject = subjects.find((row) => sourceId(row) === plan.subjectId);
   if (!subject) throw new HttpsError('not-found', '找不到指定科目，請重新整理後再試。');
@@ -11718,7 +11728,9 @@ async function adminSaveFeePlan(data) {
   const catalogRef = db.collection(SUBJECT_CATALOG_COLLECTION).doc(plan.subjectId);
   const catalogSnapshot = await catalogRef.get();
   const catalogExisting = catalogSnapshot.exists ? catalogSnapshot.data() || {} : {};
-  const batch = db.batch();
+  await db.runTransaction(async batch => {
+  const savedPlan = await batch.get(db.collection(FEE_PLAN_COLLECTION).doc(plan.id));
+  if (savedPlan.data()?.deleted === true) throw new HttpsError('failed-precondition','這個方案已刪除，請重新選擇方案。');
   const planWrite = Object.assign({}, plan);
   if (!existing.id) planWrite.createdAt = FieldValue.serverTimestamp();
   batch.set(db.collection(FEE_PLAN_COLLECTION).doc(plan.id), planWrite, { merge: true });
@@ -11746,7 +11758,7 @@ async function adminSaveFeePlan(data) {
     updatedAt: FieldValue.serverTimestamp(),
     updatedBy: 'admin-fee-plan'
   }, { merge: true });
-  await batch.commit();
+  });
   return {
     ok: true,
     feePlan: adminMutationResultRow(plan),

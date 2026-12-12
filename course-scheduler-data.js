@@ -611,6 +611,7 @@
   async function saveFeePlan(options){
     options=options||{};
     var result=await courseAdminMutation('coursePortalAdminSaveFeePlan',{
+      action:options.action==='delete'?'delete':'save',
       id:clean(options.id),
       subjectId:clean(options.subjectId),
       name:clean(options.name),

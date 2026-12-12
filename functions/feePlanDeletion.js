@@ -1,0 +1,41 @@
+'use strict';
+const clean=value=>String(value == null?'':value).trim();
+function usesPlan(period,id){return clean(period.planId||period.feePlanId||(period.planSnapshot||{}).id)===id;}
+function activePlanUse(period,id){
+  if(!usesPlan(period,id)||period.active===false||period.deleted===true)return false;
+  if(['completed','closed','cancelled','canceled','refunded','deleted','void','inactive'].includes(clean(period.status).toLowerCase()))return false;
+  const total=Number(period.lessonCount??period.totalLessons??period.planSnapshot?.lessonCount);
+  const used=Number(period.usedCount||0)+Number(period.voidedLessonCount||0);
+  return !Number.isFinite(total)||total<=0||!Number.isFinite(used)||used<total;
+}
+async function deleteFeePlan({db,id,existing,planCollection,periodCollection,mirrorCollection,versionRef,assertWritable,stamp,ErrorType}){
+  if(!id||id.includes('/')||id.length>180)throw new ErrorType('invalid-argument','缺少有效的收費方案。');
+  return db.runTransaction(async tx=>{
+    const version=await tx.get(versionRef),ref=db.collection(planCollection).doc(id),saved=await tx.get(ref);
+    assertWritable(version);
+    if(saved.data()?.deleted===true)return {ok:true,feePlan:{id,deleted:true}};
+    if(!existing||!Object.keys(existing).length)throw new ErrorType('not-found','找不到這個收費方案。');
+    const periods=new Map(),overlays=new Map();
+    for(const field of ['planId','feePlanId','planSnapshot.id']){
+      const mirror=await tx.get(db.collection(mirrorCollection).where('source.'+field,'==',id));
+      for(const doc of mirror.docs){const data=doc.data();if(data.sourceActive!==false){const row=data.source||{};periods.set(clean(row.id)||doc.id,row);}}
+      const portal=await tx.get(db.collection(periodCollection).where(field,'==',id));
+      for(const doc of portal.docs)overlays.set(doc.id,doc.data());
+    }
+    // An overlay may cancel or reassign a mirrored period and omit its plan id.
+    for(const periodId of periods.keys())if(!overlays.has(periodId)){
+      const doc=await tx.get(db.collection(periodCollection).doc(periodId));if(doc.exists)overlays.set(periodId,doc.data());
+    }
+    for(const [periodId,row] of overlays)periods.set(periodId,{...periods.get(periodId),...row});
+    const inUse=[...periods.entries()].filter(([,row])=>activePlanUse(row,id));
+    if(inUse.length){
+      const labels=inUse.slice(0,5).map(([periodId,row])=>(clean(row.studentName)||'學生 '+clean(row.studentId))+'／'+(row.periodNo?'第 '+row.periodNo+' 期':'期別 '+periodId));
+      throw new ErrorType('failed-precondition','此方案仍有 '+inUse.length+' 個使用中的期別，不能刪除。'+labels.join('、'),{usageCount:inUse.length});
+    }
+    const tombstone={...existing,id,deleted:true,active:false,listed:false,deletedAt:stamp(),updatedAt:stamp()};
+    tx.set(ref,tombstone,{merge:true});
+    tx.set(versionRef,{version:Number(version.data()?.version||0)+1,updatedAt:stamp(),updatedBy:'admin-delete-fee-plan'},{merge:true});
+    return {ok:true,feePlan:{id,deleted:true,active:false,listed:false}};
+  });
+}
+module.exports={activePlanUse,deleteFeePlan};

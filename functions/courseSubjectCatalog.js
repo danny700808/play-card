@@ -129,8 +129,10 @@ function mergeFeePlanRows(baseRows, feePlanDocuments, options = {}) {
     id: rowId(row, `fee_${index + 1}`)
   }));
   const byId = new Map(rows.map((row) => [row.id, row]));
+  const deletedIds = new Set();
   (Array.isArray(feePlanDocuments) ? feePlanDocuments : []).map(catalogRow).filter(Boolean).forEach((entry) => {
     const id = rowId(entry);
+    if (entry.deleted === true) { deletedIds.add(id); return; }
     if (!id || (entry.active === false && options.includeInactive !== true)) return;
     const normalized = Object.assign({}, entry, {
       id,
@@ -151,7 +153,7 @@ function mergeFeePlanRows(baseRows, feePlanDocuments, options = {}) {
       byId.set(id, normalized);
     }
   });
-  return rows;
+  return rows.filter(row => !deletedIds.has(row.id));
 }
 
 function effectiveTeacherSubjectIds(row) {
