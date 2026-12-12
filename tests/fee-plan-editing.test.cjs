@@ -1,10 +1,19 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const {activePlanUse,deleteFeePlan}=require('../functions/feePlanDeletion');
 const {mergeFeePlanRows}=require('../functions/courseSubjectCatalog');
+const {inferFeeKind,feePlanName}=require('../functions/feePlanNaming');
+test('automatic names agree in both editors and server for groups, percentages and fixed pay',()=>{
+ const samples=[['external','ratio',70,3200,'外聘(7/3)3200'],['external-group','ratio',60,3800,'外聘團(6/4)3800'],['external','ratio',65,3000,'外聘(6.5/3.5)3000'],['external','fixed',300,3200,'外聘(每堂300)3200'],['external','none',0,3200,'外聘(老師0元)3200'],['free','none',0,0,'免費課程']];
+ for(const file of ['course-scheduler.js','operations-course-inline-runtime.js']){
+  const source=fs.readFileSync(file,'utf8'),ctx={};vm.createContext(ctx);vm.runInContext(source.slice(source.indexOf('  function inferFeeKind('),source.indexOf('  function updateFeePlanName(')),ctx);
+  for(const [kind,mode,value,amount,expected] of samples){assert.equal(ctx.automaticFeePlanName(kind,mode,value,amount,''),expected);assert.equal(feePlanName({feeKind:kind,splitType:mode,splitValue:mode==='ratio'?value/100:value,amount}),expected);}
+ }
+ assert.equal(inferFeeKind('外聘團(7/3)3800'),'external-group');assert.equal(inferFeeKind('專職2000'),'legacy');
+});
 for(const file of ['course-scheduler.js','operations-course-inline-runtime.js']){
  test(file+': slider shares, fixed pay and zero-pay validate and explain the entered value',()=>{
   const source=fs.readFileSync(file,'utf8'),nodes={entitySplitValue:{style:{},value:'70',setAttribute(k,v){this[k]=v;},removeAttribute(k){delete this[k];},setCustomValidity(v){this.error=v;}},entitySplitType:{value:'ratio'},entitySplitHint:{},entitySplitLabel:{}};
-  const ctx={$:id=>nodes[id],money:n=>'$'+n,Number,String,Math};vm.createContext(ctx);
+  const ctx={updateFeePlanName(){},$:id=>nodes[id],money:n=>'$'+n,Number,String,Math};vm.createContext(ctx);
   vm.runInContext(source.slice(source.indexOf('  function feeShareText('),source.indexOf('  function bindFeeSplitField(')),ctx);
   ctx.updateFeeSplitField();assert.equal(nodes.entitySplitValue.step,'1');assert.equal(nodes.entitySplitValue.error,'');
   assert.match(nodes.entitySplitHint.textContent,/老師拿七成（70%），教室分三成（30%）/);

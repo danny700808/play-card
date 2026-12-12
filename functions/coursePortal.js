@@ -11664,7 +11664,10 @@ async function adminSaveSubjectCatalog(data) {
 }
 
 function normalizeAdminFeePlan(data, existing = {}) {
-  const name = clean(data && data.name).normalize('NFKC');
+  const {inferFeeKind,feePlanName}=require('./feePlanNaming');
+  const feeKind=clean(data && data.feeKind)||inferFeeKind(clean(data && data.name));
+  if(!['external','external-group','free','legacy'].includes(feeKind))throw new HttpsError('invalid-argument','請選擇有效的方案類型。');
+  const name = feePlanName({...data,feeKind}).normalize('NFKC');
   const subjectId = clean(data && data.subjectId);
   const amount = Number(data && data.amount);
   const lessonCount = Number(data && data.lessonCount);
@@ -11672,7 +11675,7 @@ function normalizeAdminFeePlan(data, existing = {}) {
   let splitValue = Number(data && data.splitValue);
   if (!name || name.length > 80) throw new HttpsError('invalid-argument', '方案名稱需為 1～80 個字。');
   if (!subjectId) throw new HttpsError('invalid-argument', '請選擇科目。');
-  if (!Number.isFinite(amount) || amount <= 0) throw new HttpsError('invalid-argument', '請填寫大於 0 的正式收費金額。');
+  if (!Number.isFinite(amount) || (feeKind==='free'?amount!==0:amount<=0)) throw new HttpsError('invalid-argument', feeKind==='free'?'免費課程的收費金額需為 0。':'請填寫大於 0 的正式收費金額。');
   if (!Number.isInteger(lessonCount) || lessonCount <= 0 || lessonCount > 100) {
     throw new HttpsError('invalid-argument', '每期堂數需為 1～100 堂。');
   }
@@ -11692,6 +11695,7 @@ function normalizeAdminFeePlan(data, existing = {}) {
     id,
     subjectId,
     name,
+    feeKind,
     sort: Number.isFinite(Number(data && data.sort)) ? Number(data.sort) : Number(existing.sort || 0),
     amount,
     lessonCount,

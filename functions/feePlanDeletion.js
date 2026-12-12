@@ -8,12 +8,13 @@ function activePlanUse(period,id){
   const used=Number(period.usedCount||0)+Number(period.voidedLessonCount||0);
   return !Number.isFinite(total)||total<=0||!Number.isFinite(used)||used<total;
 }
-async function deleteFeePlan({db,id,existing,planCollection,periodCollection,mirrorCollection,versionRef,assertWritable,stamp,ErrorType}){
+async function deleteFeePlan({db,id,existing,planCollection,periodCollection,mirrorCollection,versionRef,assertWritable,stamp,ErrorType,expectedName}){
   if(!id||id.includes('/')||id.length>180)throw new ErrorType('invalid-argument','缺少有效的收費方案。');
   return db.runTransaction(async tx=>{
     const version=await tx.get(versionRef),ref=db.collection(planCollection).doc(id),saved=await tx.get(ref);
     assertWritable(version);
     if(saved.data()?.deleted===true)return {ok:true,feePlan:{id,deleted:true}};
+    if(expectedName&&clean(saved.data()?.name||existing?.name)!==expectedName)throw new ErrorType('aborted','方案名稱已被更新，保留並等待重新檢查。');
     if(!existing||!Object.keys(existing).length)throw new ErrorType('not-found','找不到這個收費方案。');
     const periods=new Map(),overlays=new Map();
     for(const field of ['planId','feePlanId','planSnapshot.id']){

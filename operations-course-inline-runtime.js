@@ -1684,7 +1684,7 @@
     if(type==='leave')html=formFields([{id:'entityName',label:'請假原因',value:row.name,required:true},{id:'entitySort',label:'排序',type:'number',value:row.sort||state.leaveReasons.length+1},{id:'entityActive',label:'狀態',type:'select',value:String(row.active!==false),options:[['true','啟用'],['false','停用']]}]);
     if(type==='subjectMap')html=formFields([{id:'entitySourceSubject',label:'老師填寫的項目',value:row.name,required:true},{id:'entityTargetSubject',label:'對應到既有科目',type:'select',required:true,options:activeSubjects().filter(function(subject){return subject.id!==row.id;}).map(function(subject){return [subject.id,subject.name];})}]);
     if(type==='fee')html=formFields([{id:'entitySubject',label:'科目',type:'select',value:row.subjectId,required:true,options:configurableSubjects().map(function(s){return [s.id,s.name];})},{id:'entityName',label:'方案名稱',value:row.name,required:true},{id:'entityAmount',label:'學生收費金額',type:'number',value:row.amount||0},{id:'entityLessons',label:'每期堂數',type:'number',value:row.lessonCount||4},{id:'entitySplitType',label:'老師薪資方式',type:'select',value:row.splitType||'ratio',options:[['ratio','比例'],['fixed','每堂固定金額'],['none','老師薪資 $0']]},{id:'entitySplitValue',label:'比例或每堂金額（可填 0）',type:'number',value:row.splitValue||0},{id:'entityLeave',label:'請假規則',type:'select',value:String(row.leaveNoDeduct!==false),options:[['true','請假不扣堂'],['false','請假照常扣堂']]},{id:'entityExpiry',label:'有效天數（0 為不限）',type:'number',value:row.expiryDays||0},{id:'entityActive',label:'狀態',type:'select',value:String(row.active!==false),options:[['true','上架中'],['false','停用']]}]);
-    $('entityModalBody').innerHTML='<div class="form-grid three'+(type==='teacher'?' teacher-entity-form':'')+'">'+html+'</div>';if(type==='fee')bindFeeSplitField();openModal('entityModal');
+    if($('deleteFeePlanBtn'))$('deleteFeePlanBtn').remove();$('entityModalBody').innerHTML='<div class="form-grid three'+(type==='teacher'?' teacher-entity-form':'')+'">'+html+'</div>';if(type==='fee'){bindFeeSplitField();bindFeePlanName();}openModal('entityModal');
   }
   async function deleteEditedFeePlan(button){
     var id=entityContext.id,plan=feeById(id);if(!id||!plan.id)return;
@@ -1695,6 +1695,29 @@
       state.feePlans=state.feePlans.filter(function(row){return row.id!==id;});
       closeModal('entityModal');save('收費方案已刪除');refreshFormOptions();renderSettings();toast('收費方案已刪除','歷史期別與帳務紀錄仍保留。');
     }catch(error){toast('無法刪除方案',clean(error.message),'error');}finally{button.disabled=false;}
+  }
+  function inferFeeKind(name){return /^外聘團/.test(name)?'external-group':/^外聘/.test(name)?'external':/^免費課程/.test(name)?'free':'legacy';}
+  function automaticFeePlanName(kind,mode,value,amount,oldName){
+    if(kind==='free')return '免費課程';
+    if(kind==='legacy')return oldName;
+    function neat(n){return String(Math.round(n*1000)/1000);}
+    var split=mode==='ratio'?neat(value/10)+'/'+neat(10-value/10):mode==='fixed'?'每堂'+neat(value):'老師0元';
+    return (kind==='external-group'?'外聘團':'外聘')+'('+split+')'+neat(amount);
+  }
+  function updateFeePlanName(){
+    var kind=$('entityFeeKind');if(!kind)return;
+    var amount=$('entityAmount'),name=$('entityName'),mode=$('entitySplitType').value;
+    amount.setCustomValidity(kind.value==='free'&&Number(amount.value)!==0?'免費課程的收費金額需為 0。':'');
+    name.value=automaticFeePlanName(kind.value,mode,Number($('entitySplitValue').value),Number(amount.value),name.dataset.originalName||name.value);
+    $('entityFeeNamePreview').textContent='方案名稱：'+name.value;
+  }
+  function bindFeePlanName(){
+    var name=$('entityName'),kind=entityContext.id?inferFeeKind(name.value):'external';name.dataset.originalName=name.value;name.parentElement.hidden=true;name.required=false;
+    var field=document.createElement('div');field.className='field';
+    field.innerHTML='<label for="entityFeeKind">方案類型</label><select id="entityFeeKind"><option value="external">外聘（個別）</option><option value="external-group">外聘團體</option><option value="free">免費課程</option>'+(kind==='legacy'?'<option value="legacy">既有方案（保留）</option>':'')+'</select>';
+    name.parentElement.before(field);$('entityFeeKind').value=kind;
+    var preview=document.createElement('div');preview.id='entityFeeNamePreview';preview.className='field full';preview.setAttribute('aria-live','polite');preview.style.fontWeight='700';preview.style.color='#166b55';field.parentElement.appendChild(preview);
+    $('entityFeeKind').addEventListener('change',updateFeePlanName);$('entityAmount').addEventListener('input',updateFeePlanName);updateFeePlanName();
   }
   function feeShareText(value){
     function percent(n){return String(Math.round(n*10000)/100);}
@@ -1707,11 +1730,11 @@
     if(mode==='ratio')input.max='100';else input.removeAttribute('max');
     label.textContent=mode==='ratio'?'老師分成比例（左右拉動調整）':mode==='fixed'?'老師每堂固定金額（元，可填 0）':'老師薪資（元）';
     input.placeholder=mode==='fixed'?'例如：300':'';input.style.width='100%';input.style.accentColor='#166b55';
-    if(mode==='none'){hint.textContent='老師每堂薪資為 0 元。';return;}
+    if(mode==='none'){hint.textContent='老師每堂薪資為 0 元。';updateFeePlanName();return;}
     var value=Number(input.value)/(mode==='ratio'?100:1),invalid=input.value.trim()===''||!Number.isFinite(value)||value<0||(mode==='ratio'&&value>1);
     if(invalid){var message=mode==='ratio'?'請用滑桿選擇老師分成比例。':'請填大於或等於 0 的每堂金額。';input.setCustomValidity(message);hint.textContent=message;return;}
     if(mode==='ratio')input.setAttribute('aria-valuetext',feeShareText(value));else input.removeAttribute('aria-valuetext');
-    hint.textContent=mode==='ratio'?feeShareText(value):'老師每堂固定領 '+money(value)+'，不依比例拆帳。';
+    hint.textContent=mode==='ratio'?feeShareText(value):'老師每堂固定領 '+money(value)+'，不依比例拆帳。';updateFeePlanName();
   }
   function bindFeeSplitField(){
     var input=$('entitySplitValue'),mode=$('entitySplitType'),prior=mode.value,values={};
@@ -1722,7 +1745,7 @@
     input.addEventListener('input',function(){values[mode.value]=input.value;updateFeeSplitField();});
     mode.addEventListener('change',function(){values[prior]=input.value;input.type=mode.value==='ratio'?'range':'number';if(mode.value==='ratio'){input.min='0';input.max='100';}else input.removeAttribute('max');input.value=mode.value==='none'?'0':Object.prototype.hasOwnProperty.call(values,mode.value)?values[mode.value]:mode.value==='ratio'?'0':'';prior=mode.value;updateFeeSplitField();});
     updateFeeSplitField();
-    if(entityContext.id){var remove=document.createElement('button');remove.type='button';remove.className='btn outline';remove.textContent='刪除方案';remove.addEventListener('click',function(){deleteEditedFeePlan(remove);});$('entityModalBody').appendChild(remove);}
+    if(entityContext.id){var remove=document.createElement('button');remove.type='button';remove.id='deleteFeePlanBtn';remove.className='btn outline';remove.style.marginRight='auto';remove.textContent='刪除方案';remove.addEventListener('click',function(){deleteEditedFeePlan(remove);});$('entityForm').querySelector('.modal-foot').prepend(remove);}
   }
   function formFields(fields){return fields.map(function(field){var classes='field'+(field.full?' full':''),input='';if(field.type==='select')input='<select id="'+field.id+'">'+(field.options||[]).map(function(option){return '<option value="'+esc(option[0])+'" '+(String(field.value)===String(option[0])?'selected':'')+'>'+esc(option[1])+'</option>';}).join('')+'</select>';else if(field.type==='textarea')input='<textarea id="'+field.id+'">'+esc(field.value||'')+'</textarea>';else input='<input id="'+field.id+'" type="'+(field.type||'text')+'" value="'+esc(field.value||'')+'" '+(field.required?'required':'')+'>';return '<div class="'+classes+'"><label for="'+esc(field.id)+'" class="'+(field.required?'required':'')+'">'+esc(field.label)+'</label>'+input+'</div>';}).join('');}
   async function submitEntity(event){
@@ -1750,8 +1773,8 @@
     }
     if(type==='leave'){row={id:id||uid('leave'),name:$('entityName').value.trim(),sort:numberOf($('entitySort').value),active:$('entityActive').value==='true'};entityContext.id=row.id;try{await window.YouziCoursePreviewData.saveLeaveReason(Object.assign({manualSyncPin:storedMigrationPin()},row));}catch(error){toast('請假原因尚未保存',clean(error.message),'error');return;}upsert(state.leaveReasons,row);}
     if(type==='fee'){
-      updateFeeSplitField();if(!$('entitySplitValue').checkValidity()){$('entitySplitValue').reportValidity();return;}
-      old=feeById(id);row={id:id||'',subjectId:$('entitySubject').value,sort:numberOf(old.sort)||nextSort(state.feePlans),name:$('entityName').value.trim(),amount:numberOf($('entityAmount').value),lessonCount:numberOf($('entityLessons').value),splitType:$('entitySplitType').value,splitValue:$('entitySplitType').value==='none'?0:numberOf($('entitySplitValue').value)/($('entitySplitType').value==='ratio'?100:1),leaveNoDeduct:$('entityLeave').value==='true',expiryDays:numberOf($('entityExpiry').value),active:$('entityActive').value==='true',listed:true};
+      updateFeeSplitField();updateFeePlanName();if(!$('entitySplitValue').checkValidity()){$('entitySplitValue').reportValidity();return;}
+      old=feeById(id);row={id:id||'',feeKind:$('entityFeeKind').value,subjectId:$('entitySubject').value,sort:numberOf(old.sort)||nextSort(state.feePlans),name:$('entityName').value.trim(),amount:numberOf($('entityAmount').value),lessonCount:numberOf($('entityLessons').value),splitType:$('entitySplitType').value,splitValue:$('entitySplitType').value==='none'?0:numberOf($('entitySplitValue').value)/($('entitySplitType').value==='ratio'?100:1),leaveNoDeduct:$('entityLeave').value==='true',expiryDays:numberOf($('entityExpiry').value),active:$('entityActive').value==='true',listed:true};
       if(!window.YouziCoursePreviewData||typeof window.YouziCoursePreviewData.saveFeePlan!=='function'){toast('正式收費元件尚未載入','請重新整理後再試。','error');return;}
       try{var feeResult=await window.YouziCoursePreviewData.saveFeePlan(Object.assign({manualSyncPin:storedMigrationPin()},row));row=feeResult.feePlan;upsert(state.feePlans,row);if(feeResult.subject)upsert(state.subjects,feeResult.subject);}catch(error){toast('正式收費方案尚未同步',clean(error&&error.message||error).slice(0,220),'error');return;}
     }

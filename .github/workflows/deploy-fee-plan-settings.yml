@@ -2,6 +2,11 @@ name: Deploy Fee Plan Settings
 
 on:
   workflow_dispatch:
+    inputs:
+      standardize:
+        description: Standardize existing external plan names and remove unused full-time plans
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -95,6 +100,19 @@ jobs:
             }
           })().catch(error=>{console.error(error.message);process.exitCode=1;});
           NODE
+      - name: Apply requested fee name standardization and unused full-time cleanup
+        if: inputs.standardize == true
+        working-directory: functions
+        env:
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/youzi-internal-workspace.json
+        run: node scripts/standardizeFeePlans.cjs
+      - name: Preserve fee cleanup audit
+        if: always() && inputs.standardize == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: fee-plan-audit
+          path: functions/fee-plan-audit.json
+          retention-days: 30
       - name: Remove temporary credentials
         if: always()
         env:

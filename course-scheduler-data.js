@@ -612,6 +612,7 @@
     options=options||{};
     var result=await courseAdminMutation('coursePortalAdminSaveFeePlan',{
       action:options.action==='delete'?'delete':'save',
+      feeKind:clean(options.feeKind),
       id:clean(options.id),
       subjectId:clean(options.subjectId),
       name:clean(options.name),
