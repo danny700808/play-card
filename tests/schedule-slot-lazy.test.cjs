@@ -2,7 +2,7 @@ const {test}=require('node:test'),assert=require('node:assert/strict'),fs=requir
 const source=fs.readFileSync('operations-course-inline-runtime.js','utf8');
 test('blank grid and schedule dialog never request the full workspace',()=>{
  const open=source.slice(source.indexOf('  function openSchedule('),source.indexOf('  function openPermanentSchedule('));
- const slot=source.slice(source.indexOf("var slot=event.target.closest('[data-slot-room]')"),source.indexOf("$('cancelClipboard')"));
+ const slot=source.slice(source.indexOf("var slot=event.target.closest('[data-slot-room]')",source.indexOf("$('scheduleGrid').addEventListener('click',")),source.indexOf("$('cancelClipboard')"));
  assert(!open.includes('afterWorkspaceReady'));assert(!slot.includes('afterWorkspaceReady'));assert(open.includes('scheduleWritable()'));
 });
 test('only selected student is read and late results cannot replace a newer selection',async()=>{
