@@ -33,21 +33,21 @@ test('usage check protects active, future and unknown-balance periods but retain
 });
 function deletionHarness(mirror=[],portal=[]){
  const writes=[];const doc=(id,data)=>({id,exists:!!data,data:()=>data});
- const db={collection:name=>({doc:id=>({name,id}),where:(field,op,value)=>({name,field,value})}),runTransaction:fn=>fn({
+ const db={collection:name=>({doc:id=>({name,id}),where:(field,op,value)=>({name,field,op,value})}),runTransaction:fn=>fn({
   get:async ref=>{
    if(ref.name==='version')return doc('v',{version:3});
    if(ref.name==='plans')return doc(ref.id,{id:'p'});
    const rows=ref.name==='mirror'?mirror:portal;
    if(ref.id)return doc(ref.id,rows.find(row=>row.id===ref.id));
    const get=(row,path)=>path.split('.').reduce((value,key)=>value?.[key],row);
-   return {docs:rows.filter(row=>get(row,ref.field)===ref.value).map(row=>doc(row.id,row))};
+   return {docs:rows.filter(row=>(ref.op==='in'?ref.value.includes(get(row,ref.field)):get(row,ref.field)===ref.value)).map(row=>doc(row.id,row))};
   },set:(...args)=>writes.push(args)
  })};
  return {writes,options:{db,id:'p',existing:{id:'p',name:'Plan'},planCollection:'plans',periodCollection:'portal',mirrorCollection:'mirror',versionRef:{name:'version'},assertWritable(){},stamp:()=>123,ErrorType:class extends Error{constructor(code,message){super(message);this.code=code;}}}};
 }
 test('deletion rejects current users without writes and names the affected period',async()=>{
  const h=deletionHarness([],[{id:'term',planId:'p',studentId:'s',periodNo:2,lessonCount:4,usedCount:1}]);
- await assert.rejects(deleteFeePlan(h.options),/使用中的期別.*學生 s／第 2 期/);assert.equal(h.writes.length,0);
+ await assert.rejects(deleteFeePlan(h.options),/最新期別仍在使用.*學生 s／第 2 期/);assert.equal(h.writes.length,0);
 });
 test('deleted-period overlay overrides mirror usage; removal writes a tombstone only',async()=>{
  const h=deletionHarness([{id:'term',sourceActive:true,source:{id:'term',planId:'p',lessonCount:4,usedCount:0}}],[{id:'term',active:false}]);
@@ -57,4 +57,19 @@ test('deleted-period overlay overrides mirror usage; removal writes a tombstone 
 test('tombstones hide both mirrored and native plans even in inactive catalogs',()=>{
  const docs=[{id:'p',data:()=>({id:'p',deleted:true,active:false})}];
  for(const includeInactive of [false,true])assert.deepEqual(mergeFeePlanRows([{id:'p',name:'Mirror'}],docs,{includeInactive}),[]);
+});
+
+test('old plan can be removed when latest same-subject period switched plans, without changing history',async()=>{
+ const h=deletionHarness([], [{id:'old',studentId:'s',subjectId:'guitar',planId:'p',startDate:'2025-01-01',periodNo:1,lessonCount:4}, {id:'new',studentId:'s',subjectId:'guitar',planId:'external',startDate:'2026-01-01',periodNo:2,lessonCount:4}]);
+ await deleteFeePlan(h.options);assert.equal(h.writes.length,2);assert.equal(h.writes[0][0].name,'plans');
+});
+test('another subject or cancelled newer period cannot release the current plan',async()=>{
+ for(const newer of [{subjectId:'piano'},{subjectId:'guitar',status:'cancelled'},{subjectId:'guitar',active:false}]){
+  const h=deletionHarness([], [{id:'old',studentId:'s',subjectId:'guitar',planId:'p',startDate:'2025-01-01',lessonCount:4}, {id:'new',studentId:'s',planId:'external',startDate:'2026-01-01',...newer}]);
+  await assert.rejects(deleteFeePlan(h.options),/不能刪除/);assert.equal(h.writes.length,0);
+ }
+});
+test('portal cancellation overlay prevents a mirrored newer plan from masking current usage',async()=>{
+ const h=deletionHarness([{id:'new',source:{id:'new',studentId:'s',subjectId:'guitar',planId:'external',startDate:'2026-01-01'}}],[{id:'old',studentId:'s',subjectId:'guitar',planId:'p',startDate:'2025-01-01',lessonCount:4},{id:'new',active:false}]);
+ await assert.rejects(deleteFeePlan(h.options),/不能刪除/);
 });
