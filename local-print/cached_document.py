@@ -20,6 +20,10 @@ def find_document(jobs, order_no, tracking, archive=None):
     archive = Path(archive) if archive is not None else jobs.parent / 'originals'
     paths = sorted([*jobs.glob('*/status.json'), *archive.glob('*/metadata.json')],
                    key=lambda p: p.stat().st_mtime, reverse=True)
+    return verified_document(paths, order_no, tracking)
+
+
+def verified_document(paths, order_no, tracking):
     for path in paths:
         try:
             state = json.loads(path.read_text(encoding='utf-8'))
@@ -49,6 +53,56 @@ def find_document(jobs, order_no, tracking, archive=None):
         except Exception:
             continue
     raise ValueError('not_ready')
+
+
+def archive_records(archive):
+    # iterdir surfaces disconnected shares and permission failures, unlike glob.
+    return [folder / 'metadata.json' for folder in archive.iterdir()
+            if re.fullmatch(r'[a-f0-9]{64}', folder.name)]
+
+
+def lookup_reprint(root, order_no, tracking):
+    if not re.fullmatch(r'[A-Z0-9]{12,24}', order_no) or not re.fullmatch(r'[A-Za-z0-9-]{0,40}', tracking):
+        raise ValueError('order_changed')
+    if tracking:
+        try:
+            return find_document(root / 'jobs', order_no, tracking)
+        except ValueError as exc:
+            if str(exc) != 'not_ready':
+                raise
+    config = json.loads((root / 'config.json').read_text(encoding='utf-8-sig'))
+    host = config.get('peerOriginalsHost')
+    paths = []
+    if not tracking and (root / 'originals').is_dir():
+        paths = archive_records(root / 'originals')
+    if host:
+        if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9-]{0,62}', host):
+            raise ValueError('peer_unavailable')
+        try:
+            paths.extend(archive_records(Path('//'+host+'/YouziShopeeOriginals$')))
+        except OSError as exc:
+            raise ValueError('peer_unavailable') from exc
+    return lookup_archive_records(paths, order_no, tracking)
+
+
+def lookup_archive_records(paths, order_no, tracking):
+    if not tracking:
+        candidates = set()
+        for path in paths:
+            try:
+                state = json.loads(path.read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                continue
+            if (state.get('version') == 1 and state.get('channel') == '蝦皮'
+                    and state.get('orderNo') == order_no
+                    and re.fullmatch(r'[A-Za-z0-9-]{1,40}', state.get('tracking') or '')):
+                candidates.add(state['tracking'])
+        if len(candidates) > 1:
+            raise ValueError('multiple_parcels')
+        if not candidates:
+            raise ValueError('not_ready')
+        tracking = candidates.pop()
+    return verified_document(paths, order_no, tracking)
 
 
 if __name__ == '__main__':

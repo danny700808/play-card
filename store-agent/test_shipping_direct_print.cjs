@@ -293,7 +293,7 @@ test('missing referenced local original stops the reprint without contacting the
   Object.assign(h.row,{handled:true,savedOriginalTracking:'1234567890'});
   h.run('window.YouziLocalPrint.savedShopeeDocument=async()=>null');
   const outcome=await h.run('printOrder(row)');
-  assert.match(outcome.error,/保存原單的電腦/);
+  assert.match(outcome.error,/副機保存的原單/);
   assert.deepEqual(h.calls,[]);
   assert.equal(h.prints.length,0);
 });

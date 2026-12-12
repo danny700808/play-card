@@ -494,11 +494,11 @@ async function getShopeePrintDocument(row,reprinting,onProgress=message=>directP
     if(reference.action!=='original'||reference.key!==row.key||reference.orderNo!==row.orderNo)throw Error('無法核對原貨運單，請查看平台原單。');
     row={...row,tracking:reference.tracking};
   }
-  if(reprinting && row.orderNo && row.tracking){
-    directProgress('正在查找這台電腦保存的原貨運單…',2);
+  if(reprinting && row.orderNo){
+    directProgress('正在核對已保存的原貨運單…',2);
     const cached=await window.YouziLocalPrint?.savedShopeeDocument?.(row);
     if(cached)return cached;
-    if(savedTracking)throw Error('這台電腦查不到符合訂單與物流號碼的原單，請在保存原單的電腦補印。');
+    if(savedTracking)throw Error('找不到符合訂單與物流號碼的原貨運單，請核對副機保存的原單。尚未送印。');
   }
   if(!window.YouziShopeeBridge)throw Error('請先開啟蝦皮取單助手，再取回原貨運單。');
   if(reprinting)directProgress('正在向蝦皮取單助手查詢平台原單，尚未送交印表機。',2);

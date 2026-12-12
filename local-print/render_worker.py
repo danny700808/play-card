@@ -73,8 +73,8 @@ class Renderer:
                                     payload['orderNo'], payload.get('tracking', ''),
                                     self.root / 'originals')
         if operation == 'cached-document':
-            from cached_document import find_document
-            return find_document(self.root / 'jobs', payload['orderNo'], payload['tracking'])
+            from cached_document import lookup_reprint
+            return lookup_reprint(self.root, payload['orderNo'], payload['tracking'])
         raise ValueError('unsupported')
 
 
@@ -93,7 +93,7 @@ def main():
             answer = {'id': identifier, 'ok': True, 'result': result}
         except Exception as error:
             if operation in ('preview', 'cached-document'):
-                code = str(error) if str(error) in ('order_changed', 'unsupported', 'not_ready') else 'failed'
+                code = str(error) if str(error) in ('order_changed', 'unsupported', 'not_ready', 'peer_unavailable', 'multiple_parcels') else 'failed'
                 result = {'code': code}
             else:
                 result = {'error': str(error) if isinstance(error, ValueError)

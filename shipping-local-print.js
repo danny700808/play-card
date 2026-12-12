@@ -21,7 +21,11 @@
         : '列印助手未連線；請在這台電腦開啟出貨列印助手，或從「更多」開啟原單。');
     }
     const result = await response.json();
-    if(!response.ok && path==='/cached-document' && response.status===422 && result.code==='not_ready')return null;
+    if(!response.ok && path==='/cached-document' && response.status===422){
+      if(result.code==='not_ready'||(!body.tracking&&result.code==='order_changed'))return null;
+      if(result.code==='peer_unavailable')throw Error('主機無法讀取副機的原單共用資料夾，請確認副機已開機且已完成唯讀共用設定。尚未送印。');
+      if(result.code==='multiple_parcels')throw Error('這筆訂單有多個原物流號碼，請先核對要補印的包裹。');
+    }
     if (!response.ok) throw Error(result.error || '本機列印未完成。');
     return result;
   }
@@ -252,9 +256,9 @@
     return attach(row,links,async()=>{},recordSubmitted,{...options,silent:true}).print();
   }
   async function savedShopeeDocument(row){
-    const result=await local('/cached-document',{channel:'蝦皮',mode:'reprint',orderNo:row.orderNo,tracking:row.tracking});
+    const result=await local('/cached-document',{channel:'蝦皮',mode:'reprint',orderNo:row.orderNo,tracking:row.tracking||''});
     if(!result)return null;
-    if(result.source!=='saved_original'||result.tracking!==row.tracking||!result.pdfBase64?.startsWith('JVBERi0'))
+    if(result.source!=='saved_original'||!result.tracking||(row.tracking&&result.tracking!==row.tracking)||!result.pdfBase64?.startsWith('JVBERi0'))
       throw Error('保存的原貨運單未通過物流號碼或文件核對，已停止補印。');
     return {pdf:Uint8Array.from(atob(result.pdfBase64),c=>c.charCodeAt(0)),tracking:result.tracking,preview:result.previewDataUrl};
   }
