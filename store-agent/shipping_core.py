@@ -350,6 +350,14 @@ class Workbench:
                             for i in row["items"]]
         return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
+    def record_print_submission(self, key, source_name="工作台"):
+        with self.lock:
+            row = self.rows.get(key, {})
+            # The Shopee helper verifies the original locally before submission.
+            if (row.get("platform"), row.get("channel")) != ("EasyStore", "蝦皮"):
+                self.document(key)
+            return self.mark_handled(key, "print_requested", source_name)
+
     def mark_handled(self, key, action, source_name="工作台"):
         if action not in ("acquired", "print_requested", "printed", "shipped", "processed", "reopen"):
             raise ShippingError("不支援的處理狀態。")
@@ -828,7 +836,7 @@ class Workbench:
                         row['canCreate'] = row['canDownload'] = row['documentReady'] = False
                 rows.append(row)
             from shipping_es_fulfill import pending_receipts
-            return {"pendingReceipts":pending_receipts(self), "orders": rows, "errors": self.errors, "updated": self.updated, "days": self.days, "queuePolicy":POLICY,
+            return {"localShopeePrintEvent":True, "pendingReceipts":pending_receipts(self), "orders": rows, "errors": self.errors, "updated": self.updated, "days": self.days, "queuePolicy":POLICY,
                     "connectors": [
                         {"name": "酷澎", "status": "已接備貨與取單", "detail": "付款完成可確認備貨後取單；新出貨待實單驗收。"},
                         {"name": "MOMO", "status": "既有貨運單已驗證", "detail": "新出貨待實單驗收；部分 PDF 需輸入供應商統編。"},

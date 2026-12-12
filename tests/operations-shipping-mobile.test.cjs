@@ -27,13 +27,15 @@ for(const navigator of [
   assert.equal(frame.src,'preserve-open-order');
   elements.opsShippingReconnect.onclick();assert.equal(frame.src,'shipping-desk.html?embedded=1');
 });
-test('desktop preserves local connection and supports embedded remote fallback',()=>{
+test('desktop opens the shared desk and retains explicit local access',()=>{
   const {elements,listeners}=mount({userAgent:'Windows',platform:'Win32',maxTouchPoints:0});
   const frame=elements.opsShippingFrame,status=elements.opsShippingStatus;
+  assert.equal(frame.src,'shipping-desk.html?embedded=1');
+  elements.opsShippingRemote.onclick();
   assert.equal(frame.src,'http://127.0.0.1:18765/?embedded=1');
   listeners.message({source:frame.contentWindow,origin:'https://untrusted.example',data:{type:'youzi-shipping-ready'}});
   assert.equal(status.hidden,false);
   listeners.message({source:frame.contentWindow,origin:'http://127.0.0.1:18765',data:{type:'youzi-shipping-ready'}});
   assert.equal(status.hidden,true);
-  elements.opsShippingRemote.onclick();assert.equal(frame.src,'shipping-desk.html?embedded=1');
+  elements.opsShippingReconnect.onclick();assert.equal(frame.src,'shipping-desk.html?embedded=1');
 });

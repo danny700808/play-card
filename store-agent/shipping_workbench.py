@@ -86,9 +86,12 @@ def make_handler(workbench, port):
             if parsed.path == "/":
                 return self.send((STATIC / "index.html").read_text(encoding="utf-8").replace("__SESSION__", session), "text/html",
                     extra={"Set-Cookie": f"youzi_shipping={session}; HttpOnly; SameSite=Strict; Path=/",
-                           "Content-Security-Policy": f"default-src 'self'; img-src 'self' https: data:; style-src 'self'; script-src 'self'; frame-src 'self'; frame-ancestors 'self' {portal}"})
-            if parsed.path in ("/app.js", "/model.js", "/style.css"):
-                return self.send((STATIC / parsed.path[1:]).read_bytes(),
+                           "Content-Security-Policy": f"default-src 'self'; img-src 'self' https: data:; style-src 'self'; script-src 'self'; connect-src 'self' http://127.0.0.1:18182 blob: data: https:; frame-src 'self'; frame-ancestors 'self' {portal}"})
+            if parsed.path in ("/app.js", "/model.js", "/style.css", "/shipping-local-print.js", "/shipping-shopee-bridge.js"):
+                asset = STATIC / parsed.path[1:]
+                if not asset.exists() and parsed.path in ("/shipping-local-print.js", "/shipping-shopee-bridge.js"):
+                    asset = STATIC.parent.parent / parsed.path[1:]
+                return self.send(asset.read_bytes(),
                                  "text/javascript" if parsed.path.endswith(".js") else "text/css")
             if not self.authenticated() and not self.document_authenticated(parsed):
                 return self.send({"error": "請從店內出貨工作台首頁開啟。"}, status=401)
@@ -164,8 +167,7 @@ def make_handler(workbench, port):
                     from shipping_es_fulfill import fulfill
                     return self.send(fulfill(workbench, body))
                 if self.path == "/api/print-event":
-                    workbench.document(body["key"])
-                    workbench.mark_handled(body["key"], "print_requested")
+                    workbench.record_print_submission(body["key"])
                     return self.send({"ok": True})
                 return self.send({"error": "Not found"}, status=404)
             except ShippingError as e:

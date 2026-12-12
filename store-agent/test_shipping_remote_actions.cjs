@@ -64,7 +64,7 @@ test('a cancelled MOMO order cannot be manually marked printed or shipped',()=>{
 });
 
 test('all platforms use identical action names for the same handling state',()=>{
-  for(const [state,label] of [[{},'列印貨運單'],[{documentReady:true,handlingAction:'acquired'},'列印貨運單'],[{handlingAction:'printed'},'重印貨運單'],[{stage:'shipped'},'重印貨運單']]){
+  for(const [state,label] of [[{},'列印貨運單'],[{documentReady:true,handlingAction:'acquired'},'列印貨運單'],[{handlingAction:'printed'},'再次列印貨運單'],[{stage:'shipped'},'再次列印貨運單']]){
     for(const platform of ['EasyStore','MOMO','Coupang']){
       const html=render({platform,canCreate:true,...state});
       assert.match(html,new RegExp('class="primary"[^>]*>'+label+'<'));

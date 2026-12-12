@@ -93,7 +93,7 @@ test('MOMO home-delivery keeps the existing two-label setting',async()=>{
 test('a submitted document is identified before clicking; one explicit reprint submits once',async()=>{
   const h=harness({prepareStatus:'submitted'});
   await new Promise(setImmediate);
-  assert.equal(h.button.textContent,'重印貨運單');
+  assert.equal(h.button.textContent,'再次列印貨運單');
   assert.equal(h.calls.filter(c=>c.url.endsWith('/print')).length,0);
   await h.button.onclick();
   assert.equal(h.calls.filter(c=>c.url.endsWith('/print')).length,1);
@@ -147,7 +147,7 @@ test(channel+' uses the final label pixels for preview and sends all footer deta
  assert.equal(requests[0].body.packingFooter.items[0].name,'測試商品 / 藍色');
  assert.equal(requests[0].body.packingFooter.items[0].sku,'204-4749-17');
  assert.equal(requests[0].body.packingFooter.paidAmount,'2070');
- assert.equal(h.button.textContent,'重印貨運單');
+ assert.equal(h.button.textContent,'再次列印貨運單');
  assert.equal(h.elements.get('documentPreviewImage').src,'data:image/png;base64,cHJldmlldw==');
  assert.equal(h.calls.filter(c=>c.url.endsWith('/print')).length,0);
  await h.button.onclick();

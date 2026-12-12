@@ -51,12 +51,12 @@ test('direct print stops on uncertain history, lost print reply or cancellation 
   const cancelled=harness({direct:true,delay:true});cancelled.window.YouziLocalPrint.reset();cancelled.release();await cancelled.work;assert.equal(cancelled.prints().length,0);
 });
 test('known reprint remains reprint throughout and one click submits without confirm',async()=>{
- const h=harness({handlingAction:'printed',history:'submitted'});assert.equal(h.button.textContent,'重印貨運單');await tick();
- assert.equal(h.button.textContent,'重印貨運單');await h.button.onclick();assert.equal(h.prints().length,1);assert.equal(h.confirmations(),0);
+ const h=harness({handlingAction:'printed',history:'submitted'});assert.equal(h.button.textContent,'再次列印貨運單');await tick();
+ assert.equal(h.button.textContent,'再次列印貨運單');await h.button.onclick();assert.equal(h.prints().length,1);assert.equal(h.confirmations(),0);
  assert.equal(h.calls.filter(c=>c.url.endsWith('/prepare')).at(-1).body.reprint,true);
 });
 test('local history detects a reprint before first click, even when host history is absent',async()=>{
- const h=harness({history:'submitted'});await tick();assert.equal(h.button.textContent,'重印貨運單');assert.equal(h.prints().length,0);
+ const h=harness({history:'submitted'});await tick();assert.equal(h.button.textContent,'再次列印貨運單');assert.equal(h.prints().length,0);
  await h.button.onclick();assert.equal(h.prints().length,1);
 });
 test('overlapping clicks submit only once',async()=>{

@@ -35,7 +35,7 @@ def packing_snapshot(workbench):
         if not public_visible(row):
             continue
         rows.append({k: row[k] for k in fields if k in row})
-    return {"pendingReceipts":payload.get("pendingReceipts", []), "orders": rows, "updated": payload.get("updated"), "days": 3, "queuePolicy":POLICY,
+    return {"localShopeePrintEvent":bool(payload.get("localShopeePrintEvent")), "pendingReceipts":payload.get("pendingReceipts", []), "orders": rows, "updated": payload.get("updated"), "days": 3, "queuePolicy":POLICY,
             "errors": payload.get("errors", {}), "connectors": []}
 
 
@@ -63,8 +63,7 @@ def execute(workbench, command, body):
             raise ShippingError("處理狀態不正確。")
         return workbench.mark_handled(key, body["action"], "包貨窗口"), None
     if command == "print-event":
-        workbench.document(key)
-        workbench.mark_handled(key, "print_requested", "包貨窗口")
+        workbench.record_print_submission(key, "包貨窗口")
         return {"ok": True}, None
     if command == "document-link":
         if body.get("receipt"):
