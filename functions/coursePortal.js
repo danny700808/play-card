@@ -13825,9 +13825,28 @@ async function managerTeacherPayrollCatalog() {
   return {teachers,subjects};
 }
 
-async function managerScheduleCatalog() {
+async function managerScheduleCatalog(options = {}) {
   const [feePlans,subjects,teachers]=await Promise.all([mirrorRows('feePlans'),mirrorRows('subjects'),mirrorRows('teachers')]);
-  return {ok:true,feePlans,subjects,teachers};
+  const result = {ok:true,feePlans,subjects,teachers};
+  if (options.settingsOnly === true) {
+    const [rooms, settings, configuration] = await Promise.all([
+      mirrorRows('rooms'), db.collection('coursePortalRoomSettings').get(),
+      db.collection('coursePortalSettings').doc('managerConfiguration').get()
+    ]);
+    const overrides = new Map(settings.docs.map(doc => [doc.id, jsonValue(doc.data()) || {}]));
+    result.rooms = rooms.map(room => {
+      const saved = overrides.get(sourceId(room));
+      if (!saved) return room;
+      const merged = {...room};
+      for (const key of ['note','rentalFee','capacity','active','rentable','teacherSchedulable','allowedSubjectIds','rentalUseTypes','rentalEquipment','pianoType','kind','roomKind','policies','roomRulesVersion']) {
+        if (Object.prototype.hasOwnProperty.call(saved,key)) merged[key] = saved[key];
+      }
+      if (clean(saved.publicName)) merged.name = merged.publicName = clean(saved.publicName);
+      return merged;
+    });
+    result.leaveReasons = configuration.data()?.leaveReasons;
+  }
+  return result;
 }
 
 async function enrollmentTeacherRoomUsage() {

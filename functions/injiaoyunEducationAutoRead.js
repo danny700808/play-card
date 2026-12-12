@@ -145,7 +145,7 @@ function registerInjiaoyunEducationAutoRead(exportsObject) {
       if (clean(request && request.data && request.data.scope) === 'schedule-catalog') {
         const { managerScheduleCatalog } = require('./coursePortal');
         const { withPortalReads } = require('./portalReadContext');
-        return await withPortalReads(managerScheduleCatalog)();
+        return await withPortalReads(managerScheduleCatalog)({settingsOnly:request.data.settingsOnly === true});
       }
       if (clean(request && request.data && request.data.scope) === 'student-directory') {
         const { managerStudentDirectory } = require('./coursePortal');
