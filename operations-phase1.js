@@ -1818,6 +1818,7 @@ function queueInventorySyncInTransaction(tx,productId,sku,stock,reason){const re
     if(orderGroup){orderGroup.classList.toggle('active',orderViewActive);if(orderViewActive)orderGroup.classList.add('open');}
     if(orderToggle)orderToggle.setAttribute('aria-expanded',orderGroup&&orderGroup.classList.contains('open')?'true':'false');
     const content=byId('opsContent'); if(!content) return;
+    if(global.YouziFinancialPrivacy&&!global.YouziFinancialPrivacy.guardView(state.view,content,render))return;
     content.classList.toggle('ops-course-content',courseViewActive);
     if(courseViewActive){
       const courseView=courseWorkspaceView(state.view);
@@ -1838,6 +1839,7 @@ function queueInventorySyncInTransaction(tx,productId,sku,stock,reason){const re
     content.innerHTML=(renderers[state.view]||renderOverview)();
     if(preserveEditor){const replacement=byId('opsProductEditor');if(replacement)replacement.replaceWith(oldEditor);}
     enhanceMobileNumberInputs(content);
+    if(global.YouziFinancialPrivacy)global.YouziFinancialPrivacy.protect(content);
     bindViewSpecific();
   }
 

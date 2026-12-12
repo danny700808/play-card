@@ -1,5 +1,9 @@
 /* Desktop checkout workspace; mobile rules remain in operations-mobile-pos-v4.css. */
 @media (min-width: 1100px) {
+  body.ops-body .ops-v8-sales-page .ops-cart-price-editor { appearance: textfield; -moz-appearance: textfield; }
+  body.ops-body .ops-v8-sales-page .ops-cart-price-editor::-webkit-inner-spin-button,
+  body.ops-body .ops-v8-sales-page .ops-cart-price-editor::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+  body.ops-body .ops-v8-sales-page .ops-v8-sales-history { margin-top: 84px; }
   body.ops-body .ops-v8-sales-page .ops-customer-mode-grid button.active,
   body.ops-body .ops-v8-sales-page .ops-v8-sales-modes button[data-mode].active,
   body.ops-body .ops-v8-sales-page .ops-choice-grid button.active,
