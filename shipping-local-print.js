@@ -252,9 +252,11 @@
     return attach(row,links,async()=>{},recordSubmitted,{...options,silent:true}).print();
   }
   async function savedShopeeDocument(row){
-    const result=await local('/cached-document',{channel:'蝦皮',orderNo:row.orderNo,tracking:row.tracking});
+    const result=await local('/cached-document',{channel:'蝦皮',mode:'reprint',orderNo:row.orderNo,tracking:row.tracking});
     if(!result)return null;
-    return {pdf:Uint8Array.from(atob(result.pdfBase64),c=>c.charCodeAt(0)),tracking:row.tracking};
+    if(result.source!=='saved_original'||result.tracking!==row.tracking||!result.pdfBase64?.startsWith('JVBERi0'))
+      throw Error('保存的原貨運單未通過物流號碼或文件核對，已停止補印。');
+    return {pdf:Uint8Array.from(atob(result.pdfBase64),c=>c.charCodeAt(0)),tracking:result.tracking,preview:result.previewDataUrl};
   }
   window.YouziLocalPrint = {attach, reset, printDocument, savedShopeeDocument,
     async supportsMomoAddress(){try{return (await local('/health')).printProfiles?.includes('momo-address-v1')===true;}catch{return false;}}};

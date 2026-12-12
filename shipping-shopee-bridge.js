@@ -81,15 +81,16 @@
   function request(type,row,onProgress,options={}){
     return new Promise((resolve,reject)=>{
       const requestId=crypto.randomUUID();
+      const reprint=!!(row&&(options.reprint||row.handled||row.tracking||row.stage==='shipped'||row.canDownload));
       const timer=setTimeout(()=>{
         send({type:'cancel',requestId});
-        const error=Error(type==='probe'?'這台電腦的瀏覽器未連上蝦皮取單助手。請確認已啟用助手，並允許它在營運中心執行。':options.reprint?'平台未在時限內回傳原貨運單，請按「查看平台原單」核對。尚未送印。':'取單結果尚未確認，請讀取最新訂單核對；不會自動重送出貨。');
+        const error=Error(type==='probe'?'這台電腦的瀏覽器未連上蝦皮取單助手。請確認已啟用助手，並允許它在營運中心執行。':reprint?'平台未在時限內回傳原貨運單，請按「查看平台原單」核對。尚未送印。':'取單結果尚未確認，請讀取最新訂單核對；不會自動重送出貨。');
         if(type==='probe')error.code='helper_unavailable';
         finish(requestId,error);
-      },type==='probe'?2000:options.reprint?30000:180000);
-      pending.set(requestId,{resolve,reject,timer,row,onProgress,type,direct:options.direct===true,reprint:options.reprint===true,choices:new Set()});
+      },type==='probe'?2000:reprint?30000:180000);
+      pending.set(requestId,{resolve,reject,timer,row,onProgress,type,direct:options.direct===true,reprint,choices:new Set()});
       send({type,requestId,...(row?{order:{key:row.key,orderNo:row.orderNo,externalId:row.externalId,
-        tracking:row.tracking||'',mode:options.reprint||row.tracking||row.stage==='shipped'||row.canDownload?'reprint':'create'}}:{})});
+        tracking:row.tracking||'',mode:reprint?'reprint':'create'}}:{})});
     });
   }
   function decodePdf(value){

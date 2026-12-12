@@ -277,3 +277,23 @@ test('processed Shopee order with a stale blank tracking number checks the origi
   assert.deepEqual(h.calls.map(c=>c.path),['/api/preview']);
   assert.equal(h.prints.length,0);
 });
+
+test('handled Shopee order without platform tracking uses its bound archived original',async()=>{
+  const h=harness({channel:'蝦皮'});
+  Object.assign(h.row,{handled:true,handlingAction:'processed',canLookupShopeeOriginal:true,savedOriginalTracking:'1234567890'});
+  h.run("window.YouziLocalPrint.savedShopeeDocument=async r=>{if(r.tracking!==row.savedOriginalTracking||r.orderNo!==row.orderNo)throw Error('wrong parcel');return {pdf:new Uint8Array([1]),tracking:r.tracking}}");
+  await h.run('printOrder(row)');
+  assert.equal(h.prints.length,1);
+  assert.equal(h.prints[0].row.tracking,'1234567890');
+  assert.deepEqual(h.calls,[]);
+});
+
+test('missing referenced local original stops the reprint without contacting the platform',async()=>{
+  const h=harness({channel:'蝦皮'});
+  Object.assign(h.row,{handled:true,savedOriginalTracking:'1234567890'});
+  h.run('window.YouziLocalPrint.savedShopeeDocument=async()=>null');
+  const outcome=await h.run('printOrder(row)');
+  assert.match(outcome.error,/保存原單的電腦/);
+  assert.deepEqual(h.calls,[]);
+  assert.equal(h.prints.length,0);
+});

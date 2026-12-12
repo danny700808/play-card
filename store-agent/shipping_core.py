@@ -295,6 +295,9 @@ class Workbench:
                 PRIMARY KEY(order_key,kind))""")
             if "binding" not in {r["name"] for r in db.execute("PRAGMA table_info(jobs)")}:
                 db.execute("ALTER TABLE jobs ADD COLUMN binding TEXT")
+            db.execute("""CREATE TABLE IF NOT EXISTS shopee_original_refs (
+                order_key TEXT PRIMARY KEY, order_no TEXT NOT NULL, binding TEXT NOT NULL,
+                tracking TEXT NOT NULL)""")
             db.execute("""CREATE TABLE IF NOT EXISTS handling (
                 order_key TEXT PRIMARY KEY, action TEXT NOT NULL, binding TEXT NOT NULL,
                 source TEXT NOT NULL, updated TEXT NOT NULL, print_count INTEGER NOT NULL DEFAULT 0)""")
@@ -855,6 +858,11 @@ class Workbench:
                         row['canCreate'] = row['canDownload'] = row['documentReady'] = False
                 if row['channel']=='蝦皮' and row['handled'] and not row['stale'] and not row['handlingChanged']:
                     row['canLookupShopeeOriginal'] = True
+                    with self.connect() as db:
+                        ref = db.execute('SELECT tracking FROM shopee_original_refs WHERE order_key=? AND order_no=? AND binding=?',
+                                         (row['key'], row['orderNo'], self.handling_binding(original))).fetchone()
+                    if ref:
+                        row['savedOriginalTracking'] = ref['tracking']
                 rows.append(row)
             from shipping_es_fulfill import completed_parcels, pending_receipts
             rows.extend(completed_parcels(self, self.rows))

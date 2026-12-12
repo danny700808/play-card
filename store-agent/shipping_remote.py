@@ -25,7 +25,7 @@ def packing_snapshot(workbench):
     fields = (
         "key platform channel orderNo externalId date stage status recipient phone address "
         "pickupStore note carrier carrierCode shippingMethod documentType deliveryMethod deliveryMethodSource deliveryMethodVerifiedAt deliveryMethodNote tracking items canCreate canDownload blockReason "
-        "documentReady documentKinds canSelectMomoItems canLookupShopeeOriginal momoTwoBoxes canSelectMomoBoxes stale jobError handled handlingAction handlingSource "
+        "documentReady documentKinds canSelectMomoItems savedOriginalTracking canLookupShopeeOriginal momoTwoBoxes canSelectMomoBoxes stale jobError handled handlingAction handlingSource "
         "handledAt printCount recentWebsitePrint handlingChanged paidAmount paidCurrency paidAmountStatus paidAmountNote "
         "payableAmount paidAmountSource paidAmountScope paidScopeKey invoiceBuyerAmount "
         "shippingDeadlineText shippingDeadlineAt shippingDeadlinePrecision shippingDeadlineSource shippingDeadlineVerifiedAt shippingDeadlineNote"

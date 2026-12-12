@@ -1,5 +1,6 @@
 const test=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
 const row={key:'EasyStore:123',platform:'EasyStore',channel:'蝦皮',externalId:'123',orderNo:'ORDER-123',stage:'shipped',tracking:'TRACK-1'};
+const newOrder={...row,stage:'pending',tracking:''};
 function harness(){
   const sent=[],timers=new Map();let listener,n=0;
   const elements=new Map();
@@ -27,7 +28,7 @@ test('loading only probes; getting an existing label requests reprint and return
 });
 
 test('direct mode accepts complete platform defaults without opening a dialog and does not repeat a confirmation',async()=>{
- const h=harness();h.ready();const p=h.bridge.getDocument(row,()=>{},{direct:true});await flush();
+ const h=harness();h.ready();const p=h.bridge.getDocument(newOrder,()=>{},{direct:true});await flush();
  const id=h.sent.at(-1).requestId;
  const form={requestId:id,type:'shipment-form',key:row.key,orderNo:row.orderNo,phase:'confirm',fields:[{id:'location',label:'寄件地點',type:'select',value:'1',options:[{id:'1',label:'既有寄件地點'}]}]};
  h.reply(form);assert.equal(h.sent.at(-1).type,'shipment-choice');assert.equal(h.sent.at(-1).values.location,'1');
@@ -36,7 +37,7 @@ test('direct mode accepts complete platform defaults without opening a dialog an
  h.reply({...h.document(),requestId:id});await p;
 });
 test('ambiguous shipping choices stay inline and are never guessed',async()=>{
- const h=harness();h.ready();const p=h.bridge.getDocument(row,()=>{},{direct:true});await flush();const id=h.sent.at(-1).requestId;
+ const h=harness();h.ready();const p=h.bridge.getDocument(newOrder,()=>{},{direct:true});await flush();const id=h.sent.at(-1).requestId;
  h.reply({requestId:id,type:'shipment-form',key:row.key,orderNo:row.orderNo,phase:'options',fields:[{id:'location',label:'寄件地點',type:'select',value:'',options:[{id:'1',label:'地點一'},{id:'2',label:'地點二'}]}]});
  assert.equal(h.sent.some(m=>m.type==='shipment-choice'),false);assert.equal(h.elements.get('directShipmentOptions').children.length,1);
  assert.equal(h.elements.get('documentDialog').open,false);h.reply({...h.document(),requestId:id});await p;
@@ -72,7 +73,7 @@ test('cancelled and stale orders are blocked before the helper sees order data',
   }
 });
 test('timeout does not retry a potentially completed shipment',async()=>{
-  const h=harness();h.ready();const p=h.bridge.getDocument(row);await flush();
+  const h=harness();h.ready();const p=h.bridge.getDocument(newOrder);await flush();
   h.timers.get(Number(h.sent.at(-1).requestId))();
   await assert.rejects(p,/不會自動重送/);
   assert.deepEqual(h.sent.map(m=>m.type),['probe','get-document','cancel']);
@@ -93,3 +94,12 @@ test('missing historical original is distinct from a new label still being prepa
  assert.equal(fresh.sent.filter(m=>m.type==='get-document').length,1);
 });
 
+
+test('a handled order cannot start a shipment even without an explicit reprint option',async()=>{
+ const h=harness();h.ready();const result=h.bridge.getDocument({...newOrder,handled:true},()=>{},{direct:true});
+ await flush();const request=h.sent.at(-1);assert.equal(request.order.mode,'reprint');
+ h.reply({requestId:request.requestId,type:'shipment-form',key:row.key,orderNo:row.orderNo,phase:'confirm',fields:[]});
+ await assert.rejects(result,/停止補印/);
+ assert.equal(h.sent.at(-1).type,'cancel');
+ assert.equal(h.sent.some(m=>m.type==='shipment-choice'),false);
+});

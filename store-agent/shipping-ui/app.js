@@ -483,8 +483,12 @@ function directProgress(message,step){
   }
   directPrintStatus=/等待你/.test(message)?'請在下方確認出貨資料':'列印中，請等待…';
 }
-async function getShopeePrintDocument(row,reprinting){
-  if(reprinting && row.canLookupShopeeOriginal){
+async function getShopeePrintDocument(row,reprinting,onProgress=message=>directProgress(message,2),direct=true){
+  reprinting=!!(reprinting||row.handled||row.tracking||row.canDownload||ShippingModel.wasPrinted(row));
+  const savedTracking=row.savedOriginalTracking;
+  if(savedTracking && row.tracking && savedTracking!==row.tracking)throw Error('原單與訂單物流號碼不一致，請核對包裹。');
+  if(reprinting && savedTracking)row={...row,tracking:savedTracking};
+  if(reprinting && !savedTracking && row.canLookupShopeeOriginal){
     directProgress('正在向 EasyStore 核對原物流單號…',1);
     const reference=await api('/api/preview',{key:row.key});
     if(reference.action!=='original'||reference.key!==row.key||reference.orderNo!==row.orderNo)throw Error('無法核對原貨運單，請查看平台原單。');
@@ -494,10 +498,11 @@ async function getShopeePrintDocument(row,reprinting){
     directProgress('正在查找這台電腦保存的原貨運單…',2);
     const cached=await window.YouziLocalPrint?.savedShopeeDocument?.(row);
     if(cached)return cached;
+    if(savedTracking)throw Error('這台電腦查不到符合訂單與物流號碼的原單，請在保存原單的電腦補印。');
   }
   if(!window.YouziShopeeBridge)throw Error('請先開啟蝦皮取單助手，再取回原貨運單。');
   if(reprinting)directProgress('正在向蝦皮取單助手查詢平台原單，尚未送交印表機。',2);
-  return window.YouziShopeeBridge.getDocument(row,message=>directProgress(message,2),{direct:true,reprint:reprinting});
+  return window.YouziShopeeBridge.getDocument(row,onProgress,{direct,reprint:reprinting});
 }
 async function printOrder(original,shipmentOptions={},printOptions={},batchOwner=null){
   if(busy||batchRun&&batchOwner!==batchRun)return;
@@ -755,10 +760,9 @@ async function prepareShopee(row){
   beginDocument(row);documentBusy(true);
   const own=documentGeneration;
   try{
-    if(!window.YouziShopeeBridge)throw Error('請在副機更新蝦皮取單助手。');
-    const result=await window.YouziShopeeBridge.getDocument(row,message=>{
+    const result=await getShopeePrintDocument(row,row.handled,message=>{
       if(own===documentGeneration)$('documentStatus').textContent=message;
-    });
+    },false);
     if(own!==documentGeneration||!$('documentDialog').open||(remote&&!window.ShippingTransport.loggedIn()))return;
     // Keep the verified logistics number for an immediate reprint in this view.
     // The host may not have published its next order snapshot yet.
