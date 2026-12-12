@@ -82,3 +82,28 @@ class WebsiteFulfillmentTests(unittest.TestCase):
         self.body["lines"][0]["sku"]="OTHER"
         with self.assertRaises(ShippingError):fulfill(self.w,self.body)
         self.post.assert_not_called()
+
+    def test_completed_postal_reprint_is_shared_after_restart(self):
+        from shipping_remote import packing_snapshot, execute
+        from shipping_es_fulfill import completed_parcels
+        pdf = b"%PDF-original-packed-items"
+        self.order.update(shippingMethod="postal", tracking="")
+        self.w.rows[self.key].update(shippingMethod="postal", tracking="")
+        self.body["tracking"] = ""
+        for line in self.body["lines"]:
+            line["quantity"] = line["before"]
+        with patch("shipping_postal.build", return_value=pdf):
+            self.assertEqual(prepare_parcel(self.w,self.body),pdf)
+        self.assertEqual(completed_parcels(self.w,[]),[])
+        fulfill(self.w,self.body)
+        restored=Workbench(self.w.data_dir/"config.json",self.w.data_dir)
+        host=restored.snapshot()["orders"][0]
+        shared=packing_snapshot(restored)["orders"][0]
+        for field in ("key","stage","handled","handledAt","documentReady","recentWebsitePrint"):
+            self.assertEqual(host[field],shared[field])
+        self.assertTrue(shared["handled"])
+        self.assertEqual(restored.document(self.key),(pdf,"application/pdf"))
+        import base64
+        _,files=execute(restored,"document-link",{"key":self.key})
+        self.assertEqual(base64.b64decode(files["label"]["base64"]),pdf)
+        self.assertEqual(self.post.call_count,1)

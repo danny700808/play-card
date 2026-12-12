@@ -11,16 +11,16 @@ function harness({channel='蝦皮',action='',fail=false}={}){
   const window={ShippingTransport:{async api(path,body){calls.push({path,body});await waiting;if(fail)throw Error('offline');return {ok:true};}}};
   window.self=window;window.top=window;
   const context=vm.createContext({window,ShippingModel:require('./shipping-ui/model.js'),document:{getElementById:element,querySelector:()=>null,documentElement:{classList:{toggle(){}}}},row,renders});
-  vm.runInContext(source+'\ndata.orders=[row];selected=row.key;renderDetail=()=>{};const realRender=render;render=()=>{realRender();renders.push({work:activeWork,keys:filtered().map(r=>r.key)});};',context);
+  vm.runInContext(source+'\ndata.localShopeePrintEvent=true;data.orders=[row];selected=row.key;renderDetail=()=>{};const realRender=render;render=()=>{realRender();renders.push({work:activeWork,keys:filtered().map(r=>r.key)});};',context);
   return {row,calls,renders,element,release,run:()=>vm.runInContext('recordLocalSubmission({...row})',context),
     evaluate:code=>vm.runInContext(code,context)};
 }
 test('successful local Shopee submission moves immediately, saves without refreshing all orders',async()=>{
   const h=harness();const work=h.run();
-  assert.equal(h.row.handled,true);assert.equal(h.row.handlingAction,'processed');
+  assert.equal(h.row.handled,true);assert.equal(h.row.handlingAction,'print_requested');
   assert.equal(h.renders.at(-1).work,'pending');assert.equal(h.renders.at(-1).keys.length,0);
   assert.equal(h.element('documentDialog').open,false);
-  assert.deepEqual(h.calls.map(x=>x.path),['/api/handling']);assert.equal(h.calls[0].body.action,'processed');
+  assert.deepEqual(h.calls.map(x=>x.path),['/api/print-event']);assert.equal(h.row.printCount,3);
   h.release();await work;assert.match(h.element('notice').textContent,/已保存/);
   assert.equal(h.row.stage,'label');assert.notEqual(h.row.handlingAction,'shipped');
 });

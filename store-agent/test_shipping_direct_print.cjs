@@ -230,3 +230,18 @@ test('combined postal print uses selected quantity and forwards its tracking on 
   assert.equal(body.tracking,'TRACK123');
   assert.equal(body.receipt,h.calls.find(c=>c.path==='/api/document-link').body.receipt);
 });
+
+test('processed web order reuses original without a second fulfillment',async()=>{
+  const h=harness({channel:'官網',saved:true});
+  Object.assign(h.row,{handled:true,handlingAction:'printed',printCount:1});
+  await h.run('printOrder(row)');
+  assert.equal(h.prints.length,1);
+  assert.deepEqual(h.calls.map(c=>c.path),['/api/document-link']);
+  assert.deepEqual(Object.keys(h.calls[0].body),['key']);
+});
+test('when original is missing, a reprint rejects a new shipment',async()=>{
+  const h=harness();Object.assign(h.row,{handled:true,handlingAction:'print_requested'});
+  await h.run('printOrder(row)');
+  assert.equal(h.prints.length,0);
+  assert.deepEqual(h.calls.map(c=>c.path),['/api/preview']);
+});

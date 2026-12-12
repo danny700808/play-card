@@ -52,6 +52,9 @@ def visible(row, handling=None, at=None):
 
 
 def public_visible(row, at=None):
+    if row.get("recentWebsitePrint") and row.get("channel") == "官網" and row.get("stage") == "shipped":
+        completed = parsed_time(row.get("handledAt"))
+        return bool(completed and (at or datetime.now(TZ)) - completed < timedelta(hours=24))
     if outside_packing_queue(row):
         return False
     handled = row.get('handled') and row.get('handlingAction') not in ('acquired', 'arranged', 'reopen')

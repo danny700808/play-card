@@ -26,7 +26,7 @@ CONFIG = json.loads((ROOT / "config.json").read_text(encoding="utf-8-sig"))
 PORT = int(CONFIG.get("port", 18182))
 JOBS = ROOT / "jobs"
 JOBS.mkdir(exist_ok=True)
-ORIGINS = {"https://danny700808.github.io", f"http://127.0.0.1:{PORT}"}
+ORIGINS = {"http://127.0.0.1:18765", "https://danny700808.github.io", f"http://127.0.0.1:{PORT}"}
 HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
 CHANNELS = {"MOMO", "蝦皮", "酷澎", "官網", "LINE"}
 LOCK = threading.Lock()

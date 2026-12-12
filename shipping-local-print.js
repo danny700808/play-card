@@ -18,9 +18,10 @@
     } catch {
       throw Error(path === '/print'
         ? '送印結果尚未確認。請先查看印表機，勿連續重按。'
-        : '列印助手未連線；請在副機開啟助手，或從「更多」開啟原單。');
+        : '列印助手未連線；請在這台電腦開啟出貨列印助手，或從「更多」開啟原單。');
     }
     const result = await response.json();
+    if(!response.ok && path==='/cached-document' && response.status===422 && result.code==='not_ready')return null;
     if (!response.ok) throw Error(result.error || '本機列印未完成。');
     return result;
   }
@@ -140,9 +141,9 @@
         $('imageDialog').showModal();
       };
     }
-    let reprint = window.ShippingModel?.documentActionLabel(row) === '重印貨運單';
+    let reprint = window.ShippingModel.wasPrinted(row);
     let pdfBase64, preparedJob, sheet, ready = false;
-    const label = () => reprint ? '重印貨運單' : '列印貨運單';
+    const label = () => reprint ? '再次列印貨運單' : '列印貨運單';
     const active = () => generation === own && (options.silent ? options.isActive?.() !== false : $('documentDialog').open);
     button.textContent = label();
     button.disabled = true;
@@ -231,7 +232,7 @@
         if (generation === own) {
           report(`已送出 ${job.pages} 張，正在更新處理紀錄…`,6);
           reprint = true;
-          button.textContent = '重印貨運單';
+          button.textContent = '再次列印貨運單';
         }
         phase = '保存送印紀錄（已送出，請勿重複列印）';
         await (recordSubmitted || recordPrint)();
@@ -249,7 +250,12 @@
     if(inFlight)throw Error('另一張貨運單正在送印，請等待。');
     return attach(row,links,async()=>{},recordSubmitted,{...options,silent:true}).print();
   }
-  window.YouziLocalPrint = {attach, reset, printDocument};
+  async function savedShopeeDocument(row){
+    const result=await local('/cached-document',{channel:'蝦皮',orderNo:row.orderNo,tracking:row.tracking});
+    if(!result)return null;
+    return {pdf:Uint8Array.from(atob(result.pdfBase64),c=>c.charCodeAt(0)),tracking:row.tracking};
+  }
+  window.YouziLocalPrint = {attach, reset, printDocument, savedShopeeDocument};
 })();
 
 

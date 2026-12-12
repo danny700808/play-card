@@ -26,7 +26,7 @@ def packing_snapshot(workbench):
         "key platform channel orderNo externalId date stage status recipient phone address "
         "pickupStore note carrier carrierCode shippingMethod documentType deliveryMethod deliveryMethodSource deliveryMethodVerifiedAt deliveryMethodNote tracking items canCreate canDownload blockReason "
         "documentReady documentKinds momoTwoBoxes canSelectMomoBoxes stale jobError handled handlingAction handlingSource "
-        "handledAt printCount handlingChanged paidAmount paidCurrency paidAmountStatus paidAmountNote "
+        "handledAt printCount recentWebsitePrint handlingChanged paidAmount paidCurrency paidAmountStatus paidAmountNote "
         "payableAmount paidAmountSource paidAmountScope paidScopeKey invoiceBuyerAmount "
         "shippingDeadlineText shippingDeadlineAt shippingDeadlinePrecision shippingDeadlineSource shippingDeadlineVerifiedAt shippingDeadlineNote"
     ).split()
@@ -35,7 +35,7 @@ def packing_snapshot(workbench):
         if not public_visible(row):
             continue
         rows.append({k: row[k] for k in fields if k in row})
-    return {"pendingReceipts":payload.get("pendingReceipts", []), "orders": rows, "updated": payload.get("updated"), "days": 3, "queuePolicy":POLICY,
+    return {"localShopeePrintEvent":bool(payload.get("localShopeePrintEvent")), "pendingReceipts":payload.get("pendingReceipts", []), "orders": rows, "updated": payload.get("updated"), "days": 3, "queuePolicy":POLICY,
             "errors": payload.get("errors", {}), "connectors": []}
 
 
@@ -47,8 +47,11 @@ def execute(workbench, command, body):
     if command == "es-print-sync":
         from shipping_es_fulfill import fulfill
         return fulfill(workbench, body), None
-    if not KEY.fullmatch(key) or not any(r["key"] == key for r in packing_snapshot(workbench)["orders"]):
+    if not KEY.fullmatch(key):
         raise ShippingError("此訂單已不在包貨工作清單內，請重新讀取。")
+    current = next((r for r in packing_snapshot(workbench)["orders"] if r["key"] == key),None)
+    if current is None or (current.get("recentWebsitePrint") and (command != "document-link" or body.get("receipt"))):
+        raise ShippingError("此訂單已不在待處理清單內；已送印的包裹只能取回原單。")
     if command in ("preview", "process"):
         options = body.get("options") or {}
         if any(k not in ("carrier", "outboundShippingPlaceCode", "returnCenterCode") for k in options):
@@ -63,8 +66,7 @@ def execute(workbench, command, body):
             raise ShippingError("處理狀態不正確。")
         return workbench.mark_handled(key, body["action"], "包貨窗口"), None
     if command == "print-event":
-        workbench.document(key)
-        workbench.mark_handled(key, "print_requested", "包貨窗口")
+        workbench.record_print_submission(key, "包貨窗口")
         return {"ok": True}, None
     if command == "document-link":
         if body.get("receipt"):

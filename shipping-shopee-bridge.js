@@ -83,11 +83,13 @@
       const requestId=crypto.randomUUID();
       const timer=setTimeout(()=>{
         send({type:'cancel',requestId});
-        finish(requestId,Error(type==='probe'?'副機取單助手尚未支援統一視窗，請先更新助手。':'取單結果尚未確認，請讀取最新訂單核對；不會自動重送出貨。'));
+        const error=Error(type==='probe'?'這台電腦的瀏覽器未連上蝦皮取單助手。請確認已啟用助手，並允許它在營運中心執行。':'取單結果尚未確認，請讀取最新訂單核對；不會自動重送出貨。');
+        if(type==='probe')error.code='helper_unavailable';
+        finish(requestId,error);
       },type==='probe'?2000:180000);
-      pending.set(requestId,{resolve,reject,timer,row,onProgress,type,direct:options.direct===true,choices:new Set()});
+      pending.set(requestId,{resolve,reject,timer,row,onProgress,type,direct:options.direct===true,reprint:options.reprint===true,choices:new Set()});
       send({type,requestId,...(row?{order:{key:row.key,orderNo:row.orderNo,externalId:row.externalId,
-        tracking:row.tracking||'',mode:row.tracking||row.stage==='shipped'||row.canDownload?'reprint':'create'}}:{})});
+        tracking:row.tracking||'',mode:options.reprint||row.tracking||row.stage==='shipped'||row.canDownload?'reprint':'create'}}:{})});
     });
   }
   function decodePdf(value){
@@ -105,7 +107,10 @@
       window.dispatchEvent(new Event('youzi-shopee-helper-ready'));return;
     }
     if(m.key!==item.row.key||m.orderNo!==item.row.orderNo)return;
-    if(m.type==='shipment-form'){showShipmentForm(item,m);return;}
+    if(m.type==='shipment-form'){
+      if(item.reprint){send({type:'cancel',requestId:m.requestId});finish(m.requestId,Error('平台未提供原貨運單，已停止補印。'));return;}
+      showShipmentForm(item,m);return;
+    }
     if(m.type==='progress'){
       if(!item.formElement&&progress[m.stage]){
         item.onProgress?.(progress[m.stage]);
@@ -117,7 +122,7 @@
       return;
     }
     if(m.type==='error'){
-      const existing=item.row.tracking||item.row.stage==='shipped'||item.row.canDownload;
+      const existing=item.reprint||item.row.tracking||item.row.stage==='shipped'||item.row.canDownload;
       const message=m.code==='not_ready'&&existing
         ?'目前無法取回這筆已處理訂單的原貨運單。已處理不代表這台電腦已保存原單，請到 EasyStore／蝦皮後台確認是否仍可下載。'
         :errors[m.code]||'副機取單未完成，請確認助手狀態後再試。';
