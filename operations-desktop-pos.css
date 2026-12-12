@@ -1,12 +1,22 @@
 /* Desktop checkout workspace; mobile rules remain in operations-mobile-pos-v4.css. */
 @media (min-width: 1100px) {
-  body.ops-body .ops-v8-sales-page .ops-v10-sales-top { padding: 10px 12px; }
+  body.ops-body .ops-v8-sales-page .ops-v10-sales-zone {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto 1fr auto;
+    align-items: start;
+    gap: 12px;
+    padding: 12px;
+    background: #eef5f9;
+  }
+  body.ops-body .ops-v8-sales-page .ops-v10-sales-top { grid-column: 1; grid-row: 1; padding: 10px 12px; border: 1px solid #cfe1dd; border-radius: 12px; }
   body.ops-body .ops-v8-sales-page .ops-v10-sales-top-grid {
-    grid-template-columns: minmax(260px, .65fr) minmax(0, 1.7fr);
+    grid-template-columns: minmax(0, 1fr);
     align-items: start;
     gap: 12px;
   }
   body.ops-body .ops-v8-sales-page .ops-v10-sales-label { margin-bottom: 5px; }
+  body.ops-body .ops-v8-sales-page .ops-v10-sales-type-block { border-left: 0; padding-left: 0; }
   body.ops-body .ops-v8-sales-page .ops-v10-sales-type-block .ops-v8-sales-modes {
     grid-template-columns: repeat(6, minmax(0, 1fr)) !important;
     gap: 5px !important;
@@ -21,12 +31,13 @@
     line-height: 1.3;
     border-radius: 8px;
   }
-  body.ops-body .ops-v8-sales-page .ops-v10-sales-body { padding: 12px; }
+  body.ops-body .ops-v8-sales-page .ops-v10-sales-body { display: contents; }
   body.ops-body .ops-v8-sales-page .ops-v8-sales-workspace {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    gap: 12px;
-    align-items: start;
+    display: contents;
   }
+  body.ops-body .ops-v8-sales-page .ops-v8-sales-search-card { grid-column: 1; grid-row: 2; }
+  body.ops-body .ops-v8-sales-page .ops-v8-sales-cart-card { grid-column: 2; grid-row: 1 / 3; }
+  body.ops-body .ops-v8-sales-page .ops-v8-sales-income-mode { grid-column: 2; grid-row: 1 / 3; }
   body.ops-body .ops-v8-sales-page .ops-v8-sales-search-card,
   body.ops-body .ops-v8-sales-page .ops-v8-sales-cart-card { padding: 12px; min-width: 0; }
   body.ops-body .ops-v8-sales-page .ops-v8-sales-workspace .ops-v8-section-head { margin-bottom: 8px; }
@@ -74,7 +85,7 @@
   body.ops-body .ops-v8-sales-page #checkoutFormInline > .ops-summary-list { display: grid; grid-template-columns: 1fr .8fr 1.2fr; gap: 8px; margin: 8px 0; }
   body.ops-body .ops-v8-sales-page #checkoutFormInline > .ops-summary-list .ops-summary-line { padding: 8px; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; border: 0; margin: 0; }
   body.ops-body .ops-v8-sales-page .ops-v8-sales-cart-card .ops-inline-checkout > button[type="submit"] { min-height: 44px; margin-top: 8px; }
-  body.ops-body .ops-v8-sales-page .ops-v10-sales-body .ops-v8-sales-totals { margin: 10px 0 0; }
+  body.ops-body .ops-v8-sales-page .ops-v10-sales-body .ops-v8-sales-totals { grid-column: 1 / -1; grid-row: 3; margin: 0; }
   body.ops-body .ops-v8-sales-page .ops-v8-sales-totals .ops-kpi-grid {
     grid-template-columns: repeat(7, minmax(0, 1fr));
     gap: 7px;
