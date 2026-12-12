@@ -81,3 +81,5 @@ main{margin:0;max-width:none}.embedded main{padding:0 2px 16px}.embedded header 
 .print-action-hint{margin:0;padding:0 24px 16px;color:#973b22;font-size:15px;line-height:1.6;overflow-wrap:anywhere}
 @keyframes print-button-sweep{to{transform:translateX(100%)}}
 @media(prefers-reduced-motion:reduce){.print-button-progress.running::after{animation:none;transform:none}.print-button-fill{transition:none}}
+
+.momo-parcel-item{display:flex;align-items:center;gap:.65rem;cursor:pointer}.momo-parcel-item input{width:1.2rem;height:1.2rem}.momo-parcel-item .item{flex:1}

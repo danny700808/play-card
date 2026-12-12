@@ -20,11 +20,15 @@ def clean(value):
 
 
 def build(row):
-    if not row.get('key','').startswith('EasyStore:') or row.get('channel') not in ('官網','LINE'):
+    vendor = row.get('platform')=='MOMO' and row.get('channel')=='MOMO' and row.get('documentType')=='momo-address-v1' and row.get('shippingMethod')=='vendor'
+    if vendor:
+        if not re.fullmatch(r'MOMO:'+re.escape(clean(row.get('orderNo')))+r':[0-9]{1,6}(?:,[0-9]{1,6}){0,99}',row['key']) or re.search(r'[＊*○◯●]',clean(row['recipient'])+clean(row['address'])):
+            raise ValueError('請核對 momo 收件地址。')
+    elif not row.get('key','').startswith('EasyStore:') or row.get('channel') not in ('官網','LINE'):
         raise ValueError('郵局標籤來源不符。')
-    if row.get('shippingMethod') != 'postal' or row.get('tracking') or row.get('stage') != 'pending':
+    if (not vendor and row.get('shippingMethod') != 'postal') or row.get('tracking') or row.get('stage') != 'pending':
         raise ValueError('此訂單不能建立郵局寄件標籤。')
-    for field in ('recipient','phone','address','orderNo'):
+    for field in (('recipient','address','orderNo') if vendor else ('recipient','phone','address','orderNo')):
         if not clean(row.get(field)):
             raise ValueError('郵局標籤缺少收件人、電話、地址或訂單編號。')
     if not row.get('items'):
@@ -78,23 +82,31 @@ def build(row):
             yield line
 
     page()
-    put(4, 6, '郵局寄件標籤', 10)
+    title = (clean(row.get('carrier')) or '郵局')+'寄件單' if vendor else '郵局寄件標籤'
+    put(4, 6, title, 10)
     put(92, 6, '訂單：'+clean(row['orderNo']), 9)
     rule(8)
     put(4, 16, '寄件人：'+SENDER[0], 11)
     postcode(54, 16, SENDER[1])
     put(4, 22, '地址：'+SENDER[1], 9)
     put(4, 28, '電話：'+SENDER[2])
-    put(94, 15, '特約戶編號：____________', 8)
-    check(94, 22, '報值')
-    check(113, 22, '保價')
-    put(94, 28, '金額：________________', 8)
+    postal_carrier = not vendor or not clean(row.get('carrier')) or '郵' in row['carrier']
+    if postal_carrier:
+        put(94, 15, '特約戶編號：____________', 8)
+        check(94, 22, '報值')
+        check(113, 22, '保價')
+        put(94, 28, '金額：________________', 8)
     rule(31)
     put(35, 39, '收件人：')
     address = postcode(55, 39, clean(row['address']))
     recipient_lines = list(wrap('地址：'+address, 109, 12))
     recipient_lines.extend(wrap('姓名：'+clean(row['recipient']), 109, 12))
-    phone_lines = list(wrap('收件人電話：'+clean(row['phone']), 52, 10))
+    phone = clean(row.get('phone'))
+    if vendor and re.fullmatch(r'[0-9]{7}', phone):
+        phone = '0971191888 分機 '+phone
+    phone_lines = list(wrap('收件人電話：'+(phone or '未提供'), 52, 10))
+    if vendor:
+        phone_lines.extend(wrap('本批明細：'+','.join(i['id'] for i in row['items']),52,10))
     items = []
     for item in row['items']:
         if not item.get('name') or type(item.get('quantity')) is not int or item['quantity'] < 1:
@@ -107,7 +119,7 @@ def build(row):
         if index:
             c.showPage()
             page()
-            put(4, 15, '郵局寄件標籤 · 續頁', 13)
+            put(4, 15, title+' · 續頁', 13)
             put(4, 23, '訂單：'+clean(row['orderNo']), 11)
             rule(31)
             put(35, 39, '收件資料')
@@ -120,16 +132,17 @@ def build(row):
         for i,line in enumerate(items[index*3:index*3+3]):
             put(60, 74+i*4.2, line, 9)
         rule(84)
-        put(4, 90, '無法投遞處理方式', 9)
-        check(32, 90, '退回寄件人（另付退回費）', checked=True)
-        check(77, 90, '拋棄')
-        check(91, 90, '改投（寄）（改寄另付資費）')
-        put(4, 96, '改寄地址：________________________________', 8)
-        put(102, 96, '郵件條碼由郵局交寄時提供', 8)
+        if postal_carrier:
+            put(4, 90, '無法投遞處理方式', 9)
+            check(32, 90, '退回寄件人（另付退回費）', checked=True)
+            check(77, 90, '拋棄')
+            check(91, 90, '改投（寄）（改寄另付資費）')
+            put(4, 96, '改寄地址：________________________________', 8)
+        put(102, 96, '託運單號由承運商提供' if vendor else '郵件條碼由郵局交寄時提供', 8)
     c.save()
     writer = PdfWriter(); writer.append(PdfReader(io.BytesIO(output.getvalue())))
     binding = hashlib.sha256(json.dumps({k:row.get(k) for k in ('key','orderNo','recipient','phone','address','items')},
         ensure_ascii=False, sort_keys=True).encode()).hexdigest()
-    writer.add_metadata({'/YouziProfile':PROFILE, '/YouziOrderKey':row['key'],
+    writer.add_metadata({'/YouziProfile':'momo-address-v1' if vendor else PROFILE, '/YouziOrderKey':row['key'],
                          '/YouziOrderNo':row['orderNo'], '/YouziPostalBinding':binding})
     result=io.BytesIO(); writer.write(result); return result.getvalue()

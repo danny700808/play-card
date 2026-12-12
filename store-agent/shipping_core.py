@@ -20,6 +20,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlparse
 
+import re
 import requests
 from shipping_images import match_product_image
 from shipping_delivery import DeliveryBridge
@@ -192,7 +193,7 @@ def normalize_cp(o, *, claims_checked=False, has_payment_claim=False, duplicate_
             "blockReason": reason}
 
 
-def normalize_momo(o):
+def normalize_momo(o, parcels=None):
     # Official print API requires all orderSeq values belonging to one courier label,
     # INCLUDING freight rows; freight must never appear as a physical packing item.
     result = []
@@ -201,6 +202,8 @@ def normalize_momo(o):
         group = (text(i.get("deliveryNo")), text(i.get("deliveryType")),
                  text(i.get("deliveryCompany")), text(i.get("outplaceSeq")),
                  text(i.get("receiverAddress")), text(i.get("itemStatus")), text(i.get("shipStatus")))
+        if parcels and not i.get("deliveryNo"):
+            group += (parcels.get(text(i.get("orderSeq")), ""),)
         groups.setdefault(group, []).append(i)
     physical_groups = [g for g in groups.values() if any(i.get("goodsType") != "運費" for i in g)]
     unallocated_freight = [i for g in groups.values()
@@ -227,9 +230,17 @@ def normalize_momo(o):
         changed = any(text(line.get("changedAddress")) for line in group_items)
         if changed and not cancelled:
             stage = "review"
+        custom = text(i.get("deliveryType")) == "宅配-廠商出貨"
+        if custom:
+            method = "vendor"
         supported = bool(method and (method == "third" or dely))
         can_create = supported and stage == "pending" and not changed and not text(i.get("deliveryNo"))
         can_download = supported and (label_ready or shipped) and not cancelled and not changed
+        if custom:
+            name, address = text(i.get("receiverName")), text(i.get("receiverAddress"))
+            address_ok = bool(name and address and not re.search(r'[＊*○◯●]', name+address))
+            can_create = stage == "pending" and not changed and address_ok and not text(i.get("deliveryNo"))
+            can_download = False
         physical = [line for line in group_items if line.get("goodsType") != "運費"]
         if not physical:
             continue
@@ -240,11 +251,12 @@ def normalize_momo(o):
             "key": "MOMO:" + text(o["orderNo"]) + ":" + ",".join(seqs),
             "platform": "MOMO", "channel": "MOMO", "sourceName": "MOMO",
             "orderNo": text(o["orderNo"]), "externalId": text(o["orderNo"]),
-            "packageId": ",".join(seqs), "date": "", "status": status, "stage": stage,
+            "unallocatedFreight": bool(unallocated_freight), "packageId": ",".join(seqs), "date": "", "status": status, "stage": stage,
+            **({"documentType":"momo-address-v1"} if custom else {}),
             "shippingMethod": method, "delyGb": dely, "orderSeqs": seqs, "platformPrinted": printed,
             "platformAcquired": acquired,
             "payment": "", "recipient": text(i.get("receiverName")),
-            "phone": "", "address": text(i.get("receiverAddress")),
+            "phone": text(i.get("ivr")) if custom else "", "address": text(i.get("receiverAddress")),
             "note": text(i.get("customerDeliveryMessage")),
             "carrier": text(i.get("deliveryCompany")), "tracking": text(i.get("deliveryNo")),
             "items": [{"id": text(line["orderSeq"]), "sku": text(line.get("entpGoodsNo")),
@@ -254,7 +266,7 @@ def normalize_momo(o):
                 for line in physical],
             "canCreate": can_create, "canDownload": can_download,
             "blockReason": "此訂單已由 MOMO 取消，不需出貨或列印。" if cancelled else "有更換地址資料，請先於 MOMO 核對地址狀態。" if changed else (
-                "" if can_create or can_download else "此配送方式或訂單狀態暫不支援產生貨運單。")})
+                "" if can_create or can_download else "請先在 momo 核對完整收件人和地址。" if custom and not address_ok else "此配送方式或訂單狀態暫不支援產生貨運單。")})
     return result
 
 
@@ -288,6 +300,7 @@ class Workbench:
                 source TEXT NOT NULL, updated TEXT NOT NULL, print_count INTEGER NOT NULL DEFAULT 0)""")
             db.execute("""CREATE TABLE IF NOT EXISTS product_images (
                 sku TEXT PRIMARY KEY, payload TEXT NOT NULL, updated TEXT NOT NULL)""")
+            db.execute("CREATE TABLE IF NOT EXISTS momo_packing_groups (order_no TEXT, seq TEXT, parcel TEXT, PRIMARY KEY(order_no,seq))")
             db.execute('CREATE TABLE IF NOT EXISTS momo_two_boxes (order_no TEXT, item_seq TEXT, PRIMARY KEY(order_no,item_seq))')
             db.execute('CREATE TABLE IF NOT EXISTS packing_dismissals (order_key TEXT PRIMARY KEY, updated TEXT NOT NULL)')
         self.queue_path = self.data_dir / 'packing-active-queue.json'
@@ -544,6 +557,10 @@ class Workbench:
         except (KeyError, TypeError, ValueError):
             return
 
+    def momo_parcel_map(self, number):
+        with self.connect() as db:
+            return dict(db.execute("SELECT seq,parcel FROM momo_packing_groups WHERE order_no=?", (number,)).fetchall())
+
     def read_momo(self, start, end):
         rows = {}
         for status in ('NotShipped', 'Printed'):
@@ -558,7 +575,7 @@ class Workbench:
                     'pageIndex': page, 'maxPerPage': 100})
                 orders = source.extract_orders(payload)
                 for order in orders:
-                    rows.update((r['key'], r) for r in normalize_momo(order))
+                    rows.update((r['key'], r) for r in normalize_momo(order, self.momo_parcel_map(text(order["orderNo"]))))
                 if len(orders) < 100:
                     break
             else:
@@ -832,6 +849,8 @@ class Workbench:
                     row['canSelectMomoBoxes'] = bool(self.can_select_boxes(row) and not job and
                         not row['stale'] and not row['handled'] and not row['handlingChanged'])
                     row['momoTwoBoxes'] = bool(self.two_box_items(row['key']))
+                    row['canSelectMomoItems'] = (row['stage']=='pending' and row['canCreate'] and len(row['items'])>1
+                        and not row.get('unallocatedFreight') and not any((row.get('tracking'), job, row['handled'], row['handlingChanged'], row['stale'], row['momoTwoBoxes'])))
                     if row['momoTwoBoxes']:
                         row['canCreate'] = row['canDownload'] = row['documentReady'] = False
                 rows.append(row)
@@ -906,7 +925,7 @@ class Workbench:
                 row = self.fresh_momo(key)
                 if not row["canCreate"] and not row["canDownload"]:
                     raise ShippingError(row["blockReason"])
-                row["action"] = "download" if row["canDownload"] else "create"
+                row["action"] = "address" if row["shippingMethod"]=="vendor" else "download" if row["canDownload"] else "create"
                 row["fingerprint"] = self.fingerprint(row, options)
                 return row
             row = self.fresh_cp(key)
@@ -1021,7 +1040,7 @@ class Workbench:
         result = self._process(key, options, fingerprint)
         # A postal address PDF is not a carrier shipment or a print receipt.
         # Its order remains pending until the packing PC acknowledges submission.
-        if self.rows.get(key, {}).get('documentType') != 'postal-address-v1':
+        if self.rows.get(key, {}).get('documentType') not in ('postal-address-v1','momo-address-v1'):
             self.mark_handled(key, "acquired")
         return result
 
@@ -1075,7 +1094,7 @@ class Workbench:
             if not fingerprint or row["fingerprint"] != fingerprint:
                 raise ShippingError("訂單、地址或物流選項已變更，請重新核對後再送出。")
             job = self.job(key)
-            if row.get('action') == 'postal':
+            if row.get('action') in ('postal','address'):
                 from shipping_postal import build
                 if self.document_matches(row, job) and (self.data_dir / job['document']).is_file():
                     self.rows[key] = row
@@ -1195,6 +1214,11 @@ class Workbench:
         job = self.job(key)
         if not self.document_matches(self.rows.get(key), job):
             raise ShippingError("請先重新核對並取得正式貨運單；舊文件與目前訂單尚未確認一致。")
+        if self.rows[key].get("documentType")=="momo-address-v1":
+            if kind=="print":
+                return (self.data_dir/job["document"]).read_bytes(),"application/pdf"
+            if kind=="preview":
+                raise ShippingError("請開啟寄件單 PDF 預覽。")
         if kind in ("preview", "print"):
             from shipping_preview import preview_pdf, print_pdf
             if job["mime"] != "application/pdf":
@@ -1228,7 +1252,7 @@ class Workbench:
             raise ShippingError("MOMO 拒絕此請求；請核對訂單是否已異動或細項不完整。")
         return payload
 
-    def momo_order_rows(self, number):
+    def momo_order_rows(self, number, parcels=None):
         if not number.isdigit():
             raise ShippingError("MOMO 訂單識別不正確。")
         end = datetime.now(TZ)
@@ -1243,12 +1267,56 @@ class Workbench:
             for raw in orders:
                 if text(raw.get('orderNo')) != number:
                     raise ShippingError('MOMO 指定訂單查詢回傳不符，已保留原清單。')
-                rows.extend(normalize_momo(raw))
+                rows.extend(normalize_momo(raw, self.momo_parcel_map(number) if parcels is None else parcels))
             if len(orders) < 100:
                 if not rows:
                     raise ShippingError('MOMO 未處理訂單尚未完整核對，已保留原清單。')
                 return rows
         raise ShippingError('MOMO 指定訂單超過查詢頁數，已保留原清單。')
+
+    def select_momo_items(self, key, selected):
+        """Partition pending order sequences before requesting any carrier document."""
+        if not isinstance(selected,list) or not selected or any(not isinstance(i,str) or not re.fullmatch(r"[0-9]{1,6}",i) for i in selected) or len(selected)!=len(set(selected)):
+            raise ShippingError("請勾選本次要寄的商品明細。")
+        with self.refresh_lock, self.lock:
+            current = next((r for r in self.snapshot()["orders"] if r["key"] == key), None)
+            if not current or not current.get("canSelectMomoItems"):
+                raise ShippingError("此包裹已變更，請重新整理再勾選。")
+            row = self.fresh_momo(key)
+            retained = self.rows[key]
+            if self.document_binding(row) != self.document_binding(retained) or not row["canCreate"] or row["stage"] != "pending":
+                raise ShippingError("商品或收件資料已變更，請更新訂單。")
+            ids = {i["id"] for i in row["items"]}
+            wanted = set(selected)
+            if not wanted <= ids:
+                raise ShippingError("本次選取包含其他包裹的商品。")
+            if wanted == ids:
+                return {"key":key}
+            # Freight rows travel with the first selected parcel, never on their own.
+            first = wanted | (set(row["orderSeqs"]) - ids)
+            second = ids - wanted
+            number = row["orderNo"]
+            first_id = ",".join(sorted(first))
+            second_id = ",".join(sorted(second))
+            assignments = {seq:first_id for seq in first} | {seq:second_id for seq in second}
+            parcels = self.momo_parcel_map(number) | assignments
+            first_key, second_key = ("MOMO:"+number+":"+group for group in (first_id,second_id))
+            new = {r["key"]:r for r in self.momo_order_rows(number,parcels)}
+            if not all(k in new and new[k]["stage"]=="pending" and new[k]["canCreate"] for k in (first_key,second_key)):
+                raise ShippingError("平台商品分組已改變，請更新後再分批。")
+            # Compare just the physical lines of each candidate against the reviewed group.
+            for k, seqs in ((first_key,first),(second_key,second)):
+                candidate = dict(row, key=k, orderSeqs=sorted(seqs), items=[i for i in row["items"] if i["id"] in seqs])
+                if self.document_binding(candidate) != self.document_binding(new[k]):
+                    raise ShippingError("分批時收件資料或商品已變更，請重新整理。")
+            with self.connect() as db:
+                db.executemany("INSERT OR REPLACE INTO momo_packing_groups VALUES (?,?,?)",
+                               [(number,seq,parcel) for seq,parcel in assignments.items()])
+            self.rows.pop(key,None)
+            for k in (first_key,second_key):
+                self.rows[k] = {**{field:value for field,value in retained.items() if field.startswith('shippingDeadline')}, **new[k]}
+            self.save_queue()
+            return {"key":first_key, "remainingKey":second_key}
 
     def fresh_momo(self, key):
         parts = key.split(':')

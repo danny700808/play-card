@@ -34,6 +34,7 @@ MAX_BODY = 30 * 1024 * 1024
 RELEASE = '2.4.0-packing-bundle'
 PROFILE = 'momo-cvs-v1'
 POSTAL_PROFILE = 'postal-address-v1'
+VENDOR_PROFILE = 'momo-address-v1'
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 RENDERER = RenderClient(ROOT)
 atexit.register(RENDERER.close)
@@ -78,7 +79,7 @@ def public(state):
     result = {key: state[key] for key in
             ("jobId", "status", "pages", "barcodeCount", "error", "printProfile", "paperMm",
              "layoutVersion", "alreadySubmitted", "footerMm", "footer", "shippingPages", "packingPages", "packingSheetVersion") if key in state}
-    if state.get('layoutVersion') in (FOOTER_VERSION, POSTAL_PROFILE) and state['status'] in ('preview','prepared','submitted'):
+    if state.get('layoutVersion') in (FOOTER_VERSION, POSTAL_PROFILE,VENDOR_PROFILE) and state['status'] in ('preview','prepared','submitted'):
         image = JOBS / state['jobId'] / 'label-1-print.png'
         if image.is_file():
             result['preview'] = 'data:image/png;base64,' + base64.b64encode(image.read_bytes()).decode('ascii')
@@ -140,7 +141,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {"service": "youzi-shipping-print", "version": 1, "preview": 1, "cachedDocument": 1,
                                    "printer": CONFIG["printer"], "paper": "100x150",
                                    "channels": sorted(CHANNELS), "release": RELEASE, "pid": os.getpid(),
-                                   "printProfiles": [PROFILE, POSTAL_PROFILE], "packingLayouts": [FOOTER_VERSION, POSTAL_PROFILE], "packingSheets": [SHEET_VERSION]})
+                                   "printProfiles": [PROFILE, POSTAL_PROFILE,VENDOR_PROFILE], "packingLayouts": [FOOTER_VERSION, POSTAL_PROFILE], "packingSheets": [SHEET_VERSION]})
         match = re.fullmatch(r"/jobs/([a-f0-9]{32})", self.path)
         if match and self.headers.get("Origin") in ORIGINS:
             try:
@@ -206,8 +207,9 @@ class Handler(BaseHTTPRequestHandler):
         if channel not in CHANNELS:
             return self.reply(400, {"error": "尚未設定這個平台的列印方式。"})
         profile, method = payload.get('printProfile',''), payload.get('shippingMethod','')
-        if (profile and profile not in (PROFILE, POSTAL_PROFILE) or profile == PROFILE and
+        if (profile and profile not in (PROFILE, POSTAL_PROFILE,VENDOR_PROFILE) or profile == PROFILE and
                 (channel != 'MOMO' or method not in ('seven','family')) or
+                profile == VENDOR_PROFILE and (channel != "MOMO" or method != "vendor" or payload.get("tracking") or "packingFooter" not in payload or not momo_order_key_matches(payload.get("orderKey",""),payload.get("orderNo",""))) or
                 profile == POSTAL_PROFILE and (channel not in ('官網','LINE') or method != 'postal' or payload.get('tracking') or 'packingFooter' not in payload) or
                 channel == 'MOMO' and method in ('seven','family') and profile != PROFILE):
             return self.reply(400, {'error':'列印版型與平台或物流方式不符。'})
@@ -296,7 +298,7 @@ class Handler(BaseHTTPRequestHandler):
         source_digest = hashlib.sha256(channel.encode() + b'\0' + raw).hexdigest()
         # A cached postal preview is valid only for the exact PDF/order binding.
         # Keep existing non-postal cache keys so saved shipping labels are unchanged.
-        postal_binding = [payload.get('orderKey',''), payload.get('orderNo','')] if profile == POSTAL_PROFILE else []
+        postal_binding = [payload.get('orderKey',''), payload.get('orderNo','')] if profile in (POSTAL_PROFILE,VENDOR_PROFILE) else []
         layout_key = json.dumps([FOOTER_VERSION, profile, method, payload.get('tracking',''), footer] + postal_binding,
                                 sort_keys=True, ensure_ascii=False, separators=(',',':'))
         if sheet:
