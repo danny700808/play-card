@@ -543,6 +543,14 @@ async function printOrder(original,shipmentOptions={},printOptions={},batchOwner
     outcome.error=outcome.submitted&&webShipment(row)?'已送印，官網出貨狀態更新失敗：'+error.message:error.message;
     needsOptions=row.platform==='Coupang'&&/出貨地址代碼|退貨地址代碼/.test(error.message);
     notice(outcome.error,true);
+    if(error.code==='helper_unavailable' && row.channel==='蝦皮' && row.handled && row.tracking){
+      const url=ShippingModel.shopeePrintUrl(row);
+      if(url){
+        const link=document.createElement('a');
+        link.href=url;link.target='_blank';link.rel='noopener noreferrer';link.textContent='開啟 EasyStore 原貨運單';
+        $('notice').append(' ',link);
+      }
+    }
   }
   finally{
     finishPrintProgress(outcome);

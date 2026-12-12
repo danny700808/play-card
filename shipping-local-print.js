@@ -18,7 +18,7 @@
     } catch {
       throw Error(path === '/print'
         ? '送印結果尚未確認。請先查看印表機，勿連續重按。'
-        : '列印助手未連線；請在副機開啟助手，或從「更多」開啟原單。');
+        : '列印助手未連線；請在這台電腦開啟出貨列印助手，或從「更多」開啟原單。');
     }
     const result = await response.json();
     if(!response.ok && path==='/cached-document' && response.status===422 && result.code==='not_ready')return null;

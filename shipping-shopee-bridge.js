@@ -83,7 +83,9 @@
       const requestId=crypto.randomUUID();
       const timer=setTimeout(()=>{
         send({type:'cancel',requestId});
-        finish(requestId,Error(type==='probe'?'副機取單助手尚未支援統一視窗，請先更新助手。':'取單結果尚未確認，請讀取最新訂單核對；不會自動重送出貨。'));
+        const error=Error(type==='probe'?'這台電腦的瀏覽器未連上蝦皮取單助手。請確認已啟用助手，並允許它在營運中心執行。':'取單結果尚未確認，請讀取最新訂單核對；不會自動重送出貨。');
+        if(type==='probe')error.code='helper_unavailable';
+        finish(requestId,error);
       },type==='probe'?2000:180000);
       pending.set(requestId,{resolve,reject,timer,row,onProgress,type,direct:options.direct===true,reprint:options.reprint===true,choices:new Set()});
       send({type,requestId,...(row?{order:{key:row.key,orderNo:row.orderNo,externalId:row.externalId,
