@@ -1688,7 +1688,7 @@
   }
   async function deleteEditedFeePlan(button){
     var id=entityContext.id,plan=feeById(id);if(!id||!plan.id)return;
-    if(!window.confirm('確定刪除「'+plan.name+'」？\n\n系統會先檢查是否仍有學生使用；使用中的方案不能刪除。歷史期別與帳務紀錄會保留。'))return;
+    if(!window.confirm('確定刪除「'+plan.name+'」？\n\n系統會檢查學生同科目的最新期別；最新期別仍使用此方案時不能刪除。歷史期別與帳務紀錄會保留。'))return;
     button.disabled=true;
     try{
       await window.YouziCoursePreviewData.saveFeePlan({manualSyncPin:storedMigrationPin(),id:id,action:'delete'});
