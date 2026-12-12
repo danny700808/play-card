@@ -184,7 +184,7 @@ async function reconcileShipment(body){
   if(!result.ok||!['partial','shipped'].includes(result.stage))throw Error('官網尚未確認出貨。');
   data=await api('/api/orders');
   clearReceipt(body.receipt);data.pendingReceipts=(data.pendingReceipts||[]).filter(r=>r.receipt!==body.receipt);shipmentSelections.delete(body.key);parcelTracking.delete(body.key);
-  if(result.stage==='shipped')data.orders=data.orders.filter(r=>r.key!==body.key);
+  if(result.stage==='shipped')data.orders=data.orders.filter(r=>r.key!==body.key || r.recentWebsitePrint);
   notice(result.stage==='shipped'?'已送印，官網已確認整筆出貨。':'已送印，官網已確認本次商品出貨，剩餘商品仍待出貨。');
 }
 function queueRows(){return data.orders.filter(r=>ShippingModel.visibleInQueue(r));}

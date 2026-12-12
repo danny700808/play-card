@@ -835,7 +835,8 @@ class Workbench:
                     if row['momoTwoBoxes']:
                         row['canCreate'] = row['canDownload'] = row['documentReady'] = False
                 rows.append(row)
-            from shipping_es_fulfill import pending_receipts
+            from shipping_es_fulfill import completed_parcels, pending_receipts
+            rows.extend(completed_parcels(self, self.rows))
             return {"localShopeePrintEvent":True, "pendingReceipts":pending_receipts(self), "orders": rows, "errors": self.errors, "updated": self.updated, "days": self.days, "queuePolicy":POLICY,
                     "connectors": [
                         {"name": "酷澎", "status": "已接備貨與取單", "detail": "付款完成可確認備貨後取單；新出貨待實單驗收。"},
@@ -1185,6 +1186,11 @@ class Workbench:
             return {"ok": True}
 
     def document(self, key, kind="label"):
+        if key not in self.rows and kind in ("label", "print"):
+            from shipping_es_fulfill import completed_document
+            original = completed_document(self, key)
+            if original:
+                return original, "application/pdf"
         self.require_single_box(key)
         job = self.job(key)
         if not self.document_matches(self.rows.get(key), job):

@@ -180,6 +180,7 @@
       return !!row.handled&&!['acquired','arranged'].includes(row.handlingAction);
     },
     visibleInQueue(row,now=Date.now()){
+      if(row.recentWebsitePrint && row.channel==='官網' && row.stage==='shipped')return now-Date.parse(row.handledAt)<86400000;
       if(['shipped','cancelled'].includes(row.stage))return false;
       if(!model.isHandled(row)||row.handlingAction==='reopen')return true;
       if(model.deadlineExpired(row,now))return false;

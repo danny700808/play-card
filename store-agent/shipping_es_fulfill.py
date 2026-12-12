@@ -1,4 +1,6 @@
 """Reconcile only the merchandise on a submitted website shipping label."""
+import time
+from datetime import datetime, timezone
 import json
 import re
 import requests
@@ -40,11 +42,62 @@ def prepare_parcel(w, body):
         db.execute("INSERT OR IGNORE INTO es_print_plan VALUES (?,?)", (body["receipt"], payload))
         if db.execute("SELECT payload FROM es_print_plan WHERE receipt=?", (body["receipt"],)).fetchone()[0] != payload:
             raise ShippingError("同一張送印紀錄的內容已改變。")
+    pdf = None
     if row.get("shippingMethod")=="postal" and (not row.get("tracking") or row["stage"] == "partial"):
         from shipping_postal import build
         items=[dict(i,quantity=counts[i["id"]]) for i in row["items"] if counts[i["id"]]]
-        return build(dict(row,items=items,stage="pending",tracking=""))
+        pdf = build(dict(row,items=items,stage="pending",tracking=""))
+    archive_pdf = pdf
+    if archive_pdf is None and w.document_matches(row, w.job(body["key"])):
+        try:
+            content, mime = w.document(body["key"], "print")
+        except ShippingError:
+            content, mime = w.document(body["key"])
+        if mime == "application/pdf":
+            archive_pdf = content
+    selected = [dict(i,quantity=counts[i["id"]],remaining=0) for i in row["items"] if counts[i["id"]]]
+    packed = dict(row, items=selected, stage="shipped", recentWebsitePrint=True, handled=True,
+                  handlingAction="print_requested", handlingSource="列印助手送印", printCount=1,
+                  documentReady=bool(archive_pdf), canCreate=False, canDownload=bool(archive_pdf))
+    if pdf is not None:
+        packed.update(documentType="postal-address-v1", tracking="")
+    with w.connect() as db:
+        db.execute("CREATE TABLE IF NOT EXISTS es_packed_label (receipt TEXT PRIMARY KEY, order_key TEXT, created INTEGER, completed INTEGER, packed TEXT, pdf BLOB)")
+        db.execute("DELETE FROM es_packed_label WHERE COALESCE(completed,created) < ?", (int(time.time())-86400,))
+        db.execute("INSERT OR IGNORE INTO es_packed_label VALUES (?,?,?,NULL,?,?)",
+                   (body["receipt"],body["key"],int(time.time()),json.dumps(packed),archive_pdf))
+        if pdf is not None:
+            return db.execute("SELECT pdf FROM es_packed_label WHERE receipt=?",(body["receipt"],)).fetchone()[0]
     return None
+
+
+def completed_parcels(w, live_keys):
+    """Keep the latest completed parcel visible for a day without re-opening a live order."""
+    with w.connect() as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='es_packed_label'").fetchone():
+            return []
+        rows = db.execute("SELECT order_key, completed, packed FROM es_packed_label WHERE completed > ? ORDER BY completed DESC, rowid DESC",
+                          (int(time.time())-86400,))
+        result = []
+        seen = set(live_keys)
+        for key, completed, packed in rows:
+            if key not in seen:
+                row = json.loads(packed)
+                row["handledAt"] = datetime.fromtimestamp(completed, timezone.utc).isoformat()
+                result.append(row)
+                seen.add(key)
+        return result
+
+
+def completed_document(w, key):
+    if key in w.rows or not key.startswith("EasyStore:"):
+        return None
+    with w.connect() as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='es_packed_label'").fetchone():
+            return None
+        row = db.execute("SELECT pdf FROM es_packed_label WHERE order_key=? AND completed>? ORDER BY completed DESC, rowid DESC LIMIT 1",
+                         (key,int(time.time())-86400)).fetchone()
+        return row[0] if row else None
 
 
 def pending_receipts(w):
@@ -167,6 +220,9 @@ def fulfill(w, body):
             fresh=w.fresh_es(key)
         if not confirmed(fresh):
             raise ShippingError("官網尚未確認本次出貨數量。")
+        if fresh["stage"] == "shipped" and phase != "done" and db.execute("SELECT 1 FROM sqlite_master WHERE name='es_packed_label'").fetchone():
+            db.execute("UPDATE es_packed_label SET completed=? WHERE receipt=? AND completed IS NULL",
+                       (int(time.time()),receipt))
         db.execute("UPDATE es_print_sync SET phase='done' WHERE receipt=?",(receipt,));db.commit()
         w.rows[key]=fresh
         w.save_queue()

@@ -30,7 +30,7 @@ class RemoteBoundaryTests(unittest.TestCase):
         self.assertNotIn("payment",result["orders"][0])
 
     def test_snapshot_preserves_official_momo_shipping_method(self):
-        self.row.update(platform="MOMO", shippingMethod="family", carrier="全家店到店")
+        self.row.update(platform="MOMO", status="出貨通知(已付款)", shippingMethod="family", carrier="全家店到店")
         row = packing_snapshot(self.w)["orders"][0]
         self.assertEqual(row["shippingMethod"], "family")
 
@@ -82,7 +82,7 @@ class RemoteBoundaryTests(unittest.TestCase):
     def test_momo_without_date_and_grouped_sequences_remains_available(self):
         key = "MOMO:66101900908127:001,002,003,004,005,006,007,008,009,010"
         self.w.snapshot.return_value["orders"].append(
-            {"key": key, "platform": "MOMO", "date": "", "items": []})
+            {"key": key, "platform": "MOMO", "status": "出貨通知(已付款)", "date": "", "items": []})
         self.assertIn(key, [r["key"] for r in packing_snapshot(self.w)["orders"]])
         execute(self.w, "preview", {"key": key})
         self.w.preview.assert_called_once_with(key, {})
