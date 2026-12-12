@@ -30,7 +30,7 @@ for(const file of ['course-scheduler.js','operations-course-inline-runtime.js'])
   for(const fail of [false,true]){
    const source={id:'x',portalBookingId:'booking',type:'rental',date:'2026-12-12',start:'14:30',duration:90,roomId:'old',rentalFee:300,status:'scheduled'},jobs=[],requests=[];
    const ctx={state:{clipboard:{}},writable:()=>true,findEvent:()=>source,rentalRoomMoveAllowed:()=>true,roomKindOf:()=> 'normal',roomById:()=>({}),eventConflictReasons:()=>[],toast(){},storedMigrationPin:()=>'',runUiOperation:(l,b,fn)=>jobs.push(fn),window:{YouziCoursePreviewData:{saveLessonSettings:async p=>{requests.push(p);if(fail)throw Error('offline');return {ok:true,fields:{roomId:'new'}};}}},materializeEvent:x=>x,renderCalendar(){},scheduleWorkspaceSave(){}};
-   vm.createContext(ctx);vm.runInContext(text.slice(text.indexOf('  function moveRentalRoom('),text.indexOf('  function bindRentalRoomDrag(')),ctx);
+   vm.createContext(ctx);vm.runInContext(text.slice(text.indexOf('  function moveRentalRoom('),text.indexOf('  function eventAction(')),ctx);
    ctx.moveRentalRoom(source,'new',{querySelector:()=>({}),remove(){}});assert.equal(source.roomId,'old');
    if(fail)await assert.rejects(jobs[0]());else await jobs[0]();
    assert.equal(source.roomId,fail?'old':'new');assert.equal(source.rentalFee,300);assert.equal(source.duration,90);assert.equal(source.start,'14:30');assert.equal(requests[0].bookingId,'booking');assert.equal(requests[0].sourceRoomId,'old');
@@ -38,11 +38,8 @@ for(const file of ['course-scheduler.js','operations-course-inline-runtime.js'])
  });
 }
 
-for(const file of ['course-scheduler.js','operations-course-inline-runtime.js'])test(file+': dragging selects a room without changing time and ignores unrelated drags',()=>{
- const text=fs.readFileSync(file,'utf8'),handlers={},moves=[],source={id:'x',roomId:'old',start:'14:30'};
- const ctx={$:()=>({addEventListener:(name,fn)=>handlers[name]=fn}),state:{clipboard:{mode:'rental-room',eventId:'x',event:source}},findEvent:()=>source,moveRentalRoom:(event,room)=>moves.push([event.start,room])};
- vm.createContext(ctx);vm.runInContext(text.slice(text.indexOf('  function bindRentalRoomDrag('),text.indexOf('  function eventAction(')),ctx);ctx.bindRentalRoomDrag();
- const drop={target:{closest:selector=>selector==='[data-slot-room]'?{dataset:{slotRoom:'new',slotTime:'18:00'}}:null},preventDefault(){}};
- handlers.drop(drop);assert.equal(moves.length,0);
- handlers.dragstart({target:{closest:()=>({dataset:{eventId:'x'}})},dataTransfer:{setData(){}}});handlers.drop(drop);assert.deepEqual(moves,[['14:30','new']]);
+for(const file of ['course-scheduler.js','operations-course-inline-runtime.js'])test(file+': desktop action enters the same select-then-paste calendar flow without opening a second dialog',()=>{
+ const text=fs.readFileSync(file,'utf8'),source={id:'x',type:'rental'},ctx={state:{clipboard:null},writable:()=>true,rentalRoomMoveAllowed:()=>true,closeModal(){},window:{matchMedia:()=>({matches:false})},clone:x=>({...x}),renderCalendar(){},toast(){}};
+ vm.createContext(ctx);vm.runInContext(text.slice(text.indexOf('  function openRentalRoomMove('),text.indexOf('  function moveRentalRoom(')),ctx);ctx.openRentalRoomMove(source);
+ assert.equal(ctx.state.clipboard.mode,'rental-room');assert.equal(ctx.state.clipboard.eventId,'x');assert.equal(source.roomId,undefined);
 });
