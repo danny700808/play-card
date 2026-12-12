@@ -151,7 +151,7 @@
     searchCode(value){return String(value||'').toLowerCase().replace(/[^a-z0-9]/g,'');},
     shopeePrintUrl(row){
       if(row.platform!=='EasyStore'||row.channel!=='蝦皮'||!/^\d+$/.test(String(row.externalId||'')))return '';
-      if(row.stage!=='shipped'&&!row.tracking)return '';
+      if(row.stage!=='shipped'&&!row.tracking&&!(row.handled&&row.handlingAction==='processed'))return '';
       return `https://admin.easystore.co/channels/shopee/taiwan/orders/awb?store_order_ids=${row.externalId}`;
     },
     async obtainDocument(api,row,options,onReview=()=>{}){
@@ -172,6 +172,7 @@
     },
     documentActionLabel(row){
       if(model.wasPrinted(row))return '再次列印貨運單';
+      if(row.channel==='蝦皮'&&row.handled&&row.handlingAction==='processed')return '補印貨運單';
       if(row.documentReady||row.handlingAction==='acquired')return '列印貨運單';
       if(row.handlingAction==='arranged')return '取回原貨運單';
       return '取得貨運單';

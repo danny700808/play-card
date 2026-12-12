@@ -853,6 +853,8 @@ class Workbench:
                         and not row.get('unallocatedFreight') and not any((row.get('tracking'), job, row['handled'], row['handlingChanged'], row['stale'], row['momoTwoBoxes'])))
                     if row['momoTwoBoxes']:
                         row['canCreate'] = row['canDownload'] = row['documentReady'] = False
+                if row['channel']=='蝦皮' and row['handled'] and not row['stale'] and not row['handlingChanged']:
+                    row['canLookupShopeeOriginal'] = True
                 rows.append(row)
             from shipping_es_fulfill import completed_parcels, pending_receipts
             rows.extend(completed_parcels(self, self.rows))
@@ -909,6 +911,26 @@ class Workbench:
         if not isinstance(raw, dict) or text(raw.get('id')) != number:
             raise ShippingError('未取得即時訂單資料，已停止取單。')
         return self.preserve_queue_deadline(normalize_es(raw))
+
+    def preview_for_desk(self, key, options=None):
+        with self.lock:
+            row = self.rows.get(key, {})
+            if row.get('channel') != '蝦皮':
+                return self.preview(key, options)
+            if not any(r['key'] == key and r.get('canLookupShopeeOriginal') for r in self.snapshot()['orders']):
+                raise ShippingError('這筆訂單尚無可核對的補印紀錄。')
+            fresh = self.fresh_es(key)
+            def lines(order):
+                return sorted((i['id'], i['sku'], i['quantity']) for i in order['items'])
+            if (fresh['key'] != key or fresh['channel'] != '蝦皮' or fresh['orderNo'] != row['orderNo']
+                    or fresh['stage'] in ('partial','review','cancelled') or lines(row) != lines(fresh)):
+                raise ShippingError('訂單或商品已變更，請在蝦皮核對原貨運單。')
+            tracking = fresh.get('tracking', '')
+            if tracking and not re.fullmatch(r'[A-Za-z0-9-]{1,40}', tracking):
+                raise ShippingError('這筆訂單有多個或無法核對的物流單號，請在平台選擇原包裹。')
+            if row.get('tracking') and row['tracking'] != tracking:
+                raise ShippingError('原物流單號已變更，請先在平台核對。')
+            return {'key':key, 'orderNo':fresh['orderNo'], 'tracking':tracking, 'action':'original'}
 
     def preview(self, key, options=None):
         options = dict(options or {})
