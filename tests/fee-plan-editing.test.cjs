@@ -6,6 +6,7 @@ test('automatic names agree in both editors and server for groups, percentages a
  const samples=[['external','ratio',70,3200,'外聘(7/3)3200'],['external-group','ratio',60,3800,'外聘團(6/4)3800'],['external','ratio',65,3000,'外聘(6.5/3.5)3000'],['external','fixed',300,3200,'外聘(每堂300)3200'],['external','none',0,3200,'外聘(老師0元)3200'],['free','none',0,0,'免費課程']];
  for(const file of ['course-scheduler.js','operations-course-inline-runtime.js']){
   const source=fs.readFileSync(file,'utf8'),ctx={};vm.createContext(ctx);vm.runInContext(source.slice(source.indexOf('  function inferFeeKind('),source.indexOf('  function updateFeePlanName(')),ctx);
+  for(const oldName of ['外聘(7/3)(團)3600','外聘(6/4)團1800','外聘團(7/3)3800']){assert.equal(ctx.inferFeeKind(oldName),'external-group');assert.equal(inferFeeKind(oldName),'external-group');}
   for(const [kind,mode,value,amount,expected] of samples){assert.equal(ctx.automaticFeePlanName(kind,mode,value,amount,''),expected);assert.equal(feePlanName({feeKind:kind,splitType:mode,splitValue:mode==='ratio'?value/100:value,amount}),expected);}
  }
  assert.equal(inferFeeKind('外聘團(7/3)3800'),'external-group');assert.equal(inferFeeKind('專職2000'),'legacy');

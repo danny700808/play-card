@@ -8,6 +8,8 @@ const {deleteFeePlan}=require('../feePlanDeletion');
 admin.initializeApp({projectId:'youzi-c1b74'});
 const db=admin.firestore(),stamp=()=>admin.firestore.FieldValue.serverTimestamp(),versionRef=db.collection('coursePortalRuntime').doc('scheduleVersion');
 function assertWritable(snapshot){const row=snapshot.data()||{};if(row.writesBlocked||row.integrityStatus==='error'||row.syncing===true)throw new HttpsError('aborted','系統暫時鎖定，未執行方案整理。');}
+// Original group markers verified against the first cleanup audit; only repair the exact generated names.
+const auditedGroupNames={"65855d7b0021b900b31cd608": "外聘(7/3)3600", "69ed74ae93341600b179a782": "外聘(6/4)3600", "66d2c158ad309e00b1d2abae": "外聘(6/4)1800", "66814afcb5dad900b1a571b7": "外聘(7/3)1800"};
 const fingerprint=row=>JSON.stringify([row?.name,Number(row?.amount||0),Number(row?.lessonCount||0),row?.splitType||'',Number(row?.splitValue||0),row?.active!==false,row?.listed!==false,row?.deleted===true]);
 async function main(){
  const [mirror,portal,subjects]=await Promise.all([db.collection('opsEducationMirrorFeePlans').where('sourceActive','==',true).get(),db.collection(FEE_PLAN_COLLECTION).get(),db.collection('opsEducationMirrorSubjects').where('sourceActive','==',true).get()]);
@@ -21,7 +23,7 @@ async function main(){
    try{await deleteFeePlan({db,id:plan.id,existing:plan,expectedName:plan.name,planCollection:FEE_PLAN_COLLECTION,periodCollection:'coursePortalTuitionPeriods',mirrorCollection:'opsEducationMirrorTuitionPeriods',versionRef,assertWritable,stamp,ErrorType:HttpsError});report.deleted.push(detail);}
    catch(error){report.blocked.push({...detail,reason:error.message});}
   }else{
-   const feeKind=inferFeeKind(plan.name);
+   const feeKind=auditedGroupNames[plan.id]===plan.name?'external-group':inferFeeKind(plan.name);
    if(!['external','external-group'].includes(feeKind)){report.retained.push(detail);continue;}
    if(!Number.isFinite(Number(plan.amount))||!['ratio','fixed','none'].includes(plan.splitType)||!Number.isFinite(Number(plan.splitValue))||Number(plan.splitValue)<0||(plan.splitType==='ratio'&&Number(plan.splitValue)>100)){report.blocked.push({...detail,reason:'既有收費或拆帳格式需要人工確認，未改名。'});continue;}
    const name=feePlanName({...plan,feeKind});

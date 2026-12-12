@@ -1696,7 +1696,7 @@
       closeModal('entityModal');save('收費方案已刪除');refreshFormOptions();renderSettings();toast('收費方案已刪除','歷史期別與帳務紀錄仍保留。');
     }catch(error){toast('無法刪除方案',clean(error.message),'error');}finally{button.disabled=false;}
   }
-  function inferFeeKind(name){return /^外聘團/.test(name)?'external-group':/^外聘/.test(name)?'external':/^免費課程/.test(name)?'free':'legacy';}
+  function inferFeeKind(name){return /^外聘.*團/.test(name)?'external-group':/^外聘/.test(name)?'external':/^免費課程/.test(name)?'free':'legacy';}
   function automaticFeePlanName(kind,mode,value,amount,oldName){
     if(kind==='free')return '免費課程';
     if(kind==='legacy')return oldName;
