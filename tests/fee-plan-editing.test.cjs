@@ -41,7 +41,7 @@ function deletionHarness(mirror=[],portal=[]){
    if(ref.id)return doc(ref.id,rows.find(row=>row.id===ref.id));
    const get=(row,path)=>path.split('.').reduce((value,key)=>value?.[key],row);
    return {docs:rows.filter(row=>(ref.op==='in'?ref.value.includes(get(row,ref.field)):get(row,ref.field)===ref.value)).map(row=>doc(row.id,row))};
-  },set:(...args)=>writes.push(args)
+  },getAll:async(...refs)=>refs.map(ref=>doc(ref.id,portal.find(row=>row.id===ref.id))),set:(...args)=>writes.push(args)
  })};
  return {writes,options:{db,id:'p',existing:{id:'p',name:'Plan'},planCollection:'plans',periodCollection:'portal',mirrorCollection:'mirror',versionRef:{name:'version'},assertWritable(){},stamp:()=>123,ErrorType:class extends Error{constructor(code,message){super(message);this.code=code;}}}};
 }

@@ -48,8 +48,11 @@ async function deleteFeePlan({db,id,existing,planCollection,periodCollection,mir
       for(const doc of portal.docs)overlays.set(doc.id,doc.data());
     }
     // An overlay may cancel or reassign a mirrored period and omit its plan id.
-    for(const periodId of periods.keys())if(!overlays.has(periodId)){
-      const doc=await tx.get(db.collection(periodCollection).doc(periodId));if(doc.exists)overlays.set(periodId,doc.data());
+    const missingOverlays=[...periods.keys()].filter(periodId=>!overlays.has(periodId));
+    for(let offset=0;offset<missingOverlays.length;offset+=100){
+      const refs=missingOverlays.slice(offset,offset+100).map(periodId=>db.collection(periodCollection).doc(periodId));
+      const docs=await tx.getAll(...refs);
+      for(const doc of docs)if(doc.exists)overlays.set(doc.id,doc.data());
     }
     for(const [periodId,row] of overlays)periods.set(periodId,{...periods.get(periodId),...row});
     const currentUses=new Set(latestPlanUses([...periods.values()],id,existing.subjectId));
