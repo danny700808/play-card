@@ -27,6 +27,7 @@ function harness({channel='MOMO',saved=false,printFailure=false,saveFailure=fals
       const batch=make(selected);rows.splice(0,1,batch,make(left));return {key:batch.key};
     }
     const current=rows.find(r=>r.key===body?.key)||row;
+    if(path==='/api/preview' && current.canLookupShopeeOriginal)return {action:'original',key:current.key,orderNo:current.orderNo,tracking:'TRACK'};
     if(path==='/api/preview')return {...current,action:'create',fingerprint:'F'};
     if(path==='/api/process'){current.documentReady=true;current.handlingAction='acquired';current.handled=true;return {};}
     if(path==='/api/document-link')return {print:'/saved.pdf'};
@@ -262,4 +263,17 @@ test('momo prints only checked lines and leaves the other lines pending',async()
   assert.equal(h.calls.find(c=>c.path==='/api/print-event').body.key,'MOMO:123:1,2,3');
   assert.deepEqual(h.rows[1].items.map(i=>i.id),['4','5','6']);
   assert.equal(h.rows[1].handled,false);
+});
+
+test('processed Shopee order with a stale blank tracking number checks the original only',async()=>{
+  const h=harness({channel:'蝦皮'});
+  Object.assign(h.row,{handled:true,handlingAction:'processed',canLookupShopeeOriginal:true});
+  h.run("renderDetail()");
+  assert.match(h.element('detail').innerHTML,/補印貨運單/);
+  h.run("window.YouziLocalPrint.savedShopeeDocument=async row=>{if(row.tracking!=='TRACK')throw Error('wrong tracking');return null};window.YouziShopeeBridge.getDocument=async (r,p,o)=>{if(!o.reprint)throw Error('create');throw Error('沒有可用的交貨便服務單')}");
+  const result=await h.run('printOrder(row)');
+  assert.match(result.error,/沒有可用的交貨便服務單/);
+  assert.equal(h.element('printActionHint').hidden,false);
+  assert.deepEqual(h.calls.map(c=>c.path),['/api/preview']);
+  assert.equal(h.prints.length,0);
 });

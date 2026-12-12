@@ -25,7 +25,7 @@ def packing_snapshot(workbench):
     fields = (
         "key platform channel orderNo externalId date stage status recipient phone address "
         "pickupStore note carrier carrierCode shippingMethod documentType deliveryMethod deliveryMethodSource deliveryMethodVerifiedAt deliveryMethodNote tracking items canCreate canDownload blockReason "
-        "documentReady documentKinds canSelectMomoItems momoTwoBoxes canSelectMomoBoxes stale jobError handled handlingAction handlingSource "
+        "documentReady documentKinds canSelectMomoItems canLookupShopeeOriginal momoTwoBoxes canSelectMomoBoxes stale jobError handled handlingAction handlingSource "
         "handledAt printCount recentWebsitePrint handlingChanged paidAmount paidCurrency paidAmountStatus paidAmountNote "
         "payableAmount paidAmountSource paidAmountScope paidScopeKey invoiceBuyerAmount "
         "shippingDeadlineText shippingDeadlineAt shippingDeadlinePrecision shippingDeadlineSource shippingDeadlineVerifiedAt shippingDeadlineNote"
@@ -57,7 +57,7 @@ def execute(workbench, command, body):
         if any(k not in ("carrier", "outboundShippingPlaceCode", "returnCenterCode") for k in options):
             raise ShippingError("物流資料不正確。")
         if command == "preview":
-            return workbench.preview(key, options), None
+            return (workbench.preview_for_desk(key, options) if current.get("canLookupShopeeOriginal") else workbench.preview(key, options)), None
         return workbench.process(key, options, body.get("fingerprint", "")), None
     if command == "momo-parcels":
         if "selectedSeqs" in body:
