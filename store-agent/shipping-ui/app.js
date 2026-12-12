@@ -330,7 +330,7 @@ function renderDetail() {
   const packingNote=(row.note||'').split('\n').filter(line=>!/^買家帳號[：:]/.test(line.trim())).join('\n').trim();
   $('detail').innerHTML=`<div class="detail-header"><div>${badge(row)}<span class="status ${ShippingModel.isHandled(row)?'done':'pending'}">${escapeHtml(ShippingModel.status(row))}</span></div><div class="packing-total">共 <strong>${quantity}</strong> 件</div></div>
     ${ShippingModel.isHandled(row)?`<div class="handling-summary">✓ 已處理 · ${escapeHtml(ShippingModel.status(row))}${row.handledAt?' · '+escapeHtml(new Date(row.handledAt).toLocaleString('zh-TW',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})):''}<span>${escapeHtml(row.handlingSource)}</span></div>`:''}
-    ${row.platform==='MOMO' && !['seven','family'].includes(row.shippingMethod)?`<div class="detail-section"><strong>收件地址</strong><div>${escapeHtml(row.address||'平台未提供地址')}</div>${/[○◯●＊*]/.test(row.address||'')?'<small>momo 已遮蔽部分地址，寄件前請核對完整地址。</small>':''}</div>`:''}
+    ${row.platform==='MOMO' && !['seven','family'].includes(row.shippingMethod)?`<div class="detail-section"><strong>收件地址</strong><div>${escapeHtml(row.address||'平台未提供地址')}</div>${!row.shippingMethod && row.carrier==='郵局'?'<small>廠商自寄郵局，請於 momo 店＋核對寄件資料。</small> <a class="action-link" href="https://3p.momo.com.tw/" target="_blank" rel="noopener noreferrer">開啟 momo 店＋</a>':''}${/[○◯●＊*]/.test(row.address||'')?'<small>momo 已遮蔽部分地址，寄件前請核對完整地址。</small>':''}</div>`:''}
     ${renderShipmentOptions(row)}
     <div class="detail-section packing-section">${items.map(itemHtml).join('')||'<div class="empty">沒有可包貨的商品</div>'}</div>
     ${packingNote?`<div class="note order-note">${escapeHtml(packingNote)}</div>`:''}
