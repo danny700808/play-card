@@ -10519,14 +10519,14 @@ async function adminSaveLessonSettings(data) {
   let event = null;
   // A booking detail/status update never changes occupancy: read that booking directly.
   const bookingId = clean(data.bookingId);
-  if (['rentalStatus','rentalDetails'].includes(data.kind) && bookingId) {
+  if (['rentalStatus','rentalDetails','rentalRoom'].includes(data.kind) && bookingId) {
     if (bookingId.includes('/') || ![bookingId,'rental-'+bookingId].includes(clean(data.sourceEventId))) throw new HttpsError('invalid-argument','租用識別碼不一致。');
     const bookingSnapshot = await db.collection('coursePortalRoomBookings').doc(bookingId).get();
     const booking = bookingSnapshot.exists && bookingSnapshot.data();
     if (!booking || booking.active === false || clean(booking.status) === 'cancelled' || dateKey(booking.date) !== date) throw new HttpsError('failed-precondition','租用資料已變更，請重新載入。');
     event = resourceEvent({...booking,id:bookingId,type:'rental',portalAction:'room_booking',portalChangeId:'rental-'+bookingId});
   } else {
-    const bundle = await scheduleBundle(date, date, clean(data.teacherId), { occupancyOnly: data.kind === 'rentalStatus' || data.kind === 'rentalDetails' });
+    const bundle = await scheduleBundle(date, date, clean(data.teacherId), { occupancyOnly: ['rentalStatus','rentalDetails','rentalRoom'].includes(data.kind) });
     event = bundle.resourceEvents.find(row => [row.id, row.sourceId, row.portalChangeId, row.fixedCourseId, row.seriesId].includes(clean(data.sourceEventId)) || clean(data.sourceCourseId) && row.fixedCourseId === clean(data.sourceCourseId));
   }
   if (!event) throw new HttpsError('not-found', '找不到課程，請重新載入。');
@@ -10546,6 +10546,23 @@ async function adminSaveLessonSettings(data) {
       const prior = matches[0], base = Number(prior.baseTeacherAmount ?? (Number(prior.teacherAmount || 0) - Number(prior.teacherPayAdjustment || 0)));
       payroll = { ...prior, id: sourceId(prior), status: 'attended', payrollCalculation: { ...(prior.payrollCalculation || {}), version: 'manager-lesson-adjustment-v1' }, baseTeacherAmount: base, teacherPayAdjustment: amount, teacherPayAdjustmentReason: reason, teacherAmount: Math.max(0, base + amount), updatedAt: FieldValue.serverTimestamp() };
     }
+  } else if (data.kind === 'rentalRoom') {
+    if (event.type !== 'rental' && event.portalAction !== 'room_booking') throw new HttpsError('invalid-argument','這不是租用紀錄。');
+    if (normalizeScheduleStatus(event.status) === 'attended' || !eventBlocksResource(event)) throw new HttpsError('failed-precondition','請先取消簽到，且租用必須仍有效。');
+    if (clean(data.sourceRoomId) !== event.roomId) throw new HttpsError('aborted','原教室已變更，請重新載入。');
+    const roomId = clean(data.roomId);
+    if (!roomId || roomId.includes('/')) throw new HttpsError('invalid-argument','請選擇教室。');
+    const [bundle, roomSnapshot, policy] = await Promise.all([
+      scheduleBundle(date,date,'',{occupancyOnly:true}),
+      db.collection('coursePortalRoomSettings').doc(roomId).get(), rentalPolicySettings()
+    ]);
+    const room = bundle.rooms.find(row => sourceId(row) === roomId), setting = roomSnapshot.data() || {};
+    if (!room || !sourceActive(room) || !roomWithinOpeningHours(room,setting,date,timeMinutes(event.startTime),timeMinutes(event.endTime),businessWindow(policy,date),false) || !roomAllowsInterval(room,setting,date,event.startTime,event.endTime,'','rental')) throw new HttpsError('failed-precondition','目標教室不開放此租用時段。');
+    const conflict = bundle.resourceEvents.find(row => ![row.id,row.sourceId,row.portalChangeId].some(id => id && eventIds.includes(id)) && eventBlocksResource(row) && row.roomId === roomId && overlaps(event.startTime,event.endTime,row.startTime,row.endTime));
+    if (conflict) throw new HttpsError('already-exists','目標教室在這段時間已被占用，原租用尚未變更。');
+    await require('./classDateAccess').assertOpen(db,[date]);
+    fields.roomId = roomId;
+    if (bookingId) rentalUpdate = {bookingId,roomId,roomName:clean(room.name)};
   } else if (data.kind === 'rentalDetails') {
     if (event.type !== 'rental' && event.portalAction !== 'room_booking') throw new HttpsError('invalid-argument', '這不是租用紀錄。');
     const raw = data.event || {};
@@ -10565,6 +10582,7 @@ async function adminSaveLessonSettings(data) {
     if(bookingId) rentalUpdate={bookingId,status:fields.status,paymentStatus:fields.rentalPaymentStatus};
   } else throw new HttpsError('invalid-argument', '不支援的設定。');
   await db.runTransaction(async tx => {
+    if(data.kind==='rentalRoom') await require('./classDateAccess').assertOpen(db,[date],tx);
     const version = await tx.get(scheduleVersionRef()), prior = await tx.get(ref);
     const bookingRef = rentalUpdate ? db.collection('coursePortalRoomBookings').doc(rentalUpdate.bookingId) : null;
     const booking = bookingRef ? await tx.get(bookingRef) : null;
@@ -10574,7 +10592,7 @@ async function adminSaveLessonSettings(data) {
     tx.set(ref, { id, date, teacherId: event.teacherId, eventIds: [...new Set([...(prior.data()?.eventIds || []), ...eventIds])], fields: { ...(prior.data()?.fields || {}), ...fields }, updatedAt: FieldValue.serverTimestamp() });
     if (bookingRef) {
       const update = {...rentalUpdate,updatedAt:FieldValue.serverTimestamp()};delete update.bookingId;tx.set(bookingRef,update,{merge:true});
-      const overlay={status:fields.status,paymentStatus:fields.rentalPaymentStatus,rentalPaymentStatus:fields.rentalPaymentStatus};
+      const overlay=data.kind==='rentalRoom'?{roomId:fields.roomId}:{status:fields.status,paymentStatus:fields.rentalPaymentStatus,rentalPaymentStatus:fields.rentalPaymentStatus};
       if(data.kind==='rentalDetails') Object.assign(overlay,{clientName:fields.clientName,clientPhone:fields.clientPhone,rentalFee:fields.rentalFee,note:fields.note});
       tx.set(db.collection('coursePortalScheduleChanges').doc('rental-'+rentalUpdate.bookingId),{event:overlay,updatedAt:FieldValue.serverTimestamp()},{merge:true});
     }
