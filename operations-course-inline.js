@@ -4,9 +4,9 @@
   if (global.YouziOperationsCourseInline) return;
 
   var VERSION = '20260917-room-subject-v1';
-  var TEMPLATE_URL = 'operations-course-inline-template.html?v=20261128-payroll-student&collection=20261211-desktop-v1&rentalRoom=20261212-v2&settings=20261212-v1&feeSplit=20261212-v2';
-  var RUNTIME_URL = 'operations-course-inline-runtime.js?v=20261128-teacher-roster&collection=20261211-desktop-v1&rentalRoom=20261212-v2&settings=20261212-v1&feeSplit=20261212-v2';
-  var STYLE_URL = 'course-scheduler.css?v=20261128-teacher-phone&collection=20261211-desktop-v1&rentalRoom=20261212-v2&settings=20261212-v1&feeSplit=20261212-v2';
+  var TEMPLATE_URL = 'operations-course-inline-template.html?v=20261128-payroll-student&collection=20261211-desktop-v1&rentalRoom=20261212-v2&settings=20261212-v1&feeSplit=20261212-v3';
+  var RUNTIME_URL = 'operations-course-inline-runtime.js?v=20261128-teacher-roster&collection=20261211-desktop-v1&rentalRoom=20261212-v2&settings=20261212-v1&feeSplit=20261212-v3';
+  var STYLE_URL = 'course-scheduler.css?v=20261128-teacher-phone&collection=20261211-desktop-v1&rentalRoom=20261212-v2&settings=20261212-v1&feeSplit=20261212-v3';
   var DB_NAME = 'youzi-course-scheduler';
   var STORE_NAME = 'formalSnapshots';
   var WORKSPACE_KEY = 'workspace';
@@ -214,9 +214,21 @@
     loadingPromise = (async function () {
       showLoading('正在開啟完整課務功能…');
       var template = await loadTemplate();
-      var workspace = (['teachers','students'].indexOf(desiredView)>=0||global.matchMedia('(max-width:780px)').matches && desiredView==='calendar') ? null : await resolveWorkspace();
+      var workspace = (['teachers','students','settings'].indexOf(desiredView)>=0||global.matchMedia('(max-width:780px)').matches && desiredView==='calendar') ? null : await resolveWorkspace();
       shadow.innerHTML = '<link rel="stylesheet" href="' + STYLE_URL + '"><style>' + inlineOverrides() + '</style><link rel="stylesheet" href="operations-mobile-admin.css?v=20260922-date-nav-v1"><div class="course-inline-body">' + template + '</div>';
       inlineBody = shadow.querySelector('.course-inline-body');
+      // The shared manager navigation must not cover any course editor on phones.
+      var modalNavStyle=global.document.createElement('style');
+      modalNavStyle.textContent='body.course-editor-open #managerMobileNav{display:none!important}';
+      global.document.head.appendChild(modalNavStyle);
+      function syncModalNavigation(){
+        var visible=host.getClientRects().length>0;
+        global.document.body.classList.toggle('course-editor-open',visible&&!!shadow.querySelector('.modal-backdrop.open'));
+      }
+      var modalNavObserver=new global.MutationObserver(syncModalNavigation);
+      modalNavObserver.observe(shadow,{subtree:true,attributes:true,attributeFilter:['class'],childList:true});
+      global.addEventListener('hashchange',syncModalNavigation);
+
       function fitDesktopCalendar(){
         // The portal can open the calendar without a URL hash (default/saved view).
         var desktop=global.matchMedia('(min-width:1100px)').matches,calendar=!!shadow.querySelector('#calendarPage.active');
