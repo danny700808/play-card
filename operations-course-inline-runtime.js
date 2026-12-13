@@ -116,7 +116,7 @@
   function periodNetExpectedAmount(period){var expected=Math.max(0,numberOf(period&&period.expectedAmount)),discount=Math.max(0,numberOf(period&&period.discount)),discountType=clean(period&&(period.discountType||period.planSnapshot&&period.planSnapshot.discountType)).toLowerCase();if(['ratio','amount'].indexOf(discountType)<0)discountType=discount>0&&discount<=1?'ratio':'amount';var discountAmount=discountType==='ratio'?expected*Math.min(1,discount):discount;return Math.max(0,expected-discountAmount);}
   function periodBalance(period){return Math.max(0,periodNetExpectedAmount(period)-periodRefunded(period)-periodPaid(period));}
   function periodRemaining(period){return Math.max(0,numberOf(period.lessonCount)-numberOf(period.voidedLessonCount)-numberOf(period.usedCount));}
-  function activeRooms(){return state.rooms.filter(function(row){return row.active!==false;}).sort(bySort);}
+  function activeRooms(){return sortedRooms(state.rooms.filter(function(row){return row.active!==false;}),sharedRoomIds);}
   function activeSubjects(){return state.subjects.filter(function(row){return row.active!==false;}).sort(bySort);}
   function subjectNeedsPricing(row){var status=clean(row&&row.pricingStatus).toLowerCase();return row&&['configured','complete'].indexOf(status)<0&&!state.feePlans.some(function(plan){return plan.subjectId===row.id&&plan.active!==false&&plan.listed!==false;});}
   function configurableSubjects(){return state.subjects.filter(function(row){return row.active!==false||subjectNeedsPricing(row);}).sort(bySort);}
@@ -476,20 +476,66 @@
   function clearRoomDropMarks(){
     $$('.room-head',$('scheduleGrid')).forEach(function(node){node.classList.remove('drag-source','drop-before','drop-after');});
   }
-  function reorderRoomColumns(sourceId,targetId,after){
+  var roomOrderRef=null, sharedRoomIds=[], roomOrderMissing=false, seedingRoomOrder=false;
+
+  function sortedRooms(rows,ids){
+    var rank=new Map(ids.map(function(id,index){return [id,index];}));
+    function position(room){return rank.has(room.id)?rank.get(room.id):ids.length;}
+    return rows.slice().sort(function(a,b){return position(a)-position(b)||bySort(a,b);});
+  }
+
+  function seedDesktopRoomOrder(){
+    if(!roomOrderMissing||seedingRoomOrder||!desktopCalendar()||!isSandbox())return;
+    var ref=roomOrderRef, saved=readSavedOrder(ROOM_ORDER_KEY);
+    var rooms=state.rooms.slice().sort(bySort);
+    var ids=unique(saved.concat(rooms.map(function(room){return room.id;})));
+    if(!ids.length||!rooms.length)return;
+    seedingRoomOrder=true;
+    ref.firestore.runTransaction(async function(tx){
+      if(!(await tx.get(ref)).exists)tx.set(ref,{roomIds:ids});
+    }).catch(function(){toast('教室排列尚未同步','請確認連線後再開啟課表。','error');})
+      .finally(function(){seedingRoomOrder=false;});
+  }
+
+  function watchRoomOrder(){
+    if(!window.firebase||!window.firebase.apps.length)return;
+    var unsubscribe=null;
+    window.firebase.auth().onAuthStateChanged(function(user){
+      if(unsubscribe)unsubscribe();
+      roomOrderRef=null;sharedRoomIds=[];roomOrderMissing=false;
+      if(!user)return;
+      var ref=window.firebase.firestore().collection('opsSettings').doc('courseCalendarRoomOrder');
+      roomOrderRef=ref;
+      unsubscribe=ref.onSnapshot({includeMetadataChanges:true},function(snap){
+        if(roomOrderRef!==ref)return;
+        roomOrderMissing=!snap.exists&&!snap.metadata.fromCache;
+        if(!snap.exists){seedDesktopRoomOrder();return;}
+        var ids=snap.data().roomIds;
+        if(!Array.isArray(ids)||JSON.stringify(ids)===JSON.stringify(sharedRoomIds))return;
+        sharedRoomIds=ids;
+        try{localStorage.setItem(ROOM_ORDER_KEY,JSON.stringify(ids));}catch(_){}
+        if(state&&currentView==='calendar')renderCalendar();
+      },function(){if(roomOrderRef===ref)toast('教室排列尚未同步','請確認管理者登入與網路連線。','error');});
+    });
+  }
+
+  async function reorderRoomColumns(sourceId,targetId,after){
     if(!isSandbox()||!sourceId||!targetId||sourceId===targetId)return false;
-    var ordered=activeRooms(),source=ordered.find(function(room){return room.id===sourceId;});
-    if(!source)return false;
-    ordered=ordered.filter(function(room){return room.id!==sourceId;});
-    var targetIndex=ordered.findIndex(function(room){return room.id===targetId;});
-    if(targetIndex<0)return false;
-    ordered.splice(targetIndex+(after?1:0),0,source);
-    ordered.forEach(function(room,index){room.sort=(index+1)*10;});
-    saveOrder(ROOM_ORDER_KEY,state.rooms.slice().sort(bySort));
-    save('教室排列：'+source.name);
-    renderCalendar();
-    toast('教室排列已更新',source.name+' 已移到新的位置；下次進入仍會沿用此排列。');
-    return true;
+    var ref=roomOrderRef, rooms=state.rooms.slice(), source=rooms.find(function(room){return room.id===sourceId;});
+    if(!source||!rooms.some(function(room){return room.id===targetId;}))return false;
+    try{
+      if(!ref)throw Error('請先登入管理者帳號。');
+      await ref.firestore.runTransaction(async function(tx){
+        var snap=await tx.get(ref);
+        var prior=snap.exists?snap.data().roomIds:readSavedOrder(ROOM_ORDER_KEY);
+        var ids=unique((Array.isArray(prior)?prior:[]).concat(rooms.sort(bySort).map(function(room){return room.id;})))
+          .filter(function(id){return id!==sourceId;});
+        ids.splice(ids.indexOf(targetId)+(after?1:0),0,sourceId);
+        tx.set(ref,{roomIds:ids});
+      });
+      toast('教室排列已同步',source.name+' 已移到新的位置。');
+      return true;
+    }catch(error){toast('教室排列未儲存','請確認管理者登入與網路連線後再拖曳。','error');return false;}
   }
   function bindRoomReorder(){
     var grid=$('scheduleGrid');if(!grid)return;
@@ -639,6 +685,7 @@
   }
   function renderCalendar(){
     if(!calendarRangeReady(state.currentDate,state.currentDate,'scheduleGrid',renderCalendar))return;
+    seedDesktopRoomOrder();
     renderFollowupCounts();var date=state.currentDate,rooms=calendarRooms(),events=effectiveEventsForDate(date).filter(function(event){return !desktopCalendar()||!window.YouziCoursePreviewData.isIrregularPlaceholder(event,state.irregularCourses);}),conflicts=dayConflictIds(events),hours=calendarDisplayHours(scheduleHoursForDate(date),events);
     $('calendarDate').value=date;if($('calendarDateDisplay'))$('calendarDateDisplay').textContent=date.replace(/-/g,'/')+'\n'+weekdayName(date);$('dateTitle').textContent=zhDate(date);$('dateSubtitle').textContent=weekdayName(date)+(date===todayKey()?'・今天':'');$('kpiLessons').textContent=events.filter(function(row){return row.type!=='rental';}).length;$('kpiAttended').textContent=events.filter(function(row){return normalizedStatus(row.status)==='attended';}).length;$('calendarHint').textContent='30 分鐘／格・'+rooms.length+' 間啟用教室'+(calendarPartial()?'・點課程查看明細':isReadOnly()?'・資料尚未載入':isSandbox()?'・操作自動儲存':'');
     if (isReadOnly() && state.dataMode === 'review') { var sourceStats = ((state.dataMeta || {}).sourceStatsByDate || {})[date] || {}; $('dataModeMeta').textContent = '原始學生紀錄 '+numberOf(sourceStats.studentRecords)+'・請假已定位 '+numberOf(sourceStats.leaveRecords)+'・固定課 '+numberOf(sourceStats.fixedRecords)+'・最後顯示 '+numberOf(sourceStats.visibleRecords)+(numberOf(sourceStats.unresolvedRecords) ? '・待人工核對 '+numberOf(sourceStats.unresolvedRecords) : ''); }
@@ -2198,6 +2245,7 @@
     $('calendarReauthBtn').addEventListener('click',async function(){var bridge=window.YouziOperationsManagerAuth;if(bridge){bridge.clearRedirectMarker(window);await bridge.redirectToLoginOnce(window,window.firebase.auth());}});
     try{localStorage.removeItem('youzi.courseScheduler.sandbox.v1');localStorage.removeItem('youzi.courseScheduler.sandboxUndo.v1');localStorage.removeItem('youzi.courseScheduler.lastMode.v1');}catch(_){}
     embeddedMode=window.__YOUZI_COURSE_INLINE_MODE__===true||urlOption('embed')==='1';document.body.classList.toggle('embedded-in-operations',embeddedMode);requestPersistentStorage();
+    watchRoomOrder();
     state=loadInitialState();payrollEntryOnly=['teachers','students','settings'].indexOf(requestedView())>=0;if(payrollEntryOnly){state.dataMeta=state.dataMeta||{};state.dataMeta.partial=true;state.dataMeta.rangeStart='';state.dataMeta.rangeEnd='';}if(!formalState&&state.readOnly&&state.dataMode!=='empty')formalState=clone(state);bindEvents();bindMobileCalendar();refreshFormOptions();updateModeUI();switchView(requestedView());
     // Cloud loading includes bookings; do not race it with a partial rental snapshot.
     if(window.__YOUZI_COURSE_SCHEDULER_TEST__!==true&&!payrollEntryOnly)loadPublishedWorkspace({calendarOnly:true});
