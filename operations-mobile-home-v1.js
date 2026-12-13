@@ -344,20 +344,38 @@
     const model = global.ShippingModel, now = new Date();
     const rows = data.orders.filter(row => ['pending','partial','label'].includes(row.stage) &&
       !row.stale && !row.handlingChanged && !model.isHandled(row) && !model.deadlineExpired(row,now.getTime())).sort((a,b) => model.compareShippingPriority(a,b,now));
-    const cards = [];
-    for (const row of rows) {
+    const orders = new Map();
+    for (const [index,row] of rows.entries()) {
+      const channel = clean(row.channel || row.platform);
+      const orderNo = clean(row.orderNo);
+      const key = JSON.stringify([row.platform, channel, orderNo, orderNo ? null : (row.externalId || row.key || index)]);
       const deadline = model.shippingDeadline(row,now);
       for (const item of row.items || []) {
         const qty = Number(row.stage === 'partial' ? item.remaining : item.quantity);
         if (!(qty > 0)) continue;
         const name = clean(item.name) || clean(item.sku) || '商品';
-        cards.push('<li><details data-line="' + attr(JSON.stringify([row.key,item.id,item.sku,item.variant,item.name])) + '"><summary><small>' + (cards.length+1) + ' · ' + esc(row.channel || row.platform)
-          + '</small><b>' + esc(name) + '</b><span>' + qty + ' 件</span><span class="deadline-' + attr(deadline.tone) + '">' + esc(deadline.text)
-          + '</span></summary><div class="home-order-item">' + (item.image && /^https:\/\//i.test(item.image) ? '<img loading="lazy" referrerpolicy="no-referrer" alt="" src="' + attr(item.image) + '">' : '')
-          + '<div>訂單 ' + esc(row.orderNo) + '</div>' + (item.sku ? '<div>貨號 ' + esc(item.sku) + '</div>' : '')
-          + (item.variant ? '<div>' + esc(item.variant) + '</div>' : '') + '<button type="button" data-shipping-product="' + attr(item.sku || item.name) + '">查看商品資訊</button></div></details></li>');
+        if (!orders.has(key)) orders.set(key, {channel, orderNo, deadline, lines:[], quantity:0});
+        const order = orders.get(key);
+        order.lines.push({item, name, qty, deadline});
+        order.quantity += qty;
       }
     }
+    const cards = Array.from(orders, ([key,order], index) => {
+      const {channel, orderNo, deadline, lines, quantity} = order;
+      const differentDeadlines = lines.some(line => line.deadline.text !== deadline.text);
+      const details = lines.map(({item,name,qty,deadline:itemDeadline}) =>
+        '<div class="home-order-item"><b>' + esc(name) + '</b><div>' + qty + ' 件</div>'
+        + (item.image && /^https:\/\//i.test(item.image) ? '<img loading="lazy" referrerpolicy="no-referrer" alt="" src="' + attr(item.image) + '">' : '')
+        + (item.sku ? '<div>貨號 ' + esc(item.sku) + '</div>' : '')
+        + (item.variant ? '<div>' + esc(item.variant) + '</div>' : '')
+        + (differentDeadlines ? '<div>' + esc(itemDeadline.text) + '</div>' : '')
+        + '<button type="button" data-shipping-product="' + attr(item.sku || item.name) + '">查看商品資訊</button></div>').join('');
+      return '<li><details data-order="' + attr(key) + '"><summary><small>' + (index+1) + ' · ' + esc(channel)
+        + '</small><span>訂單 ' + (esc(orderNo) || '待確認') + '</span><b>' + esc(lines[0].name)
+        + '</b><span>' + lines.length + ' 筆明細 · 共 ' + quantity + ' 件</span><span class="deadline-' + attr(deadline.tone) + '">' + esc(deadline.text)
+        + '</span><span class="home-order-toggle"><strong class="when-closed">展開商品明細</strong><strong class="when-open">收合商品明細</strong></span></summary>'
+        + details + '</details></li>';
+    });
     const warnings = [];
     if (!data.agentOnline) warnings.push('出貨主機未連線');
     if (Object.keys(data.errors || {}).length || data.orders.some(row=>row.stale)) warnings.push('部分平台資料尚未更新');
@@ -385,9 +403,9 @@
       if (!box.isConnected || auth.currentUser!==user) return;
       const html = shippingSummary(data);
       if (box.lastSummary!==html) {
-        const opened = new Set(Array.from(box.querySelectorAll('details[open]')).map(el=>el.dataset.line));
+        const opened = new Set(Array.from(box.querySelectorAll('details[open]')).map(el=>el.dataset.order));
         box.innerHTML=html;
-        box.querySelectorAll('details').forEach(el=>{el.open=opened.has(el.dataset.line);});
+        box.querySelectorAll('details').forEach(el=>{el.open=opened.has(el.dataset.order);});
         box.lastSummary=html;
       }
     } catch (error) {
