@@ -4,11 +4,12 @@ import unittest
 from collections import Counter
 from pathlib import Path
 from unittest.mock import patch
+from types import SimpleNamespace
 
 from PIL import Image, ImageDraw
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import DecodedStreamObject, NameObject, DictionaryObject, ArrayObject, NumberObject
-from shipping_cvs_layout import label_bounds, normalize_cvs_pdf, LayoutError, PAPER
+from shipping_cvs_layout import barcode_signature, label_bounds, normalize_cvs_pdf, LayoutError, PAPER
 from shipping_preview import print_pdf, preview_pdf
 
 
@@ -32,6 +33,28 @@ def sample_pdf(*, extra=False, pages=1, rotation=0, annotation=False):
 
 
 class LayoutTests(unittest.TestCase):
+    def test_family_ambiguous_reading_must_share_bars_and_match_both_rescans(self):
+        def symbol(fmt, value, x):
+            pos = SimpleNamespace(**{name: SimpleNamespace(x=x+dx, y=dy)
+                for name, dx, dy in [('top_left',0,0), ('top_right',100,0),
+                                     ('bottom_left',0,50), ('bottom_right',100,50)]})
+            return SimpleNamespace(format=fmt, bytes=value, position=pos)
+        fields = [b'A3'] + [b''] * 12
+        fields[8], fields[11], fields[12] = b'1TEST', b'123456789', b'1234567890123456'
+        good = [symbol('QR Code', b'||'.join(fields), 0)] + [
+            symbol('Code 128', fields[i], i*100) for i in (8,11,12)]
+        wrong = symbol('Code 128', b'1FAKE', 802)
+        expected = Counter((c.format,c.bytes) for c in good)
+        with patch('shipping_cvs_layout.render'), patch('shipping_cvs_layout.zxingcpp.read_barcodes',
+                side_effect=[good+[wrong], good, good]):
+            self.assertEqual(barcode_signature(b''), expected)
+        with patch('shipping_cvs_layout.render'), patch('shipping_cvs_layout.zxingcpp.read_barcodes',
+                side_effect=[good+[wrong], good, good[:-1]]), self.assertRaises(LayoutError):
+            barcode_signature(b'')
+        with patch('shipping_cvs_layout.render'), patch('shipping_cvs_layout.zxingcpp.read_barcodes',
+                return_value=good+[symbol('Code 128', b'1FAKE', 900)]):
+            self.assertEqual(sum(barcode_signature(b'').values()), 5)
+
     def image(self):
         image = Image.new('RGB', (1200, 1684), 'white')
         ImageDraw.Draw(image).rectangle((100,80,560,790), outline='black', width=2)

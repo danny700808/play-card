@@ -37,7 +37,38 @@ def render(content, scale=2):
 def barcode_signature(content):
     # Compare every decoded symbol, including repeated codes, without logging it.
     with render(content, 300 / 72) as image:
-        return Counter((str(code.format), code.bytes) for code in zxingcpp.read_barcodes(image))
+        codes = zxingcpp.read_barcodes(image)
+    signature = Counter((str(code.format), code.bytes) for code in codes)
+    if len(codes) != 5:
+        return signature
+    # A FamilyMart QR contains the values of the three printed Code 128s.
+    # At 300 dpi a narrow symbol can yield two readings at the same location.
+    qrs = [c for c in codes if str(c.format) == "QR Code" and c.bytes.startswith(b"A3||")]
+    if len(qrs) != 1:
+        return signature
+    fields = qrs[0].bytes.split(b"||")
+    if len(fields) < 13:
+        return signature
+    expected = Counter([("QR Code", qrs[0].bytes)] +
+                       [("Code 128", fields[i]) for i in (8, 11, 12)])
+    extra = [c for c in codes if (str(c.format), c.bytes) not in expected]
+    if not expected <= signature or len(extra) != 1 or str(extra[0].format) != "Code 128":
+        return signature
+    def same_bars(a, b):
+        for corner in ("top_left", "top_right", "bottom_left", "bottom_right"):
+            p, q = getattr(a.position, corner), getattr(b.position, corner)
+            if max(abs(p.x - q.x), abs(p.y - q.y)) > 4:
+                return False
+        return True
+    if not any(str(c.format) == "Code 128" and c.bytes in (fields[8], fields[11], fields[12])
+               and same_bars(c, extra[0]) for c in codes):
+        return signature
+    for dpi in (400, 450):
+        with render(content, dpi / 72) as image:
+            verified = Counter((str(c.format), c.bytes) for c in zxingcpp.read_barcodes(image))
+        if verified != expected:
+            raise LayoutError("全家原單條碼有歧義，未通過複核。")
+    return expected
 
 
 def label_bounds(image, method):
