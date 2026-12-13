@@ -33,6 +33,18 @@ def sample_pdf(*, extra=False, pages=1, rotation=0, annotation=False):
 
 
 class LayoutTests(unittest.TestCase):
+    def test_print_and_preview_preserve_layout_failure(self):
+        from shipping_core import CvsPrintError
+        message = '裁切後條碼與原單不一致，未提供列印檔。'
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root/'document-settings.json').write_text('{"momoPdfPassword":"test"}')
+            with patch('shipping_cvs_layout.normalize_cvs_pdf', side_effect=LayoutError(message)):
+                for convert in (print_pdf, preview_pdf):
+                    with self.assertRaisesRegex(CvsPrintError, message):
+                        convert(sample_pdf(), root, {'platform':'MOMO', 'shippingMethod':'family'})
+            self.assertFalse(list(root.glob('print-*.pdf')))
+
     def test_family_ambiguous_reading_must_share_bars_and_match_both_rescans(self):
         def symbol(fmt, value, x):
             pos = SimpleNamespace(**{name: SimpleNamespace(x=x+dx, y=dy)

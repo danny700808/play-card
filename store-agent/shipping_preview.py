@@ -30,18 +30,26 @@ def print_pdf(content, data_dir, row):
     """Unlock a copy; validated CVS labels keep 1:1 content on 100 x 150 mm."""
     if row["platform"] != "MOMO":
         return None
+    from shipping_core import CvsPrintError
+    method = row.get("shippingMethod", "")
+    cvs = method in ("seven", "family")
     settings_file = data_dir / "document-settings.json"
     if not settings_file.exists():
+        if cvs:
+            raise CvsPrintError("主機尚未設定 MOMO 原單解密密碼。")
         return None
     password = str(json.loads(settings_file.read_text(encoding="utf-8")).get("momoPdfPassword", ""))
     if not password:
+        if cvs:
+            raise CvsPrintError("主機尚未設定 MOMO 原單解密密碼。")
         return None
     try:
         import pypdfium2 as pdfium
         import pypdfium2.raw as raw
     except ImportError:
+        if cvs:
+            raise CvsPrintError("主機缺少讀取 MOMO 原單的 PDF 元件。")
         return None
-    method = row.get("shippingMethod", "")
     digest = hashlib.sha256(content + ("print-v2-cvs:" + method + ":" + password).encode()).hexdigest()
     target = data_dir / f"print-{digest}.pdf"
     with _render_lock:
@@ -55,18 +63,24 @@ def print_pdf(content, data_dir, row):
             # Fail closed if the saved copy still requires a password.
             with pdfium.PdfDocument(result) as check:
                 if not len(check):
+                    if cvs:
+                        raise CvsPrintError("MOMO 超商原單沒有可列印的頁面。")
                     return None
-            if method in ("seven", "family"):
+            if cvs:
                 try:
                     from shipping_cvs_layout import normalize_cvs_pdf, LayoutError
                     from pypdf.errors import PdfReadError
                 except ImportError:
-                    return None
+                    raise CvsPrintError("主機缺少超商原單的版型或條碼核對元件。")
                 try:
                     result, _ = normalize_cvs_pdf(result, method)
-                except (LayoutError, PdfReadError):
-                    return None
+                except LayoutError as exc:
+                    raise CvsPrintError(str(exc)) from exc
+                except PdfReadError as exc:
+                    raise CvsPrintError("MOMO 超商原單的 PDF 結構無法讀取。") from exc
         except pdfium.PdfiumError:
+            if cvs:
+                raise CvsPrintError("主機無法開啟 MOMO 超商原單，請核對原始 PDF 和解密密碼。")
             return None
         temporary = target.with_suffix(".tmp")
         temporary.write_bytes(result)

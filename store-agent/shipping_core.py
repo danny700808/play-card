@@ -45,6 +45,10 @@ class ShippingError(Exception):
     pass
 
 
+class CvsPrintError(ShippingError):
+    """A customer-safe reason the host could not verify a store label."""
+
+
 def sync_error_message(platform, error):
     """Only fixed messages cross to the packing desk, never upstream details."""
     if platform == "Coupang" and isinstance(error, source.CoupangAPIError):

@@ -11,7 +11,7 @@ import threading
 import time
 
 import requests
-from shipping_core import ShippingError, datetime, TZ, timedelta
+from shipping_core import CvsPrintError, ShippingError, datetime, TZ, timedelta
 from shipping_active_queue import POLICY, public_visible
 
 ENDPOINT = "https://asia-east1-youzi-c1b74.cloudfunctions.net/shippingDeskApi"
@@ -85,11 +85,16 @@ def execute(workbench, command, body):
             if len(content) > 10_000_000:
                 raise ShippingError("貨運單超過可傳送大小，請由主機列印。")
             files[kind] = {"mime": mime, "base64": base64.b64encode(content).decode("ascii")}
-        for kind in ("preview", "print"):
+        for kind in ("print", "preview"):
             try:
                 content, mime = workbench.document(key, kind)
                 if len(content) <= 10_000_000 and sum(len(f["base64"]) for f in files.values()) + len(content) * 4 / 3 < 25_000_000:
                     files[kind] = {"mime": mime, "base64": base64.b64encode(content).decode("ascii")}
+                elif kind == "print" and row.get("shippingMethod") in ("family", "seven"):
+                    raise CvsPrintError("已核對的超商列印檔超過工作台傳輸上限，尚未送印。")
+            except CvsPrintError:
+                if kind == "print":
+                    raise
             except ShippingError:
                 pass
         return {}, files

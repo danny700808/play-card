@@ -14,7 +14,7 @@ import os
 import base64
 from urllib.parse import parse_qs, urlparse, urlencode
 
-from shipping_core import Workbench, ShippingError
+from shipping_core import Workbench, CvsPrintError, ShippingError
 
 STATIC = Path(__file__).parent / "shipping-ui"
 
@@ -158,10 +158,13 @@ def make_handler(workbench, port):
                     workbench.revalidate_queued_document(body["key"])
                     workbench.document(body["key"])
                     links = {kind: document_link(body["key"], kind) for kind in ("label", "combined")}
-                    for kind in ("preview", "print"):
+                    for kind in ("print", "preview"):
                         try:
                             workbench.document(body["key"], kind)
                             links[kind] = document_link(body["key"], kind)
+                        except CvsPrintError:
+                            if kind == "print":
+                                raise
                         except ShippingError:
                             pass
                     return self.send(links)
