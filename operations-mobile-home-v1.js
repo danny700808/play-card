@@ -356,25 +356,38 @@
         const name = clean(item.name) || clean(item.sku) || '商品';
         if (!orders.has(key)) orders.set(key, {channel, orderNo, deadline, lines:[], quantity:0});
         const order = orders.get(key);
-        order.lines.push({item, name, qty, deadline});
+        order.lines.push({item, name, qty, deadline, row});
         order.quantity += qty;
       }
     }
     const cards = Array.from(orders, ([key,order], index) => {
       const {channel, orderNo, deadline, lines, quantity} = order;
+      const single = lines.length === 1;
+      const first = lines[0];
+      const variant = clean(first.item.variant).split(/\s*\/\s*/).filter(part =>
+        part && !/^(無|預設|預設規格|單一規格|default title)$/i.test(part)).join(' / ');
+      const photos = new Map();
+      for (const {item,name} of lines) {
+        const url = clean(item.image);
+        if (/^https:\/\//i.test(url) && !photos.has(url)) photos.set(url, clean(item.variant) || name);
+      }
+      const thumbnails = Array.from(photos, ([url,label]) => '<img width="32" height="32" loading="lazy" decoding="async" referrerpolicy="no-referrer" alt="' + attr(label) + '" src="' + attr(url) + '">').join('');
       const differentDeadlines = lines.some(line => line.deadline.text !== deadline.text);
       const details = lines.map(({item,name,qty,deadline:itemDeadline}) =>
         '<div class="home-order-item"><b>' + esc(name) + '</b><div>' + qty + ' 件</div>'
         + (item.image && /^https:\/\//i.test(item.image) ? '<img loading="lazy" referrerpolicy="no-referrer" alt="" src="' + attr(item.image) + '">' : '')
         + (item.sku ? '<div>貨號 ' + esc(item.sku) + '</div>' : '')
         + (item.variant ? '<div>' + esc(item.variant) + '</div>' : '')
-        + (differentDeadlines ? '<div>' + esc(itemDeadline.text) + '</div>' : '')
+        + (differentDeadlines || single ? '<div>' + esc(itemDeadline.text) + '</div>' : '')
         + '<button type="button" data-shipping-product="' + attr(item.sku || item.name) + '">查看商品資訊</button></div>').join('');
-      return '<li><details data-order="' + attr(key) + '"><summary><small>' + (index+1) + ' · ' + esc(channel)
-        + '</small><span>訂單 ' + (esc(orderNo) || '待確認') + '</span><b>' + esc(lines[0].name)
-        + '</b><span>' + lines.length + ' 筆明細 · 共 ' + quantity + ' 件</span><span class="deadline-' + attr(deadline.tone) + '">' + esc(deadline.text)
-        + '</span><span class="home-order-toggle"><strong class="when-closed">展開商品明細</strong><strong class="when-open">收合商品明細</strong></span></summary>'
-        + details + '</details></li>';
+      const heading = single ? '<b>' + esc(variant || first.name) + (quantity > 1 ? ' × ' + quantity : '') + '</b>'
+        + '<span>' + esc(model.paidAmount(first.row).text) + '</span>'
+        : '<span>訂單 ' + (esc(orderNo) || '待確認') + '</span><b>' + esc(first.name) + '</b><span>' + lines.length
+        + ' 筆明細 · 共 ' + quantity + ' 件</span><span class="deadline-' + attr(deadline.tone) + '">' + esc(deadline.text) + '</span>';
+      return '<li><details data-order="' + attr(key) + '"><summary><small>' + (index+1) + ' · ' + esc(channel) + '</small>'
+        + (thumbnails ? '<span class="home-order-thumbs">' + thumbnails + '</span>' : '') + heading
+        + '<span class="home-order-toggle"><strong class="when-closed">展開商品明細</strong><strong class="when-open">收合商品明細</strong></span></summary>'
+        + (single ? '<div class="home-order-item">訂單 ' + (esc(orderNo) || '待確認') + '</div>' : '') + details + '</details></li>';
     });
     const warnings = [];
     if (!data.agentOnline) warnings.push('出貨主機未連線');
