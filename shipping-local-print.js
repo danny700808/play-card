@@ -23,7 +23,7 @@
     const result = await response.json();
     if(!response.ok && path==='/cached-document' && response.status===422){
       if(result.code==='not_ready'||(!body.tracking&&result.code==='order_changed'))return null;
-      if(result.code==='peer_unavailable')throw Error('主機無法讀取副機的原單共用資料夾，請確認副機已開機且已完成唯讀共用設定。尚未送印。');
+      if(result.code==='peer_unavailable')throw Object.assign(Error('主機無法讀取副機的原單共用資料夾，請確認副機已開機且已完成唯讀共用設定。尚未送印。'),{code:'peer_unavailable'});
       if(result.code==='multiple_parcels')throw Error('這筆訂單有多個原物流號碼，請先核對要補印的包裹。');
     }
     if (!response.ok) throw Error(result.error || '本機列印未完成。');

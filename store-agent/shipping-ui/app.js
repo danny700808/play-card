@@ -4,7 +4,14 @@ const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'
 const stageNames = {pending:'待出貨',partial:'部分待出貨',label:'可印貨運單',shipped:'已出貨',cancelled:'已取消',review:'需核對'};
 let data = {orders:[],errors:{},connectors:[]}, selected = '', activeChannel = '全部', activeWork = 'pending', activeLogistics = 'all', busy = false;
 let documentGeneration=0,externalDocumentUrls=[];
-let localMetadataBusy=false,localMetadataTask=null;
+let localMetadataBusy=false,localMetadataTask=null,refreshingOrders=false;
+let metadataEpoch=0;
+function currentHostLogistics(row){
+  const age=Date.now()-Date.parse(row.shippingDeadlineVerifiedAt);
+  return row.shippingDeadlineSource==='EasyStore 蝦皮通路後台'&&age>=0&&age<300000&&
+    !!row.deliveryMethod&&!row.deliveryMethodNote&&!row.shippingDeadlineNote&&!!row.shippingDeadlineText&&
+    ['minute','date'].includes(row.shippingDeadlinePrecision)&&Number.isFinite(Date.parse(row.shippingDeadlineAt));
+}
 let directPrintKey='',directPrintStatus='';
 let printProgress=null;
 const printSteps=['核對訂單中…','取得貨運單中…','讀取貨運單中…','準備列印中…','送交印表機中…','更新處理狀態中…'];
@@ -91,6 +98,9 @@ function deadlineHtml(row){
 }
 function applyLocalMetadata(){
   for(const row of data.orders){const saved=localMetadataCache.get(row.key);
+    if(saved&&currentHostLogistics(row)&&Date.parse(row.shippingDeadlineVerifiedAt)>=Date.parse(saved.verifiedAt)){
+      localMetadataCache.delete(row.key);continue;
+    }
     if(saved&&saved.binding===ShippingModel.metadataBinding(row)&&Date.now()-Date.parse(saved.verifiedAt)<300000&&!row.stale){
       const patch={...saved.patch};
       if(row.deliveryMethod&&!row.deliveryMethodSource)for(const key of ['deliveryMethod','deliveryMethodSource','deliveryMethodVerifiedAt','deliveryMethodNote'])delete patch[key];
@@ -105,7 +115,8 @@ function refreshLocalMetadata(){
 }
 async function readLocalMetadata(){
   if(localMetadataBusy||!window.YouziLocalMetadata)return;
-  const rows=data.orders.filter(r=>r.platform==='EasyStore'&&r.channel==='蝦皮'&&!ShippingModel.isHandled(r)&&!ShippingModel.deadlineExpired(r)&&!r.stale&&!['shipped','cancelled'].includes(r.stage)&&/^\d{1,20}$/.test(String(r.externalId))&&/^[A-Z0-9]{12,24}$/.test(r.orderNo)).slice(0,200);
+  const epoch=metadataEpoch;
+  const rows=data.orders.filter(r=>r.platform==='EasyStore'&&r.channel==='蝦皮'&&!currentHostLogistics(r)&&!ShippingModel.isHandled(r)&&!ShippingModel.deadlineExpired(r)&&!r.stale&&!['shipped','cancelled'].includes(r.stage)&&/^\d{1,20}$/.test(String(r.externalId))&&/^[A-Z0-9]{12,24}$/.test(r.orderNo)).slice(0,200);
   if(!rows.length)return;
   const bindings=new Map(rows.map(r=>[r.key,ShippingModel.metadataBinding(r)]));
   const unconfirmed=(seen=new Set())=>{for(const row of data.orders){
@@ -115,17 +126,18 @@ async function readLocalMetadata(){
   localMetadataBusy=true;
   try{
     const response=await window.YouziLocalMetadata.read(rows.map(r=>({key:r.key,externalId:String(r.externalId),orderNo:r.orderNo})));
+    if(epoch!==metadataEpoch)return;
     const seen=new Set();
     for(const observation of response.results){
       const row=data.orders.find(r=>r.key===observation.key);
-      if(!row||ShippingModel.isHandled(row)||!bindings.has(row.key)||bindings.get(row.key)!==ShippingModel.metadataBinding(row))continue;
+      if(!row||row.stale||ShippingModel.isHandled(row)||!bindings.has(row.key)||bindings.get(row.key)!==ShippingModel.metadataBinding(row))continue;
       const patch=ShippingModel.localLogistics(row,observation,response.verifiedAt);if(!patch)continue;
       localMetadataCache.set(row.key,{binding:bindings.get(row.key),patch,verifiedAt:response.verifiedAt});Object.assign(row,patch);
       seen.add(row.key);
     }
     unconfirmed(seen);
-    render();
-  }catch(error){unconfirmed();render();}
+    if(!busy&&!batchRun)render();
+  }catch(error){if(epoch===metadataEpoch){unconfirmed();if(!busy&&!batchRun)render();}}
   finally{localMetadataBusy=false;}
 }
 function packingItems(row) {
@@ -465,16 +477,28 @@ function provideDocument(row){
   input.click();
 }
 async function refresh() {
-  if(busy||batchRun)return;
+  if(busy||batchRun||refreshingOrders)return;
+  refreshingOrders=true;
   busy=true;$('refresh').disabled=true;$('refresh').textContent='更新中，請等待…';renderDetail();notice('');
+  const oldMetadata=localMetadataTask;
   try {
-    await localMetadataTask;
+    // Read platform orders immediately. The helper fills display-only gaps.
     data=await api('/api/refresh',{});
-    await refreshLocalMetadata();
+    metadataEpoch++;
     const errors=Object.values(data.errors);
     notice(errors.length?errors.join(' '):'',!!errors.length);
-  }catch(e){notice(e.message,true);}
-  finally{busy=false;$('refresh').disabled=false;$('refresh').textContent='更新讀取最新訂單';render();}
+  }catch(e){notice(e.message,true);refreshingOrders=false;}
+  finally{busy=false;render();}
+  try{
+    if(refreshingOrders){
+      if(oldMetadata)await oldMetadata;
+      await refreshLocalMetadata();
+    }
+  }finally{
+    refreshingOrders=false;$('refresh').disabled=busy||!!batchRun;
+    $('refresh').textContent='更新讀取最新訂單';
+    if(!busy&&!batchRun)render();
+  }
 }
 function directProgress(message,step){
   if(printProgress?.state==='running'){
@@ -496,9 +520,17 @@ async function getShopeePrintDocument(row,reprinting,onProgress=message=>directP
   }
   if(reprinting && row.orderNo){
     directProgress('正在核對已保存的原貨運單…',2);
-    const cached=await window.YouziLocalPrint?.savedShopeeDocument?.(row);
+    let cached;
+    try{cached=await window.YouziLocalPrint?.savedShopeeDocument?.(row);}
+    catch(e){if(e.code!=='peer_unavailable'||!row.tracking||!row.canLookupShopeeOriginal)throw e;}
     if(cached)return cached;
-    if(savedTracking)throw Error('找不到符合訂單與物流號碼的原貨運單，請核對副機保存的原單。尚未送印。');
+    if(savedTracking){
+      if(!row.canLookupShopeeOriginal)throw Error('找不到符合訂單與物流號碼的原貨運單，請核對副機保存的原單。尚未送印。');
+      // A lost archive is recoverable only when the live parcel has the SAME tracking.
+      const original=await api('/api/preview',{key:row.key});
+      if(original.action!=='original'||original.key!==row.key||original.orderNo!==row.orderNo||original.tracking!==savedTracking)
+        throw Error('副機保存的原單無法取回，平台單號無法核對，已停止補印。');
+    }
   }
   if(!window.YouziShopeeBridge)throw Error('請先開啟蝦皮取單助手，再取回原貨運單。');
   if(reprinting)directProgress('正在向蝦皮取單助手查詢平台原單，尚未送交印表機。',2);
@@ -522,8 +554,13 @@ async function printOrder(original,shipmentOptions={},printOptions={},batchOwner
   let row=original,links,needsOptions=false;
   const outcome={submitted:false,recorded:false,error:''};
   try{
-    if(localMetadataTask && !(original.channel==='蝦皮'&&original.handled))directProgress('等待目前的物流資料核對完成，尚未申請出貨…',1);
-    if(!(original.channel==='蝦皮'&&original.handled))await localMetadataTask;
+    // Only new Shopee shipments share the EasyStore browser helper.
+    if(original.channel==='蝦皮'&&!original.handled&&!original.tracking&&!original.canDownload){
+      if(localMetadataTask)directProgress('正在核對蝦皮配送資料，尚未申請出貨…',1);
+      const reading=localMetadataTask;
+      if(reading)await reading;
+      if(localMetadataTask&&localMetadataTask!==reading)await localMetadataTask;
+    }
     if(!active())return;
     if(canPickMomo(row)){
       const seqs=selectedMomoItems(row);
@@ -610,7 +647,7 @@ async function printOrder(original,shipmentOptions={},printOptions={},batchOwner
   finally{
     if(outcome.manual)printProgress=null;else finishPrintProgress(outcome);
     if(own===documentGeneration)releaseExternalDocument();
-    busy=false;directPrintKey='';directPrintStatus='';$('refresh').disabled=!!batchRun;render();
+    busy=false;directPrintKey='';directPrintStatus='';$('refresh').disabled=refreshingOrders||!!batchRun;render();
     if(needsOptions&&selected===original.key)showDirectShippingOptions(original,printOptions);
   }
   return outcome;
