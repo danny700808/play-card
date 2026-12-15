@@ -5,14 +5,15 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>柚子樂器｜包貨工作台</title>
   <link rel="stylesheet" href="store-agent/shipping-ui/style.css?v=20261212-momo-items">
-  <link rel="stylesheet" href="shipping-desk.css?v=20261020-v1">
+  <link rel="stylesheet" href="shipping-desk.css?v=20261215-seller-v1">
   <meta name="referrer" content="no-referrer">
   <script defer src="shipping-desk.js?v=20261206-shared-pin"></script>
   <script defer src="store-agent/shipping-ui/model.js?v=20261212-original-check"></script>
-  <script defer src="shipping-local-print.js?v=20261215-order-refresh"></script>
+  <script defer src="shipping-local-print.js?v=20261215-seller-v1"></script>
   <script defer src="shipping-shopee-bridge.js?v=20261212-saved-reprint"></script>
   <script defer src="shipping-local-metadata.js?v=20261120-active-batch-v9"></script>
-  <script defer src="store-agent/shipping-ui/app.js?v=20261215-order-refresh"></script>
+  <script defer src="shipping-health.js?v=20261215-seller-v1"></script>
+  <script defer src="store-agent/shipping-ui/app.js?v=20261215-seller-v1"></script>
   <link rel="stylesheet" href="mobile-entry.css?v=20261201-v2">
 <script defer src="manager-mobile-nav.js?v=1"></script>
 </head>
@@ -27,6 +28,15 @@
   <main id="packingApp" hidden>
     <header><div class="page-title"><h1>包貨窗口</h1><div class="date-actions"><span class="date-range">待包貨 · 已處理保留 24 小時</span>
       <button id="refresh" class="primary compact-refresh" aria-live="polite">更新讀取最新訂單</button></div></div><div class="packing-session"><a href="picking.html" target="_blank" rel="noopener">手機撿貨</a><span id="hostStatus" class="host-status">連接主機中</span><button id="packingLogout" type="button">登出</button></div></header>
+    <div id="deskHealth" class="desk-health" role="status" aria-label="出貨連線狀態" aria-atomic="false" hidden>
+      <strong>主機檢查</strong>
+      <a href="https://seller.shopee.tw/portal/sale/mass/ship" target="_blank" rel="noopener noreferrer" title="在這台電腦開啟賣家中心。主機需要登入或驗證時，請在主機完成。">蝦皮賣家中心 <b id="healthSeller"></b></a>
+      <a href="https://admin.easystore.co/channels/shopee/taiwan/orders" target="_blank" rel="noopener noreferrer" title="在這台電腦開啟 EasyStore。主機需要登入時，請在主機完成。">EasyStore 備援 <b id="healthEasy"></b></a>
+      <span>momo 查單 <b id="healthMomo"></b></span>
+      <span>酷澎查單 <b id="healthCoupang"></b></span>
+      <span>副機連線 <b id="healthPrinter"></b></span>
+      <span class="local-health">本機列印助手 <b id="healthLocal"></b></span>
+    </div>
     <div id="notice" role="status" aria-live="polite" class="notice" hidden></div><div id="esSyncRetries" aria-live="polite"></div>
     <section class="workspace">
       <div class="list-panel">

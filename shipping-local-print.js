@@ -262,7 +262,20 @@
       throw Error('保存的原貨運單未通過物流號碼或文件核對，已停止補印。');
     return {pdf:Uint8Array.from(atob(result.pdfBase64),c=>c.charCodeAt(0)),tracking:result.tracking,preview:result.previewDataUrl};
   }
-  window.YouziLocalPrint = {attach, reset, printDocument, savedShopeeDocument,
+  async function sellerDocument(row,link){
+    const url=new URL(link);
+    if(url.origin!=='https://asia-east1-youzi-c1b74.cloudfunctions.net'||url.pathname!=='/shippingDeskApi'||
+       url.username||url.password||url.searchParams.get('kind')!=='label'||!url.searchParams.get('ticket'))
+      throw Error('賣家中心文件連結無效，已停止送印。');
+    const pdfBase64=await documentBase64(url.href);
+    const expected=row.tracking||row.savedOriginalTracking||'';
+    const result=await local('/preview',{channel:'蝦皮',orderNo:row.orderNo,tracking:expected,pdfBase64});
+    if(!result?.tracking||(expected&&result.tracking!==expected)||!(result.barcodeCount>0)||
+        !result.previewDataUrl?.startsWith('data:image/png;base64,'))
+      throw Error('賣家中心寄件單未通過單號或條碼核對，已停止送印。');
+    return {tracking:result.tracking,pdf:Uint8Array.from(atob(pdfBase64),c=>c.charCodeAt(0)),preview:result.previewDataUrl};
+  }
+  window.YouziLocalPrint = {attach, reset, printDocument, savedShopeeDocument, sellerDocument,
     async supportsMomoAddress(){try{return (await local('/health')).printProfiles?.includes('momo-address-v1')===true;}catch{return false;}}};
 })();
 
