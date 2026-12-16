@@ -55,6 +55,21 @@
     function sheet(ctx,subtitle,html) {
       showQuick(ctx.student.name+' · 綁定管理',subtitle,'<div class="binding-sheet">'+html+'</div>',ctx);
     }
+    function showInvite(ctx,result) {
+      if (!/^[a-f0-9]{64}$/.test(result.raw)) throw new Error('請重新查看邀請狀態。');
+      const name=ctx.student.name.replace(/\s+/g,' ').trim();
+      const title='【柚子樂器】'+name+'的綁定邀請';
+      const note='請於 '+at(result.expires)+' 前完成綁定。限用一次，請勿轉傳。';
+      const link=new URL('student-binding-invite.html#'+result.raw,document.baseURI).href;
+      // Share a single message so chat apps keep the student's name with the link.
+      ctx.inviteText=[title,note,link].join('\n');
+      sheet(ctx,'請核對姓名，個別傳給學生或家長',
+        '<div><strong>'+esc(title)+'</strong><small>'+esc(note)+'</small></div>'+
+        '<input id="bindingLink" aria-label="專屬邀請連結" readonly value="'+esc(link)+'">'+
+        (navigator.share ? btn('share','分享姓名與連結','','primary') : '')+
+        btn('copy','複製姓名與連結','',navigator.share?'':'primary')+
+        '<p class="muted">關閉後如需再次分享，請重新產生連結。</p>'+btn('reload','返回綁定管理'));
+    }
     function details(ctx) {
       const {limit,count,accounts,invites,readOnly}=ctx.detail;
       const rows=accounts.map(row=>'<div class="binding-row"><div><strong>'+esc(row.relation)+'</strong><small>'+esc(row.label)+'</small></div>'+
@@ -98,13 +113,27 @@
       if (action==='reload') return open(student);
       if (ctx.detail?.readOnly) return;
       if (action==='copy') {
-        try {await navigator.clipboard.writeText(ctx.link);toast('已複製，請貼到對方的 LINE 聊天室');}
-        catch (_) {const field=document.getElementById('bindingLink');if(field){field.select();toast('請長按連結複製');}}
+        try {
+          await navigator.clipboard.writeText(ctx.inviteText);
+          if (current()===ctx) toast('已複製姓名與連結，請貼到對方的 LINE 聊天室');
+        } catch (_) {
+          if (current()!==ctx || session()!==ctx.account) return;
+          const field=document.createElement('textarea');
+          field.id='bindingLink';
+          field.readOnly=true;
+          field.rows=5;
+          field.setAttribute('aria-label','姓名與邀請連結');
+          field.value=ctx.inviteText;
+          document.getElementById('bindingLink').replaceWith(field);
+          field.focus();
+          field.select();
+          toast('請長按複製整則邀請');
+        }
         return;
       }
       if (action==='share') {
-        try {await navigator.share({title:'柚子樂器',text:'柚子樂器｜學生與家長綁定邀請，24 小時內有效。',url:ctx.link});}
-        catch(error) {if(error.name!=='AbortError')toast('請改用複製連結','error');}
+        try {await navigator.share({text:ctx.inviteText});}
+        catch(error) {if(error.name!=='AbortError')toast('請改用「複製姓名與連結」','error');}
         return;
       }
       if (action.startsWith('ask-')) {
@@ -126,13 +155,7 @@
         if (action==='remove') load(true);
         if (current()!==ctx) return;
         if (action==='invite'||action==='replace') {
-          if(!/^[a-f0-9]{64}$/.test(result.raw)) throw new Error('請重新查看邀請狀態。');
-          ctx.link=new URL('student-binding-invite.html#'+result.raw,document.baseURI).href;
-          sheet(ctx,'請傳給一位學生或家長','<p>連結有效至 '+esc(at(result.expires))+'，僅可使用一次。</p>'+
-            '<input id="bindingLink" aria-label="專屬邀請連結" readonly value="'+esc(ctx.link)+'">'+
-            (navigator.share ? btn('share','分享給家長','','primary') : '')+
-            btn('copy','複製 LINE 邀請連結','',navigator.share?'':'primary')+
-            '<p class="muted">關閉後如需再次分享，請重新產生連結。</p>'+btn('reload','返回綁定管理'));
+          showInvite(ctx,result);
         } else {
           toast(action==='remove'?'已取消這個帳號的綁定':'已撤銷邀請');
           await open(student);

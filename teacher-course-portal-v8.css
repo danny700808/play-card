@@ -248,7 +248,8 @@ body.teacher-course-app.teacher-more-open{overflow:hidden}
 .binding-sheet .binding-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:10px;border-bottom:1px solid var(--line)}
 .binding-sheet .binding-pair{display:flex;gap:8px;margin-top:6px}
 .binding-sheet .binding-pair>button{flex:1}
-.binding-sheet input{display:block;width:100%;max-width:100%;min-width:0;box-sizing:border-box;border:1px solid var(--line);background:#fff;color:var(--ink);font-size:16px;padding:10px;border-radius:10px}
+.binding-sheet :is(input,textarea){display:block;width:100%;max-width:100%;min-width:0;box-sizing:border-box;border:1px solid var(--line);background:#fff;color:var(--ink);font:inherit;font-size:16px;padding:10px;border-radius:10px;overflow-wrap:anywhere;resize:vertical}
+.binding-sheet input[readonly]{text-overflow:ellipsis}
 
 .attendance-duration-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;border:0;padding:0;margin:10px 0 16px;grid-column:1/-1}.attendance-duration-options legend{margin-bottom:8px;font-weight:700}.attendance-duration-options label{position:relative;cursor:pointer;min-width:0}.attendance-duration-options input{position:absolute;opacity:0}.attendance-duration-options span{display:flex;flex-direction:column;gap:6px;min-height:88px;justify-content:center;padding:10px 4px;border:2px solid #cbdad3;border-radius:12px;background:#fff;text-align:center}.attendance-duration-options strong{font-size:17px}.attendance-duration-options small{font-size:11px}.attendance-duration-options input:checked+span{border-color:#17664e;background:#e6f4ee;color:#124936}.attendance-duration-options input:focus-visible+span{outline:3px solid #dca941;outline-offset:2px}
 
