@@ -912,6 +912,27 @@
     if (!document.hidden && activeTab === 'students') studentBindings()?.load(true);
   });
 
+  function currentIrregularStudents(courses, day) {
+    const ids = new Set();
+    for (const course of courses || []) {
+      if (course.enabled === false) continue;
+      const active = [...(course.intervals || []),course].some(range =>
+        (!range.effectiveDate || range.effectiveDate <= day) && (!range.resumedFrom || day < range.resumedFrom));
+      if (active) for (const id of course.studentIds || []) ids.add(clean(id));
+    }
+    return ids;
+  }
+
+  function rosterName(student, irregular) {
+    const name = clean(student.name);
+    // A shared course has a single roster ID. Split only its display name.
+    const label = /^\p{Script=Han}{2,4}-\p{Script=Han}{2,4}$/u.test(name) ? name.replace('-', '－') : name;
+    const names = label.split(/\s*[－、／]\s*|\s+-\s+/u).filter(Boolean);
+    const lines = names.map(part => '<span class="roster-person">'+escapeHtml(part)+'</span>').join('');
+    const note = irregular.has(clean(student.id)) ? '<small class="roster-irregular">（不定時）</small>' : '';
+    return '<strong title="'+escapeHtml(name)+'">'+lines+note+'</strong>';
+  }
+
   function renderRoster() {
     const query = clean(rosterQuery).toLocaleLowerCase('zh-Hant');
     const rows = data.roster.filter((student) => {
@@ -928,8 +949,9 @@
         : '<p class="muted teacher-roster-empty">目前沒有可顯示的學生。</p>';
       return;
     }
+    const irregular = currentIrregularStudents(data.irregularCourses, todayKey());
     document.getElementById('rosterList').innerHTML = rows.map((student) => {
-      return `<article class="list-row teacher-roster-row"><strong>${escapeHtml(student.name)}</strong><button class="btn teacher-roster-binding" type="button" data-student-action="${escapeHtml(student.id)}" aria-label="管理${escapeHtml(student.name)}的綁定">查看綁定 ›</button><span class="teacher-roster-actions"><button class="btn primary" type="button" data-view-history="${escapeHtml(student.id)}">課程紀錄</button><button class="btn" type="button" data-edit-student="${escapeHtml(student.id)}">編輯資料</button><button class="btn" type="button" data-bonus-student="${escapeHtml(student.id)}" data-bonus-name="${escapeHtml(student.name)}">教材／商品</button></span></article>`;
+      return `<article class="list-row teacher-roster-row">${rosterName(student, irregular)}<button class="btn teacher-roster-binding" type="button" data-student-action="${escapeHtml(student.id)}" aria-label="管理${escapeHtml(student.name)}的綁定">查看綁定 ›</button><span class="teacher-roster-actions"><button class="btn primary" type="button" data-view-history="${escapeHtml(student.id)}">課程紀錄</button><button class="btn" type="button" data-edit-student="${escapeHtml(student.id)}">編輯資料</button><button class="btn" type="button" data-bonus-student="${escapeHtml(student.id)}" data-bonus-name="${escapeHtml(student.name)}">教材／商品</button></span></article>`;
     }).join('');
     studentBindings()?.load();
   }

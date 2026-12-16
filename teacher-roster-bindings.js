@@ -19,8 +19,8 @@
         button.append(' ›');
         button.dataset.bound = ready ? count ? 'yes' : 'no' : '';
         const name = button.parentNode.querySelector('strong');
-        name.title = name.textContent;
-        button.setAttribute('aria-label',name.textContent+'，'+text+'，管理綁定');
+        if (!name.title) name.title = name.textContent;
+        button.setAttribute('aria-label',name.title+'，'+text+'，管理綁定');
       });
     }
     function call(action,studentId,key) {
