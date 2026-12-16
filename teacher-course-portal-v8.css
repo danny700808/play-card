@@ -29,8 +29,6 @@ body.teacher-course-app.teacher-more-open{overflow:hidden}
 .teacher-course-app .week-cell.week-corner{position:sticky;top:0;left:0;z-index:6;background:#e7f0eb}
 .teacher-course-app .section-title h2{font-size:15px}.teacher-course-app .section-title p,.teacher-course-app .muted{font-size:11px}
 .teacher-roster-search{display:flex;margin:2px 0 9px}.teacher-roster-search input{width:min(360px,100%);min-height:36px;padding:7px 10px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink);font:inherit}.teacher-roster-search input:focus{border-color:var(--green);outline:2px solid rgba(36,115,92,.14)}.teacher-roster-empty{padding:16px 8px;text-align:center}
-.teacher-course-app .teacher-roster-row{grid-template-columns:minmax(100px,1fr) minmax(110px,1fr) auto}
-.teacher-roster-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}.teacher-roster-actions .btn{min-height:34px;padding:6px 9px}
 .teacher-course-app .payroll-row{grid-template-columns:minmax(95px,1fr) minmax(80px,1fr) minmax(145px,1.2fr) minmax(120px,1fr) auto}
 .teacher-more-backdrop{position:fixed;inset:0;z-index:90;display:flex;align-items:flex-end;justify-content:center;padding:12px;background:rgba(15,35,29,.42);backdrop-filter:blur(3px)}
 .teacher-daily-backdrop{position:fixed;inset:0;z-index:110;display:flex;align-items:center;justify-content:center;padding:18px;background:rgba(15,35,29,.5);backdrop-filter:blur(4px)}
@@ -98,7 +96,7 @@ body.teacher-course-app.teacher-more-open{overflow:hidden}
   .teacher-course-app .portal-head .danger{min-height:36px;padding:6px 9px;font-size:11px}
   .teacher-course-app .week-scroll{scroll-padding-left:48px}
   .teacher-course-app .week-grid{grid-template-columns:var(--teacher-time-column,48px) repeat(7,var(--teacher-day-width,116px));grid-auto-rows:30px}
-  .teacher-course-app .teacher-roster-row,.teacher-course-app .payroll-row{grid-template-columns:1fr}.teacher-roster-actions{justify-content:flex-start}
+  .teacher-course-app .payroll-row{grid-template-columns:1fr}
   .teacher-more-grid{grid-template-columns:1fr 1fr}
 }
 
@@ -162,10 +160,6 @@ body.teacher-course-app.teacher-more-open{overflow:hidden}
 
 .teacher-course-app [data-panel="students"]:has(#teacherHistoryPanel:not([hidden])) .teacher-roster-search{display:none}
 
-.teacher-course-app .teacher-roster-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;padding:12px 8px}.teacher-course-app .teacher-roster-row>strong{font-size:17px;line-height:1.4;font-weight:850;min-width:0;overflow-wrap:anywhere}.teacher-course-app .teacher-roster-actions{display:flex;flex-wrap:nowrap;gap:4px}.teacher-course-app .teacher-roster-actions .btn{font-size:10px;padding:6px 5px;min-height:36px;white-space:nowrap}
-
-.teacher-course-app .teacher-roster-row>strong{grid-column:1;grid-row:1}.teacher-course-app .teacher-roster-row>.teacher-roster-actions{grid-column:2;grid-row:1}
-
  .teacher-course-app .payroll-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:0 0 20px}.teacher-course-app .payroll-summary>div,.teacher-course-app .payroll-summary>button{padding:12px;background:#eef6f2;border-radius:10px;min-width:0}.payroll-summary span,.payroll-summary strong{display:block}.payroll-summary span{font-size:13px}.payroll-summary strong{font-size:22px;margin-top:4px;overflow-wrap:anywhere}.teacher-course-app .payroll-summary>.payroll-summary-total{background:#194c3e;color:#fff}.payroll-extra{margin-top:22px}.payroll-extra h3{font-size:16px;margin:0 0 8px}.payroll-extra table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:13px}.payroll-extra th,.payroll-extra td{text-align:left;border-bottom:1px solid #e1e9e5;padding:10px 4px;overflow-wrap:anywhere}.payroll-extra th:first-child{width:25%}.payroll-extra th:last-child{width:23%}.payroll-extra th:last-child,.payroll-extra td:last-child{text-align:right}.payroll-extra th{color:#637a71;font-weight:500}
 
 .teacher-course-app .payroll-summary>button{appearance:none;border:1px solid #b9d5c8;color:var(--ink);font:inherit;text-align:left;cursor:pointer}.payroll-summary>button small{display:block;font-size:11px;margin-top:5px;color:#346b58}.payroll-summary>button:focus-visible{outline:2px solid #24735c;outline-offset:2px}.payroll-extra{scroll-margin-top:16px}.payroll-extra:focus{outline:2px solid #24735c;outline-offset:4px}
@@ -203,9 +197,43 @@ body.teacher-course-app.teacher-more-open{overflow:hidden}
 .teacher-course-app .released-slot-cell .empty-slot.available-target{background:#daf2e7}
 .teacher-course-app .released-slot-cell .empty-slot.unavailable-target{background:#fff1ef;color:#963f38}
 
-/* Keep the student shortcut between the name and existing actions. */
-.teacher-course-app .teacher-roster-row{grid-template-columns:minmax(0,1fr) auto auto}
-.teacher-course-app .teacher-roster-row>.teacher-roster-binding{grid-column:2;grid-row:1;min-height:42px;padding:7px 11px;font-size:14px;white-space:nowrap;color:var(--green);border-color:#a9d0bf;background:#edf8f2;font-variant-numeric:tabular-nums}
+/* Name, binding and all three actions stay on one line, including on phones. */
+.teacher-course-app .teacher-roster-row{
+  --roster-gap:6px;--roster-pad:10px;
+  display:grid;grid-template-columns:minmax(0,9rem) max-content minmax(max-content,1fr);
+  align-items:center;gap:var(--roster-gap);min-width:0;padding:8px;
+}
+.teacher-course-app .teacher-roster-row>strong{
+  grid-column:1;grid-row:1;min-width:0;font-size:17px;font-weight:850;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.teacher-course-app .teacher-roster-row>.teacher-roster-binding{
+  grid-column:2;grid-row:1;gap:3px;min-width:7.5em;color:var(--green);border-color:#a9d0bf;
+  background:#edf8f2;font-variant-numeric:tabular-nums;
+}
+.teacher-course-app .teacher-roster-row>.teacher-roster-actions{
+  grid-column:3;grid-row:1;display:flex;flex-wrap:nowrap;justify-content:flex-end;gap:var(--roster-gap);
+}
+.teacher-course-app .teacher-roster-row .btn{
+  min-height:42px;padding:6px var(--roster-pad);font-size:14px;line-height:1.3;white-space:nowrap;
+}
+.teacher-course-app .teacher-roster-row>strong,
+.teacher-course-app .teacher-roster-row .btn{
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft JhengHei","Noto Sans TC",sans-serif;
+}
+@media(max-width:520px){
+  .teacher-course-app .card[data-panel="students"]:has(#teacherHistoryPanel[hidden]){padding-inline:7px}
+  .teacher-course-app .teacher-roster-row{
+    --roster-gap:clamp(3px,1vw,5px);--roster-pad:clamp(2px,4vw - 11px,8px);
+    grid-template-columns:minmax(0,1fr) max-content max-content;padding:5px 4px;
+  }
+  .teacher-course-app .teacher-roster-row>strong{font-size:clamp(13px,3.85vw,17px)}
+  .teacher-course-app .teacher-roster-row>.teacher-roster-binding{min-width:calc(4em + 2 * var(--roster-pad))}
+  .teacher-course-app .teacher-roster-row .btn{
+    font-size:clamp(11px,3.2vw,14px);border-radius:8px;
+  }
+  .teacher-course-app .teacher-roster-row .teacher-binding-count{display:none}
+}
 .teacher-course-app .teacher-roster-row>.teacher-roster-binding[data-bound="no"]{background:#fff9ea;color:#875315;border-color:#edd7a8}
 .teacher-quick-actions .binding-sheet{grid-column:1/-1;display:grid;gap:12px;min-width:0;overflow-wrap:anywhere}
 .binding-sheet p{margin:0;line-height:1.65;font-size:15px}
@@ -214,11 +242,6 @@ body.teacher-course-app.teacher-more-open{overflow:hidden}
 .binding-sheet .binding-pair{display:flex;gap:8px;margin-top:6px}
 .binding-sheet .binding-pair>button{flex:1}
 .binding-sheet input{display:block;width:100%;max-width:100%;min-width:0;box-sizing:border-box;border:1px solid var(--line);background:#fff;color:var(--ink);font-size:16px;padding:10px;border-radius:10px}
-.teacher-course-app .teacher-roster-row>.teacher-roster-actions{grid-column:3;grid-row:1}
-@media(max-width:520px){
-.teacher-course-app .teacher-roster-row{grid-template-columns:minmax(0,1fr) auto}
-.teacher-course-app .teacher-roster-row>.teacher-roster-actions{grid-column:1 / -1;grid-row:2;justify-content:flex-end}
-}
 
 .attendance-duration-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;border:0;padding:0;margin:10px 0 16px;grid-column:1/-1}.attendance-duration-options legend{margin-bottom:8px;font-weight:700}.attendance-duration-options label{position:relative;cursor:pointer;min-width:0}.attendance-duration-options input{position:absolute;opacity:0}.attendance-duration-options span{display:flex;flex-direction:column;gap:6px;min-height:88px;justify-content:center;padding:10px 4px;border:2px solid #cbdad3;border-radius:12px;background:#fff;text-align:center}.attendance-duration-options strong{font-size:17px}.attendance-duration-options small{font-size:11px}.attendance-duration-options input:checked+span{border-color:#17664e;background:#e6f4ee;color:#124936}.attendance-duration-options input:focus-visible+span{outline:3px solid #dca941;outline-offset:2px}
 

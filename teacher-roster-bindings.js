@@ -2,15 +2,25 @@
   'use strict';
   global.createRosterBindings = function ({invoke,session,week,roster,showQuick,current,escapeHtml:esc,toast}) {
     let request = 0, state, busy = false;
-    const label = (count,limit) => (count >= limit ? '已滿' : count ? '已綁定' : '未綁定')+' '+count+'/'+limit;
+    const status = (count,limit) => count >= limit ? '已滿' : count ? '已綁定' : '未綁定';
+    const label = (count,limit) => status(count,limit)+' '+count+'/'+limit;
     function paint() {
       document.querySelectorAll('#rosterList [data-student-action]').forEach(button => {
         const count = state?.counts?.get(button.dataset.studentAction);
         const ready = Number.isInteger(count);
         const text = ready ? label(count,state.limit) : state?.pending ? '讀取綁定中' : '查看綁定';
-        button.textContent = text+' ›';
+        button.textContent = ready ? status(count,state.limit) : state?.pending ? '讀取中' : '查看綁定';
+        if (ready) {
+          const tally = document.createElement('span');
+          tally.className = 'teacher-binding-count';
+          tally.textContent = ' '+count+'/'+state.limit;
+          button.append(tally);
+        }
+        button.append(' ›');
         button.dataset.bound = ready ? count ? 'yes' : 'no' : '';
-        button.setAttribute('aria-label',button.parentNode.querySelector('strong').textContent+'，'+text+'，管理綁定');
+        const name = button.parentNode.querySelector('strong');
+        name.title = name.textContent;
+        button.setAttribute('aria-label',name.textContent+'，'+text+'，管理綁定');
       });
     }
     function call(action,studentId,key) {

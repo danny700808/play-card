@@ -37,6 +37,8 @@ test('teacher has to confirm removing precisely one account before generating an
   await click('remove');
   assert.equal(calls.filter(r=>r.action==='remove').length,1);
   assert.equal(btn.textContent,'未綁定 0/3 ›');
+  assert.equal(btn.getAttribute('aria-label'),'甲，未綁定 0/3，管理綁定');
+  assert.equal(btn.querySelector('.teacher-binding-count').textContent.trim(),'0/3');
   await click('invite');
   const url=new URL(modal.querySelector('input').value);
   assert.equal(url.pathname,'/play-card/student-binding-invite.html');
