@@ -29,23 +29,26 @@ function fixture() {
   }
   return { c, calls, sheets };
 }
-test('roster shortcut opens the same add flow with only the chosen student and keeps the viewed week', () => {
-  const { c, calls, sheets } = fixture();
-  c.startRosterAdd('s1');
-  assert.deepEqual(calls, [['tab', 'schedule'], ['cancel']]);
-  assert.equal(c.weekStart, '2026-10-05');
-  assert.equal(sheets[0].title, '增加一堂課・上課時長');
-  assert.equal(sheets[0].context.subjectId, 'piano');
-  assert.deepEqual(Array.from(sheets[0].context.studentIds), ['s1']);
-  assert.equal(sheets[0].context.target, null);
-  assert.equal(sheets[0].context.action, 'extra_lesson');
+test('roster uses binding management and keeps adding lessons in the calendar', () => {
+  assert.match(source, /teacher-roster-binding/);
+  assert.match(source, /studentBindings\(\)\.open\(student\)/);
+  assert.doesNotMatch(source, /startRosterAdd|teacher-roster-add|＋加一堂課/);
+  assert.match(source, /data-quick-action="extra_lesson"/);
+  const {c}=fixture();
+  assert.equal(c.rosterStudent('missing'),null);
 });
-test('unknown student cannot start an add operation', () => {
-  const { c, calls, sheets } = fixture(); c.startRosterAdd('missing');
-  assert.equal(calls.length, 0); assert.equal(sheets.length, 0);
+test('calendar add flow keeps the selected student and week', () => {
+  const { c, sheets } = fixture();
+  c.beginAddFlow('extra_lesson',{studentIds:['s1']});
+  assert.equal(c.weekStart,'2026-10-05');
+  assert.equal(sheets[0].title,'增加一堂課・上課時長');
+  assert.equal(sheets[0].context.subjectId,'piano');
+  assert.deepEqual(Array.from(sheets[0].context.studentIds),['s1']);
+  assert.equal(sheets[0].context.target,null);
+  assert.equal(sheets[0].context.action,'extra_lesson');
 });
 test('subject and duration choices schedule a visible-date search without creating a lesson', async () => {
-  const { c, calls, sheets } = fixture(); c.startRosterAdd('s1');
+  const { c, calls, sheets } = fixture(); c.beginAddFlow('extra_lesson',{studentIds:['s1']});
   c.beginAddFlow('extra_lesson', { ...sheets[0].context, subjectId: 'piano' });
   assert.equal(sheets[1].title, '增加一堂課・上課時長');
   await c.searchAddAvailability({ ...sheets[1].context, durationMinutes: 60, durationChosen: true });

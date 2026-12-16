@@ -205,9 +205,17 @@ body.teacher-course-app.teacher-more-open{overflow:hidden}
 
 /* Keep the student shortcut between the name and existing actions. */
 .teacher-course-app .teacher-roster-row{grid-template-columns:minmax(0,1fr) auto auto}
-.teacher-course-app .teacher-roster-row>.teacher-roster-add{grid-column:2;grid-row:1;min-height:40px;padding:6px;font-size:11px;white-space:nowrap;color:var(--green);border-color:#a9d0bf;background:#edf8f2}
+.teacher-course-app .teacher-roster-row>.teacher-roster-binding{grid-column:2;grid-row:1;min-height:42px;padding:7px 11px;font-size:14px;white-space:nowrap;color:var(--green);border-color:#a9d0bf;background:#edf8f2;font-variant-numeric:tabular-nums}
+.teacher-course-app .teacher-roster-row>.teacher-roster-binding[data-bound="no"]{background:#fff9ea;color:#875315;border-color:#edd7a8}
+.teacher-quick-actions .binding-sheet{grid-column:1/-1;display:grid;gap:12px;min-width:0;overflow-wrap:anywhere}
+.binding-sheet p{margin:0;line-height:1.65;font-size:15px}
+.binding-sheet small{display:block;font-size:14px;color:#566962}
+.binding-sheet .binding-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:10px;border-bottom:1px solid var(--line)}
+.binding-sheet .binding-pair{display:flex;gap:8px;margin-top:6px}
+.binding-sheet .binding-pair>button{flex:1}
+.binding-sheet input{display:block;width:100%;max-width:100%;min-width:0;box-sizing:border-box;border:1px solid var(--line);background:#fff;color:var(--ink);font-size:16px;padding:10px;border-radius:10px}
 .teacher-course-app .teacher-roster-row>.teacher-roster-actions{grid-column:3;grid-row:1}
-@media(max-width:380px){
+@media(max-width:520px){
 .teacher-course-app .teacher-roster-row{grid-template-columns:minmax(0,1fr) auto}
 .teacher-course-app .teacher-roster-row>.teacher-roster-actions{grid-column:1 / -1;grid-row:2;justify-content:flex-end}
 }

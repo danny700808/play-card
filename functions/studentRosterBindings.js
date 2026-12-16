@@ -1,0 +1,151 @@
+'use strict';
+const crypto = require('node:crypto');
+const { HttpsError } = require('firebase-functions/v2/https');
+const { canonicalStudentId } = require('./courseGroups');
+const { isApprovedActiveBinding, isBlockedBinding } = require('./courseLoginPolicy');
+const LIMIT = 3;
+const DAY = 86400000;
+const BINDINGS = 'coursePortalStudentBindings';
+const INVITES = 'coursePortalStudentInvitations';
+const clean = value => String(value ?? '').trim();
+const digest = raw => crypto.createHash('sha256').update(raw).digest('hex');
+const fail = message => { throw new HttpsError('failed-precondition',message); };
+const expired = () => fail('邀請已過期、已使用或已取消，請向老師索取新的邀請。');
+const available = row => row?.status === 'pending' && row.expiresAt?.toMillis() > Date.now();
+const full = () => fail('這位學生已綁定 3 人，請先取消一個綁定。');
+function members(studentId, groups) {
+  const id = canonicalStudentId(studentId,groups);
+  return [...new Set([id,...(groups.find(g => g.id === id && g.active !== false)?.memberIds || [])])];
+}
+function accounts(docs) {
+  // Older records may describe the same LINE account more than once.
+  const result = new Map();
+  for (const doc of docs) {
+    const row = doc.data();
+    if (row.status !== 'active' || !isApprovedActiveBinding(row)) continue;
+    const key = row.lineUserId ? 'line:'+row.lineUserId : row.authAccountId ? 'account:'+row.authAccountId : 'doc:'+doc.id;
+    if (!result.has(key)) result.set(key,[]);
+    result.get(key).push(doc);
+  }
+  return [...result.values()];
+}
+async function byStudents(db, ids, tx) {
+  const reads = [];
+  for (let i=0;i<ids.length;i+=30) {
+    const query = db.collection(BINDINGS).where('studentId','in',ids.slice(i,i+30));
+    reads.push(tx ? tx.get(query) : query.get());
+  }
+  return (await Promise.all(reads)).flatMap(snapshot => snapshot.docs);
+}
+async function checkInvite(db, raw) {
+  if (!/^[a-f0-9]{64}$/.test(raw)) expired();
+  const id = digest(raw);
+  const snap = await db.collection(INVITES).doc(id).get();
+  if (!available(snap.data())) expired();
+  return {id,studentId:snap.data().studentId};
+}
+async function commitStudent({db,tx,groups,ref,payload,inviteId,FieldValue}) {
+  const studentId = payload.studentId;
+  const ids = members(studentId,groups);
+  const docs = await byStudents(db,ids,tx);
+  const current = await tx.get(ref);
+  const old = current.data();
+  const linked = accounts(docs);
+  if (old && (old.studentId !== studentId || (isBlockedBinding(old) &&
+    !(inviteId && old.status === 'revoked' && old.revokedReason === 'teacher-unbound' && old.approvalStatus === 'revoked')))) {
+    throw new HttpsError('permission-denied','這個帳號已停用，請聯絡柚子樂器。');
+  }
+  const same = linked.some(group => group.some(doc => doc.id === ref.id ||
+    (payload.lineUserId && payload.lineUserId === doc.data().lineUserId) ||
+    (payload.authAccountId && payload.authAccountId === doc.data().authAccountId)));
+  let invite;
+  if (inviteId) {
+    invite = db.collection(INVITES).doc(inviteId);
+    const row = (await tx.get(invite)).data();
+    if (!available(row)) expired();
+    if (ids.length !== 1 || row.studentId !== studentId || !payload.lineUserId) fail('學生資料與老師的邀請不符，請重新確認。');
+    if (same) fail('這個 LINE 已經綁定，請直接使用學生入口。');
+  }
+  if (!same && linked.length >= LIMIT) full();
+  if (invite) tx.update(invite,{status:'used',usedAt:FieldValue.serverTimestamp(),bindingId:ref.id});
+  tx.set(ref,{...payload,revokedReason:null,revokedByTeacherId:null,
+    ...(invite ? {teacherInviteId:inviteId,approvalSource:'teacher-invite-verified'} : {})},{merge:true});
+}
+function masked(row) {
+  const name = Array.from(clean(row.lineDisplayName || row.email));
+  return (row.lineUserId ? 'LINE' : 'Email') + (name.length ? ' · '+name[0]+'＊＊' : '');
+}
+async function rosterBindings({db,FieldValue,Timestamp,session,data,roster,groups,preview}) {
+  const teacherId = session.teacherId;
+  const action = clean(data.action) || 'list';
+  const studentId = clean(data.studentId);
+  const rows = roster.filter(r => r && r.id && r.name);
+  if (action === 'list') {
+    const ids = [...new Set(rows.flatMap(r => members(r.id,groups)))];
+    const docs = await byStudents(db,ids);
+    const map = new Map();
+    for (const doc of docs) {
+      const key = canonicalStudentId(doc.data().studentId,groups);
+      if (!map.has(key)) map.set(key,[]);
+      map.get(key).push(doc);
+    }
+    return {limit:LIMIT,readOnly:preview,counts:rows.map(r => ({id:r.id,
+      count:accounts(map.get(canonicalStudentId(r.id,groups)) || []).length}))};
+  }
+  const student = rows.find(r => r.id === studentId);
+  if (!student) throw new HttpsError('permission-denied','只能管理自己名單內的學生。');
+  const ids = members(studentId,groups);
+  const readOnly = preview || ids.length !== 1 || !student.subjectIds?.length;
+  if (action !== 'detail' && (readOnly || data.confirmed !== true)) {
+    throw new HttpsError('permission-denied','此檢視無法變更綁定，請由授課老師登入後確認。');
+  }
+  const invites = db.collection(INVITES).where('studentId','==',studentId);
+  const activeInvites = snapshot => snapshot.docs.filter(doc => available(doc.data()) && doc.data().teacherId === teacherId);
+  if (action === 'detail') {
+    const [docs,snap] = await Promise.all([byStudents(db,ids),invites.get()]);
+    const linked = accounts(docs);
+    return {readOnly,limit:LIMIT,count:linked.length,
+      accounts:linked.map(group => {const doc=group[0];return {key:digest(doc.id),label:masked(doc.data()),relation:clean(doc.data().relationship)||'本人'};}),
+      invites:activeInvites(snap).map(doc => ({key:doc.id,expires:doc.data().expiresAt.toMillis()}))};
+  }
+  const key = clean(data.key);
+  return db.runTransaction(async tx => {
+    const [docs,snap] = await Promise.all([byStudents(db,ids,tx),tx.get(invites)]);
+    const linked = accounts(docs);
+    const pending = activeInvites(snap);
+    const selected = pending.find(doc => doc.id === key);
+    const now = FieldValue.serverTimestamp();
+    const revoke = doc => tx.update(doc.ref,{status:'revoked',revokedAt:now,revokedByTeacherId:teacherId});
+    if (action === 'remove') {
+      const peers = linked.find(group => group.some(doc => digest(doc.id) === key));
+      if (!peers) fail('綁定已異動，請重新查看。');
+      const sessions = new Map();
+      for (const doc of peers) {
+        for (const field of ['lineUserId','authAccountId']) {
+          const value = doc.data()[field];
+          if (!value) continue;
+          const matches = await tx.get(db.collection('coursePortalSessions').where(field,'==',value));
+          for (const s of matches.docs) if (s.data().role === 'student' && s.data().status === 'active' && s.data().expiresAt?.toMillis() > Date.now()) sessions.set(s.id,s.ref);
+        }
+      }
+      for (const ref of sessions.values()) tx.update(ref,{revokedStudentIds:FieldValue.arrayUnion(studentId)});
+      for (const doc of peers) {
+        tx.update(doc.ref,{status:'revoked',approvalStatus:'revoked',revokedByTeacherId:teacherId,revokedReason:'teacher-unbound',revokedAt:now,updatedAt:now});
+        tx.create(db.collection('coursePortalStudentBindingHistory').doc(),{action:'teacher-unbound',teacherId,studentId,bindingId:doc.id,at:now});
+      }
+      return {ok:true};
+    }
+    if (!['invite','replace','cancel'].includes(action)) fail('未知的綁定操作。');
+    if (action !== 'invite' && !selected) expired();
+    if (action === 'cancel') { revoke(selected);return {ok:true}; }
+    if (linked.length >= LIMIT) full();
+    if (action === 'invite' && pending.length + linked.length >= LIMIT) fail('已有待使用的邀請，請重新產生或取消。');
+    if (action === 'replace') revoke(selected);
+    const raw = crypto.randomBytes(32).toString('hex');
+    const expires = Date.now()+DAY;
+    const ref = db.collection(INVITES).doc(digest(raw));
+    tx.create(ref,{studentId,teacherId,status:'pending',createdAt:now,expiresAt:Timestamp.fromMillis(expires)});
+    return {ok:true,raw,expires,key:ref.id};
+  });
+}
+module.exports = {rosterBindings,commitStudent,checkInvite};

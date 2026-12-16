@@ -900,6 +900,18 @@
     });
   }
 
+  let rosterBindings;
+  function studentBindings() {
+    if (!rosterBindings && typeof global.createRosterBindings === 'function') {
+      rosterBindings = global.createRosterBindings({invoke,session:()=>token,week:()=>weekStart,
+        roster:()=>data.roster,current:()=>quickContext,showQuick,escapeHtml,toast});
+    }
+    return rosterBindings;
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && activeTab === 'students') studentBindings()?.load(true);
+  });
+
   function renderRoster() {
     const query = clean(rosterQuery).toLocaleLowerCase('zh-Hant');
     const rows = data.roster.filter((student) => {
@@ -917,20 +929,13 @@
       return;
     }
     document.getElementById('rosterList').innerHTML = rows.map((student) => {
-      return `<article class="list-row teacher-roster-row"><strong>${escapeHtml(student.name)}</strong><button class="btn teacher-roster-add" type="button" data-student-action="${escapeHtml(student.id)}" aria-label="替${escapeHtml(student.name)}加一堂課">＋加一堂課</button><span class="teacher-roster-actions"><button class="btn primary" type="button" data-view-history="${escapeHtml(student.id)}">課程紀錄</button><button class="btn" type="button" data-edit-student="${escapeHtml(student.id)}">編輯資料</button><button class="btn" type="button" data-bonus-student="${escapeHtml(student.id)}" data-bonus-name="${escapeHtml(student.name)}">教材／商品</button></span></article>`;
+      return `<article class="list-row teacher-roster-row"><strong>${escapeHtml(student.name)}</strong><button class="btn teacher-roster-binding" type="button" data-student-action="${escapeHtml(student.id)}" aria-label="管理${escapeHtml(student.name)}的綁定">查看綁定 ›</button><span class="teacher-roster-actions"><button class="btn primary" type="button" data-view-history="${escapeHtml(student.id)}">課程紀錄</button><button class="btn" type="button" data-edit-student="${escapeHtml(student.id)}">編輯資料</button><button class="btn" type="button" data-bonus-student="${escapeHtml(student.id)}" data-bonus-name="${escapeHtml(student.name)}">教材／商品</button></span></article>`;
     }).join('');
+    studentBindings()?.load();
   }
 
   function rosterStudent(studentId) {
     return data.roster.find((row) => clean(row.id) === clean(studentId)) || null;
-  }
-
-  function startRosterAdd(studentId) {
-    const student = rosterStudent(studentId);
-    if (!student) return;
-    activateTab('schedule');
-    cancelPlanner(true);
-    beginAddFlow('extra_lesson', { studentIds: [student.id] });
   }
 
   function openStudentEdit(studentId) {
@@ -2209,6 +2214,7 @@
   });
   document.getElementById('teacherQuickActions').addEventListener('click', async (event) => {
     const context = quickContext;
+    if (context?.type === 'roster-bindings') return studentBindings().click(event,context);
     const durationConfirm = event.target.closest('[data-confirm-attendance-duration]');
     if (durationConfirm && context && context.type === 'attendance-duration') {
       const minutes = Number(document.querySelector('input[name="attendance-duration"]:checked')?.value);
@@ -2460,7 +2466,9 @@
     }
     const button = event.target.closest('[data-student-action]');
     if (button) {
-      startRosterAdd(button.dataset.studentAction);
+      const student = rosterStudent(button.dataset.studentAction);
+      if (studentBindings()) studentBindings().open(student);
+      else toast('綁定功能未載入，請重新整理。','error');
       return;
     }
     const edit = event.target.closest('[data-edit-student]');

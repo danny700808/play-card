@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <title>學生與家長綁定邀請｜柚子樂器</title>
+  <style>
+    *{box-sizing:border-box}
+    body{margin:0;background:#eff7f2;color:#1a4235;font:16px/1.65 -apple-system,BlinkMacSystemFont,"PingFang TC","Microsoft JhengHei",sans-serif}
+    main{max-width:430px;margin:clamp(28px,10vh,108px) auto 0;padding:0 18px 28px}
+    img{display:block;margin:0 auto 24px;width:148px;max-height:76px;object-fit:contain}
+    section{padding:28px 22px;background:#fff;border-radius:20px;border:1px solid #dbe9e0;box-shadow:0 8px 24px #19372d08}
+    h1{font-size:23px;text-align:center;margin:0 0 12px;letter-spacing:.03em}
+    p{margin:0 0 22px;color:#40594e}
+    button{background:#147c46;color:white;border:0;border-radius:12px;padding:14px 8px;width:100%;font:inherit;font-weight:700;cursor:pointer}
+    button:disabled{opacity:.6}
+    small{font-size:14px;color:#597368;display:block;text-align:center;margin-top:18px}
+    #message:not(:empty){display:block;color:#9c4427;margin-top:14px}
+    a{color:#17654a;text-underline-offset:4px}
+  </style>
+</head>
+<body>
+  <main>
+    <img src="yuzu-logo-green.png" alt="柚子樂器">
+    <section>
+      <h1>學生與家長綁定邀請</h1>
+      <p>請用您自己的 LINE 登入，填寫學生的姓名、留存電話，再完成 Email 驗證。</p>
+      <button type="button" id="accept">使用 LINE 登入並綁定</button>
+      <div id="message" role="alert"></div>
+      <small>每份邀請僅限一人使用，請勿轉傳。</small>
+    </section>
+    <small>已經綁定了嗎？ <a href="student-course-portal.html">進入學生入口</a></small>
+  </main>
+  <script src="config.js?v=20260919-taiwan-storage-v3"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-functions-compat.js"></script>
+  <script src="course-portal-common.js?v=20261009-duration-v1"></script>
+  <script>
+    (() => {
+      const invite = location.hash.slice(1);
+      const accept = document.getElementById('accept');
+      const message = document.getElementById('message');
+      if (!/^[0-9a-f]{64}$/.test(invite)) {
+        accept.disabled = true;
+        message.textContent = '邀請連結不完整，請重新開啟老師傳來的連結。';
+        return;
+      }
+      accept.addEventListener('click',async () => {
+        if (accept.disabled) return;
+        accept.disabled = true;
+        message.textContent = '';
+        try {
+          const result = await window.CoursePortal.call('coursePortalStartLineLogin',{
+            type:'student',linkAnother:true,studentInvite:invite
+          });
+          const url = new URL(result.authorizationUrl);
+          if (url.origin !== 'https://access.line.me') throw new Error('LINE 登入暫時無法使用。');
+          location.assign(url.href);
+        } catch (error) {
+          message.textContent = error.message || '目前無法連線，請稍後再試。';
+          accept.disabled = false;
+        }
+      });
+      window.addEventListener('pageshow',() => {accept.disabled=false;});
+    })();
+  </script>
+</body>
+</html>

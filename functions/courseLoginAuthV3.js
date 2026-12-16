@@ -97,13 +97,16 @@ async function startLineLogin(data) {
   if (!type) throw new HttpsError('invalid-argument', '不支援的入口類型。');
   if (type === 'unified' && !/^[a-f0-9]{64}$/.test(clean(data.challenge))) throw new HttpsError('invalid-argument','登入驗證資料不完整，請重新開啟入口。');
 
+  const invite = type === 'student' && data.studentInvite
+    ? await require('./studentRosterBindings').checkInvite(db,clean(data.studentInvite)) : null;
   const state = randomToken(32);
   const expiresAt = Timestamp.fromMillis(Date.now() + LINE_OAUTH_STATE_TTL_MS);
   await db.collection('coursePortalLineOAuthStates').doc(hash(state)).set({
     type,
     forceEmployeeLink: type === 'unified' && data.forceEmployeeLink === true,
     challenge: type === 'unified' ? clean(data.challenge) : '',
-    linkAnother: type === 'student' && data && data.linkAnother === true,
+    linkAnother: type === 'student' && (Boolean(invite) || data.linkAnother === true),
+    ...(invite ? {studentInvite:invite} : {}),
     stateHint: state.slice(-6),
     status: 'pending',
     flowVersion: 3,
@@ -229,11 +232,12 @@ async function issueAccessToken({ type, profile, binding }) {
   return raw;
 }
 
-async function issueSetupToken(type, profile) {
+async function issueSetupToken(type, profile, inviteId) {
   const raw = randomToken(36);
   const expiresAt = Timestamp.fromMillis(Date.now() + LINE_SETUP_TTL_MS);
   await db.collection('coursePortalLineSetupTokens').doc(hash(raw)).set({
     type,
+    ...(type === 'student' && inviteId ? {inviteId} : {}),
     lineUserId: profile.lineUserId,
     lineDisplayName: profile.lineDisplayName,
     linePictureUrl: profile.linePictureUrl,
@@ -373,7 +377,10 @@ async function lineLoginCallback(req, res) {
       profile,
       type
     );
-    const decision = decideLineLoginBinding(type, allBindings);
+    const invite = type === 'student' && stateRow.studentInvite;
+    const decision = invite ? decideLineLoginBinding(type, allBindings.filter(row =>
+      !(row.studentId === invite.studentId && row.revokedReason === 'teacher-unbound' &&
+        row.status === 'revoked' && row.approvalStatus === 'revoked'))) : decideLineLoginBinding(type, allBindings);
 
     if (['pending', 'blocked', 'conflict'].includes(decision.action)) {
       const message = decision.action === 'pending'
@@ -395,7 +402,8 @@ async function lineLoginCallback(req, res) {
     }
 
     let redirectUrl = '';
-    if (decision.action === 'login' && stateRow.linkAnother !== true) {
+    if (decision.action === 'login' && (stateRow.linkAnother !== true ||
+        (invite && decision.identities.includes(invite.studentId)))) {
       const accessToken = await issueAccessToken({
         type,
         profile,
@@ -407,7 +415,7 @@ async function lineLoginCallback(req, res) {
         access: accessToken
       });
     } else {
-      const setupToken = await issueSetupToken(type, profile);
+      const setupToken = await issueSetupToken(type, profile, invite && invite.id);
       redirectUrl = portalEntryUrl({
         method: 'line',
         role: type,

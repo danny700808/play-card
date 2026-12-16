@@ -1503,8 +1503,15 @@ async function completeRegularAccount(source) {
       createdAtText: nowText()
     }, { merge: true });
   }
-  batch.set(bindingRef, payload, { merge: true });
-  await batch.commit();
+  if (type === 'student') {
+    const groups = await readCourseGroups();
+    await db.runTransaction(tx => require('./studentRosterBindings').commitStudent({
+      db,tx,groups,ref:bindingRef,payload,FieldValue
+    }));
+  } else {
+    batch.set(bindingRef, payload, { merge: true });
+    await batch.commit();
+  }
   if (!approved) {
     await queueBindingApprovalNotices(Object.assign({}, previous, payload, {
       id: bindingId,
@@ -2059,7 +2066,8 @@ async function completeVerifiedLineRegistration(data) {
   const previous = previousBinding.exists ? previousBinding.data() || {} : {};
   if (
     ['revoked', 'rejected'].includes(clean(previous.status)) &&
-    !isRecoverableUnboundBinding(previous) && previous.revokedReason !== 'peer-unbound'
+    !isRecoverableUnboundBinding(previous) && previous.revokedReason !== 'peer-unbound' &&
+    !(type === 'student' && setup.inviteId && previous.revokedReason === 'teacher-unbound' && previous.status === 'revoked')
   ) {
     throw new HttpsError('permission-denied', '這個入口帳號目前已停用，請聯絡柚子樂器協助恢復。');
   }
@@ -2106,6 +2114,23 @@ async function completeVerifiedLineRegistration(data) {
   }
   if (type === 'renter') payload.renterId = renterId;
 
+  const studentGroups = type === 'student' ? await readCourseGroups() : [];
+  if (type === 'student' && setup.inviteId) {
+    const invite = (await db.collection('coursePortalStudentInvitations').doc(setup.inviteId).get()).data();
+    const teacherId = clean(invite && invite.teacherId);
+    if (!teacherId || invite.studentId !== targetId || invite.status !== 'pending' || asMillis(invite.expiresAt) <= Date.now()) {
+      throw new HttpsError('failed-precondition','邀請已失效或學生資料不符，請向老師確認。');
+    }
+    const today = currentTaipeiDay();
+    const [bundle,teachers] = await Promise.all([
+      scheduleBundle(today,addDays(today,6),teacherId,{teacherHome:true}),
+      db.collection('coursePortalTeacherBindings').where('teacherId','==',teacherId).get()
+    ]);
+    if (!bundle.maps.teachers[teacherId] || !teachers.docs.some(doc => doc.data().status === 'active') ||
+        !teacherFollowupSnapshot(bundle,teacherId).roster.some(s => s.id === targetId && s.subjectIds.length)) {
+      throw new HttpsError('permission-denied','授課資料已變更，請向現在的授課老師索取邀請。');
+    }
+  }
   await db.runTransaction(async (tx) => {
     const currentSetup = await tx.get(setupRef);
     const current = currentSetup.exists ? currentSetup.data() || {} : null;
@@ -2128,7 +2153,13 @@ async function completeVerifiedLineRegistration(data) {
       };
       tx.set(db.collection('coursePortalRenters').doc(renterId), renterProfile, { merge: true });
     }
-    tx.set(bindingRef, payload, { merge: true });
+    if (type === 'student') {
+      await require('./studentRosterBindings').commitStudent({
+        db,tx,groups:studentGroups,ref:bindingRef,payload,inviteId:current.inviteId,FieldValue
+      });
+    } else {
+      tx.set(bindingRef, payload, { merge: true });
+    }
     tx.set(setupRef, {
       status: 'used',
       targetId,
@@ -5474,6 +5505,19 @@ async function teacherScheduleLabels(events,teacherId,options){
 
 async function teacherPortalData(data) {
   const session = await requireSession(data, ['teacher']);
+  if (data.studentBindings === true) {
+    // Rebuild scope on the server. An old week or a client-supplied ID cannot grant write access.
+    const today = currentTaipeiDay();
+    const start = !data.action || data.action === 'list' ? dateKey(data.weekStart) || today : today;
+    const [bundle,groups] = await Promise.all([
+      scheduleBundle(start,addDays(start,6),session.teacherId,{teacherHome:true}),readCourseGroups()
+    ]);
+    if (!bundle.maps.teachers[session.teacherId]) throw new HttpsError('permission-denied','無法確認授課老師。');
+    const {roster} = teacherFollowupSnapshot(bundle,session.teacherId);
+    return require('./studentRosterBindings').rosterBindings({
+      db,FieldValue,Timestamp,session,data,roster,groups,preview:Boolean(mobilePreviewContext.current())
+    });
+  }
   if (data.reminderSettings === true) {
     const ref = db.collection('coursePortalTeacherReminderSettings').doc(session.teacherId);
     if (data.save === true) {
