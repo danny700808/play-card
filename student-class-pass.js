@@ -93,6 +93,11 @@
       const next = own.filter(r=>!r.targetPeriodId && !list.some(p=>Number(p.periodNo)===Number(r.nextPeriodNo)));
       const actions = host.querySelector('.pass-actions');
       actions.innerHTML = next.map(r => {
+        if (r.prepaySourceId) {
+          if (r.status==='pending_review' || r.status==='onsite_pending') return '<p class="pass-info">預繳 '+Number(r.prepayCount)+' 期 · 待確認</p>';
+          if (r.status!=='needs_resubmission' && own.some(item=>item.targetPeriodId && ['payment_due','needs_resubmission'].includes(item.status))) return '';
+          return '<button type="button" class="btn soft" data-pay-tuition="'+escape(r.id)+'">'+(r.status==='needs_resubmission'?'重新回報預繳':'預繳學費')+'</button>';
+        }
         const title = r.status==='pending_review' ? '待確認' : r.status==='onsite_pending' ? '待現場繳費' : '';
         return title ? `<p class="pass-info">下一期學費 · ${title}</p>` :
           `<button class="btn primary" type="button" data-pay-tuition="${escape(r.id)}">${r.status==='needs_resubmission'?'重新回報':'預繳下一期'}　${money(r.remainingAmount??r.expectedAmount)}</button>`;

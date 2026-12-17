@@ -202,7 +202,7 @@ assert(teacherPortal.includes('寄送四碼驗證碼'), '老師 LINE 首次註�
 assert(studentPortal.includes('StudentClassPass.render') && studentPass.includes('data-pay-tuition') && studentPass.includes('馬上繳費'));
 assert(studentPortal.includes('id="tuitionPaymentModal"'), '學生入口缺少繳費方式視窗');
 assert(studentPortal.includes('name="paymentMethod" value="bank_transfer"'), '學生入口缺少轉帳繳費選項');
-assert(studentPortal.includes('name="paymentMethod" value="onsite"'), '學生入口缺少現場繳費選項');
+assert(!studentPortal.includes('value="onsite"') && studentPortal.includes('門市現場繳費'), '現場繳費只顯示說明');
 assert(studentPortal.includes('id="tuitionReceiptFile"'), '學生入口缺少匯款截圖上傳');
 assert(studentPortal.includes('28881010149129'), '學生入口缺少既有台新銀行帳號 fallback');
 assert(studentPortal.includes('coursePortalStudentSubmitTuitionPayment'), '學生繳費資料未連接後端');

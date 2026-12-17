@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="student-navigation.css?v=20260910-tab-colors-v1">
   <link rel="stylesheet" href="student-class-pass.css?v=20261217-pass-1">
   <link rel="stylesheet" href="student-pass-tabs.css?v=20261217-pass-1">
+  <link rel="stylesheet" href="student-payment.css?v=20261217-1">
 </head>
 <body class="clean-portal-ui student-parent-app">
   <main class="portal-shell">
@@ -68,48 +69,60 @@
     </section>
 
     <section class="modal hidden" id="tuitionPaymentModal" role="dialog" aria-modal="false" aria-labelledby="tuitionPaymentModalTitle">
-      <div class="card modal-panel tuition-payment-modal-panel">
-        <div class="section-title">
-          <div><h2 id="tuitionPaymentModalTitle">繳交學費</h2><p class="muted" id="tuitionPaymentModalSubtitle"></p></div>
-          <button class="btn soft" type="button" data-close-tuition-payment>關閉</button>
+      <div class="modal-panel payment-sheet">
+        <div class="pay-row pay-head">
+          <button type="button" id="checkoutBack" hidden>‹ 返回</button>
+          <h2 id="tuitionPaymentModalTitle" tabindex="-1">繳交學費</h2>
+          <button type="button" data-close-tuition-payment>關閉</button>
         </div>
-        <div class="tuition-payment-summary" id="tuitionPaymentSummary"></div>
-        <form class="stack" id="tuitionPaymentForm">
-          <div class="payment-method-grid">
-            <label class="payment-method-choice">
-              <input type="radio" name="paymentMethod" value="bank_transfer" checked>
-              <span><strong>轉帳繳費</strong><small>依下方帳戶轉帳後，再填寫匯款資料</small></span>
-            </label>
-            <label class="payment-method-choice">
-              <input type="radio" name="paymentMethod" value="onsite">
-              <span><strong>到教室付款</strong><small>到教室時繳費，由教室確認收款</small></span>
-            </label>
+        <div id="tuitionPaymentModalSubtitle"></div>
+        <div id="chooseFees">
+          <div id="checkoutReviewNote" hidden></div>
+          <div id="unpaidGroup">
+            <div class="pay-row"><strong id="unpaidLabel">未繳期別</strong><button id="paySelectAll" type="button">全選</button></div>
+            <div id="unpaidTerms" role="group" aria-label="未繳期別"></div>
           </div>
-          <section class="stack" id="bankTransferPanel">
-            <div class="tuition-bank-card">
-              <div class="pay-title">匯款資訊</div>
-              <div class="bank-line"><span>銀行</span><strong id="tuitionBankName">—</strong></div>
-              <div class="bank-line"><span>銀行代碼</span><strong id="tuitionBankCode">—</strong></div>
-              <div class="bank-line"><span>分行</span><strong id="tuitionBankBranch">—</strong></div>
-              <div class="bank-line"><span>戶名</span><strong id="tuitionBankAccountName">—</strong></div>
-              <div class="bank-line account-line"><span>帳號</span><strong id="tuitionBankAccount">—</strong></div>
-              <button class="btn soft" id="copyTuitionAccount" type="button">複製帳號</button><figure class="tuition-payment-qr"><div class="payment-qr-frame"><img src="assets/tuition-payment-account-20260910.jpg" alt="柚子樂器收款 QR Code" loading="lazy"></div><figcaption>收款 QR Code</figcaption></figure>
+          <div id="advanceGroup" class="pay-row">
+            <label><input type="checkbox" id="addAdvance">增加預繳</label>
+            <div class="pay-row pay-step">
+              <button type="button" id="lessAdvance" aria-label="減少預繳一期">−</button>
+              <output id="advanceCount">0 期</output>
+              <button type="button" id="moreAdvance" aria-label="增加預繳一期">＋</button>
             </div>
-            <section class="transfer-details"><h3>轉帳完成後，請填寫</h3><p>以下請填寫您這次的匯款資料，供教室核對。</p><div class="grid two">
-              <div class="field"><label for="transferDate">匯款日期</label><input type="date" id="transferDate" name="transferDate" required></div>
-              <div class="field"><label for="transferLast5">匯出帳號末五碼</label><input type="text" id="transferLast5" name="transferLast5" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" placeholder="請輸入 5 碼" required></div>
+          </div>
+          <div id="tuitionPaymentSummary" aria-live="polite"></div>
+          <div id="bankTransferPanel">
+            <div class="pay-row"><strong>銀行轉帳</strong><button type="button" id="showCheckoutQR"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 2h6v6H2zM12 2h6v6h-6zM2 12h6v6H2zM12 11v4h4v3m2-6h-2m-4 6h1"/></svg>QR Code</button></div>
+            <div class="pay-bank">
+              <div><span id="tuitionBankName"></span>（<span id="tuitionBankCode"></span>）<span id="tuitionBankBranch"></span></div>
+              <div>戶名　<span id="tuitionBankAccountName"></span></div>
+              <div class="pay-row"><strong id="tuitionBankAccount"></strong><button type="button" id="copyTuitionAccount">複製帳號</button></div>
             </div>
-            <div class="field">
-              <label for="tuitionReceiptFile">上傳匯款截圖</label>
-              <input type="file" id="tuitionReceiptFile" accept="image/*">
-              <small class="muted">只供主管核對款項，不會公開顯示。</small>
-            </div>
-            <img class="tuition-receipt-preview hidden" id="tuitionReceiptPreview" alt="匯款截圖預覽"></section>
-          </section>
-          <section class="notice hidden" id="onsitePaymentPanel">
-            <h3>到教室付款</h3><p>請於到教室時繳費，由教室確認收款。您不需要先送出付款申請；教室確認收款後，系統才會顯示已繳費。</p><button class="btn soft" type="button" data-close-tuition-payment>我知道了</button>
-          </section>
-          <div class="parent-submit-area" id="tuitionSubmitArea"><p>確認匯款資料與截圖後再送出，教室將協助核對款項。</p><button class="btn primary" type="submit" id="submitTuitionPayment">送出匯款資料</button></div>
+            <button type="button" class="pay-primary" id="reportTransfer">回報匯款</button>
+          </div>
+          <p id="onsitePaymentPanel"><strong>門市現場繳費</strong>　直接至櫃檯繳費即可。</p>
+        </div>
+        <div id="checkoutQR" hidden>
+          <figure class="tuition-payment-qr"><div class="payment-qr-frame"><img src="assets/tuition-payment-account-20260910.jpg" alt="柚子樂器收款 QR Code" loading="lazy"></div>
+            <figcaption id="qrAccount"></figcaption></figure>
+          <button type="button" class="pay-primary" id="qrReport">回報匯款</button>
+        </div>
+        <form id="tuitionPaymentForm" hidden>
+          <input type="hidden" name="paymentMethod" value="bank_transfer">
+          <div class="pay-form-fields">
+            <label>匯款日期<input name="transferDate" id="transferDate" type="date" required></label>
+            <label>匯款時間（約）<input name="transferTime" type="time" required></label>
+            <label>匯款人姓名<input name="payerName" maxlength="60" autocomplete="name" required></label>
+            <label>帳號末五碼<input name="transferLast5" id="transferLast5" type="text" inputmode="numeric" maxlength="5" minlength="5" pattern="[0-9]{5}" required></label>
+          </div>
+          <strong class="proof-heading">匯款照片或截圖</strong>
+          <div class="pay-row pay-proof">
+            <label for="tuitionReceiptFile">選擇照片<input type="file" id="tuitionReceiptFile" accept="image/*"></label>
+            <label for="tuitionCamera">拍照<input type="file" id="tuitionCamera" accept="image/*" capture="environment"></label>
+            <img class="hidden" id="tuitionReceiptPreview" alt="匯款照片">
+          </div>
+          <div class="pay-row pay-amount"><span>匯款金額</span><strong id="reportedTotal"></strong></div>
+          <button class="pay-primary" type="submit" id="submitTuitionPayment">送出匯款資料</button>
         </form>
       </div>
     </section>
@@ -119,7 +132,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-functions-compat.js"></script>
 <script src="course-lesson-units.js?v=20261009-duration-v1"></script>
-  <script src="student-class-pass.js?v=20261217-pass-1"></script>
+  <script src="student-class-pass.js?v=20261217-checkout-1"></script>
   <script src="course-portal-common.js?v=20261009-duration-v1"></script>
   <script>
   (function () {
@@ -158,7 +171,7 @@
 
     function activeTuitionPayments() {
       const activeStatuses = new Set(['payment_due', 'pending_review', 'onsite_pending', 'needs_resubmission']);
-      return (((data || {}).tuitionPayment || {}).requests || [])
+      return (data?.tuitionPayment?.checkout || data?.tuitionPayment?.requests || [])
         .filter((row) => row.studentId === studentId && row.active !== false && activeStatuses.has(row.status))
         .sort((left, right) => Number(left.nextPeriodNo || 0) - Number(right.nextPeriodNo || 0));
     }
@@ -176,81 +189,111 @@
       }).format(new Date());
     }
 
+    const payEl = id => document.getElementById(id);
+    const payMoney = n => 'NT$' + Number(n).toLocaleString('zh-TW');
+    const paymentForm = payEl('tuitionPaymentForm');
+    let advanceCount = 0, paymentCart = null, reporting = false;
     function selectedTuitionPayment() {
-      return ((((data || {}).tuitionPayment || {}).requests || [])
-        .find((row) => row.id === activeTuitionPaymentId)) || {};
+      return activeTuitionPayments().find(row=>row.id===activeTuitionPaymentId);
     }
 
-    function newSystemPeriodNumber(request) {
-      const savedNumber = Number(request.nextSystemPeriodNo || 0);
-      if (savedNumber > 0) return savedNumber;
-      const periods = (((data || {}).periods || []))
-        .filter((row) => row.studentId === request.studentId)
-        .sort((left, right) => Number(left.periodNo || 0) - Number(right.periodNo || 0));
-      let index = periods.findIndex((row) =>
-        Number(row.periodNo || 0) === Number(request.nextPeriodNo || 0) &&
-        (!request.subjectId || row.subjectId === request.subjectId)
-      );
-      if (index < 0) {
-        index = periods.findIndex((row) =>
-          Number(row.periodNo || 0) === Number(request.nextPeriodNo || 0)
-        );
+    function newSystemPeriodNumber(row) {
+      if (row.nextSystemPeriodNo) return Number(row.nextSystemPeriodNo);
+      const own = data.periods.filter(p=>(!p.studentId||p.studentId===studentId) && p.subjectId===row.subjectId).sort((a,b)=>a.periodNo-b.periodNo);
+      const index=own.findIndex(p=>p.id===row.targetPeriodId);
+      return Number(own[index]?.systemPeriodNo || (index>=0?index+1:own.length+1));
+    }
+    function paymentStage(stage) {
+      payEl('chooseFees').hidden=stage!=='choose';
+      payEl('checkoutQR').hidden=stage!=='qr';
+      paymentForm.hidden=stage!=='report';
+      payEl('checkoutBack').hidden=stage==='choose';
+      const heading=payEl('tuitionPaymentModalTitle');
+      heading.textContent={choose:'繳交學費',qr:'收款 QR Code',report:'回報匯款'}[stage];
+      heading.focus({preventScroll:true});
+      heading.closest('.modal-panel').scrollTop=0;
+      if(stage==='report') {
+        const now=new Date();
+        const date=paymentForm.elements.transferDate;
+        date.max=taipeiToday();
+        if (!date.value) date.value=date.max;
+        if (!paymentForm.elements.transferTime.value) paymentForm.elements.transferTime.value=
+          new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Taipei',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(now);
       }
-      if (index >= 0) return index + 1;
-      const currentIndex = periods.findIndex((row) =>
-        Number(row.periodNo || 0) === Number(request.currentPeriodNo || 0)
-      );
-      return currentIndex >= 0 ? currentIndex + 2 : 1;
     }
-
-    function toggleTuitionPaymentMethod() {
-      const method = document.querySelector('[name="paymentMethod"]:checked').value;
-      document.getElementById('bankTransferPanel').classList.toggle('hidden', method !== 'bank_transfer');
-      document.getElementById('onsitePaymentPanel').classList.toggle('hidden', method !== 'onsite');
-      document.getElementById('tuitionSubmitArea').hidden = method !== 'bank_transfer';
-      document.getElementById('submitTuitionPayment').disabled = method !== 'bank_transfer';
-      document.querySelectorAll('#bankTransferPanel input').forEach(input => { input.disabled = method !== 'bank_transfer'; });
+    function updateCart(count) {
+      if (!paymentCart) return;
+      const {dues,advance}=paymentCart;
+      const checks=[...payEl('unpaidTerms').querySelectorAll('input')];
+      const picked=dues.filter((_,index)=>checks[index].checked);
+      advanceCount=advance ? Math.max(0,Math.min(100-picked.length,count)) : 0;
+      payEl('addAdvance').checked=advanceCount>0;
+      payEl('lessAdvance').disabled=advanceCount<=0;
+      payEl('moreAdvance').disabled=advanceCount+picked.length>=100;
+      payEl('advanceCount').textContent=advanceCount+' 期';
+      payEl('paySelectAll').textContent=picked.length===dues.length?'取消全選':'全選';
+      const extra=advanceCount*Number(advance?.expectedAmount||0);
+      const amount=picked.reduce((sum,r)=>sum+Number(r.remainingAmount??r.expectedAmount),extra);
+      paymentCart.picked=picked;
+      paymentCart.amount=amount;
+      const n=picked.length+advanceCount;
+      const label='未繳 '+picked.length+' 期 ＋ 預繳 '+advanceCount+' 期';
+      payEl('tuitionPaymentSummary').innerHTML='<div><b>本次合計 · '+n+' 期</b><small>'+label+'</small></div><strong>'+payMoney(amount)+'</strong>';
+      payEl('reportedTotal').textContent=payMoney(amount);
+      payEl('qrAccount').textContent=payEl('tuitionBankAccount').textContent+'　'+payMoney(amount);
+      for(const id of ['reportTransfer','showCheckoutQR','qrReport']) payEl(id).disabled=!(amount>0 && n<=100);
     }
+    payEl('paySelectAll').onclick=()=>{
+      const checks=[...payEl('unpaidTerms').querySelectorAll('input')];
+      const all=checks.every(c=>c.checked);
+      checks.forEach(c=>c.checked=!all);
+      updateCart(advanceCount);
+    };
+    payEl('unpaidTerms').onchange=()=>updateCart(advanceCount);
+    payEl('addAdvance').onchange=e=>updateCart(e.target.checked?1:0);
+    payEl('lessAdvance').onclick=()=>updateCart(advanceCount-1);
+    payEl('moreAdvance').onclick=()=>updateCart(advanceCount+1);
+    payEl('showCheckoutQR').onclick=()=>paymentStage('qr');
+    payEl('checkoutBack').onclick=()=>paymentStage('choose');
+    payEl('reportTransfer').onclick=payEl('qrReport').onclick=()=>paymentStage('report');
 
     function openTuitionPayment(id) {
       paymentVersion++;
-      activeTuitionPaymentId = id;
-      tuitionReceiptDataUrl = '';
-      const row = selectedTuitionPayment();
-      if (!row.id || !['payment_due','needs_resubmission'].includes(row.status) || row.active === false) return;
-      if (!tuitionPaymentMatchesSelection(row)) {
-        activeTuitionPaymentId = '';
-        P.toast('請先選擇此筆繳費所屬的學生與科目。', 'error');
-        return;
-      }
-      const bank = ((data || {}).tuitionPayment || {}).bank || {};
-      document.getElementById('tuitionPaymentModalSubtitle').textContent =
-        [data.students.find(s=>s.id===studentId)?.name, row.subjectName].filter(Boolean).join(' · ');
-      document.getElementById('tuitionPaymentSummary').innerHTML = `
-        <span>期別</span><strong>第 ${newSystemPeriodNumber(row)} 期</strong>
-        <span>堂數</span><strong>${Number(row.lessonCount || 4)} 堂</strong>
-        <span>應繳金額</span><strong>${Number(row.remainingAmount ?? row.expectedAmount ?? 0).toLocaleString('zh-TW')} 元</strong>`;
-      document.getElementById('tuitionBankName').textContent = bank.bankName || '台新國際商業銀行';
-      document.getElementById('tuitionBankCode').textContent = bank.bankCode || '812';
-      document.getElementById('tuitionBankBranch').textContent =
-        [bank.branchName, bank.branchCode].filter(Boolean).join('（') + (bank.branchCode ? '）' : '');
-      document.getElementById('tuitionBankAccountName').textContent = bank.accountName || '黃銘廷';
-      document.getElementById('tuitionBankAccount').textContent = bank.accountNumber || '28881010149129';
-      const form = document.getElementById('tuitionPaymentForm');
-      form.reset();
-      form.elements.paymentMethod.value = row.paymentMethod === 'onsite' ? 'onsite' : 'bank_transfer';
-      form.elements.transferDate.value = row.transferDate || taipeiToday();
-      form.elements.transferDate.max = taipeiToday();
-      form.elements.transferLast5.value = row.transferLast5 || '';
-      document.getElementById('tuitionReceiptPreview').src = '';
-      document.getElementById('tuitionReceiptPreview').classList.add('hidden');
-      toggleTuitionPaymentMethod();
-      document.getElementById('tuitionPaymentModal').classList.remove('hidden');
+      activeTuitionPaymentId=id;
+      const row=selectedTuitionPayment();
+      const rows=activeTuitionPayments().filter(r=>tuitionPaymentMatchesSelection(r) && ['payment_due','needs_resubmission'].includes(r.status));
+      if (!row || !rows.some(r=>r.id===id)) return;
+      const advance=rows.find(r=>r.prepaySourceId);
+      const dues=data.tuitionPayment.checkout ? rows.filter(r=>r.targetPeriodId) : [row];
+      paymentCart={dues,advance};
+      paymentForm.reset();
+      tuitionReceiptDataUrl='';
+      payEl('tuitionReceiptPreview').classList.add('hidden');
+      payEl('tuitionReceiptPreview').removeAttribute('src');
+      paymentForm.elements.payerName.value=row.studentName||data.students.find(s=>s.id===studentId)?.name||'';
+      payEl('tuitionPaymentModalSubtitle').textContent=paymentForm.elements.payerName.value+' · '+(row.subjectName||'課程');
+      payEl('checkoutReviewNote').textContent=row.reviewNote||'';
+      payEl('checkoutReviewNote').hidden=!row.reviewNote;
+      payEl('advanceGroup').hidden=!advance;
+      payEl('unpaidGroup').hidden=!dues.length;
+      payEl('unpaidLabel').textContent=dues.length>1?'未繳期別（'+dues.length+' 期）':'未繳期別';
+      payEl('paySelectAll').hidden=dues.length<2;
+      payEl('unpaidTerms').innerHTML=dues.map(r=>'<label><input type="checkbox" '+(r.id===id?'checked':'')+'><span>第 '+newSystemPeriodNumber(r)+' 期</span><b>'+payMoney(r.remainingAmount??r.expectedAmount)+'</b></label>').join('');
+      const bank=data.tuitionPayment.bank||{};
+      payEl('tuitionBankName').textContent=bank.bankName||'台新國際商業銀行';
+      payEl('tuitionBankCode').textContent=bank.bankCode||'812';
+      payEl('tuitionBankBranch').textContent=(bank.branchName||'敦南分行')+' '+(bank.branchCode||'0023');
+      payEl('tuitionBankAccountName').textContent=bank.accountName||'黃銘廷';
+      payEl('tuitionBankAccount').textContent=bank.accountNumber||'28881010149129';
+      payEl('showCheckoutQR').hidden=payEl('tuitionBankAccount').textContent!=='28881010149129' || payEl('tuitionBankCode').textContent!=='812';
+      updateCart(advance===row ? Number(row.prepayCount||1) : 0);
+      payEl('tuitionPaymentModal').classList.remove('hidden');
       document.body.classList.add('student-payment-open');
-      document.querySelector('#tuitionPaymentModal .modal-panel').scrollTop = 0;
+      paymentStage('choose');
     }
 
     function closeTuitionPayment() {
+      paymentCart=null;
       paymentVersion++;
       document.getElementById('tuitionPaymentModal').classList.add('hidden');
       document.body.classList.remove('student-payment-open');
@@ -315,10 +358,12 @@
       loadPass(student,version);
     }
 
-    async function loadPass(student,version) {
+    let passRequest = 0;
+    async function loadPass(student,version,refresh=false) {
+      const request = ++passRequest;
       const host = document.getElementById('studentCourseHistory');
-      host.innerHTML='<p class="pass-info">正在讀取上課證…</p>';
-      const current = () => version===studentLoadVersion && student.id===studentId;
+      if (!refresh) host.innerHTML='<p class="pass-info">正在讀取上課證…</p>';
+      const current = () => request===passRequest && version===studentLoadVersion && student.id===studentId && !(refresh&&paymentCart);
       const query = {sessionToken:token,studentId:student.id};
       try {
         const payload = await P.call('coursePortalLessonHistory',{...query,includeTuitionPayment:true,studentPass:true});
@@ -342,6 +387,20 @@
       }
     }
 
+
+    // Recheck pending transfers on return from LINE, or when returning to the pass.
+    let lastCheck=0;
+    function refreshPendingPass() {
+      if (document.hidden || paymentCart || !studentId || Date.now()-lastCheck<3000 ||
+          !document.querySelector('[data-tab=courses].active') ||
+          !activeTuitionPayments().some(r=>r.status==='pending_review')) return;
+      const student=data.students.find(s=>s.id===studentId);
+      if (!student) return;
+      lastCheck=Date.now();
+      loadPass(student,studentLoadVersion,true);
+    }
+    document.addEventListener('visibilitychange',refreshPendingPass);
+    window.addEventListener('pageshow',e=>{if(e.persisted) refreshPendingPass();});
 
     async function showBindingAccounts() {
       const host = document.getElementById('bindingAccounts');
@@ -463,9 +522,6 @@
       const button = event.target.closest('[data-pay-tuition]');
       if (button) openTuitionPayment(button.dataset.payTuition);
     });
-    document.querySelectorAll('[name="paymentMethod"]').forEach((input) => {
-      input.addEventListener('change', toggleTuitionPaymentMethod);
-    });
     document.querySelectorAll('[data-close-tuition-payment]').forEach((button) => {
       button.addEventListener('click', closeTuitionPayment);
     });
@@ -478,10 +534,12 @@
         P.toast(`請手動複製帳號：${account}`, 'error');
       }
     });
-    document.getElementById('tuitionReceiptFile').addEventListener('change', async (event) => {
+    for (const fileId of ['tuitionReceiptFile','tuitionCamera']) payEl(fileId).addEventListener('change', async (event) => {
+      const input = event.currentTarget;
+      if (!input.files?.length) return;
       const version = ++paymentVersion;
       tuitionReceiptDataUrl = '';
-      const input = event.currentTarget;
+      payEl(fileId==='tuitionCamera'?'tuitionReceiptFile':'tuitionCamera').value='';
       const preview = document.getElementById('tuitionReceiptPreview');
       preview.classList.add('hidden');
       try {
@@ -503,7 +561,7 @@
       event.preventDefault();
       const form = event.currentTarget;
       const method = form.elements.paymentMethod.value;
-      if (method !== 'bank_transfer') return;
+      if (reporting || form.hidden || !paymentCart?.amount || method !== 'bank_transfer') return;
       const version = paymentVersion;
       const selection = selectedTuitionPayment();
       if (!tuitionPaymentMatchesSelection(selection) || !selection.id) return;
@@ -511,14 +569,22 @@
         P.toast('請先上傳匯款截圖。', 'error');
         return;
       }
-      const button = event.submitter;
+      const button = payEl('submitTuitionPayment');
+      reporting=true;
+      payEl('checkoutBack').disabled=true;
       P.loading(button, true, '送出中…');
       try {
         const result = await P.call('coursePortalStudentSubmitTuitionPayment', {
           sessionToken: token,
-          requestId: activeTuitionPaymentId,
           studentId,
-          expectedAmount: selection.remainingAmount ?? selection.expectedAmount,
+          ...(data.tuitionPayment.checkout ? {
+            checkoutVersion:1,subjectId:selectedPaymentSubjectId,
+            periodIds:paymentCart.picked.map(r=>r.targetPeriodId),
+            prepayCount:advanceCount,prepaySourceId:paymentCart.advance?.prepaySourceId||''
+          } : {requestId:activeTuitionPaymentId}),
+          expectedAmount:paymentCart.amount,
+          payerName:form.elements.payerName.value.trim(),
+          transferTime:form.elements.transferTime.value,
           paymentMethod: method,
           transferDate: form.elements.transferDate.value,
           transferLast5: form.elements.transferLast5.value,
@@ -530,7 +596,7 @@
         closeTuitionPayment();
         await load(requestedStudentId);
       } catch (error) { if (version === paymentVersion) P.toast(error.message, 'error'); }
-      finally { P.loading(button, false); }
+      finally { reporting=false; payEl('checkoutBack').disabled=false; P.loading(button, false); }
     });
     document.getElementById('addStudentBinding').addEventListener('click', () => {
       alert('請使用老師提供的另一位學生專屬邀請連結，選擇相同的 LINE 或 Email 完成綁定。');
@@ -543,6 +609,7 @@
       document.getElementById('passTitle').textContent = tabNames[button.dataset.tab];
       document.querySelectorAll('[data-tab]').forEach(node=>node.setAttribute('aria-current',node===button?'page':'false'));
       if (button.dataset.tab === 'contact' && !contactLoaded) loadContactBook();
+      if (button.dataset.tab === 'courses') refreshPendingPass();
       window.scrollTo(0,0);
     }));
     document.getElementById('reminderForm').addEventListener('submit', async (event) => {

@@ -7345,6 +7345,7 @@ async function ensureTuitionPaymentRequests(options) {
       const snapshot = known ? { exists: true, data: () => known } : await ref.get();
       if (snapshot.exists) {
         const previous = snapshot.data() || {};
+        if (previous.status==='checkout_pending') return;
         const preserve = {};
         [
           'paymentMethod', 'transferDate', 'transferLast5', 'receiptStoragePath',
@@ -7540,8 +7541,197 @@ async function queueStudentTuitionNotice(requestRow, title, body, eventCode, opt
   return targets.length;
 }
 
+const checkout = require('./tuitionCheckout');
+
+function checkoutChanged() {
+  throw new HttpsError('failed-precondition','期別、金額或審核狀態已變動，請重新整理後確認。');
+}
+
+async function checkoutLedger(tx, row) {
+  const {studentId,subjectId} = row;
+  const byStudent = collection=>tx.get(db.collection(collection).where('studentId','==',studentId));
+  const versionRef = scheduleVersionRef();
+  const version = await tx.get(versionRef);
+  assertScheduleWritable(version);
+  const mirror = await tx.get(db.collection(MIRROR.tuitionPeriods).where('source.studentId','==',studentId));
+  const portal = await byStudent(TUITION_PERIODS);
+  const payments = await byStudent(TUITION_TRANSACTIONS);
+  const numbers = await byStudent(TUITION_SYSTEM_PERIODS);
+  const requests = await byStudent(TUITION_PAYMENT_REQUESTS);
+  const bases = mirror.docs.filter(doc=>doc.data().sourceActive===true).map(doc=>({__id:doc.id,...doc.data().source}));
+  const peers = mergePortalTuitionRows(bases,portal.docs,payments.docs).filter(p=>clean(p.studentId)===studentId && p.active!==false && p.status!=='cancelled');
+  const own = peers.filter(p=>clean(p.subjectId)===subjectId && tuitionPeriodUsableIdentity(p))
+    .sort((a,b)=>tuitionPeriodNumber(a)-tuitionPeriodNumber(b)||sourceId(a).localeCompare(sourceId(b)));
+  const source = own.at(-1);
+  const assigned = numbers.docs.map(d=>d.data()).filter(n=>n.courseKey===subjectId);
+  const related = requests.docs.filter(doc=>{
+    const r=doc.data();
+    if (doc.id===row.id || r.active===false || r.subjectId!==subjectId) return false;
+    const linked=row.items.some(i=>checkout.matches(r,{id:i.periodId,subjectId,periodNo:tuitionPeriodNumber(own.find(p=>sourceId(p)===i.periodId))}));
+    const renewal=r.checkoutVersion ? r.prepayCount>0 : !r.targetPeriodId && !own.some(p=>tuitionPeriodNumber(p)===r.nextPeriodNo);
+    return linked || (row.prepayCount>0 && renewal);
+  });
+  if (related.some(d=>checkout.pending(d.data()))) checkoutChanged();
+  for (const i of row.items) {
+    const p = own.find(p=>sourceId(p)===i.periodId);
+    if (!p || tuitionOutstandingAmount(p)!==i.amount || i.amount<=0 ||
+        Number(assigned.find(n=>n.periodId===i.periodId)?.systemPeriodNo || p.systemPeriodNo || tuitionPeriodNumber(p))!==i.number) checkoutChanged();
+  }
+  if (row.prepayCount && (!source || sourceId(source)!==row.prepaySourceId ||
+      !clean(source.teacherId) || clean(source.teacherId)!==row.teacherId || tuitionNetExpectedAmount(source)!==row.prepayUnit ||
+      row.prepayUnit<=0 || (row.planKey && row.planKey!==checkoutPlanKey(source)))) checkoutChanged();
+  if (row.items.reduce((s,i)=>s+i.amount,0)+row.prepayCount*row.prepayUnit!==row.expectedAmount) checkoutChanged();
+  return {source,versionRef,version,related,periodNo:Math.max(0,...peers.map(tuitionPeriodNumber)),
+    systemPeriodNo:Math.max(0,...assigned.map(r=>Number(r.systemPeriodNo||0)),...own.map(p=>Number(p.systemPeriodNo||0)))};
+}
+
+function checkoutPlanKey(p) {
+  return hash(JSON.stringify([p.planId||'',p.teacherId,tuitionExpectedAmount(p),tuitionNetExpectedAmount(p),tuitionLessonCount(p),tuitionLessonUnitMinutes(p)]));
+}
+
+async function checkoutBindings(tx,studentId) {
+  return (await tx.get(db.collection('coursePortalStudentBindings').where('studentId','==',studentId))).docs;
+}
+
+async function submitCheckout(data,session) {
+  const studentId=clean(data.studentId);
+  const bindings=await activeStudentBindingsForSession(session);
+  if (!bindings.some(b=>b.studentId===studentId)) throw new HttpsError('permission-denied','沒有這位學生的操作權限。');
+  const transferDate=dateKey(data.transferDate), transferTime=clean(data.transferTime);
+  const transferLast5=clean(data.transferLast5), payerName=clean(data.payerName);
+  if (data.paymentMethod!=='bank_transfer' || !transferDate || transferDate>currentTaipeiDay() ||
+      !/^([01]\d|2[0-3]):[0-5]\d$/.test(transferTime) || !/^\d{5}$/.test(transferLast5) ||
+      !payerName || payerName.length>60 || /[\r\n]/.test(payerName)) {
+    throw new HttpsError('invalid-argument','請確認匯款日期、時間、姓名及帳號末五碼。');
+  }
+  const receipt=parseTuitionReceipt(data.receiptDataUrl);
+  const history=await courseLessonHistory({sessionToken:data.sessionToken,studentId,includeTuitionPayment:true,studentPass:true});
+  const quote=checkout.validateCart(data,history.tuitionPayment?.checkout||[],checkoutChanged);
+  const id='checkout-'+randomToken(16);
+  const ref=db.collection(TUITION_PAYMENT_REQUESTS).doc(id);
+  const path='course-portal/tuition-payments/'+studentId+'/'+id+'/receipt-'+randomToken(6);
+  await storageRouting.writeBucket().file(path).save(receipt.buffer,{resumable:false,metadata:{
+    contentType:receipt.contentType,cacheControl:'private, no-store, max-age=0',metadata:{studentId,tuitionPaymentRequestId:id}}});
+  try {
+    await db.runTransaction(async tx=>{
+      const time=FieldValue.serverTimestamp(), stamp=nowText();
+      const row={...quote,id,checkoutVersion:1,status:'pending_review',active:true,paymentMethod:'bank_transfer',
+        transferDate,transferTime,payerName,transferLast5,receiptStoragePath:path,receiptBytes:receipt.buffer.length,
+        receiptContentType:receipt.contentType,submissionRevision:1,confirmedAmount:0,remainingAmount:quote.expectedAmount,
+        submittedAt:time,submittedAtText:stamp,createdAt:time,updatedAt:time};
+      const ledger=await checkoutLedger(tx,row);
+      if (row.prepayCount) row.planKey=checkoutPlanKey(ledger.source);
+      const recipients=await checkoutBindings(tx,studentId);
+      if (!recipients.some(d=>d.data().status==='active' && bindings.some(b=>b.__id===d.id))) checkoutChanged();
+      tx.create(ref,row);
+      for (const d of ledger.related) {
+        const r=d.data();
+        if (r.status==='payment_due' && !r.checkoutVersion)
+          tx.update(d.ref,{status:'checkout_pending',checkoutId:id,updatedAt:time});
+        else if (r.status==='needs_resubmission')
+          tx.update(d.ref,{active:false,status:'resubmitted',replacedBy:id,updatedAt:time});
+      }
+      checkout.enqueue(tx,db,recipients,row,'submitted',PORTAL_BASE,stamp,time);
+    });
+  } catch (error) {
+    // A commit timeout may be ambiguous. Keep proof if the request exists.
+    const saved=await ref.get().catch(()=>null);
+    if (saved && !saved.exists) await storageRouting.deletePath(path).catch(()=>null);
+    if (!saved?.exists) throw error;
+  }
+  return {ok:true,id,status:'pending_review',message:'已收到匯款資料，核對完成後會再通知您。'};
+}
+
+async function reviewCheckout(data,preview) {
+  const {id,studentId,subjectId,studentName,subjectName,expectedAmount}=preview;
+  if (data.submissionRevision!==preview.submissionRevision || data.checkoutVersion!==1) checkoutChanged();
+  const ref=db.collection(TUITION_PAYMENT_REQUESTS).doc(id);
+  const approve=data.action==='confirm';
+  const note=clean(data.reviewNote).slice(0,300)||'請重新確認匯款資料並上傳清楚的圖片。';
+  const paymentDate=currentTaipeiDay(), stamp=nowText();
+  const receiptId='tuition-receipt-'+id+'-'+randomToken(6);
+  const receiptNo='RCT-'+paymentDate.replace(/-/g,'')+'-'+hash(id).slice(0,6).toUpperCase();
+  let saved;
+  if (approve) {
+    if (data.confirmedAmount!==expectedAmount) throw new HttpsError('invalid-argument','實收須與合計相符，金額不符請退回核對。');
+    const buffer=await renderTuitionReceiptPng({paymentDate,studentName,amount:expectedAmount});
+    saved={...await saveTuitionReceiptImage(receiptId,buffer),bytes:buffer.length};
+  }
+  try {
+    return await db.runTransaction(async tx=>{
+      const row=(await tx.get(ref)).data();
+      if (!row || row.checkoutVersion!==1 || row.status!=='pending_review' || row.active===false ||
+          row.submissionRevision!==data.submissionRevision || row.expectedAmount!==expectedAmount ||
+          row.studentId!==studentId || row.subjectId!==subjectId) checkoutChanged();
+      const time=FieldValue.serverTimestamp();
+      if (!approve) {
+        const holds=await tx.get(db.collection(TUITION_PAYMENT_REQUESTS).where('checkoutId','==',id));
+        const recipients=await checkoutBindings(tx,studentId);
+        for (const d of holds.docs) if (d.data().status==='checkout_pending')
+          tx.update(d.ref,{status:'payment_due',checkoutId:'',updatedAt:time});
+        tx.update(ref,{status:'needs_resubmission',reviewNote:note,rejectedAt:time,rejectedAtText:stamp,updatedAt:time});
+        checkout.enqueue(tx,db,recipients,row,'rejected',PORTAL_BASE,stamp,time,{},note);
+        return {ok:true,id,status:'needs_resubmission',message:'已退回，請家長重新回報。'};
+      }
+      const ledger=await checkoutLedger(tx,row);
+      const recipients=await checkoutBindings(tx,studentId);
+      const {source,versionRef,version}=ledger;
+      const allocations=row.items.slice();
+      for (let i=1;i<=row.prepayCount;i++) {
+        const periodId='portal-period-'+id+'-'+i, periodNo=ledger.periodNo+i, systemPeriodNo=ledger.systemPeriodNo+i;
+        const teacherPayBasis=clean(source.teacherPayBasis||source.planSnapshot?.teacherPayBasis);
+        tx.create(db.collection(TUITION_PERIODS).doc(periodId),{
+          id:periodId,studentId,subjectId,teacherId:row.teacherId,source:'course-portal',paymentRequestId:id,
+          sourcePeriodId:row.prepaySourceId,periodNo,systemPeriodNo,planId:clean(source.planId),planSnapshot:jsonValue(source.planSnapshot||{}),
+          lessonCount:tuitionLessonCount(source),lessonUnitMinutes:tuitionLessonUnitMinutes(source),
+          expectedAmount:tuitionExpectedAmount(source),discount:firstFiniteNumber(source,['discount','discountAmount'])||0,
+          discountType:clean(source.discountType||source.planSnapshot?.discountType),teacherPayBasis,
+          payByDiscount:source.payByDiscount??source.planSnapshot?.payByDiscount??(teacherPayBasis!=='gross'),
+          startDate:paymentDate,expiryDate:source.planSnapshot?.expiryDays>0?addDays(paymentDate,Number(source.planSnapshot.expiryDays)):'',
+          usedCount:0,transactions:[],paidAmount:0,active:true,status:'active',
+          createdAt:time,createdAtText:stamp,updatedAt:time});
+        const assignment=hash('new-system-period|'+periodId);
+        tx.create(db.collection(TUITION_SYSTEM_PERIODS).doc(assignment),{id:assignment,studentId,periodId,courseKey:subjectId,
+          groupKey:studentId+'|'+subjectId,legacyPeriodNo:periodNo,systemPeriodNo,createdAt:time,createdAtText:stamp,updatedAt:time});
+        allocations.push({periodId,number:systemPeriodNo,amount:row.prepayUnit});
+      }
+      const transactionIds=allocations.map(({periodId,amount},index)=>{
+        const transactionId='portal-payment-'+id+'-'+index;
+        tx.create(db.collection(TUITION_TRANSACTIONS).doc(transactionId),{
+          id:transactionId,active:true,status:'confirmed',source:'course-portal',type:'payment',studentId,
+          periodId,paymentRequestId:id,receiptId,receiptNo,receiptImageUrl:saved.imageUrl,date:paymentDate,amount,
+          method:'轉帳',transferDate:row.transferDate,transferLast5:row.transferLast5,
+          confirmedAt:time,confirmedAtText:stamp,createdAt:time});
+        return transactionId;
+      });
+      const periodIds=allocations.map(a=>a.periodId);
+      for (const d of ledger.related) if (['payment_due','checkout_pending','needs_resubmission'].includes(d.data().status))
+        tx.update(d.ref,{status:'externally_settled',active:false,settledAtText:stamp,updatedAt:time});
+      const recipientsCount=checkout.enqueue(tx,db,recipients,row,'confirmed',PORTAL_BASE,stamp,time,{id:receiptId,imageUrl:saved.imageUrl});
+      tx.create(db.collection(TUITION_RECEIPTS).doc(receiptId),{
+        id:receiptId,receiptNo,active:true,source:'course-portal',status:'issued',renderStatus:'ready',studentId,studentName,
+        subjectId,subjectName,periodId:periodIds[0],periodIds,paymentRequestId:id,transactionId:transactionIds[0],transactionIds,
+        paymentDate,amount:expectedAmount,method:'轉帳',printWidthCm:15,printHeightCm:10,imageUrl:saved.imageUrl,
+        imageStoragePath:saved.storagePath,imageContentType:'image/png',imageBytes:saved.bytes,renderedAt:time,
+        lineDeliveryStatus:recipientsCount?'queued':'not_bound',lineRecipientCount:recipientsCount,lineQueuedAt:recipientsCount?time:null,
+        createdAt:time,createdAtText:stamp,updatedAt:time});
+      tx.update(ref,{status:'confirmed',confirmedAmount:expectedAmount,remainingAmount:0,formalPeriodIds:periodIds,paymentDate,
+        latestReceiptId:receiptId,latestReceiptNo:receiptNo,latestReceiptImageUrl:saved.imageUrl,confirmedAt:time,confirmedAtText:stamp,updatedAt:time});
+      tx.set(versionRef,{version:Number(version.data()?.version||0)+1,updatedAt:time,updatedBy:'manager-tuition'},{merge:true});
+      return {ok:true,id,status:'confirmed',message:recipientsCount?'已入帳，收據及通知已排入發送。':'已入帳，目前沒有可通知的綁定帳號。'};
+    });
+  } catch (error) {
+    if (saved) {
+      const receipt=await db.collection(TUITION_RECEIPTS).doc(receiptId).get().catch(()=>null);
+      if (receipt && !receipt.exists) await storageRouting.deletePath(saved.storagePath).catch(()=>null);
+    }
+    throw error;
+  }
+}
+
 async function studentSubmitTuitionPayment(data) {
   const session = await requireSession(data, ['student']);
+  if (data.checkoutVersion===1) return submitCheckout(data,session);
   const requestId = clean(data.requestId);
   const paymentMethod = clean(data.paymentMethod);
   if (!requestId || !['bank_transfer', 'onsite'].includes(paymentMethod)) {
@@ -7569,6 +7759,7 @@ async function studentSubmitTuitionPayment(data) {
     if (!snapshot.exists) requestRow = {...quote,teacherId:period.teacherId,active:true,trigger:'existing-period',
       createdAt:FieldValue.serverTimestamp(),createdAtText:nowText()};
   }
+  if (requestRow?.checkoutVersion) checkoutChanged();
   if (!requestRow || requestRow.active===false) throw new HttpsError('not-found', '找不到這筆學費。');
   if (!allowed.has(clean(requestRow.studentId))) {
     throw new HttpsError('permission-denied', '沒有這筆學費的操作權限。');
@@ -7635,11 +7826,16 @@ async function studentSubmitTuitionPayment(data) {
   try {
     await db.runTransaction(async (tx) => {
       const current = await tx.get(ref);
+      const others = await tx.get(db.collection(TUITION_PAYMENT_REQUESTS).where('studentId','==',requestRow.studentId));
+      if (others.docs.some(doc=>{
+        const r=doc.data();
+        return r.checkoutVersion===1 && r.status==='pending_review' && r.subjectId===requestRow.subjectId &&
+          (requestRow.targetPeriodId ? r.items.some(i=>i.periodId===requestRow.targetPeriodId) : r.prepayCount>0);
+      })) throw new HttpsError('failed-precondition','此期已在審核中。');
       if (balance) {
         if (snapshot.exists !== current.exists || (current.exists && !snapshot.updateTime.isEqual(current.updateTime))) {
           throw new HttpsError('failed-precondition','學費回報已更新，請重新開啟上課證。');
         }
-        const others = await tx.get(db.collection(TUITION_PAYMENT_REQUESTS).where('studentId','==',requestRow.studentId));
         if (others.docs.some(doc => {
           const row = doc.data();
           return doc.id!==requestId && row.active!==false && row.targetPeriodId===requestRow.targetPeriodId &&
@@ -7664,6 +7860,16 @@ async function studentSubmitTuitionPayment(data) {
   }
   if (oldReceiptStoragePath && oldReceiptStoragePath !== uploadedReceiptStoragePath) {
     await storageRouting.deletePath(oldReceiptStoragePath).catch(() => null);
+  }
+  if (paymentMethod==='bank_transfer') {
+    const body = [
+      (clean(requestRow.studentName)||'學生')+'您好，已收到您的匯款資料，正在核對中。',
+      clean(requestRow.subjectName)+'｜'+newSystemTuitionPeriodLabel(requestRow,'next'),
+      '回報金額 NT$'+Number(requestRow.remainingAmount??requestRow.expectedAmount).toLocaleString('zh-TW'),
+      '確認入帳後，會再通知您並附上收據。',
+      PORTAL_BASE+'/student-course-portal.html?studentId='+encodeURIComponent(requestRow.studentId)
+    ].join('\n');
+    await queueStudentTuitionNotice(requestRow,'匯款資料已收到',body,'submitted-'+revision,{forceBoundDelivery:true});
   }
   const methodText = paymentMethod === 'bank_transfer' ? '轉帳繳費' : '現場繳費';
   const adminBody = [
@@ -8194,6 +8400,14 @@ async function historyAttendanceForPeriods(periods, studentId, fromDate) {
   return projectCourseGroups('attendance',[...rows.values()],await readCourseGroups());
 }
 
+function tuitionHistoryPaymentDate(item) {
+  for (const value of [item.paidAtText,item.confirmedAtText,item.date,item.receivedAtText,item.paymentDate,item.createdAtText]) {
+    const day = dateKey(clean(value).slice(0,10).replaceAll('/','-'));
+    if (day) return day;
+  }
+  return '';
+}
+
 async function courseLessonHistory(data) {
   const session = await requireSession(data, ['teacher', 'student']);
   const studentId = canonicalStudentId(clean(data.studentId), await readCourseGroups());
@@ -8250,7 +8464,7 @@ async function courseLessonHistory(data) {
       outstandingAmount: tuitionOutstandingAmount(row),
       partialHistory: Boolean(startDate && startDate < COURSE_HISTORY_MIN_DATE && linked.filter(item => normalizeScheduleStatus(item.status || item.type) === 'attended').length < Number(row.usedCount || row.attendedCount || 0)),
       transactions: (Array.isArray(row.transactions) ? row.transactions : []).filter(item => item.active !== false && (!item.status || item.status === 'confirmed')).map(item => ({
-        date: dateKey(item.paidAtText || item.confirmedAtText || item.date || item.receivedAtText || item.paymentDate || item.createdAtText), type: clean(item.type), amount: Number(item.amount || 0)
+        date: tuitionHistoryPaymentDate(item), type: clean(item.type), amount: Number(item.amount || 0)
       }))
     };
   }).filter(row => session.role !== 'teacher' || row.teacherId === session.teacherId);
@@ -8280,6 +8494,14 @@ async function courseLessonHistory(data) {
       deducted: slot.status === 'filled' }));
   }
   const selected = selectHistoryPeriods(periods, fromDate);
+  if (session.role==='student' && data.studentPass===true) {
+    // Keep current lessons visible even after paying several periods ahead.
+    const paidNow = new Set(selected.filter(p=>p.paidAmount>0).flatMap(p=>p.transactions.map(t=>t.date)).filter(Boolean));
+    for (const p of periods) {
+      if (!selected.includes(p) && p.startDate>=COURSE_HISTORY_MIN_DATE &&
+          (p.usedCount<p.lessonCount || p.transactions.some(t=>paidNow.has(t.date)))) selected.push(p);
+    }
+  }
   for (const slot of corrections.filter(row => row.status === 'pending')) {
     const period = periods.find(row => row.id === slot.periodId);
     if (period && !selected.includes(period)) selected.push(period);
@@ -8289,12 +8511,19 @@ async function courseLessonHistory(data) {
     const students = await mirrorRowsIncludingInactive('students');
     const learning = activeLearningStudentIds(students, courses, bundle.resourceEvents, await activeStudentSuspensions());
     if (learning.has(studentId)) await ensureTuitionPaymentRequests({ periods: numberedHistoryPeriods, students, subjects, teachers, studentIds: [studentId] });
-    tuitionPayment = { bank: TUITION_PAYMENT_BANK, requests: (learning.has(studentId) ? await tuitionPaymentRequestsForStudents([studentId]) : [])
-      .filter(row => row.active !== false && clean(row.status) !== 'cancelled').map(publicTuitionPaymentRequest) };
+    const rawRequests = learning.has(studentId) ? await tuitionPaymentRequestsForStudents([studentId]) : [];
+    tuitionPayment = { bank: TUITION_PAYMENT_BANK, requests: rawRequests
+      .filter(row => !row.checkoutVersion && row.active !== false && clean(row.status) !== 'cancelled').map(publicTuitionPaymentRequest) };
     if (data.studentPass === true && learning.has(studentId)) {
       const student = students.find(s=>sourceId(s)===studentId);
+      const billable = new Set(numberedHistoryPeriods.filter(tuitionPeriodUsableIdentity).map(sourceId));
+      tuitionPayment.checkout = checkout.optionsFor(selected.filter(p=>billable.has(p.id)),rawRequests,{id:studentId,name:clean(student?.name)});
       tuitionPayment.requests = require('./studentPassBalances').passBalances(selected,tuitionPayment.requests,
         {id:studentId,name:clean(student?.name)}).map(publicTuitionPaymentRequest);
+      for (const r of tuitionPayment.requests) {
+        if (tuitionPayment.checkout.some(o=>o.status==='pending_review' && o.subjectId===r.subjectId &&
+            (o.targetPeriodId ? o.targetPeriodId===r.targetPeriodId : !r.targetPeriodId))) r.status='pending_review';
+      }
     }
   }
   return { ok: true, minDate: COURSE_HISTORY_MIN_DATE, fromDate, periods: selected, ...(tuitionPayment ? { tuitionPayment } : {}),
@@ -8456,7 +8685,7 @@ async function studentPortalData(data) {
     teachers,
     studentIds: activeStudentIds
   });
-  const paymentRequests = await tuitionPaymentRequestsForStudents(activeStudentIds);
+  const paymentRequests = (await tuitionPaymentRequestsForStudents(activeStudentIds)).filter(r=>!r.checkoutVersion);
   const contactSnapshots = await Promise.all(studentIds.map((id) =>
     db.collection(CONTACT_BOOK_POSTS).where('studentId', '==', id).where('active', '==', true).get()
   ));
@@ -12366,6 +12595,9 @@ function adminTuitionPaymentRow(doc) {
     submittedAtText: clean(source.submittedAtText),
     reviewNote: clean(source.reviewNote),
     hasReceipt: Boolean(clean(source.receiptStoragePath)),
+    checkoutVersion: Number(source.checkoutVersion||0),
+    checkoutSummary: source.checkoutVersion===1 ? checkout.description(source,true) : '',
+    payerName: clean(source.payerName), transferTime: clean(source.transferTime),
     submissionRevision: Number(source.submissionRevision || 0)
   };
 }
@@ -12597,6 +12829,7 @@ async function adminTuitionPaymentAction(data) {
   if (!['pending_review', 'onsite_pending'].includes(clean(previewRow.status))) {
     throw new HttpsError('failed-precondition', '這筆學費目前不是等待主管確認的狀態。');
   }
+  if (previewRow.checkoutVersion===1) return reviewCheckout(data,previewRow);
   if (action === 'reject') {
     const reviewNote = clean(data.reviewNote) || '匯款資料無法確認，請重新上傳清楚的付款資料。';
     await requestRef.set({
@@ -12793,16 +13026,18 @@ async function adminTuitionPaymentAction(data) {
     }, { merge: true });
   }
   const body = [
-    `${clean(previewRow.studentName) || '同學'}您好，已收到學費 NT$${confirmedAmount.toLocaleString('zh-TW')}。`,
+    `${clean(previewRow.studentName) || '學生'}您好，您的學費已確認入帳。`,
+    `入帳金額 NT$${confirmedAmount.toLocaleString('zh-TW')}`,
+    '確認時間 '+nowText(),
     `課程：${clean(previewRow.subjectName) || '課程'}・${newSystemTuitionPeriodLabel(previewRow, 'next')}`,
     `付款方式：${paymentMethod === 'bank_transfer' ? '轉帳' : '現場繳費'}`,
     remainingAmount > 0 ? `尚未繳清：NT$${remainingAmount.toLocaleString('zh-TW')}` : '本期學費已繳清。',
     receiptImageUrl ? '收據如附圖，請留存。' : '收據已建立，如需補印請聯絡柚子樂器。',
-    '謝謝您。'
+    '查看數位上課證 '+PORTAL_BASE+'/student-course-portal.html?studentId='+encodeURIComponent(previewRow.studentId)
   ].join('\n');
   const lineRecipientCount = await queueStudentTuitionNotice(
     confirmedRow,
-    remainingAmount > 0 ? '學費已部分入帳' : '下一期學費已確認',
+    remainingAmount > 0 ? '學費已部分入帳' : '學費已確認入帳',
     body,
     `confirmed-${Number(previewRow.submissionRevision || 0)}`,
     {

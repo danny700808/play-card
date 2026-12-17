@@ -30,7 +30,7 @@ function fixture(conflict=false){
     })},TUITION_PAYMENT_REQUESTS:'requests',FieldValue:{serverTimestamp:()=>1},nowText:()=>'',dateKey:x=>x,currentTaipeiDay:()=> '2026-12-17',
     parseTuitionReceipt:()=>({buffer:Buffer.from('file'),contentType:'image/png'}),randomToken:()=> 'test',
     storageRouting:{writeBucket:()=>({file:()=>({save:async()=>{}})}),deletePath:async x=>cleaned.push(x)},
-    queueCoursePortalNotice:async(k,p)=>notices.push(p),newSystemTuitionPeriodLabel:()=>'',PORTAL_BASE:''};
+    queueStudentTuitionNotice:async(row,title,body)=>notices.push({body}),queueCoursePortalNotice:async(k,p)=>notices.push(p),newSystemTuitionPeriodLabel:()=>'',PORTAL_BASE:''};
   vm.runInNewContext(src.slice(src.indexOf('async function studentSubmitTuitionPayment('),src.indexOf('async function portalAttendanceForStudents(')),ctx);
   const submit=(overrides={})=>ctx.studentSubmitTuitionPayment({studentId:'s',requestId:quote.id,expectedAmount:2100,paymentMethod:'bank_transfer',transferLast5:'12345',transferDate:'2026-12-17',...overrides});
   return {writes,notices,submit,cleaned};
@@ -42,6 +42,6 @@ test('only an authorized, current quote becomes a pending review, never paid',as
   const result=await f.submit({targetPeriodId:'other',expectedAmount:2100});
   assert.equal(result.status,'pending_review');assert.equal(f.writes.length,1);
   assert.equal(f.writes[0].targetPeriodId,'p');assert.equal(f.writes[0].confirmedAmount,0);
-  assert.equal(f.notices[0].targetRole,'admin');
+  assert.match(f.notices[0].body,/正在核對中/);assert.equal(f.notices[1].targetRole,'admin');
   const race=fixture(true);await assert.rejects(race.submit());assert.equal(race.writes.length,0);assert.equal(race.cleaned.length,1);
 });

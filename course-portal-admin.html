@@ -28,14 +28,14 @@
     </section>
     <section class="card">
       <div class="section-title">
-        <div><h2>學費繳費待確認</h2><p class="muted">學生送出轉帳截圖或選擇現場繳費後，主管確認收款才會正式建立下一期。</p></div>
+        <div><h2>學費繳費待確認</h2><p class="muted">核對匯款金額和照片後再確認。系統會逐期入帳、建立預繳期別並通知學生或家長。</p></div>
         <span class="badge warn" id="tuitionPaymentAdminBadge">0 筆</span>
       </div>
       <div class="list" id="tuitionPaymentAdminList"><p class="muted">正在讀取管理資料…</p></div>
     </section>
     <section class="card">
       <div class="section-title">
-        <div><h2>學費收據紀錄</h2><p class="muted">每次確認實際收款後自動建立；可查看或依 15 × 10 公分補印。</p></div>
+        <div><h2>學費收據紀錄</h2><p class="muted">每次確認收款後自動建立。可查看或依 15 × 10 公分補印。</p></div>
         <span class="badge" id="tuitionReceiptAdminBadge">0 筆</span>
       </div>
       <div class="list" id="tuitionReceiptAdminList"><p class="muted">正在讀取管理資料…</p></div>
@@ -221,16 +221,19 @@
         </article>`).join('') : '<p class="muted">目前沒有停課後尚未繳清的學費。</p>';
     }
 
+    function tuitionSummary(row) {
+      return row.checkoutSummary || '第 '+Number(row.nextSystemPeriodNo||row.nextPeriodNo||1)+' 期';
+    }
     function renderTuitionPayments() {
       document.getElementById('tuitionPaymentAdminBadge').textContent = `${tuitionPayments.length} 筆`;
       document.getElementById('tuitionPaymentAdminList').innerHTML = tuitionPayments.length ? tuitionPayments.map((row) => {
         const transfer = row.paymentMethod === 'bank_transfer';
         return `
           <article class="list-row tuition-payment-row">
-            <strong>${P.escapeHtml(row.studentName || row.studentId || '學生')} · 第 ${Number(row.nextPeriodNo || 0)} 期</strong>
-            <span>${P.escapeHtml(row.subjectName || '課程')}｜${Number(row.lessonCount || 4)} 堂</span>
-            <span>${transfer ? `轉帳｜${P.escapeHtml(row.transferDate || '')}｜末五碼 ${P.escapeHtml(row.transferLast5 || '未提供')}` : '等待現場繳費'}</span>
-            <label class="field"><span class="muted">本次實收金額</span><input type="number" min="1" max="${Number(row.remainingAmount || row.expectedAmount || 0)}" value="${Number(row.remainingAmount || row.expectedAmount || 0)}" data-tuition-amount="${P.escapeHtml(row.id)}"></label>
+            <strong>${P.escapeHtml(row.studentName || row.studentId || '學生')} · ${P.escapeHtml(row.subjectName || '課程')}</strong>
+            <span>${P.escapeHtml(tuitionSummary(row))}</span>
+            <span>${transfer ? `轉帳｜${P.escapeHtml([row.transferDate,row.transferTime,row.payerName].filter(Boolean).join(' '))}｜末五碼 ${P.escapeHtml(row.transferLast5 || '未提供')}` : '等待現場繳費'}</span>
+            <label class="field"><span class="muted">本次實收金額</span><input type="number" min="1" max="${Number(row.remainingAmount || row.expectedAmount || 0)}" value="${Number(row.remainingAmount || row.expectedAmount || 0)}" data-tuition-amount="${P.escapeHtml(row.id)}" ${row.checkoutVersion===1?'readonly':''}></label>
             <span class="binding-actions">
               ${transfer && row.hasReceipt ? `<button class="btn soft" type="button" data-tuition-receipt="${P.escapeHtml(row.id)}">查看截圖</button>` : ''}
               <button class="btn primary" type="button" data-tuition-action="confirm" data-tuition-id="${P.escapeHtml(row.id)}">確認已收款</button>
@@ -359,7 +362,7 @@
             id: receiptButton.dataset.tuitionReceipt
           });
           document.getElementById('tuitionReceiptSubtitle').textContent =
-            `${row.studentName || '學生'}｜第 ${Number(row.nextPeriodNo || 0)} 期｜${row.transferDate || ''}`;
+            `${row.studentName || '學生'}｜${tuitionSummary(row)}｜${row.transferDate || ''}`;
           document.getElementById('adminTuitionReceipt').src = result.dataUrl;
           document.getElementById('tuitionReceiptModal').classList.remove('hidden');
         } catch (error) { P.toast(error.message, 'error'); }
@@ -378,9 +381,9 @@
           P.toast('請輸入實際收到的金額。', 'error');
           return;
         }
-        if (!confirm(`確定已收到 ${row.studentName || '學生'}新系統第 ${Number(row.nextSystemPeriodNo || 1)} 期學費 ${P.money(confirmedAmount)}？`)) return;
+        if (!confirm(`確定已收到 ${row.studentName || '學生'} 的學費？\n${row.subjectName || ""} · ${tuitionSummary(row)}\n合計 ${P.money(confirmedAmount)}`)) return;
       } else {
-        reviewNote = prompt('請輸入退回原因，學生會收到 LINE 通知：', '匯款資料無法確認，請重新上傳清楚的付款資料。');
+        reviewNote = prompt('請輸入退回原因，系統會通知學生或家長。', '匯款資料無法確認，請重新上傳清楚的付款資料。');
         if (reviewNote === null) return;
       }
       P.loading(button, true, action === 'confirm' ? '確認中…' : '退回中…');
@@ -389,6 +392,8 @@
           adminPin: document.getElementById('adminPin').value,
           id,
           action,
+          checkoutVersion:row.checkoutVersion||0,
+          submissionRevision:row.submissionRevision||0,
           confirmedAmount,
           reviewNote
         });
