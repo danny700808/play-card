@@ -26,6 +26,7 @@ import threading
 import time
 import traceback
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 from urllib.parse import quote
@@ -41,7 +42,7 @@ CACHE_DIR = ROOT / "cache"
 TEMP_DIR = ROOT / "temp"
 LOCK_PATH = CACHE_DIR / "agent_run.lock"
 TAIWAN_TZ = timezone(timedelta(hours=8))
-VERSION = "2026.09.24-shipment-boundary-v2"
+VERSION = "2026.12.17-order-progress-v1"
 
 for folder in (LOG_DIR, CACHE_DIR, TEMP_DIR):
     folder.mkdir(parents=True, exist_ok=True)
@@ -272,7 +273,8 @@ def json_bytes(payload: Dict[str, Any]) -> bytes:
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":"), default=str).encode("utf-8")
 
 
-def call_bridge(config: Dict[str, Any], payload: Dict[str, Any], logger: RunLogger) -> Dict[str, Any]:
+def call_bridge(config: Dict[str, Any], payload: Dict[str, Any], logger: RunLogger,
+                session=None) -> Dict[str, Any]:
     agent_cfg = config.get("agent", {})
     bridge_url = clean(agent_cfg.get("bridge_url"))
     secret = clean((config.get("coupang") or {}).get("secret_key"))
@@ -284,7 +286,7 @@ def call_bridge(config: Dict[str, Any], payload: Dict[str, Any], logger: RunLogg
     timestamp = str(int(time.time()))
     signature = hmac.new(secret.encode("utf-8"), timestamp.encode("utf-8") + b"." + body, hashlib.sha256).hexdigest()
     logger.write(f"將 {len(payload.get('lines') or [])} 筆訂單明細送入 Firestore 中央系統。")
-    response = requests.post(
+    response = (session or requests).post(
         bridge_url,
         data=body,
         headers={
@@ -293,7 +295,7 @@ def call_bridge(config: Dict[str, Any], payload: Dict[str, Any], logger: RunLogg
             "X-Youzi-Signature": signature,
             "User-Agent": f"YouziStoreWindowsAgent/{VERSION}",
         },
-        timeout=540,
+        timeout=(8, 45) if payload.get("action") == "agent-state" else 540,
     )
     try:
         data = response.json()
@@ -354,24 +356,38 @@ class FirestoreRest:
         if not project_id:
             raise RuntimeError("config.json 缺少 agent.project_id")
         self.config = load_json(CONFIG_PATH)
+        self.session = requests.Session()
         self.logger = logger
 
     def _state(self, operation: str, **kwargs: Any) -> Dict[str, Any]:
         class QuietLogger:
             def write(self, message):
                 pass
-        result = call_bridge(self.config, {"action": "agent-state", "operation": operation, **kwargs}, QuietLogger())
+        result = call_bridge(self.config, {"action": "agent-state", "operation": operation, **kwargs},
+                             QuietLogger(), session=self.session)
         return result.get("stateResult") or {}
 
     def run_query_equal(self, collection: str, field: str, value: Any, limit: int = 100) -> List[Tuple[str, Dict[str, Any]]]:
-        return [(row[0], row[1]) for row in self._state("query", collection=collection, field=field, value=value, limit=limit).get("rows", [])]
+        query = dict(collection=collection, field=field, value=value, limit=limit)
+        rows = []
+        while True:
+            page = self._state("query", **query).get("rows", [])
+            if not page or (rows and page[0][0] <= rows[-1][0]):
+                # Older bridges ignore the cursor and always return the same page.
+                break
+            rows.extend((row[0], row[1]) for row in page)
+            if collection != "opsPlatformInventoryQueue" or len(page) < limit:
+                break
+            query["afterQueueId"] = rows[-1][0]
+        return rows
 
     def get_document(self, path: str) -> Dict[str, Any]:
         return self._state("get", path=path).get("document") or {}
 
-    def patch_document(self, path: str, fields: Dict[str, Any]) -> None:
+    def patch_document(self, path: str, fields: Dict[str, Any], **preconditions) -> Dict[str, Any]:
         if fields:
-            self._state("patch", path=path, fields=fields)
+            return self._state("patch", path=path, fields=fields, **preconditions)
+        return {}
 
     def set_document(self, path: str, fields: Dict[str, Any]) -> None:
         self.patch_document(path, fields)
@@ -523,8 +539,65 @@ def get_pending_requests(fs: FirestoreRest) -> List[Tuple[str, Dict[str, Any]]]:
     return fs.run_query_equal("opsPlatformSyncRequests", "status", "pending", limit=100)
 
 
-def get_pending_queue(fs: FirestoreRest) -> List[Dict[str, Any]]:
+def event_time(value: Any) -> Optional[float]:
+    """Accept both agent ISO times and Firestore timestamps serialized by the bridge."""
+    try:
+        if isinstance(value, dict):
+            seconds = value.get("_seconds", value.get("seconds"))
+            nanos = value.get("_nanoseconds", value.get("nanoseconds", 0))
+            return float(seconds) + float(nanos) / 1_000_000_000
+        dt = datetime.fromisoformat(clean(value).replace("Z", "+00:00"))
+        return dt.timestamp() if dt.tzinfo is not None else None
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
+def defer_unmapped_stock(data: Dict[str, Any], product: Dict[str, Any], sku: str,
+                         now: float) -> bool:
+    """Keep the entry pending. Never suppress new stock or retryable platform failures."""
+    if data.get("lastAttemptStatus") != "error" or not sku or clean(data.get("sku")) != sku:
+        return False
+    if product.get("currentStock") is None or clean(product.get("onlinePackSku")):
+        return False
+    if number(data.get("targetStock"), float("nan")) != number(product.get("currentStock"), float("nan")):
+        return False
+    last = event_time(data.get("lastAttemptAt"))
+    changed = event_time(data.get("updatedAt"))
+    if not last or not changed or changed >= last or not 0 <= now - last < 24 * 3600:
+        return False
+    if product.get("updatedAt") is not None:
+        edited = event_time(product["updatedAt"])
+        if not edited or edited >= last:
+            return False
+    results = data.get("results")
+    if not isinstance(results, dict) or set(results) != {"EasyStore", "MOMO", "Coupang"}:
+        return False
+    missing = False
+    for platform, row in results.items():
+        if not isinstance(row, dict):
+            return False
+        status = row.get("status")
+        if status in ("SUCCESS", "SKIPPED_SAME_STOCK") and row.get("success") is True:
+            continue
+        # The two catalogue scans leave a blank result when no variant matches.
+        if platform in ("EasyStore", "MOMO") and status == "NOT_RUN" and not row.get("message"):
+            missing = True
+            continue
+        # The legacy Coupang scanner also labels network errors SKIPPED_NOT_FOUND.
+        if (platform == "Coupang" and status == "SKIPPED_NOT_FOUND" and
+                clean(row.get("message")).startswith(("Coupang 找不到 externalVendorSku=",
+                                                     "Coupang 找到 sellerProductId 但找不到 vendorItemId"))):
+            missing = True
+            continue
+        return False
+    return missing
+
+
+def get_pending_queue(fs: FirestoreRest, *, fresh_targets=(), deferred=None, versions=None) -> List[Dict[str, Any]]:
     rows = fs.run_query_equal("opsPlatformInventoryQueue", "status", "pending", limit=500)
+    fresh_ids = {clean(row.get("productId")) for row in fresh_targets if row.get("productId")}
+    fresh_skus = {clean(row.get("sku")).upper() for row in fresh_targets if row.get("sku")}
+    now = time.time() if deferred is not None else None
     output = []
     for doc_id, data in rows:
         product_id = clean(data.get("productId") or doc_id)
@@ -534,6 +607,26 @@ def get_pending_queue(fs: FirestoreRest) -> List[Dict[str, Any]]:
         # 佇列可能早於新訂單建立，所以以 Firestore 商品目前庫存為最終準則。
         sku = clean(product.get("internalSku") or product.get("sku") or product.get("code") or data.get("sku"))
         target = product.get("currentStock") if clean(product.get("currentStock")) != "" else data.get("targetStock")
+        if (deferred is not None and product_id not in fresh_ids and sku.upper() not in fresh_skus
+                and defer_unmapped_stock(data, product, sku, now)):
+            deferred.append(doc_id)
+            continue
+        if versions is not None:
+            if data.get("_queueVersion") is not None:
+                versions[doc_id] = {"expectedQueueVersion": data["_queueVersion"]}
+            elif data.get("updatedAt") is not None:
+                versions[doc_id] = {"expectedQueueUpdatedAt": data["updatedAt"]}
+        pack_sku = clean(product.get("onlinePackSku"))
+        pack_units = integer(product.get("onlinePackUnits") or 0, 0)
+        if pack_sku and pack_sku.upper() != sku.upper() and pack_units > 1:
+            if product.get("currentStock") is None:
+                raise ValueError(f"組合商品缺少中央庫存：{sku}")
+            available = max(0, integer(target, 0) - integer(product.get("reservedStock") or 0, 0))
+            if product.get("onlineSingleEnabled") is True:
+                output.append({"queueId": doc_id, "productId": product_id, "sku": sku, "targetStock": available,
+                               "productName": clean(product.get("internalName") or product.get("name"))})
+            target = available // pack_units
+            sku = pack_sku
         output.append({
             "queueId": doc_id,
             "productId": product_id,
@@ -544,28 +637,63 @@ def get_pending_queue(fs: FirestoreRest) -> List[Dict[str, Any]]:
     return output
 
 
-def requested_price_product_ids(request_rows: List[Tuple[str, Dict[str, Any]]]) -> List[str]:
-    """只把網頁明確要求改價的商品交給後端，避免每次訂單同步掃描整個商品目錄。"""
-    product_ids: List[str] = []
+def requested_price_batches(request_rows: List[Tuple[str, Dict[str, Any]]]) -> List[Dict[str, Any]]:
+    """保留各次儲存的商品、通路與時間，避免合併後將某商品改價套用到其他通路。"""
+    batches = []
     for _, request in request_rows:
-        if clean(request.get("reason")) != "platform-price-change":
+        if clean(request.get("reason")) not in ("platform-price-change", "manual-price-anomaly-recheck"):
             continue
         raw_ids = request.get("productIds") if isinstance(request.get("productIds"), list) else []
-        product_ids.extend(clean(value) for value in raw_ids if clean(value))
-    return list(dict.fromkeys(product_ids))
+        ids = list(dict.fromkeys(clean(value) for value in raw_ids if clean(value)))
+        if ids:
+            batches.append({"productIds": ids, "platforms": request.get("platforms") or [],
+                            "requestedAt": request.get("requestedAt")})
+    return batches
+
+
+def requested_price_product_ids(request_rows: List[Tuple[str, Dict[str, Any]]]) -> List[str]:
+    """保留舊版橋接所需的商品清單。"""
+    return list(dict.fromkeys(pid for batch in requested_price_batches(request_rows) for pid in batch["productIds"]))
+
+
+def patch_request(fs: FirestoreRest, request_id: str, fields: Dict[str, Any], **progress) -> None:
+    path = f"opsPlatformSyncRequests/{request_id}"
+    if progress and getattr(fs, "progress_supported", True):
+        try:
+            fs.patch_document(path, {**fields, **progress, "progressAt": utc_now_iso()})
+            return
+        except RuntimeError as exc:
+            if "Unsupported agent state operation" not in str(exc):
+                raise
+            # An older deployment accepts only the original request fields.
+            fs.progress_supported = False
+    if fields:
+        fs.patch_document(path, fields)
 
 
 def claim_requests(fs: FirestoreRest, requests_rows: List[Tuple[str, Dict[str, Any]]]) -> None:
     for request_id, _ in requests_rows:
-        fs.patch_document(f"opsPlatformSyncRequests/{request_id}", {
+        patch_request(fs, request_id, {
             "status": "running",
             "claimedAt": utc_now_iso(),
             "claimedBy": socket.gethostname(),
             "agentVersion": VERSION,
-        })
+        }, stage="orders")
 
 
-def finish_requests(fs: FirestoreRest, request_rows: List[Tuple[str, Dict[str, Any]]], status: str, run_id: str = "", error: str = "") -> None:
+def report_progress(fs, request_rows, run_id, stage, summary, logger):
+    # A failed intermediate notice must never interrupt inventory or price work.
+    stamp = {"inventory": "orderFinishedAt", "price": "inventoryFinishedAt"}[stage]
+    event = {stamp: utc_now_iso(), "stage": stage, "progressSummary": summary}
+    for request_id, _ in request_rows:
+        try:
+            patch_request(fs, request_id, {"runId": run_id}, **event)
+        except Exception as exc:
+            logger.write(f"同步階段 {stage} 通知暫時失敗：{type(exc).__name__}")
+
+
+def finish_requests(fs: FirestoreRest, request_rows: List[Tuple[str, Dict[str, Any]]], status: str,
+                    run_id: str = "", error: str = "", summary=None) -> None:
     for request_id, _ in request_rows:
         fields: Dict[str, Any] = {
             "status": status,
@@ -575,15 +703,27 @@ def finish_requests(fs: FirestoreRest, request_rows: List[Tuple[str, Dict[str, A
         if status != "pending":
             fields["runId"] = run_id
             fields["finishedAt"] = utc_now_iso()
-        fs.patch_document(f"opsPlatformSyncRequests/{request_id}", fields)
+        progress = {}
+        if status != "pending":
+            progress["stage"] = "failed" if status == "failed" else "done"
+            if summary:
+                progress["progressSummary"] = summary
+                if "price" in summary:
+                    progress["priceFinishedAt"] = fields["finishedAt"]
+        patch_request(fs, request_id, fields, **progress)
 
 
-def update_queue_results(fs: FirestoreRest, inventory_summary: Dict[str, Any], run_id: str) -> None:
-    for item in inventory_summary.get("items") or []:
-        queue_id = clean(item.get("queueId"))
-        if not queue_id:
-            continue
-        fs.patch_document(f"opsPlatformInventoryQueue/{queue_id}", {
+def update_queue_results(fs: FirestoreRest, inventory_summary: Dict[str, Any], run_id: str, versions=None) -> None:
+    groups = {}
+    for row in inventory_summary.get("items") or []:
+        if row.get("queueId"):
+            groups.setdefault(row["queueId"], []).append(row)
+    for queue_id, rows in groups.items():
+        item = dict(rows[-1])
+        if len(rows) > 1:
+            item["success"] = all(row.get("success") for row in rows)
+            item["platforms"] = {row["sku"]: row.get("platforms") or {} for row in rows}
+        response = fs.patch_document(f"opsPlatformInventoryQueue/{queue_id}", {
             # 失敗時保留 pending，下一次排程會自動重試。
             "status": "completed" if item.get("success") else "pending",
             "lastAttemptStatus": "success" if item.get("success") else "error",
@@ -593,7 +733,11 @@ def update_queue_results(fs: FirestoreRest, inventory_summary: Dict[str, Any], r
             "targetStock": integer(item.get("targetStock"), 0),
             "results": item.get("platforms") or {},
             "agentVersion": VERSION,
-        })
+        }, **(versions or {}).get(queue_id, {}))
+        if response and response.get("updated") is False:
+            if response.get("reason") != "queue-changed":
+                raise RuntimeError("庫存同步結果未寫入佇列")
+            inventory_summary["superseded"] = inventory_summary.get("superseded", 0) + 1
 
 
 def update_run_inventory_summary(fs: FirestoreRest, run_id: str, inventory_summary: Dict[str, Any]) -> None:
@@ -606,6 +750,8 @@ def update_run_inventory_summary(fs: FirestoreRest, run_id: str, inventory_summa
         "targets": integer(inventory_summary.get("targets"), 0),
         "success": integer(inventory_summary.get("success"), 0),
         "errors": integer(inventory_summary.get("errors"), 0),
+        "deferred": integer(inventory_summary.get("deferred"), 0),
+        "superseded": integer(inventory_summary.get("superseded"), 0),
         "completedAt": utc_now_iso(),
         "executionMode": "store-windows-agent",
     }
@@ -630,52 +776,114 @@ def update_run_price_summary(fs: FirestoreRest, run_id: str, price_summary: Dict
     })
 
 
-def _target_vendor_item_ids(target: Dict[str, Any]) -> List[str]:
-    mapping = target.get("platformMappings") if isinstance(target.get("platformMappings"), dict) else {}
-    raw = mapping.get("vendorItemIds") or mapping.get("vendorItemId") or []
-    if not isinstance(raw, list):
-        raw = [raw]
-    return list(dict.fromkeys(clean(value) for value in raw if clean(value)))
+def _price_id(value: Any) -> str:
+    raw = clean(value)
+    if not raw.isascii() or not raw.isdecimal() or int(raw) <= 0:
+        raise ValueError("酷澎商品或規格編號無效，未能確定改價對象")
+    return raw
+
+
+def _coupang_price(value: Any) -> int:
+    try:
+        price = Decimal(clean(value))
+    except InvalidOperation:
+        raise ValueError("酷澎售價必須是正整數") from None
+    if not price.is_finite() or not 0 < price <= 9007199254740991 or price != price.to_integral_value():
+        raise ValueError("酷澎售價必須是正整數")
+    return int(price)
+
+
+def _cp_price_payload(payload: Any, operation: str) -> Any:
+    if not isinstance(payload, dict) or payload.get("code") != "SUCCESS":
+        raise RuntimeError(f"酷澎{operation}未回傳成功")
+    return payload.get("data")
+
+
+def _exact_coupang_price_item(cfg: Dict[str, Any], target: Dict[str, Any], sku: str) -> Tuple[str, str]:
+    """改價只接受單一精確 SKU。舊映射、商品只有一個選項等情況均須再次核對。"""
+    mapping = target.get("platformMappings") or {}
+    mapped = set()
+    for field in ("vendorItemIds", "vendorItemId"):
+        raw = mapping.get(field)
+        if raw is not None:
+            mapped.update(_price_id(x) for x in (raw if isinstance(raw, list) else [raw]))
+    if len(mapped) > 1:
+        raise RuntimeError("酷澎對應多個規格，未送出改價")
+    if mapping.get("sellerProductId"):
+        sellers = [_price_id(mapping["sellerProductId"])]
+    else:
+        summary = INVENTORY_SOURCE.coupang_query_by_external_sku(cfg, sku)
+        _cp_price_payload(summary, "查詢 SKU")
+        sellers = list(dict.fromkeys(_price_id(x) for x in INVENTORY_SOURCE.coupang_extract_seller_product_ids(summary)))
+    matches = []
+    for seller in sellers:
+        payload = INVENTORY_SOURCE.coupang_query_product(cfg, seller)
+        product = _cp_price_payload(payload, "查詢商品")
+        if not isinstance(product, dict) or clean(product.get("sellerProductId")) != seller:
+            raise RuntimeError("酷澎賣家商品編號不符，未送出改價")
+        if cfg.get("vendor_id") and product.get("vendorId") and clean(product["vendorId"]) != clean(cfg["vendor_id"]):
+            raise RuntimeError("酷澎賣家編號不符，未送出改價")
+        for option in INVENTORY_SOURCE.coupang_extract_items(payload):
+            remote_sku = clean(option.get("externalVendorSku") or option.get("externalVendorSKU"))
+            if remote_sku == sku:
+                matches.append((seller, _price_id(option.get("vendorItemId"))))
+    if len(matches) != 1 or (mapped and matches[0][1] not in mapped):
+        raise RuntimeError("酷澎找不到唯一符合 SKU 與規格編號的選項，未送出改價")
+    return matches[0]
+
+
+def _read_coupang_price(cfg: Dict[str, Any], item_id: str, sku: str) -> int:
+    payload = INVENTORY_SOURCE.coupang_query_inventory(cfg, item_id)
+    data = _cp_price_payload(payload, "查詢售價")
+    if not isinstance(data, dict):
+        raise RuntimeError("酷澎未回傳規格售價")
+    ids = {clean(data[key]) for key in ("sellerItemId", "vendorItemId") if key in data}
+    if ids != {item_id} or any(clean(data[k]) != sku for k in ("externalVendorSku", "externalVendorSKU") if k in data):
+        raise RuntimeError("酷澎查價回傳的規格與目標不符")
+    return _coupang_price(data.get("salePrice"))
 
 
 def sync_coupang_price_targets(config: Dict[str, Any], targets: List[Dict[str, Any]], logger: RunLogger) -> Dict[str, Any]:
-    """由店內固定 IP 改價；非 10 元倍數會保留資料但絕不呼叫 Coupang API。"""
+    """核對賣家商品、SKU、規格與現價後才改價，只將回讀一致的結果記為完成。"""
     output: Dict[str, Any] = {"targets": len(targets), "success": 0, "errors": 0, "skipped": 0, "items": []}
     cfg = dict(config.get("coupang") or {})
     for target in targets:
         sku = clean(target.get("sku"))
-        target_price = integer(target.get("targetPrice"), -1)
-        item: Dict[str, Any] = {"productId": clean(target.get("productId")), "sku": sku, "platform": "Coupang", "targetPrice": target_price}
-        if not sku or target_price < 0:
-            item.update({"status": "error", "message": "缺少 SKU 或目標售價"})
-            output["errors"] += 1
-        elif target_price % 10 != 0:
-            item.update({"status": "manual-required", "message": "酷澎台灣售價必須是 10 元倍數，未送出 API"})
-            output["skipped"] += 1
-        else:
-            try:
-                vendor_item_ids = _target_vendor_item_ids(target)
-                if not vendor_item_ids:
-                    resolved = INVENTORY_SOURCE.coupang_resolve_items(cfg, sku)
-                    vendor_item_ids = list(dict.fromkeys(clean(row.get("vendorItemId")) for row in resolved if clean(row.get("vendorItemId"))))
-                if not vendor_item_ids:
-                    raise RuntimeError("找不到對應的 Coupang vendorItemId")
-                messages = []
-                for vendor_item_id in vendor_item_ids:
-                    result = INVENTORY_SOURCE.coupang_update_price(cfg, vendor_item_id, target_price)
-                    messages.append(f"{vendor_item_id}:{clean(result.get('message') or result.get('code') or '已送出')}")
+        item: Dict[str, Any] = {"productId": clean(target.get("productId")), "sku": sku, "platform": "Coupang", "targetPrice": None}
+        try:
+            if not sku or not item["productId"]:
+                raise ValueError("缺少商品編號或 SKU")
+            price = item["targetPrice"] = _coupang_price(target.get("targetPrice"))
+            if price % 10:
+                item.update(status="manual-required", message="酷澎台灣售價必須是 10 元倍數，未送出 API")
+                output["skipped"] += 1
+            else:
+                seller, variant = _exact_coupang_price_item(cfg, target, sku)
+                current = _read_coupang_price(cfg, variant, sku)
+                same = current == price
+                if not same:
+                    result = INVENTORY_SOURCE.coupang_update_price(cfg, variant, price)
+                    _cp_price_payload(result, "更新售價")
                     time.sleep(0.15)
-                item.update({"status": "success", "message": "；".join(messages)[:700], "vendorItemIds": vendor_item_ids})
+                    current = _read_coupang_price(cfg, variant, sku)
+                item["evidence"] = {
+                    "actualPrice": current, "expectedPrice": price, "listingId": seller, "variantId": variant,
+                    "status": "verified" if current == price else "mismatch",
+                    "checkedAt": utc_now_iso(), "source": "Coupang API"
+                }
+                if current != price:
+                    raise RuntimeError(f"酷澎已受理，但規格售價仍為 {current}，目標 {price}，請重新查驗")
+                item.update(status="same" if same else "success", message=f"酷澎規格 {variant} 已查驗售價 {price}", vendorItemIds=[variant])
                 output["success"] += 1
-            except Exception as exc:  # noqa: BLE001
-                item.update({"status": "error", "message": clean(exc)[:700]})
-                output["errors"] += 1
+        except Exception as exc:  # noqa: BLE001
+            item.update(status="error", message=clean(exc)[:700])
+            output["errors"] += 1
         output["items"].append(item)
         logger.write(f"Coupang 改價 {sku or '未知 SKU'}：{item.get('status')}｜{item.get('message', '')}")
     return output
 
 
-def report_price_results(config: Dict[str, Any], run_id: str, results: List[Dict[str, Any]], logger: RunLogger) -> None:
+def report_price_results(config: Dict[str, Any], run_id: str, results: List[Dict[str, Any]], logger: RunLogger):
     if not results:
         return
     response = call_bridge(config, {
@@ -686,6 +894,7 @@ def report_price_results(config: Dict[str, Any], run_id: str, results: List[Dict
         "agent": {"version": VERSION, "computerName": socket.gethostname(), "fixedIpMode": True},
     }, logger)
     logger.write(f"Coupang 改價結果已回報中央系統：{clean(response.get('status') or 'ok')}")
+    return response
 
 
 def write_heartbeat(fs: FirestoreRest, status: str, extra: Optional[Dict[str, Any]] = None) -> None:
@@ -726,6 +935,8 @@ def perform_sync(trigger: str, linked_requests: Optional[List[Tuple[str, Dict[st
     agent_cfg = config.get("agent", {})
     fs = FirestoreRest(clean(agent_cfg.get("project_id")), logger)
     request_rows = linked_requests or []
+    run_id = ""
+    progress = {}
     try:
         with SingleRunLock(LOCK_PATH):
             logger.write(f"開始同步，觸發方式：{trigger}")
@@ -740,6 +951,7 @@ def perform_sync(trigger: str, linked_requests: Optional[List[Tuple[str, Dict[st
                 "platformFetch": platform_fetch,
                 "lines": lines,
                 "priceProductIds": requested_price_product_ids(request_rows),
+                "priceRequests": requested_price_batches(request_rows),
                 "agent": {
                     "version": VERSION,
                     "computerName": socket.gethostname(),
@@ -748,15 +960,37 @@ def perform_sync(trigger: str, linked_requests: Optional[List[Tuple[str, Dict[st
             }
             bridge_result = call_bridge(config, bridge_payload, logger)
             run_id = clean(bridge_result.get("runId"))
+            bridge_status = clean(bridge_result.get("status"))
+            if bridge_status == "disabled":
+                raise RuntimeError("中央系統已停用平台訂單同步")
+            if bridge_status not in ("completed", "completed-with-errors") or not run_id:
+                raise RuntimeError("中央系統沒有回傳有效的訂單同步結果")
+            cloud = bridge_result.get("summary") or {}
+            processing = cloud.get("processing") or {}
+            platform_errors = {name for group in (platform_fetch, cloud.get("platformFetch") or {})
+                               for name, info in group.items() if info.get("status") == "error"}
+            progress["orders"] = {
+                "lines": integer(cloud.get("fetchedLines"), len(lines)),
+                "errors": integer(processing.get("errors")) + len(platform_errors),
+                "status": bridge_status,
+            }
+            report_progress(fs, request_rows, run_id, "inventory", progress, logger)
             bridge_targets = bridge_result.get("inventoryTargets") or []
-            queue_targets = get_pending_queue(fs)
+            deferred, versions = [], {}
+            queue_targets = get_pending_queue(fs, fresh_targets=bridge_targets, deferred=deferred, versions=versions)
             targets = merge_targets(bridge_targets, queue_targets)
+            if deferred:
+                logger.write(f"{len(deferred)} 筆未變更且先前無對應的庫存保留待處理，滿 24 小時後再試。")
             if agent_cfg.get("enable_inventory_sync", True):
                 inventory_summary = run_inventory_sync(config, targets, logger)
             else:
                 inventory_summary = {"targets": len(targets), "success": 0, "errors": 0, "items": [], "skipped": True}
-            update_queue_results(fs, inventory_summary, run_id)
+            inventory_summary["deferred"] = len(deferred)
+            update_queue_results(fs, inventory_summary, run_id, versions)
             update_run_inventory_summary(fs, run_id, inventory_summary)
+            progress["inventory"] = {k: integer(inventory_summary.get(k))
+                                     for k in ("targets", "success", "errors", "deferred", "superseded")}
+            report_progress(fs, request_rows, run_id, "price", progress, logger)
             price_summary = sync_coupang_price_targets(config, bridge_result.get("priceTargets") or [], logger)
             momo_summary = sync_momo_price_targets(config, bridge_result.get("momoPriceTargets") or [], logger, INVENTORY_SOURCE)
             price_summary["momo"] = momo_summary
@@ -764,17 +998,33 @@ def perform_sync(trigger: str, linked_requests: Optional[List[Tuple[str, Dict[st
             price_summary["errors"] += momo_summary["errors"]
             update_run_price_summary(fs, run_id, price_summary)
             # 後端收到結果後才會將該商品標為已完成，避免下次同步重複改同一個價格。
-            report_price_results(config, run_id, price_summary.get("items") or [], logger)
+            report = report_price_results(config, run_id, price_summary.get("items") or [], logger) or {}
+            cloud_price = cloud.get("priceSync") or {}
+            price_rows = [cloud_price.get(name) or {} for name in ("EasyStore", "MOMO", "Coupang")]
+            price_errors = sum(integer(row.get("error")) + integer(row.get("unmapped")) for row in price_rows)
+            price_ok = sum(integer(row.get("success")) + integer(row.get("same")) for row in price_rows)
+            progress["price"] = {
+                "targets": integer(price_summary.get("targets")) + integer(momo_summary.get("targets")) + price_ok + price_errors,
+                "success": integer(price_summary.get("success")) + integer(momo_summary.get("success")) + price_ok,
+                "errors": integer(price_summary.get("errors")) + price_errors,
+                "deferred": integer(cloud_price.get("deferred")),
+                "needsReview": integer(cloud_price.get("needsReview")) + integer(price_summary.get("skipped")),
+            }
             overall_status = "completed-with-errors" if (
-                inventory_summary.get("errors") or price_summary.get("errors") or any(info.get("status") == "error" for info in platform_fetch.values())
+                bridge_status != "completed" or report.get("status", "completed") != "completed"
+                or progress["orders"]["errors"] or progress["inventory"]["errors"] or progress["price"]["errors"]
+                or inventory_summary.get("processReturnCode") or (targets and inventory_summary.get("skipped"))
+                or price_summary.get("skipped")
             ) else "completed"
-            finish_requests(fs, request_rows, overall_status, run_id)
-            write_heartbeat(fs, "idle", {
-                "lastRunFinishedAt": utc_now_iso(),
-                "lastRunId": run_id,
-                "lastRunStatus": overall_status,
-                "lastError": "",
-            })
+            finish_requests(fs, request_rows, overall_status, run_id, summary=progress)
+            # A later diagnostic or heartbeat failure cannot reverse a confirmed result.
+            with contextlib.suppress(Exception):
+                write_heartbeat(fs, "idle", {
+                    "lastRunFinishedAt": utc_now_iso(),
+                    "lastRunId": run_id,
+                    "lastRunStatus": overall_status,
+                    "lastError": "",
+                })
             result = {
                 "ok": overall_status == "completed",
                 "status": overall_status,
@@ -784,7 +1034,8 @@ def perform_sync(trigger: str, linked_requests: Optional[List[Tuple[str, Dict[st
                 "coupangPrice": price_summary,
                 "log": str(logger.path),
             }
-            atomic_write_json(CACHE_DIR / "last_run.json", result)
+            with contextlib.suppress(OSError):
+                atomic_write_json(CACHE_DIR / "last_run.json", result)
             logger.write(f"全部完成：{overall_status}，Run ID={run_id or '未取得'}。")
             return result
     except Exception as exc:  # noqa: BLE001
@@ -798,7 +1049,7 @@ def perform_sync(trigger: str, linked_requests: Optional[List[Tuple[str, Dict[st
         logger.write("同步失敗：" + message)
         logger.write(traceback.format_exc())
         with contextlib.suppress(Exception):
-            finish_requests(fs, request_rows, "failed", error=message)
+            finish_requests(fs, request_rows, "failed", run_id, error=message, summary=progress)
         with contextlib.suppress(Exception):
             write_heartbeat(fs, "error", {"lastRunFinishedAt": utc_now_iso(), "lastRunStatus": "failed", "lastError": message[:1000]})
         atomic_write_json(CACHE_DIR / "last_run.json", {"ok": False, "status": "failed", "error": message, "log": str(logger.path)})
@@ -806,6 +1057,7 @@ def perform_sync(trigger: str, linked_requests: Optional[List[Tuple[str, Dict[st
             notify_failure("柚子樂器平台同步失敗", message)
         raise
     finally:
+        fs.session.close()
         logger.close()
 
 
@@ -817,6 +1069,7 @@ def watch_loop(skip_startup_sync=False) -> None:
         singleton.listen(1)
     except OSError:
         return
+    config_mtime = CONFIG_PATH.stat().st_mtime_ns
     config = load_json(CONFIG_PATH)
     agent_cfg = config.get("agent", {})
     fs = FirestoreRest(clean(agent_cfg.get("project_id")))
@@ -830,7 +1083,22 @@ def watch_loop(skip_startup_sync=False) -> None:
             pass
     while True:
         try:
+            # Keep polling on the same regional bridge as the next order run.
+            mtime = CONFIG_PATH.stat().st_mtime_ns
+            if mtime != config_mtime:
+                refreshed = FirestoreRest(clean(agent_cfg.get("project_id")))
+                fs.session.close()
+                fs = refreshed
+                agent_cfg = fs.config.get("agent", {})
+                poll_seconds = max(10, integer(agent_cfg.get("poll_seconds"), 20))
+                heartbeat_seconds = max(30, integer(agent_cfg.get("heartbeat_seconds"), 60))
+                config_mtime = mtime
+                last_heartbeat = 0.0
             now = time.time()
+            # A scheduled run owns the heartbeat until it releases the lock.
+            if LOCK_PATH.exists() and 0 <= now - LOCK_PATH.stat().st_mtime < 7200:
+                time.sleep(poll_seconds)
+                continue
             if now - last_heartbeat >= heartbeat_seconds:
                 write_heartbeat(fs, "idle")
                 last_heartbeat = now

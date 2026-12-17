@@ -859,8 +859,12 @@ async function releaseLock(lock, result) {
   }, { merge: true });
 }
 
-async function loadProducts(db) {
-  const snap = await db.collection(PRODUCT_COLLECTION).get();
+async function loadProducts(db, indexOnly = false) {
+  // Order matching needs identities, not product descriptions, images, or full cost histories.
+  const collection = db.collection(PRODUCT_COLLECTION);
+  const query = indexOnly ? collection.select('enabled','internalSku','sku','code','productCode','onlinePackSku','onlinePackUnits',
+    ...PRICE_CHANNELS.flatMap(channel => ['status','autoSyncEnabled'].map(key => 'platformPriceSync.' + channel + '.' + key))) : collection;
+  const snap = await query.get();
   const products = [];
   snap.forEach((doc) => {
     const raw = doc.data() || {};
@@ -870,12 +874,45 @@ async function loadProducts(db) {
   return products;
 }
 
+async function refreshAgentProducts(db, products, changed, requested) {
+  const selected = products.filter(product => changed.has(product.id) || requested.has(product.id) ||
+    PRICE_CHANNELS.some(channel => {
+      const row = priceSyncState(product)[channel];
+      return row?.autoSyncEnabled === true && ['agent-required','error','unmapped'].includes(row.status);
+    }));
+  const live = [];
+  for (let i = 0; i < selected.length; i += 100) {
+    const docs = await db.getAll(...selected.slice(i,i+100).map(p=>p.ref), {
+      fieldMask: [...AGENT_STOCK_FIELDS,'productCode','enabled','productArchived','platformPriceSync','platformMappings','platformListingStatus',
+        'sourceProductId','sourceVariantId','platformPricesInitialized','onlinePrice','easyStorePrice','momoPrice','coupangPrice']
+    });
+    for (const doc of docs) {
+      if (!doc.exists) continue;
+      const raw = doc.data();
+      if (raw.enabled !== false) live.push({id:doc.id,ref:doc.ref,raw,sku:normalizeSku(raw.internalSku || raw.sku || raw.code || raw.productCode)});
+    }
+  }
+  return live;
+}
+
+// A separate online SKU identifies orders sold as packs, even when older single
+// orders arrive after the listing has switched. POS always uses the internal SKU.
+function onlinePack(raw) {
+  const sku = normalizeSku(raw.onlinePackSku);
+  const units = Number(raw.onlinePackUnits);
+  return sku && sku !== normalizeSku(raw.internalSku || raw.sku || raw.code) &&
+    Number.isSafeInteger(units) && units > 1 ? {sku, units} : null;
+}
+
 function buildProductMap(products) {
   const map = new Map();
   for (const product of products) {
     if (!product.sku) continue;
-    if (!map.has(product.sku)) map.set(product.sku, []);
-    map.get(product.sku).push(product);
+    const pack = onlinePack(product.raw);
+    for (const sku of pack ? [product.sku, pack.sku] : [product.sku]) {
+      if (!map.has(sku)) map.set(sku, []);
+      map.get(sku).push(product);
+    }
   }
   return map;
 }
@@ -1068,26 +1105,29 @@ async function reverseCancelledOrder(db, line, productMap, settings, runId, reas
     if (!productSnap.exists) throw new Error(`取消訂單回補失敗，中央商品不存在：${productId}`);
     const raw = productSnap.data() || {};
     const originalQuantity = Math.max(0, Math.round(Number(existing.inventoryDeductedQuantity || existing.quantity || line.quantity || 0)));
+    const unitsPerSale = existing.inventoryUnitsPerSale || 1;
+    const originalSaleQuantity = originalQuantity / unitsPerSale;
     const alreadyReturned = Math.max(0, Number(existing.cancellationRestockedQuantity || 0));
     const eventId = clean(line.cancellationEventId) || 'full-order-cancellation';
     const eventKey = stableId(eventId);
     const events = {...(existing.cancellationRestockEvents || {})};
-    const requested = line.cancellationQuantity == null ? (line.cancellationEventId ? 0 : originalQuantity) : Math.round(Number(line.cancellationQuantity));
-    if (!(requested > 0) || requested > originalQuantity) {
+    const requested = line.cancellationQuantity == null ? (line.cancellationEventId ? 0 : originalSaleQuantity) : Math.round(Number(line.cancellationQuantity));
+    if (!(requested > 0) || requested > originalSaleQuantity) {
       transaction.set(orderRef,{processingStatus:'cancellation-review',processingError:'取消數量缺漏或大於原扣庫數量，未自動回補。',syncRunId:runId},{merge:true});
       return {status:'return-review',lineId:line.id,productId};
     }
-    const quantity = Math.min(originalQuantity-alreadyReturned,Math.max(0,requested-Number(events[eventKey]||0)));
+    const quantity = Math.min(originalSaleQuantity-alreadyReturned,Math.max(0,requested-Number(events[eventKey]||0)));
     if(quantity <= 0) return {status:'already-reversed',lineId:line.id,productId};
     events[eventKey]=requested;
     const totalReturned=alreadyReturned+quantity;
-    const fullyReversed=totalReturned>=originalQuantity;
+    const fullyReversed=totalReturned>=originalSaleQuantity;
     const before = Number(raw.currentStock || 0);
-    const after = before + quantity;
+    const returnedUnits = quantity * unitsPerSale;
+    const after = before + returnedUnits;
     const originalInventory = originalInventorySnap.exists ? originalInventorySnap.data() || {} : {};
     const originalCost = orderCostSnapshot(existing, originalInventory, raw, originalQuantity);
-    const cost = {...originalCost,costTotal:originalQuantity>0 ? originalCost.costTotal*quantity/originalQuantity : 0};
-    const unitCost = quantity > 0 && Number.isFinite(cost.costTotal) ? cost.costTotal / quantity : null;
+    const cost = {...originalCost,costTotal:originalQuantity>0 ? originalCost.costTotal*returnedUnits/originalQuantity : 0};
+    const unitCost = quantity > 0 && Number.isFinite(cost.costTotal) ? cost.costTotal / returnedUnits : null;
     const layerSummary = averageCostModel.snapshot(raw,after);
     transaction.set(productRef, {
       currentStock: after,
@@ -1102,7 +1142,7 @@ async function reverseCancelledOrder(db, line, productMap, settings, runId, reas
     transaction.set(orderRef, {
       ...line,
       ...resolvedOrderDateFields(existing, line),
-      quantity: originalQuantity,
+      quantity: originalSaleQuantity,
       sku: clean(existing.sku || line.sku),
       productName: clean(existing.productName || line.productName),
       grossAmount: Number(existing.grossAmount || 0),
@@ -1135,7 +1175,7 @@ async function reverseCancelledOrder(db, line, productMap, settings, runId, reas
       productId,
       productName: clean(raw.internalName || raw.originalName || line.productName || existing.productName),
       sku: normalizeSku(line.sku || existing.sku),
-      qtyChange: quantity,
+      qtyChange: returnedUnits,
       beforeStock: before,
       afterStock: after,
       unitCost,
@@ -1263,7 +1303,7 @@ async function applyOrderLine(db, line, productMap, settings, runId) {
     // order document 的 inventoryApplied 是冪等鎖：同一筆訂單再次同步不會重複扣除。
     const applyInventoryNow = settings.applyInventory;
     if (existing.inventoryApplied === true && existing.reversalApplied !== true && existing.inventoryReversed !== true) {
-      const cost = orderCostSnapshot(existing, previousInventory, raw, line.quantity);
+      const cost = orderCostSnapshot(existing, previousInventory, raw, existing.inventoryDeductedQuantity || line.quantity);
       transaction.set(orderRef, {
         ...line,
         grossAmount,
@@ -1289,16 +1329,20 @@ async function applyOrderLine(db, line, productMap, settings, runId) {
       return { status: 'already-applied', lineId: line.id, productId: product.id };
     }
     if (!productSnap.exists) throw new Error(`中央商品不存在：${line.sku}`);
-    const fifo = consumeFifoAllowNegative(raw, line.quantity);
+    const pack = onlinePack(raw);
+    const inventoryUnitsPerSale = pack && pack.sku === line.sku ? pack.units : 1;
+    const stockQuantity = line.quantity * inventoryUnitsPerSale;
+    const fifo = consumeFifoAllowNegative(raw, stockQuantity);
     const fallbackUnitCost = productFallbackUnitCost(raw);
     const estimatedQty = fallbackUnitCost != null ? Math.max(0, Number(fifo.unknownCostQty || 0)) : 0;
     const effectiveCostTotal = Number(fifo.costTotal || 0) + estimatedQty * Number(fallbackUnitCost || 0);
     const costEstimated = estimatedQty > 0;
     const remainingUnknownCostQty = Math.max(0, Number(fifo.unknownCostQty || 0) - estimatedQty);
-    const platformMappings = mergePlatformMappings(raw.platformMappings, platformMappingPatch(line));
+    const mappingField = pack && line.sku === product.sku ? 'onlineSingleMappings' : 'platformMappings';
+    const platformMappings = mergePlatformMappings(raw[mappingField], platformMappingPatch(line));
     const estimatedProfit = estimatedNetAmount - effectiveCostTotal;
     const productPatch = {
-      platformMappings,
+      [mappingField]: platformMappings,
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       updatedBy: 'platform-order-sync',
       version: VERSION
@@ -1320,7 +1364,8 @@ async function applyOrderLine(db, line, productMap, settings, runId) {
       matchStatus: 'matched',
       processingStatus: applyInventoryNow ? 'inventory-applied' : 'dry-run',
       inventoryApplied: applyInventoryNow,
-      inventoryDeductedQuantity: applyInventoryNow ? line.quantity : 0,
+      inventoryUnitsPerSale,
+      inventoryDeductedQuantity: applyInventoryNow ? stockQuantity : 0,
       inventoryReversed: false,
       reversalApplied: false,
       reversalReason: '',
@@ -1348,10 +1393,10 @@ async function applyOrderLine(db, line, productMap, settings, runId) {
         productId: product.id,
         productName: clean(raw.internalName || raw.originalName || line.productName),
         sku: line.sku,
-        qtyChange: -line.quantity,
+        qtyChange: -stockQuantity,
         beforeStock: fifo.before,
         afterStock: fifo.after,
-        unitCost: line.quantity > 0 ? effectiveCostTotal / line.quantity : null,
+        unitCost: stockQuantity > 0 ? effectiveCostTotal / stockQuantity : null,
         costTotal: effectiveCostTotal,
         unknownCostQty: remainingUnknownCostQty,
         costMethod: 'MANUAL_AVERAGE',
@@ -1415,8 +1460,26 @@ async function reconcileMissingPlatformOrders(db, lines, platformFetch, queryFro
   return output;
 }
 
+// Each sales SKU has its own remote variant and sync state, but the same physical stock.
+function singleOffer(product) {
+  const pack = onlinePack(product.raw);
+  if (!pack || product.raw.onlineSingleEnabled !== true) return null;
+  const mappings = product.raw.onlineSingleMappings || {};
+  return {
+    ...product, singleOffer: true,
+    raw: {
+      ...product.raw, onlinePackSku: '', onlinePackUnits: 0,
+      currentStock: Math.max(0, Number(product.raw.currentStock || 0) - Number(product.raw.reservedStock || 0)),
+      platformMappings: mappings, sourceVariantId: '', sourceProductId: '',
+      platformInventorySync: product.raw.onlineSingleInventorySync || {}
+    }
+  };
+}
+
 function productTargetStock(product) {
-  return Math.max(0, Math.round(Number(product.raw.currentStock || 0)));
+  const pack = onlinePack(product.raw);
+  const units = Math.max(0, Math.round(Number(product.raw.currentStock || 0)));
+  return pack ? Math.floor(Math.max(0, units - Number(product.raw.reservedStock || 0)) / pack.units) : units;
 }
 
 function inventorySyncState(product) {
@@ -1438,7 +1501,7 @@ async function updateProductPlatformState(product, platform, result, targetStock
   }
   next.lastTargetStock = targetStock;
   next.lastUpdatedAt = admin.firestore.FieldValue.serverTimestamp();
-  await product.ref.set({ platformInventorySync: next }, { merge: true });
+  await product.ref.set({ [product.singleOffer ? 'onlineSingleInventorySync' : 'platformInventorySync']: next }, { merge: true });
   product.raw.platformInventorySync = next;
 }
 
@@ -1460,6 +1523,7 @@ async function easyStoreUpdateProduct(product, targetStock, token) {
   return { status: 'success', message: `已同步 ${variantIds.length} 個規格`, mapping: { productId, variantIds } };
 }
 
+const PRICE_CHANNELS = ['EasyStore', 'MOMO', 'Coupang'];
 function priceSyncState(product) {
   return product.raw.platformPriceSync && typeof product.raw.platformPriceSync === 'object'
     ? product.raw.platformPriceSync
@@ -1477,40 +1541,188 @@ function platformTargetPrice(product, platform) {
   return value == null ? null : Math.max(0, Math.round(value));
 }
 
-async function updateProductPriceState(product, platform, result, targetPrice, runId = '') {
-  const current = priceSyncState(product);
-  const next = Object.assign({}, current);
-  next[platform] = Object.assign({}, current[platform] || {}, result, {
-    targetPrice,
-    lastAttemptAt: admin.firestore.FieldValue.serverTimestamp(),
-    runId: clean(runId)
+// New editor requests take priority. An old failed channel cannot trigger a write
+// to another channel, or turn a routine order refresh into a catalog-wide repricing.
+function priceRequestTime(value) {
+  const sec = value?.seconds ?? value?._seconds;
+  return sec == null ? parseDate(value)?.getTime() || 0 : Number(sec)*1000 + Math.floor(Number(value.nanoseconds ?? value._nanoseconds ?? 0)/1e6);
+}
+
+function requestedChannels(product, requests) {
+  const sync = priceSyncState(product);
+  // Older clients sent only the product ID. Use the most recent editor batch,
+  // never an old, unrelated pending channel on the same product.
+  const latest = Math.max(0,...PRICE_CHANNELS.map(key => priceRequestTime(sync[key]?.requestedAt)));
+  const matching = requests.filter(r => asArray(r?.productIds).map(clean).includes(product.id));
+  return PRICE_CHANNELS.filter(key => {
+    const stamp = priceRequestTime(sync[key]?.requestedAt);
+    if (!matching.length) return !requests.length && stamp === latest;
+    return matching.some(row => {
+      const channels = asArray(row.platforms);
+      if (channels.length && !channels.includes(key)) return false;
+      const batch = priceRequestTime(row.requestedAt);
+      return batch && stamp ? batch === stamp : stamp === latest;
+    });
   });
-  if (result.status === 'success' || result.status === 'same') {
-    next[platform].lastSyncedPrice = targetPrice;
-    next[platform].lastSucceededAt = admin.firestore.FieldValue.serverTimestamp();
+}
+
+function pricePlan(products, settings, requested, manual, now = Date.now(), requests = []) {
+  const selected = new Map();
+  let needsReview = 0, deferred = 0, retries = 0;
+  for (const product of products) {
+    if (!product.sku || product.raw.productArchived === true) continue;
+    const channels = [], explicit = requested.has(product.id) ? requestedChannels(product,requests) : [];
+    for (const platform of PRICE_CHANNELS) {
+      if (!settings.platforms[platform]) continue;
+      const row = priceSyncState(product)[platform];
+      if (!row || !['pending','agent-required','error','unmapped'].includes(row.status)) continue;
+      const pending = row.status === 'pending';
+      if (pending ? !explicit.includes(platform) : row.autoSyncEnabled !== true) continue;
+      const target = platformTargetPrice(product, platform);
+      if (target == null || numberOrNull(row.targetPrice) !== target) { needsReview++; continue; }
+      if (!pending) {
+        if (row.status === 'unmapped' || (row.status === 'agent-required' && row.retryCount == null) ||
+            /配對不唯一|找不到對應|找不到 externalVendorSku|找不到唯一符合|對應多個規格|編號不符|未回傳唯一商品規格|市價空白|與中央 SKU 不符|缺少 EasyStore/.test(clean(row.message))) {
+          needsReview++;
+          continue;
+        }
+        const last = parseDate(row.lastAttemptAt)?.getTime() || 0;
+        const delay = Math.min(24 * 3600000, 1800000 * 2 ** Math.min(6, Number(row.retryCount) || 0));
+        if (manual || requested.size || now < last + delay || retries >= 10) { deferred++; continue; }
+        retries++;
+      }
+      channels.push(platform);
+    }
+    if (channels.length) selected.set(product.id, channels);
   }
-  next.lastUpdatedAt = admin.firestore.FieldValue.serverTimestamp();
-  await product.ref.set({ platformPriceSync: next }, { merge: true });
-  product.raw.platformPriceSync = next;
+  return { selected, needsReview, deferred };
+}
+
+function sellerSku(product) {
+  return onlinePack(product.raw)?.sku || product.sku || normalizeSku(product.raw.internalSku || product.raw.sku || product.raw.code || product.raw.productCode);
+}
+
+function priceAgentMapping(product, platform) {
+  const key = platform === 'Coupang' ? 'coupang' : 'momo';
+  const map = product.raw.platformMappings?.[key] || {}, listing = product.raw.platformListingStatus?.[key] || {};
+  if (listing.status !== 'active' || !(listing.checkedAt || listing.lastCheckedAt) || !listing.listingId) return map;
+  if (key === 'coupang' && !map.sellerProductId) return {...map,sellerProductId:listing.listingId};
+  if (key === 'momo' && !map.goodsCode && !map.goodsdtCode && listing.variantId) {
+    return {...map,goodsCode:listing.listingId,goodsdtCode:listing.variantId};
+  }
+  return map;
+}
+
+function priceAgentEvidence(product, platform, target, result) {
+  const e = result.evidence;
+  if (!e) return null; // Older agents only acknowledge a submission.
+  const map = priceAgentMapping(product,platform), checked = parseDate(e.checkedAt);
+  const parent = clean(platform === 'MOMO' ? map.goodsCode : map.sellerProductId);
+  const normalizeId = id => platform === 'MOMO' ? clean(id).padStart(5,'0') : clean(id);
+  const variants = (platform === 'MOMO' ? [map.goodsdtCode] : [...asArray(map.vendorItemIds),map.vendorItemId]).filter(Boolean).map(normalizeId);
+  const status = e.actualPrice === target ? 'verified' : 'mismatch';
+  if (!checked || checked.getTime() > Date.now()+300000 || !clean(e.listingId) || !clean(e.variantId) ||
+      (parent && parent !== clean(e.listingId)) || (variants.length && !variants.includes(normalizeId(e.variantId))) ||
+      !Number.isSafeInteger(e.actualPrice) || e.actualPrice < 0 || Number(e.expectedPrice) !== target ||
+      status !== e.status || e.source !== platform+' API') return null;
+  return {actualPrice:e.actualPrice,expectedPrice:target,status,source:e.source,checkedAt:checked.toISOString(),
+    listingId:clean(e.listingId),variantId:normalizeId(e.variantId)};
+}
+
+// A report may arrive after another edit, even one that sets the same price again.
+function unchangedPriceRequest(product, live, platform, target) {
+  const before = priceSyncState(product)[platform] || {};
+  const after = priceSyncState(live)[platform] || {};
+  return live.raw.enabled !== false && live.raw.productArchived !== true &&
+    sellerSku(product) === sellerSku(live) && platformTargetPrice(live, platform) === target &&
+    before.status === after.status && before.runId === after.runId &&
+    versionStamp(before.requestedAt) === versionStamp(after.requestedAt) &&
+    numberOrNull(before.targetPrice) === numberOrNull(after.targetPrice);
+}
+
+async function updateProductPriceState(db, product, platform, result, targetPrice, runId, report = false) {
+  const applied = await db.runTransaction(async tx => {
+    const snapshot = await tx.get(product.ref);
+    if (!snapshot.exists) return null;
+    const live = { raw: snapshot.data() };
+    const row = priceSyncState(live)[platform] || {};
+    if (report) {
+      if (live.raw.enabled === false || live.raw.productArchived === true || platformTargetPrice(live, platform) !== targetPrice ||
+          row.status !== 'agent-required' || clean(row.runId) !== runId || numberOrNull(row.targetPrice) !== targetPrice ||
+          (product.sku && sellerSku(live) !== product.sku)) return null;
+    } else if (!unchangedPriceRequest(product, live, platform, targetPrice)) return null;
+    const stamp = admin.firestore.FieldValue.serverTimestamp();
+    const { evidence: observation, mapping, ...status } = result;
+    const evidence = report ? priceAgentEvidence(live,platform,targetPrice,result) : observation;
+    if (report && observation && (!product.sku || !evidence)) return null;
+    if (evidence?.status === 'mismatch') status.status = 'error';
+    const next = { ...status, targetPrice, lastAttemptAt: stamp, runId, autoSyncEnabled: true,
+      retryCount: row.status === 'pending' ? 0 : (Number(row.retryCount) || 0) + (report ? 0 : 1) };
+    if (['success','same'].includes(next.status)) Object.assign(next, {lastSyncedPrice:targetPrice,lastSucceededAt:stamp,retryCount:0});
+    const patch = { platformPriceSync: { [platform]: next, lastUpdatedAt: stamp } };
+    if (mapping && ['success','same'].includes(next.status)) {
+      const key = platform === 'EasyStore' ? 'easyStore' : 'coupang';
+      const previous = live.raw.platformMappings?.[key] || {};
+      if (platform === 'Coupang' || JSON.stringify(previous) === JSON.stringify(product.raw.platformMappings?.[key] || {})) {
+        patch.platformMappings = { [key]: mergePlatformMappings(live.raw.platformMappings, { [key]: mapping })[key] };
+      }
+    }
+    const auditKey = {EasyStore:'easyStore',MOMO:'momo',Coupang:'coupang'}[platform];
+    const checked = parseDate(live.raw.platformMediaAudit?.[auditKey]?.price?.checkedAt);
+    if (evidence && (!checked || checked <= parseDate(evidence.checkedAt))) {
+      patch.platformMediaAudit = {[auditKey]:{price:evidence}};
+    }
+    tx.set(product.ref, patch, {merge:true});
+    return { ...row, ...next };
+  });
+  if (applied && !report) product.raw.platformPriceSync = { ...priceSyncState(product), [platform]: applied };
+  return !!applied;
 }
 
 async function easyStoreUpdateProductPrice(product, targetPrice, token) {
-  const mapping = product.raw.platformMappings && product.raw.platformMappings.easyStore || {};
-  const productId = clean(mapping.productId || product.raw.sourceProductId);
-  const variantIds = [...new Set([...(asArray(mapping.variantIds)), clean(product.raw.sourceVariantId)].map(clean).filter(Boolean))];
-  if (!productId || !variantIds.length) return { status: 'unmapped', message: '缺少 EasyStore productId／variantId' };
-  if (!clean(token)) return { status: 'error', message: 'EasyStore Access Token 尚未設定' };
-  const url = `${EASYSTORE_URL}${EASYSTORE_API_BASE}/products/${encodeURIComponent(productId)}/variants.json`;
-  await fetchJson(url, {
-    method: 'PUT',
-    headers: {
-      'EasyStore-Access-Token': token,
-      Accept: 'application/json',
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify({ variants: variantIds.map((id) => ({ id, price: targetPrice })) })
-  }, 'EasyStore 售價');
-  return { status: 'success', message: `已更新 ${variantIds.length} 個規格售價`, mapping: { productId, variantIds } };
+  const mapping = product.raw.platformMappings?.easyStore || {};
+  const listing = product.raw.platformListingStatus?.easyStore || {};
+  const verified = listing.status === 'active' && (listing.checkedAt || listing.lastCheckedAt) ? listing : {};
+  const unique = values => [...new Set(values.map(clean).filter(Boolean))];
+  const productIds = unique([mapping.productId, mapping.listingId, product.raw.sourceProductId, verified.listingId]);
+  const variantIds = unique([...asArray(mapping.variantIds), mapping.variantId, product.raw.sourceVariantId, verified.variantId]);
+  const sku = sellerSku(product);
+  const unmapped = {status:'unmapped',message:'EasyStore 商品編號或規格 SKU 未能唯一配對，未確認更新'};
+  if (!sku || productIds.length !== 1 || !/^\d+$/.test(productIds[0]) || variantIds.length > 1 ||
+      ['missing','restricted','rejected'].includes(listing.status)) return unmapped;
+  if (!clean(token)) return {status:'error',message:'EasyStore Access Token 尚未設定'};
+  const [productId] = productIds;
+  const url = EASYSTORE_URL + EASYSTORE_API_BASE + '/products/' + productId;
+  const headers = { 'EasyStore-Access-Token':token, Accept:'application/json', 'Content-Type':'application/json' };
+  async function read() {
+    const data = await fetchJson(url + '.json', {headers,signal:AbortSignal.timeout(12000)}, 'EasyStore 規格查價', 1);
+    const rows = asArray(data.product?.variants).filter(v => normalizeSku(v.sku) === sku);
+    if (clean(data.product?.id) !== productId || rows.length !== 1 || !/^\d+$/.test(clean(rows[0].id)) ||
+        (variantIds.length && variantIds[0] !== clean(rows[0].id))) return null;
+    return rows[0];
+  }
+  let variant = await read();
+  if (!variant) return unmapped;
+  const variantId = clean(variant.id);
+  const same = numberOrNull(variant.price) === targetPrice;
+  if (!same) {
+    const current = await product.ref.get();
+    if (!current.exists || !unchangedPriceRequest(product, {raw:current.data()}, 'EasyStore', targetPrice)) {
+      return {status:'superseded',message:'目標價已變更，略過本次舊請求'};
+    }
+    await fetchJson(url + '/variants.json', {
+      method:'PUT', headers, signal:AbortSignal.timeout(12000),
+      body:JSON.stringify({variants:[{id:variant.id,price:targetPrice}]})
+    }, 'EasyStore 售價', 0);
+    variant = await read();
+    if (!variant || clean(variant.id) !== variantId) return unmapped;
+  }
+  const actualPrice = numberOrNull(variant.price);
+  if (actualPrice == null) return {status:'error',message:'EasyStore 未回傳規格售價'};
+  const evidence = {actualPrice, expectedPrice:targetPrice, listingId:productId, variantId,
+    status:actualPrice===targetPrice?'verified':'mismatch', checkedAt:new Date().toISOString(), source:'EasyStore API'};
+  if (actualPrice !== targetPrice) return {status:'error',message:'EasyStore 已受理，但重新查價仍未一致',evidence};
+  return { status:same?'same':'success', message:'EasyStore 已查驗規格售價 ' + actualPrice, evidence, mapping:{productId,variantIds:[variantId]} };
 }
 
 async function coupangUpdateProductPrice(product, targetPrice, config) {
@@ -1557,23 +1769,22 @@ async function syncCandidatePrices(db, products, settings, credentials, runId = 
     accessKey: credentials.coupangAccessKey,
     secretKey: credentials.coupangSecretKey
   };
+  const plan = options.plan || pricePlan(products, settings, new Set(), false);
+  summary.deferred = plan.deferred;
+  summary.needsReview = plan.needsReview;
   for (const product of products) {
     if (!product.sku) continue;
-    const state = priceSyncState(product);
-    for (const platform of ['EasyStore', 'MOMO', 'Coupang']) {
+    for (const platform of plan.selected.get(product.id) || []) {
       if (!settings.platforms[platform]) continue;
       const targetPrice = platformTargetPrice(product, platform);
       if (targetPrice == null) continue;
-      const platformState = state[platform] && typeof state[platform] === 'object' ? state[platform] : {};
-      const status = clean(platformState.status).toLowerCase();
-      const lastSyncedPrice = numberOrNull(platformState.lastSyncedPrice);
-      const stateTarget = numberOrNull(platformState.targetPrice);
-      const shouldRun = !status || status === 'pending' || status === 'error' || status === 'unmapped' || stateTarget !== targetPrice || lastSyncedPrice !== targetPrice && !['manual-required', 'agent-required', 'unsupported', 'cleared'].includes(status);
-      if (!shouldRun) continue;
       summary.candidates += 1;
       let result;
       try {
-        if (platform === 'EasyStore') result = await easyStoreUpdateProductPrice(product, targetPrice, credentials.easyStoreToken);
+        const matches = options.productMap?.get(sellerSku(product));
+        if (options.productMap && (matches?.length !== 1 || matches[0].id !== product.id)) {
+          result = {status:'unmapped',message:'中央 SKU 無法唯一配對，未送出改價'};
+        } else if (platform === 'EasyStore') result = await easyStoreUpdateProductPrice(product, targetPrice, credentials.easyStoreToken);
         else if (platform === 'MOMO') result = { status: 'agent-required', message: '等待店內固定 IP 代理執行 MOMO 規格改價並查驗價格。' };
         else if (targetPrice % 10 !== 0) result = { status: 'manual-required', message: '酷澎台灣售價須為 10 元倍數，請調整目標售價後再同步。' };
         else if (options.deferCoupangToAgent === true) result = { status: 'agent-required', message: '酷澎改價必須由店內固定 IP 代理執行；目標已回傳給本機代理。' };
@@ -1581,15 +1792,12 @@ async function syncCandidatePrices(db, products, settings, credentials, runId = 
       } catch (error) {
         result = { status: 'error', message: clean(error.message).slice(0, 600) };
       }
+      if (result.status === 'superseded' || !await updateProductPriceState(db, product, platform, result, targetPrice, runId)) {
+        summary.deferred++;
+        continue;
+      }
       const bucket = result.status === 'unmapped' ? 'unmapped' : (['manual-required', 'agent-required', 'unsupported'].includes(result.status) ? 'manualRequired' : (result.status === 'same' ? 'same' : (result.status === 'success' ? 'success' : 'error')));
       summary[platform][bucket] += 1;
-      await updateProductPriceState(product, platform, result, targetPrice, runId);
-      if (result.mapping) {
-        const key = platform === 'EasyStore' ? 'easyStore' : 'coupang';
-        const mappings = mergePlatformMappings(product.raw.platformMappings, { [key]: result.mapping });
-        await product.ref.set({ platformMappings: mappings }, { merge: true });
-        product.raw.platformMappings = mappings;
-      }
       await sleep(60);
     }
   }
@@ -1656,7 +1864,7 @@ function resolveMomoProduct(product, maps) {
       quantity: null
     }];
   }
-  let candidates = maps.byEntp.get(product.sku) || [];
+  let candidates = maps.byEntp.get(onlinePack(product.raw)?.sku || product.sku) || [];
   if (!candidates.length) candidates = maps.byCombo.get(product.sku) || [];
   if (!candidates.length) candidates = maps.byGoods.get(product.sku) || [];
   const unique = [];
@@ -1748,20 +1956,21 @@ function collectCoupangItemMappings(object, output = []) {
 }
 
 async function resolveCoupangItems(product, config) {
+  const sellerSku = onlinePack(product.raw)?.sku || product.sku;
   const existing = product.raw.platformMappings && product.raw.platformMappings.coupang || {};
   const existingIds = [...new Set(asArray(existing.vendorItemIds).map(clean).filter(Boolean))];
   if (existingIds.length) return existingIds;
-  const path = `/v2/providers/seller_api/apis/api/v1/marketplace/seller-products/external-vendor-sku-codes/${encodeURIComponent(product.sku)}`;
+  const path = `/v2/providers/seller_api/apis/api/v1/marketplace/seller-products/external-vendor-sku-codes/${encodeURIComponent(sellerSku)}`;
   const summary = await coupangRequest(config, 'GET', path, {}, null, 'Coupang SKU 查詢');
   const summaryMappings = collectCoupangItemMappings(summary);
-  let vendorIds = [...new Set(summaryMappings.filter((row) => !row.externalVendorSku || row.externalVendorSku === product.sku).map((row) => row.vendorItemId))];
+  let vendorIds = [...new Set(summaryMappings.filter((row) => !row.externalVendorSku || row.externalVendorSku === sellerSku).map((row) => row.vendorItemId))];
   if (vendorIds.length) return vendorIds;
   const sellerIds = [...new Set(recursiveValues(summary, 'sellerProductId').map(clean).filter(Boolean))];
   for (const sellerId of sellerIds) {
     const detailPath = `/v2/providers/seller_api/apis/api/v1/marketplace/seller-products/${encodeURIComponent(sellerId)}`;
     const detail = await coupangRequest(config, 'GET', detailPath, {}, null, 'Coupang 商品查詢');
     const mappings = collectCoupangItemMappings(detail);
-    const exact = mappings.filter((row) => row.externalVendorSku === product.sku);
+    const exact = mappings.filter((row) => row.externalVendorSku === sellerSku);
     const selected = exact.length ? exact : (mappings.length === 1 ? mappings : []);
     vendorIds = [...new Set([...vendorIds, ...selected.map((row) => row.vendorItemId)])];
   }
@@ -1789,6 +1998,10 @@ async function syncCoupangProduct(product, targetStock, config) {
 }
 
 async function syncCandidateProducts(db, products, changedProductIds, settings, credentials, runtime) {
+  const singleProducts = products.map(singleOffer).filter(Boolean);
+  const singleSummary = singleProducts.length
+    ? await syncCandidateProducts(db, singleProducts, changedProductIds, settings, credentials, runtime)
+    : null;
   const baselineCompleted = runtime.baselineCompleted === true;
   const baselineAt = parseDate(runtime.baselineCompletedAt);
   const candidates = [];
@@ -1812,6 +2025,7 @@ async function syncCandidateProducts(db, products, changedProductIds, settings, 
     if (changedProductIds.has(product.id) || needsPlatform || (!hasPlatformHistory && changedAfterBaseline)) candidates.push(product);
   }
   const summary = {
+    ...(singleSummary ? { singleOffers: singleSummary } : {}),
     candidates: candidates.length,
     baseline: baselineCompleted ? 0 : Math.max(0, products.length - candidates.length),
     EasyStore: { success: 0, same: 0, error: 0, unmapped: 0 },
@@ -1834,7 +2048,7 @@ async function syncCandidateProducts(db, products, changedProductIds, settings, 
       await updateProductPlatformState(product, 'EasyStore', result, target);
       if (result.mapping) {
         const mappings = mergePlatformMappings(product.raw.platformMappings, { easyStore: result.mapping });
-        await product.ref.set({ platformMappings: mappings }, { merge: true });
+        await product.ref.set({ [product.singleOffer ? 'onlineSingleMappings' : 'platformMappings']: mappings }, { merge: true });
         product.raw.platformMappings = mappings;
       }
     }
@@ -1855,7 +2069,7 @@ async function syncCandidateProducts(db, products, changedProductIds, settings, 
       await updateProductPlatformState(product, 'MOMO', result, target);
       if (result.mapping) {
         const mappings = mergePlatformMappings(product.raw.platformMappings, { momo: result.mapping });
-        await product.ref.set({ platformMappings: mappings }, { merge: true });
+        await product.ref.set({ [product.singleOffer ? 'onlineSingleMappings' : 'platformMappings']: mappings }, { merge: true });
         product.raw.platformMappings = mappings;
       }
     }
@@ -1880,7 +2094,7 @@ async function syncCandidateProducts(db, products, changedProductIds, settings, 
       await updateProductPlatformState(product, 'Coupang', result, target);
       if (result.mapping) {
         const mappings = mergePlatformMappings(product.raw.platformMappings, { coupang: result.mapping });
-        await product.ref.set({ platformMappings: mappings }, { merge: true });
+        await product.ref.set({ [product.singleOffer ? 'onlineSingleMappings' : 'platformMappings']: mappings }, { merge: true });
         product.raw.platformMappings = mappings;
       }
       await sleep(80);
@@ -2126,36 +2340,39 @@ function inventoryTargetsForProducts(products, productIds) {
   const wanted = productIds instanceof Set ? productIds : new Set(productIds || []);
   return products
     .filter((product) => wanted.has(product.id) && product.sku)
+    .flatMap(product => [product, singleOffer(product)].filter(Boolean))
     .map((product) => ({
       productId: product.id,
-      sku: product.sku,
-      targetStock: Math.round(Number(product.raw.currentStock || 0)),
+      sku: onlinePack(product.raw)?.sku || product.sku,
+      targetStock: productTargetStock(product),
       productName: clean(product.raw.internalName || product.raw.originalName || product.raw.name || ''),
     }));
 }
 
-function priceTargetsForAgent(products) {
+function priceTargetsForAgent(products, runId) {
   const targets = [];
   for (const product of products) {
     if (!product.sku) continue;
     const state = priceSyncState(product);
     const coupangState = state.Coupang && typeof state.Coupang === 'object' ? state.Coupang : {};
+    if (runId && coupangState.runId !== runId) continue;
     const targetPrice = platformTargetPrice(product, 'Coupang');
     if (clean(coupangState.status).toLowerCase() !== 'agent-required' || targetPrice == null || targetPrice % 10 !== 0) continue;
     targets.push({
       productId: product.id,
-      sku: product.sku,
+      sku: onlinePack(product.raw)?.sku || product.sku,
       platform: 'Coupang',
       targetPrice,
-      platformMappings: product.raw.platformMappings && product.raw.platformMappings.coupang || {}
+      platformMappings: priceAgentMapping(product,'Coupang')
     });
   }
   return targets;
 }
 
-function momoPriceTargetsForAgent(products) {
-  return products.filter(p => p.sku && priceSyncState(p).MOMO?.status === 'agent-required')
-    .map(p => ({productId:p.id,sku:p.sku,platform:'MOMO',targetPrice:p.raw.momoPrice,platformMappings:p.raw.platformMappings?.momo || {}}));
+function momoPriceTargetsForAgent(products, runId) {
+  return products.filter(p => p.sku && priceSyncState(p).MOMO?.status === 'agent-required' && (!runId || priceSyncState(p).MOMO.runId === runId))
+    .map(p => ({productId:p.id,sku:sellerSku(p),platform:'MOMO',targetPrice:platformTargetPrice(p,'MOMO'),
+      platformMappings:priceAgentMapping(p,'MOMO')}));
 }
 
 async function recordAgentCoupangPriceResults(db, results, originalRunId, reportRunId) {
@@ -2165,22 +2382,12 @@ async function recordAgentCoupangPriceResults(db, results, originalRunId, report
     if (!['MOMO', 'Coupang'].includes(platform)) { summary.ignored += 1; continue; }
     const productId = clean(raw && raw.productId);
     const targetPrice = numberOrNull(raw && raw.targetPrice);
-    if (!productId || targetPrice == null) {
+    if (!productId || productId.includes('/') || !Number.isSafeInteger(targetPrice) || targetPrice < 0 || !originalRunId) {
       summary.ignored += 1;
       continue;
     }
     const ref = db.collection(PRODUCT_COLLECTION).doc(productId);
-    const snap = await ref.get();
-    if (!snap.exists) {
-      summary.ignored += 1;
-      continue;
-    }
-    const product = { id: productId, ref, raw: snap.data() || {} };
-    // 不可讓延遲到達的舊回報覆寫使用者剛改的新售價。
-    if (platformTargetPrice(product, platform) !== Math.round(targetPrice)) {
-      summary.ignored += 1;
-      continue;
-    }
+    const product = { id: productId, ref, sku:normalizeSku(raw.sku) };
     const status = clean(raw && raw.status).toLowerCase();
     const result = {
       status: ['success', 'same', 'error', 'manual-required', 'unmapped'].includes(status) ? status : 'error',
@@ -2188,14 +2395,18 @@ async function recordAgentCoupangPriceResults(db, results, originalRunId, report
       executionMode: 'store-windows-agent'
     };
     const vendorItemIds = asArray(raw && raw.vendorItemIds).map(clean).filter(Boolean);
-    await updateProductPriceState(product, platform, result, Math.round(targetPrice), originalRunId || reportRunId);
-    if (platform === 'Coupang' && vendorItemIds.length) {
-      const mappings = mergePlatformMappings(product.raw.platformMappings, { coupang: { vendorItemIds } });
-      await ref.set({ platformMappings: mappings }, { merge: true });
+    if (raw.evidence) {
+      result.evidence = raw.evidence;
+      if (raw.evidence.status === 'mismatch') result.status = 'error';
+    }
+    if (platform === 'Coupang' && vendorItemIds.length) result.mapping = {vendorItemIds};
+    if (!await updateProductPriceState(db, product, platform, result, targetPrice, originalRunId, true)) {
+      summary.ignored += 1;
+      continue;
     }
     summary.reported += 1;
     if (result.status === 'success' || result.status === 'same') summary.success += 1;
-    else if (result.status === 'error') summary.errors += 1;
+    else summary.errors += 1;
   }
   return summary;
 }
@@ -2264,7 +2475,7 @@ async function runPlatformOrderSyncFromAgent(payload) {
       unique.set(line.id + (line.cancellationEventId ? ":claim:" + line.cancellationEventId : ""), line);
     });
     const lines = [...unique.values()];
-    const products = await loadProducts(db);
+    const products = await loadProducts(db, true);
     const productMap = buildProductMap(products);
     const processing = { applied: 0, alreadyApplied: 0, historical: 0, reversed: 0, returnReview: 0, ignored: 0, unmatched: 0, missingSku: 0, dryRun: 0, errors: 0 };
     const changedProductIds = new Set();
@@ -2302,7 +2513,8 @@ async function runPlatformOrderSyncFromAgent(payload) {
     reconciliation.changedProductIds.forEach((id) => changedProductIds.add(id));
     processing.reversed += reconciliation.reversed;
     processing.errors += reconciliation.errors;
-    const refreshedProducts = await loadProducts(db);
+    const requestedPriceIds = new Set(asArray(payload && payload.priceProductIds).map(clean).filter(Boolean));
+    const refreshedProducts = await refreshAgentProducts(db, products, changedProductIds, requestedPriceIds);
     const inventoryTargets = settings.applyInventory
       ? inventoryTargetsForProducts(refreshedProducts, changedProductIds)
       : [];
@@ -2313,18 +2525,14 @@ async function runPlatformOrderSyncFromAgent(payload) {
       coupangAccessKey: COUPANG_ACCESS_KEY.value(),
       coupangSecretKey: COUPANG_SECRET_KEY.value()
     };
-    // 訂單同步只處理本次明確要求改價的商品；掃描整個商品目錄會讓回應超過 540 秒。
-    const requestedPriceIds = new Set(asArray(payload && payload.priceProductIds).map(clean).filter(Boolean));
-    // Retry only MOMO prices explicitly opted in by the updated product editor.
-    const priceProducts = refreshedProducts.filter((product) => {
-      const momo = priceSyncState(product).MOMO || {};
-      return requestedPriceIds.has(product.id) || momo.autoSyncEnabled === true && ['pending','agent-required','error','unmapped'].includes(momo.status);
-    });
-    const priceSync = await syncCandidatePrices(db, priceProducts, settings, credentials, lock.runId, { deferCoupangToAgent: true });
+    const plan = pricePlan(refreshedProducts, settings, requestedPriceIds, trigger === 'web-manual', Date.now(), asArray(payload?.priceRequests));
+    const priceProducts = refreshedProducts.filter(product => plan.selected.has(product.id));
+    const priceSync = await syncCandidatePrices(db, priceProducts, settings, credentials, lock.runId,
+      { deferCoupangToAgent:true, productMap, plan });
     priceSync.requestedProducts = priceProducts.length;
-    priceSync.skippedForNormalOrderSync = requestedPriceIds.size === 0;
-    const priceTargets = priceTargetsForAgent(priceProducts);
-    const momoPriceTargets = settings.platforms.MOMO ? momoPriceTargetsForAgent(priceProducts) : [];
+    priceSync.skippedForNormalOrderSync = !priceProducts.length;
+    const priceTargets = priceTargetsForAgent(priceProducts, lock.runId);
+    const momoPriceTargets = settings.platforms.MOMO ? momoPriceTargetsForAgent(priceProducts, lock.runId) : [];
     const priceErrors = priceSyncErrorCount(priceSync);
     const status = processing.errors || priceErrors ? 'completed-with-errors' : 'completed';
     const summary = {
@@ -2378,28 +2586,54 @@ function validateAgentStateOperation(payload) {
   const op=clean(payload.operation),path=clean(payload.path),collection=clean(payload.collection);
   const fields=payload.fields&&typeof payload.fields==='object'&&!Array.isArray(payload.fields)?payload.fields:{};
   const allowed={
-    opsPlatformSyncRequests:['status','claimedAt','claimedBy','agentVersion','error','runId','finishedAt'],
+    opsPlatformSyncRequests:['status','claimedAt','claimedBy','agentVersion','error','runId','finishedAt',
+      'stage','orderFinishedAt','inventoryFinishedAt','priceFinishedAt','progressAt','progressSummary'],
     opsPlatformInventoryQueue:['status','lastAttemptStatus','processedAt','lastAttemptAt','runId','targetStock','results','agentVersion'],
     opsPlatformSyncRuns:['summary','status','localInventoryFinishedAt','agentVersion','coupangPriceAgent','coupangPriceAgentUpdatedAt'],
     opsSettings:['online','status','computerName','computerLabel','lastHeartbeatAt','agentVersion','schedule','currentTrigger','lastRunStartedAt','lastRunFinishedAt','lastRunId','lastRunStatus','lastError']
   };
-  if(op==='query'&&['opsPlatformSyncRequests','opsPlatformInventoryQueue'].includes(collection)&&payload.field==='status'&&payload.value==='pending')return {op,collection,limit:Math.max(1,Math.min(500,Number(payload.limit)||20))};
+  if(op==='query'&&['opsPlatformSyncRequests','opsPlatformInventoryQueue'].includes(collection)&&payload.field==='status'&&payload.value==='pending'){
+    const afterQueueId=clean(payload.afterQueueId);
+    if(afterQueueId&&(collection!=='opsPlatformInventoryQueue'||afterQueueId.includes('/')||['.','..'].includes(afterQueueId)))throw new Error('Invalid queue cursor');
+    return {op,collection,limit:Math.max(1,Math.min(500,Math.floor(Number(payload.limit)||20))),afterQueueId};
+  }
   const parts=path.split('/');
   if(parts.length!==2||!parts[1]||parts[1]==='.'||parts[1]==='..')throw new Error('Unsupported agent state path');
   if(op==='get'&&['opsInternalProducts','opsPlatformSyncRuns'].includes(parts[0]))return {op,path};
-  if(op==='patch'&&allowed[parts[0]]&&(parts[0]!=='opsSettings'||parts[1]==='platformLocalAgent')&&Object.keys(fields).every(k=>allowed[parts[0]].includes(k)))return {op,path,fields};
+  if(op==='patch'&&hasOwn(allowed,parts[0])&&(parts[0]!=='opsSettings'||parts[1]==='platformLocalAgent')&&Object.keys(fields).every(k=>allowed[parts[0]].includes(k))){
+    const command={op,path,fields};
+    if(parts[0]==='opsPlatformInventoryQueue'){
+      if(hasOwn(payload,'expectedQueueVersion'))command.expectedQueueVersion=payload.expectedQueueVersion;
+      else if(hasOwn(payload,'expectedQueueUpdatedAt'))command.expectedQueueUpdatedAt=payload.expectedQueueUpdatedAt;
+    }
+    return command;
+  }
   throw new Error('Unsupported agent state operation');
 }
-async function handleAgentStateOperation(payload) {
-  const command=validateAgentStateOperation(payload),db=admin.firestore();
+const AGENT_STOCK_FIELDS=['internalSku','sku','code','currentStock','onlinePackSku','onlinePackUnits','onlineSingleEnabled','reservedStock','internalName','originalName','name','updatedAt'];
+
+function versionStamp(value) {
+  if (value == null) return '';
+  const seconds = value.seconds ?? value._seconds;
+  return seconds == null ? clean(value) : String(seconds) + ':' + (value.nanoseconds ?? value._nanoseconds ?? 0);
+}
+
+async function handleAgentStateOperation(payload,db=admin.firestore()) {
+  const command=validateAgentStateOperation(payload);
   if(command.op==='query'){
-    const snap=await db.collection(command.collection).where('status','==','pending').limit(command.limit).get();
-    const rows=snap.docs.map(doc=>[doc.id,doc.data()]);
+    let query=db.collection(command.collection).where('status','==','pending');
+    if(command.collection==='opsPlatformInventoryQueue'){
+      query=query.orderBy(admin.firestore.FieldPath.documentId());
+      if(command.afterQueueId)query=query.startAfter(command.afterQueueId);
+    }
+    const snap=await query.limit(command.limit).get();
+    const rows=snap.docs.map(doc=>[doc.id,command.collection==='opsPlatformInventoryQueue'
+      ? {...doc.data(),_queueVersion:versionStamp(doc.updateTime)} : doc.data()]);
     if(command.collection==='opsPlatformInventoryQueue'){
       const ids=[...new Set(rows.map(([id,data])=>clean(data.productId||id)).filter(id=>id&&!id.includes('/')))];
       const products=new Map();
       for(let offset=0;offset<ids.length;offset+=100){
-        const docs=await db.getAll(...ids.slice(offset,offset+100).map(id=>db.collection(PRODUCT_COLLECTION).doc(id)),{fieldMask:['internalSku','sku','code','currentStock','internalName','originalName','name']});
+        const docs=await db.getAll(...ids.slice(offset,offset+100).map(id=>db.collection(PRODUCT_COLLECTION).doc(id)),{fieldMask:AGENT_STOCK_FIELDS});
         docs.forEach(doc=>products.set(doc.id,doc.exists?doc.data():{}));
       }
       rows.forEach(([id,data])=>{data._currentProduct=products.get(clean(data.productId||id))||{};});
@@ -2409,8 +2643,20 @@ async function handleAgentStateOperation(payload) {
   const ref=db.doc(command.path);
   if(command.op==='get'){
     const snap=await ref.get(),data=snap.exists?snap.data():{};
-    if(command.path.startsWith('opsInternalProducts/'))return {document:Object.fromEntries(['internalSku','sku','code','currentStock','internalName','originalName','name'].filter(k=>data[k]!==undefined).map(k=>[k,data[k]]))};
+    if(command.path.startsWith('opsInternalProducts/'))return {document:Object.fromEntries(AGENT_STOCK_FIELDS.filter(k=>data[k]!==undefined).map(k=>[k,data[k]]))};
     return {document:{summary:data.summary||{},status:data.status||''}};
+  }
+  // A new stock event may replace this queue row while the agent contacts the marketplaces.
+  if(hasOwn(command,'expectedQueueVersion')||hasOwn(command,'expectedQueueUpdatedAt')){
+    return db.runTransaction(async tx=>{
+      const snap=await tx.get(ref), data=snap.exists?snap.data():{};
+      const same=hasOwn(command,'expectedQueueVersion')
+        ? !!command.expectedQueueVersion&&command.expectedQueueVersion===versionStamp(snap.updateTime)
+        : versionStamp(command.expectedQueueUpdatedAt)===versionStamp(data.updatedAt);
+      if(!same||data.status!=='pending')return {updated:false,reason:'queue-changed'};
+      tx.set(ref,command.fields,{merge:true});
+      return {updated:true};
+    });
   }
   await ref.set(command.fields,{merge:true});return {updated:true};
 }
@@ -2465,11 +2711,13 @@ function registerPlatformOrderSync(target) {
 module.exports = {
   registerPlatformOrderSync,
   _test: {
+    onlinePack, buildProductMap, productTargetStock, inventoryTargetsForProducts,
     applyOrderLine,
     reverseCancelledOrder,
     reconcileMissingPlatformOrders,
     easyStoreShipmentFields,
     validateAgentStateOperation,
+    handleAgentStateOperation,
     normalizeLine,
     validLine,
     orderLifecycle,
@@ -2479,6 +2727,7 @@ module.exports = {
     orderDateTrust,
     resolvedOrderDateFields,
     platformTargetPrice,
+    pricePlan, priceTargetsForAgent, syncCandidatePrices, refreshAgentProducts, easyStoreUpdateProductPrice,
     momoPriceTargetsForAgent,
     recordAgentCoupangPriceResults,
     priceSyncErrorCount,

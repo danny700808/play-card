@@ -33,3 +33,17 @@
  .ops-platform-table tbody th,.ops-platform-table .ops-platform-price{font-size:14px}
  .ops-platform-table .ops-platform-indicator{width:32px!important;height:32px}
 }
+/* Keep platform receipts distinct from editable targets. */
+.ops-platform-table .ops-platform-price small{display:block;font-size:11px;line-height:1.3}
+.ops-platform-table .ops-price-pending,.ops-platform-table .ops-price-error{color:#97500e}
+.ops-price-help{color:#53695f;font-size:13px;line-height:1.5}
+.ops-price-receipts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.ops-price-receipts:empty{display:none}
+.ops-price-chip{display:grid;gap:2px;padding:8px 10px;background:#f3f6f5;color:#54665f;border-radius:8px;font-size:12px;line-height:1.45;font-variant-numeric:tabular-nums}
+.ops-price-chip b{font-size:15px}
+.ops-price-chip small{font-size:12px}
+.ops-price-chip.ops-price-verified{background:#edf7f1;color:#175d42}
+.ops-price-chip.ops-price-pending{background:#eaf3fc;color:#245582}
+.ops-price-chip.ops-price-mismatch,.ops-price-chip.ops-price-error{background:#fff4e7;color:#8c420c}
+@media(max-width:760px){.ops-price-receipts{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.ops-platform-table .ops-platform-price small.ops-price-date{font-size:10px;font-weight:500;color:#577269;white-space:nowrap}

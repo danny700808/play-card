@@ -867,7 +867,7 @@ const DEFAULT_PLATFORM_FEE_SETTINGS = {
     const source=value&&typeof value==='object'?value:{},result={};
     PRODUCT_LISTING_PLATFORMS.forEach(function(platform){
       const row=source[platform.key]&&typeof source[platform.key]==='object'?source[platform.key]:{},status=clean(row.status);
-      result[platform.key]={status:PRODUCT_PLATFORM_STATUS_META[status]?status:'unknown',listingId:clean(row.listingId||row.externalId),url:safeUrl(row.url),note:clean(row.note||row.message),lastCheckedAt:row.lastCheckedAt||'',lastCheckedBy:clean(row.lastCheckedBy)};
+      result[platform.key]={status:PRODUCT_PLATFORM_STATUS_META[status]?status:'unknown',listingId:clean(row.listingId||row.externalId),variantId:clean(row.variantId),url:safeUrl(row.url),note:clean(row.note||row.message),lastCheckedAt:row.lastCheckedAt||'',lastCheckedBy:clean(row.lastCheckedBy)};
     });
     return result;
   }
@@ -1696,7 +1696,7 @@ async function loadPlatformLocalAgent(){
       const sync=product.platformPriceSync&&typeof product.platformPriceSync==='object'?product.platformPriceSync:{};
       ['EasyStore','MOMO','Coupang'].forEach(function(platform){
         const row=sync[platform]&&typeof sync[platform]==='object'?sync[platform]:{},status=clean(row.status).toLowerCase();
-        if(!['error','unmapped'].includes(status))return;
+        if(!['error','unmapped','failed'].includes(status))return;
         rows.push({kind:'price',productId:product.docId,sku:product.sku,productName:product.originalName||product.name,targetPrice:numberOrNull(row.targetPrice),platform:platform,status:status.toUpperCase(),message:clean(row.message),reason:priceSyncAnomalyReason(status,row.message),lastAttemptAt:row.lastAttemptAt||row.requestedAt||sync.lastUpdatedAt,runId:clean(row.runId)});
       });
     });
@@ -2537,11 +2537,83 @@ function renderOverviewV7(){
     const paths={present:'<path d="m5 12 4 4 10-10"/>',missing:'<path d="M6 12h12"/>',pending:'<circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/>',unknown:'<path d="M9 8a3 3 0 0 1 6 0c0 2-3 2-3 5"/><path d="M12 17h.01"/>'};
     return '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">'+(paths[tone]||paths.unknown)+'</svg>';
   }
+  function priceTime(value){
+    if(!value)return 0;
+    if(typeof value.toMillis==='function')return value.toMillis();
+    if(value.seconds!=null)return Number(value.seconds)*1000;
+    return Date.parse(value)||0;
+  }
+  function productPriceInfo(p,key){
+    const channel={easyStore:'EasyStore',momo:'MOMO',coupang:'Coupang',shopee:'Shopee'}[key];
+    const link=(p.platformListingStatus||{})[key]||{};
+    const sync=(p.platformPriceSync||{})[channel]||{};
+    const valid=v=>v!=null&&String(v).trim()!==''&&Number.isFinite(Number(v))&&Number(v)>0;
+    const shown=v=>valid(v)?'$'+Number(v).toLocaleString('en-US'):'';
+    const setting=p[key+'Price'],configured=shown(setting);
+    const e=productPlatformAuditEvidence(p,key,'price')||{};
+    // Legacy Shopee records can point at the EasyStore parent rather than a Shopee item.
+    const parentAlias=key==='shopee'&&String(link.url||'').startsWith('https://admin.easystore.co/products/')&&link.listingId===p.platformListingStatus?.easyStore?.listingId;
+    const sameListing=(parentAlias||!link.listingId||!e.listingId||String(link.listingId)===String(e.listingId))&&
+      (!link.variantId||!e.variantId||String(link.variantId)===String(e.variantId));
+    const checked=sameListing&&valid(e.actualPrice),checkedAt=checked?priceTime(e.checkedAt||e.at):0;
+    const succeeded=priceTime(sync.lastSucceededAt),lastTry=priceTime(sync.lastAttemptAt);
+    const requested=priceTime(sync.requestedAt),state=clean(sync.status);
+    const useReceipt=valid(sync.lastSyncedPrice)&&succeeded>checkedAt;
+    const amount=useReceipt?sync.lastSyncedPrice:checked?e.actualPrice:null;
+    const at=useReceipt?succeeded:checkedAt,price=shown(amount);
+    const date=at?new Date(at+8*3600000).toISOString().slice(5,16).replace('-','/').replace('T',' '):'';
+    const differs=!!(configured&&price&&Number(setting)!==Number(amount));
+    const newerCheck=checked&&checkedAt>Math.max(requested,lastTry)&&!differs;
+    const pending=['pending','running','agent-required'].includes(state)&&!newerCheck;
+    const error=['manual-required','error','unmapped','failed','unsupported'].includes(state)&&!newerCheck;
+    const overdue=pending&&Math.max(requested,lastTry)>0&&Date.now()-Math.max(requested,lastTry)>30*60*1000;
+    const label=error?(state==='unmapped'?'待配對':'未同步'):pending?(overdue?'待確認':'同步中'):differs?'不一致':price?(useReceipt?'已同步':'已查驗'):configured?'設定價':'待查';
+    const note=[price?(useReceipt?'上次同步 ':'平台查驗 ')+price+' '+date:'平台實價待查',
+      configured&&(!price||differs)?'設定 '+configured:'',pending||error?clean(sync.message).slice(0,150):'',
+      key==='shopee'?'蝦皮售價獨立查驗，不以官網售價推算':''].filter(Boolean).join('｜');
+    return {price,configured,shown:price||configured||'待查',label,note,date,amount:valid(amount)?Number(amount):null,
+      tone:error||overdue?'error':pending?'pending':differs?'mismatch':price?'verified':'unverified'};
+  }
   function productPlatformCardPrice(p,key){
-    const evidence=productPlatformAuditEvidence(p,key,'price'),expected=p[key+'Price'],value=evidence&&evidence.actualPrice;
-    if(value==null||value===''||!Number.isFinite(Number(value)))return '<span class="ops-price-unverified" title="尚未查驗平台售價；中央設定不代表平台已同步">待查</span>';
-    const differs=expected!=null&&expected!==''&&Number(expected)!==Number(value),note='平台實價 $'+Number(value).toLocaleString('en-US')+'｜查驗 '+clean(evidence.checkedAt)+(differs?'｜中央設定 $'+Number(expected).toLocaleString('en-US')+'，尚未一致':'');
-    return '<span class="'+(differs?'ops-price-mismatch':'ops-price-verified')+'" title="'+attr(note)+'">$'+Number(value).toLocaleString('en-US')+(differs?'<small>不一致</small>':'')+'</span>';
+    const row=productPriceInfo(p,key);
+    const detail=row.price&&row.label==='已查驗'?(row.date?'<small class="ops-price-date">'+escapeHtml(row.date.split(' ')[0])+' 查</small>':''):row.shown==='待查'?'':'<small>'+row.label+'</small>';
+    return '<span class="ops-price-'+row.tone+'" title="'+attr(row.note)+'" aria-label="'+attr(row.label+' '+row.note)+'">'+row.shown+detail+'</span>';
+  }
+  function priceSyncPanelHtml(p){
+    if(!p)return '';
+    return PRODUCT_LISTING_PLATFORMS.map(function(platform){
+      const row=productPriceInfo(p,platform.key);
+      const amount=row.price||(row.configured?'設定 '+row.configured:'');
+      const hint=row.configured&&row.price&&row.configured!==row.price?'目標 '+row.configured:row.date;
+      return '<div class="ops-price-chip ops-price-'+row.tone+'" title="'+attr(row.note)+'"><span>'+escapeHtml(platform.label)+' · '+row.label+'</span><b>'+escapeHtml(amount||'—')+'</b><small>'+escapeHtml(hint||'')+'</small></div>';
+    }).join('');
+  }
+  let priceWatch=null;
+  function watchEditorPrices(){
+    const form=byId('productForm'),panel=byId('opsPriceReceipts'),id=form&&form.dataset.id;
+    if(priceWatch&&priceWatch.panel===panel&&priceWatch.id===id)return;
+    if(priceWatch){priceWatch.stop();priceWatch=null;}
+    if(!id||!panel||state.view!=='products'||!state.db)return;
+    const ref=state.db.collection(COLLECTIONS.products).doc(id);
+    const renderSnapshot=function(doc){
+      if(!panel.isConnected||form.dataset.id!==id||!doc.exists||doc.metadata&&(doc.metadata.hasPendingWrites||doc.metadata.fromCache))return;
+      const raw=doc.data(),p=catalogById(id);
+      if(!p||raw.internalSku!==p.sku)return;
+      // Never replace an open form or its original conflict detection baseline.
+      const prices={platformPriceSync:raw.platformPriceSync||{},platformMediaAudit:raw.platformMediaAudit||{}};
+      for(const k of ['easyStorePrice','momoPrice','coupangPrice'])if(Object.hasOwn(raw,k))prices[k]=raw[k];
+      Object.assign(p,prices);if(p.internal)Object.assign(p.internal,prices);
+      const local=state.internalProducts.find(r=>r.docId===id);if(local)Object.assign(local,prices);
+      const html=priceSyncPanelHtml(p);if(panel.innerHTML!==html)panel.innerHTML=html;
+      queryAll('.ops-product-card-layout-a, .ops-product-text-row').filter(el=>el.dataset.id===id).forEach(function(el){
+        queryAll('[data-price-channel]',el).forEach(cell=>{cell.innerHTML=productPlatformCardPrice(p,cell.dataset.priceChannel);});
+      });
+    };
+    const warn=function(){if(panel.isConnected)panel.textContent='暫時無法取得最新回報，請重新開啟商品查看。';};
+    if(typeof ref.onSnapshot==='function'){
+      const stop=ref.onSnapshot(renderSnapshot,warn);
+      priceWatch={panel,id,stop};
+    }
   }
   function productPlatformStatusHtml(p,compact,showToggle){
     if(clean(p&&p.sku).startsWith('0'))return '';
@@ -2550,7 +2622,7 @@ function renderOverviewV7(){
       const status=productPlatformStatus(p,platform.key),row=productPlatformPresence(p,platform.key),pending=['queued','pending-review','draft'].includes(status.status),invalid=productPlatformStatusIsInvalid(status),knownMissing=status.status==='missing',label=pending?(status.status==='pending-review'?'待審':'待確認'):invalid?(knownMissing?'無商品':'受限／退回'):['active','inactive'].includes(status.status)?'有商品':'待確認',tone=pending?'pending':invalid?'missing':['active','inactive'].includes(status.status)?'present':'unknown',action=pending||!knownMissing?'product-platform-recheck':'product-platform-missing';
       const title=platform.label+'｜'+label+(row.listingId?'｜編號 '+row.listingId:'');
       if(knownMissing)return '<tr class="ops-platform-media-cell"><th scope="row">'+escapeHtml(platform.label)+'</th><td colspan="4" class="ops-platform-absent"><button type="button" data-action="product-platform-missing" data-id="'+attr(p.docId)+'" data-platform="'+attr(platform.key)+'" title="'+attr(status.note||'已查驗無商品')+'">無商品</button></td></tr>';
-      return '<tr class="ops-platform-media-cell"><th scope="row">'+escapeHtml(platform.label)+'</th><td class="ops-platform-price" title="中央平台售價">'+productPlatformCardPrice(p,platform.key)+'</td><td><button type="button" class="ops-platform-media-heading ops-platform-indicator is-'+tone+'" data-action="'+action+'" data-id="'+attr(p.docId)+'" data-platform="'+attr(platform.key)+'" title="'+attr(title)+'" aria-label="'+attr(title)+'">'+productPlatformIndicator(tone)+'</button></td>'+productPlatformMediaHtml(p,platform.key)+'</tr>';
+      return '<tr class="ops-platform-media-cell"><th scope="row">'+escapeHtml(platform.label)+'</th><td class="ops-platform-price" data-price-channel="'+attr(platform.key)+'">'+productPlatformCardPrice(p,platform.key)+'</td><td><button type="button" class="ops-platform-media-heading ops-platform-indicator is-'+tone+'" data-action="'+action+'" data-id="'+attr(p.docId)+'" data-platform="'+attr(platform.key)+'" title="'+attr(title)+'" aria-label="'+attr(title)+'">'+productPlatformIndicator(tone)+'</button></td>'+productPlatformMediaHtml(p,platform.key)+'</tr>';
     }).join('')+'</tbody></table><button hidden type="button" class="ops-platform-status-review" data-action="product-platform-status-edit" data-id="'+attr(p.docId)+'">核對</button></div>';
   }
   function productMediaPresenceBadges(p){
@@ -4322,11 +4394,11 @@ function renderSync(){
     map.get(key).rows.push(row);
     return map;
   },new Map()).values()).sort(function(a,b){return (dateFrom(platformOrderFirstDate(b.rows,'orderedAt',false))||0)-(dateFrom(platformOrderFirstDate(a.rows,'orderedAt',false))||0);});
-  const latestRun=state.platformSyncRuns.slice().sort(function(a,b){return (dateFrom(b.startedAt)||0)-(dateFrom(a.startedAt)||0);})[0]||null;
+  if(state.db&&!state.platformSyncRestored)resumePlatformOrderSync();
   const monthValue=/^\d{4}-(0[1-9]|1[0-2])$/.test(clean(state.platformOrderMonth))?state.platformOrderMonth:dateText(new Date()).slice(0,7),monthYear=Number(monthValue.slice(0,4))||new Date().getFullYear();
   const monthOptions=Array.from({length:12},function(_,index){const month=index+1,key=monthYear+'-'+String(month).padStart(2,'0');return '<option value="'+attr(key)+'" '+(key===monthValue?'selected':'')+'>'+monthYear+' 年 '+month+' 月</option>';}).join('');
   const quickDate='<div class="ops-platform-date-tools"><button type="button" class="ops-platform-quick-button" data-action="platform-order-day-shift" data-step="-1">前一天</button><button type="button" class="ops-platform-quick-button '+(state.platformOrderRange==='today'&&platformOrderDateKey()===todayDateKey()?'active':'')+'" data-action="platform-order-range" data-range="today">今天</button><button type="button" class="ops-platform-quick-button" data-action="platform-order-day-shift" data-step="1">後一天</button><label class="ops-platform-date-input '+(state.platformOrderRange==='today'?'active':'')+'"><span>查詢日期</span><input id="platformOrderDate" type="date" value="'+attr(platformOrderDateKey())+'"></label><button type="button" class="ops-platform-quick-button '+(state.platformOrderRange==='month'&&monthValue===todayDateKey().slice(0,7)?'active':'')+'" data-action="platform-order-range" data-range="month">本月</button><label class="ops-platform-month-select '+(state.platformOrderRange==='month'?'active':'')+'"><span>月份</span><select id="platformOrderMonth">'+monthOptions+'</select></label><button type="button" class="ops-platform-quick-button '+(state.platformOrderRange==='custom'?'active':'')+'" data-action="platform-order-range" data-range="custom">自訂區間</button></div>';
-  const syncTools='<div class="ops-platform-sync-tools"><span class="ops-platform-last-sync"><span>最後一次同步 <b>'+(latestRun?escapeHtml(dateTimeText(latestRun.startedAt)):'尚未執行')+'</b></span></span><button class="ops-button small ghost" data-action="platform-fee-settings">費用設定</button><button class="ops-button small primary" data-action="platform-sync-now" '+(state.platformSyncBusy?'disabled aria-busy="true"':'')+'>'+(state.platformSyncBusy?'⟳ '+escapeHtml(state.platformSyncMessage):'立即同步')+'</button><span data-platform-sync-progress role="status">'+escapeHtml(state.platformSyncMessage||'每天 14:00、21:00；開機補同步')+'</span></div>';
+  const syncTools=platformOrderSyncTools();
   const customPanel=state.platformOrderRange==='custom'?'<div class="ops-platform-custom-range"><label>開始日期<input class="ops-input" id="platformOrderFrom" type="date" value="'+attr(state.platformOrderFrom)+'"></label><span>至</span><label>結束日期<input class="ops-input" id="platformOrderTo" type="date" value="'+attr(state.platformOrderTo)+'"></label><button class="ops-button primary" data-action="platform-order-custom-apply">套用區間</button></div>':'';
   const allReturnRows=platformReturnRows(state.platformOrders).filter(function(row){return clean(row.returnHandlingStatus)!=='completed';}),returnOrderCount=new Set(allReturnRows.map(platformOrderGroupKey)).size;
   const platformTabs='<div class="ops-platform-tabs ops-platform-tabs-compact"><button class="'+(state.platformOrderPlatform==='all'&&state.platformOrderIssueFilter!=='returns'?'active':'')+'" data-action="platform-order-platform" data-platform="all">全部平台</button><button class="'+(state.platformOrderPlatform==='EasyStore'&&state.platformOrderIssueFilter!=='returns'?'active':'')+'" data-action="platform-order-platform" data-platform="EasyStore">EASY STORE</button><button class="'+(state.platformOrderPlatform==='MOMO'&&state.platformOrderIssueFilter!=='returns'?'active':'')+'" data-action="platform-order-platform" data-platform="MOMO">MOMO</button><button class="'+(state.platformOrderPlatform==='Coupang'&&state.platformOrderIssueFilter!=='returns'?'active':'')+'" data-action="platform-order-platform" data-platform="Coupang">Coupang／酷澎</button><button class="ops-platform-return-tab '+(state.platformOrderIssueFilter==='returns'?'active':'')+'" data-action="platform-return-filter">查看退貨'+(returnOrderCount?' '+formatNumber(returnOrderCount):'')+'</button></div>';
@@ -4337,7 +4409,29 @@ function renderSync(){
     if(showingReturns)stockHtml+='<br><small class="ops-text-danger">'+escapeHtml(state.platformReturnArchiveView?'舊退貨已封存':first.returnHandlingStatus==='completed'?'退貨已處理':'退貨待處理')+'</small>';
     return '<tr><td>'+statusTag(first.platform,first.platform==='EasyStore'?'green':first.platform==='MOMO'?'blue':'yellow')+'<br><small>'+escapeHtml(platformOrderPlacedAtText(first))+'</small></td><td><b>'+escapeHtml(first.externalOrderNo||'—')+'</b><br><small>'+escapeHtml(first.customerName||'')+'・'+formatNumber(groupRows.length)+' 項商品</small></td><td>'+productHtml+'</td><td class="num">'+formatNumber(groupQty)+'</td><td class="num">'+money(metrics.gross)+'</td><td class="num">'+money(metrics.variableFee)+'</td><td class="num">'+money(metrics.cost)+costNote+'</td><td class="num">'+profitHtml+'</td><td>'+stockHtml+'</td><td><button class="ops-button small ghost" data-action="platform-order-detail" data-key="'+attr(group.key)+'">查看</button>'+(allCancelled?statusTag('客戶取消','blue'):someCancelled?statusTag('部分商品已取消','blue'):'')+(!allCancelled&&!state.platformReturnArchiveView&&groupRows.some(platformOrderCanReturn)?'<button class="ops-button small primary" data-action="platform-order-return" data-key="'+attr(group.key)+'">退貨</button>':'')+'</td></tr>';
   }).join('')+'</tbody></table></div>':emptyHtml('目前沒有符合條件的平台訂單','請更換日期、平台或搜尋條件。');
-  return '<section class="ops-card ops-platform-control-card"><div class="ops-platform-control-title"><h2>平台訂單</h2></div><div class="ops-platform-control-row">'+quickDate+'<span class="ops-platform-control-divider" aria-hidden="true"></span>'+syncTools+'</div>'+customPanel+'</section><section class="ops-card ops-platform-order-list ops-platform-order-list-compact">'+platformTabs+returnTools+'<div class="ops-kpi-grid ops-platform-kpis">'+kpi('成交金額',money(fees.gross),orderCount+' 筆訂單','＄')+kpi('平台費＋發票稅',money(fees.variableFees),'依各平台設定','費')+kpi('商品成本',money(fees.cost),'商品平均成本／估算成本','成本')+kpi('預估毛利',money(fees.profit),'成交－全部費用－成本','利')+kpi('銷售件數',formatNumber(qty),'有效成交數量','件')+'</div><div class="ops-toolbar ops-platform-search"><input class="ops-input grow" id="platformOrderSearch" placeholder="搜尋訂單編號、SKU、商品、客戶或狀態" value="'+attr(state.platformOrderSearch)+'"></div>'+orderTable+'</section>';
+  return '<section class="ops-card ops-platform-control-card"><div class="ops-platform-control-title"><h2>平台訂單</h2></div><div class="ops-platform-control-row">'+quickDate+'<span class="ops-platform-control-divider" aria-hidden="true"></span>'+syncTools+'</div>'+customPanel+'<div data-platform-sync-progress role="status" aria-live="polite" aria-atomic="true">'+platformOrderSyncFeedback()+'</div></section><section class="ops-card ops-platform-order-list ops-platform-order-list-compact">'+platformTabs+returnTools+'<div class="ops-kpi-grid ops-platform-kpis">'+kpi('成交金額',money(fees.gross),orderCount+' 筆訂單','＄')+kpi('平台費＋發票稅',money(fees.variableFees),'依各平台設定','費')+kpi('商品成本',money(fees.cost),'商品平均成本／估算成本','成本')+kpi('預估毛利',money(fees.profit),'成交－全部費用－成本','利')+kpi('銷售件數',formatNumber(qty),'有效成交數量','件')+'</div><div class="ops-toolbar ops-platform-search"><input class="ops-input grow" id="platformOrderSearch" placeholder="搜尋訂單編號、SKU、商品、客戶或狀態" value="'+attr(state.platformOrderSearch)+'"></div>'+orderTable+'</section>';
+}
+
+function platformOrderSyncStamp(value){
+  const date=dateFrom(value);
+  return date?dateTimeText(date)+':'+String(date.getSeconds()).padStart(2,'0'):'';
+}
+function platformOrderSyncFeedback(){
+  const info=state.platformSyncFeedback;
+  if(!info)return '';
+  const color=info.tone==='success'?' success':info.tone==='error'?' error':'';
+  const clock=state.platformSyncBusy&&state.platformSyncTask&&!state.platformSyncTask.result?'<span data-platform-sync-elapsed aria-hidden="true" style="font-variant-numeric:tabular-nums">已用 '+Math.max(0,Math.floor((Date.now()-state.platformSyncTask.started)/1000))+' 秒</span>':'';
+  return '<div class="ops-alert'+color+'" style="display:flex;align-items:center;flex-wrap:wrap;gap:6px 14px;margin:12px 0 0;font-size:13px;overflow-wrap:anywhere'+(info.tone==='busy'?';color:#155473;background:#f1f8fd;border-color:#c6dfef':'')+'"><strong>'+escapeHtml(info.title)+'</strong><span style="flex:1 1 200px">'+escapeHtml(info.detail)+'</span>'+clock+'</div>';
+}
+function platformOrderSyncTools(){
+  const latest=state.platformSyncRuns.filter(function(run){
+    return run.finishedAt&&run.trigger!=='local-agent-coupang-price-report'&&!(run.summary&&run.summary.priceReport);
+  }).sort(function(a,b){return dateFrom(b.finishedAt)-dateFrom(a.finishedAt);})[0];
+  const last=state.platformSyncReceipt;
+  const showReceipt=last&&(!latest||last.runId===latest.runId||dateFrom(last.finishedAt)>=dateFrom(latest.finishedAt));
+  const run=showReceipt?last:latest;
+  const label=run?(run.status==='completed'?'最近完成':run.status==='completed-with-errors'?'最近部分完成':run.status==='failed'?'最近失敗':'最近結束'):'尚無完成紀錄';
+  return '<div class="ops-platform-sync-tools"><span class="ops-platform-last-sync"><span>'+label+' <b>'+escapeHtml(run?platformOrderSyncStamp(run.finishedAt):'')+'</b></span><small>每天 14:00、21:00 自動同步</small></span><button type="button" class="ops-button small ghost" data-action="platform-fee-settings">費用設定</button><button type="button" class="ops-button small primary" data-action="platform-sync-now" '+(state.platformSyncBusy?'disabled aria-busy="true"':'')+'>'+escapeHtml(state.platformSyncButton||'立即同步')+'</button></div>';
 }
 
   function renderConnection(){
@@ -4369,6 +4463,7 @@ function ensureSalesClock(){
 }
 
   function bindViewSpecific(){
+    watchEditorPrices();
     ensureInlineProductListing();
     loadVisibleProductMediaPresence();
     const purchaseEntrySort=byId('purchaseEntrySort');
@@ -4602,6 +4697,8 @@ function ensureSalesClock(){
       +'<div class="ops-form-grid ops-product-identity-fields"><div class="ops-field"><label class="ops-required">SKU／商品編號</label><input class="ops-input" name="internalSku" value="'+attr((p&&p.sku)||'')+'" required></div><div class="ops-field ops-product-name-field"><label class="ops-required">商品名稱</label><input class="ops-input" name="internalName" value="'+attr((internal&&internal.internalName)||(p&&p.originalName)||(p&&p.onlineName)||'')+'" required></div></div>'
       +'<div class="ops-form-grid cols-4 ops-product-value-fields"><div class="ops-field"><label>最近一次進貨成本</label><input class="ops-input" type="number" min="0" step="0.01" name="latestPurchaseCost" value="'+attr(p&&p.latestPurchaseCost!=null?p.latestPurchaseCost:'')+'"></div><div class="ops-field"><label>平均成本（銷售計算依據）</label><input class="ops-input" type="number" min="0" step="0.01" name="averageCost" value="'+attr(avg!=null?avg:'')+'"></div><div class="ops-field"><label>現有庫存</label><input class="ops-input" type="number" step="1" name="currentStock" value="'+attr(p&&p.currentStock!=null?p.currentStock:0)+'"></div><div class="ops-field"><label>安全庫存</label><input class="ops-input" type="number" min="0" step="1" name="safetyStock" value="'+attr(p&&p.safetyStock!=null?p.safetyStock:0)+'"></div></div>'
       +'<div class="ops-section-title">銷售價格</div><div class="ops-form-grid cols-4 ops-product-value-fields"><div class="ops-field"><label>門市售價</label><input class="ops-input" type="number" min="0" step="1" name="storePrice" value="'+attr(p&&p.storePrice!=null?p.storePrice:'')+'"></div><div class="ops-field"><label>EasyStore 售價</label><input class="ops-input" type="number" min="0" step="1" name="easyStorePrice" value="'+attr(easyStorePrice)+'" data-platform-price="easyStore" data-price-override="'+(priceOverrides.easyStore?'1':'0')+'"></div><div class="ops-field"><label>MOMO 售價</label><input class="ops-input" type="number" min="0" step="1" name="momoPrice" value="'+attr(momoPrice)+'" data-platform-price="momo" data-price-override="'+(priceOverrides.momo?'1':'0')+'"></div><div class="ops-field"><label>酷澎售價</label><input class="ops-input" type="number" min="0" step="1" name="coupangPrice" value="'+attr(coupangPrice)+'" data-platform-price="coupang" data-price-override="'+(priceOverrides.coupang?'1':'0')+'"></div></div>'
+      +'<div class="ops-price-help">改門市售價會帶入三個平台，可逐欄調整後再儲存。蝦皮需另行核對。</div>'
+      +'<div id="opsPriceReceipts" role="status" aria-live="polite" class="ops-price-receipts">'+priceSyncPanelHtml(p)+'</div>'
       +'</div></div>'+productInlineMediaHtml(p)+'</form>'+(p?'<div id="productInlineListing" class="ops-product-inline-listing" data-id="'+attr(p.docId)+'"><h3>上架設定</h3><div role="status">正在讀取上架資料…</div></div>':'')+'</section>';
   }
   function listingCaseValue(raw,legacy,key,fallback){
@@ -6824,7 +6921,7 @@ executionPolicy:{workflowVersion:PRODUCT_LISTING_WORKFLOW_VERSION,imageStandardV
       changedPlatforms.forEach(function(pair){
         patch.platformPriceOverrides[pair[1]]=!!payload.platformPriceOverrides[pair[1]];
         const next=payload.platformPriceSync[pair[0]],status=Object.assign({},(current.platformPriceSync||{})[pair[0]]||{});
-        ['targetPrice','status','message','requestedAt','autoSyncEnabled'].forEach(function(key){if(Object.prototype.hasOwnProperty.call(next,key))status[key]=next[key];});
+        ['targetPrice','status','message','requestedAt','autoSyncEnabled','retryCount'].forEach(function(key){if(Object.prototype.hasOwnProperty.call(next,key))status[key]=next[key];});
         patch.platformPriceSync[pair[0]]=status;
       });
     }
@@ -6882,7 +6979,7 @@ executionPolicy:{workflowVersion:PRODUCT_LISTING_WORKFLOW_VERSION,imageStandardV
     }
     // 酷澎台灣站 API 只接受 10 元倍數；初始化帶入的共用網路售價也必須先檢查。
     if(prices.coupangPrice!=null&&(!Number.isInteger(prices.coupangPrice)||prices.coupangPrice%10!==0))throw new Error('酷澎售價必須是 10 元倍數（例如 390、400）。請修改後再儲存。');
-    const currentPriceSync=p&&p.internal&&p.internal.platformPriceSync&&typeof p.internal.platformPriceSync==='object'?p.internal.platformPriceSync:{},nextPriceSync=Object.assign({},currentPriceSync);let priceChanged=false,needsSyncRequest=false;
+    const currentPriceSync=p&&p.internal&&p.internal.platformPriceSync&&typeof p.internal.platformPriceSync==='object'?p.internal.platformPriceSync:{},nextPriceSync=Object.assign({},currentPriceSync);let priceChanged=false,needsSyncRequest=false;const requestedPricePlatforms=[];
     [['EasyStore','easyStorePrice'],['MOMO','momoPrice'],['Coupang','coupangPrice']].forEach(function(pair){
       const platform=pair[0],field=pair[1],oldPrice=p&&p[field]!=null?Number(p[field]):null,newPrice=prices[field];
       const same=(oldPrice==null&&newPrice==null)||(oldPrice!=null&&newPrice!=null&&Number(oldPrice)===Number(newPrice));if(same)return;
@@ -6891,8 +6988,8 @@ executionPolicy:{workflowVersion:PRODUCT_LISTING_WORKFLOW_VERSION,imageStandardV
       if(newPrice==null){status='cleared';message='已清除平台目標售價';}
       else if(platform==='MOMO'&&(!Number.isSafeInteger(newPrice)||newPrice<=0)){throw new Error('MOMO 售價必須是正整數');}
       else if(platform==='Coupang'&&Math.round(newPrice)%10!==0){status='manual-required';message='酷澎台灣售價須為 10 元倍數，請調整後再同步。';}
-      if(status==='pending')needsSyncRequest=true;
-      nextPriceSync[platform]=Object.assign({},currentPriceSync[platform]||{},{targetPrice:newPrice,status:status,message:message,requestedAt:serverTimestamp(),...(platform==='MOMO'?{autoSyncEnabled:true}:{})});
+      if(status==='pending'){needsSyncRequest=true;requestedPricePlatforms.push(platform);}
+      nextPriceSync[platform]=Object.assign({},currentPriceSync[platform]||{},{targetPrice:newPrice,status:status,message:message,requestedAt:serverTimestamp(),autoSyncEnabled:status==='pending',retryCount:0});
     });
     if(priceChanged)nextPriceSync.lastUpdatedAt=serverTimestamp();
     const platformPriceOverrides={};queryAll('[data-platform-price]',form).forEach(function(input){platformPriceOverrides[clean(input.dataset.platformPrice)]=input.dataset.priceOverride==='1';});
@@ -6910,7 +7007,7 @@ executionPolicy:{workflowVersion:PRODUCT_LISTING_WORKFLOW_VERSION,imageStandardV
     batch.set(ref,savedPayload,{merge:true});
     committedProduct=normalizeInternal(Object.assign({},current.exists?current.data():{},savedPayload,{updatedAt:null}),id);
     if(quickPurchase)batch.set(quickPurchaseRef,Object.assign({},quickPurchase,{createdAt:serverTimestamp()}));
-    if(needsSyncRequest){const syncRef=state.db.collection(COLLECTIONS.platformSyncRequests).doc();batch.set(syncRef,{requestId:syncRef.id,status:'pending',reason:'platform-price-change',productIds:[id],requestedAt:serverTimestamp(),requestedBy:userLabel(),source:'product-editor',version:VERSION});}
+    if(needsSyncRequest){const syncRef=state.db.collection(COLLECTIONS.platformSyncRequests).doc();batch.set(syncRef,{requestId:syncRef.id,status:'pending',reason:'platform-price-change',productIds:[id],platforms:requestedPricePlatforms,requestedAt:serverTimestamp(),requestedBy:userLabel(),source:'product-editor',version:VERSION});}
     if(finalStock!==oldStock||averageChangeApplied){const inventoryRef=state.db.collection(COLLECTIONS.inventory).doc();const movement={type:quickPurchase?'purchase':finalStock!==oldStock?(p?'adjustment':'opening'):'costAdjustment',productId:id,productName:name,sku:sku,qtyChange:finalStock-oldStock,beforeStock:oldStock,afterStock:finalStock,unitCost:quickPurchase?quickPurchase.items[0].unitCost:averageChangeApplied?layerResult.averageCost:latest,beforeAverageCost:oldAverage,afterAverageCost:layerResult.averageCost,costMethod:quickPurchase?'WEIGHTED_AVERAGE_ROUNDED':averageChangeApplied?'manualAverageRebase':'MANUAL_AVERAGE',referenceType:quickPurchase?'purchase':averageChangeApplied?'productAverageCostAdjustment':'productMaster',referenceId:quickPurchase?quickPurchase.purchaseNo:id,note:quickPurchase?'商品資訊快捷進貨'+(averageChangeApplied?'｜同步修正平均成本':''):averageChangeApplied?'手動修正平均成本'+(finalStock!==oldStock?'與庫存':''):(p?'商品資訊修改':'新增商品期初庫存'),occurredAt:quickPurchase?(quickPurchase.receivedAt||serverTimestamp()):serverTimestamp(),createdAt:serverTimestamp(),createdBy:userLabel(),version:VERSION};batch.set(inventoryRef,movement);savedInventory=Object.assign({__id:inventoryRef.id},movement,{occurredAt:quickPurchase&&quickPurchase.receivedAt||new Date(),createdAt:new Date()});if(finalStock!==oldStock){const queueRef=state.db.collection(COLLECTIONS.platformInventoryQueue).doc(id);batch.set(queueRef,{productId:id,sku:sku,productName:name,targetStock:Math.max(0,finalStock),status:'pending',reason:quickPurchase?'purchase':p?'productEdit':'productCreate',updatedAt:serverTimestamp(),updatedBy:userLabel(),version:VERSION},{merge:true});}}
     });
     // Update the form baseline immediately after commit, before optional refresh/audit work.
@@ -6930,7 +7027,11 @@ executionPolicy:{workflowVersion:PRODUCT_LISTING_WORKFLOW_VERSION,imageStandardV
       mergeCatalog();
       replaceLiveSearchHtml('productSearchResults',productSearchResultsHtml());
       await writeAudit('儲存商品主檔','product',id,name+'｜'+sku);
-      if(!quickPurchase&&!(options&&options.keepOpen))toast('商品已儲存',name,'success');return id;
+      if(needsSyncRequest&&typeof watchEditorPrices==='function'){
+        const receipts=byId('opsPriceReceipts');if(receipts)receipts.innerHTML=priceSyncPanelHtml(catalogById(id));
+        watchEditorPrices();
+      }
+      if(!quickPurchase&&!(options&&options.keepOpen))toast(needsSyncRequest?'已儲存，平台改價已排隊':'商品已儲存',needsSyncRequest?'請在銷售價格下方查看各平台回報。':name,'success');return id;
     }
     clearProductEditorState();const auditChange=averageChangeApplied?'｜平均成本 '+money(oldAverage)+' → '+money(layerResult.averageCost):'';await writeAudit(p?'儲存商品主檔':'新增商品','product',id,name+'｜'+sku+auditChange);const unchangedNote=p&&(stockChanged||averageChanged)&&!changeConfirmed?'；庫存與平均成本維持原值':'';toast(p?'商品已儲存':'商品已新增',name+unchangedNote,'success');await loadProductsOnly(true);setTimeout(function(){if(!p){openProductEdit(id);return;}const savedCard=queryAll('[data-action="product-edit"]').find(function(card){return card.dataset.id===id;});if(savedCard&&typeof savedCard.scrollIntoView==='function'){try{savedCard.scrollIntoView({behavior:'smooth',block:'center'});}catch(err){savedCard.scrollIntoView(true);}}},0);
   }
@@ -7860,30 +7961,272 @@ executionPolicy:{workflowVersion:PRODUCT_LISTING_WORKFLOW_VERSION,imageStandardV
 function platformFeeFormRow(name,label){const cfg=platformFeeConfig(name);return '<section class="ops-platform-fee-form-card"><h3>'+escapeHtml(label)+'</h3><div class="ops-form-grid"><div class="ops-field"><label>平台費（含平台抽成與金流）％</label><input class="ops-input" type="number" min="0" max="100" step="0.01" name="'+name+'_platformRate" value="'+attr(cfg.platformRate)+'"></div><div class="ops-field"><label>發票稅％</label><input class="ops-input" type="number" min="0" max="100" step="0.01" name="'+name+'_invoiceRate" value="'+attr(cfg.invoiceRate)+'"></div></div></section>';}
 function openPlatformFeeSettings(){openDrawer('平台費用設定','每個平台只設定「平台費」與「發票稅」；儲存後會立即重新計算預估可收與預估毛利。','<form id="platformFeeSettingsForm">'+platformFeeFormRow('EasyStore','EasyStore')+platformFeeFormRow('MOMO','MOMO')+platformFeeFormRow('Coupang','Coupang／酷澎')+'<div class="ops-drawer-footer"><button class="ops-button ghost" type="button" data-action="drawer-close">取消</button><button class="ops-button primary" type="submit">儲存費用設定</button></div></form>');}
 async function savePlatformFeeSettings(form){const data=new FormData(form),platforms={};['EasyStore','MOMO','Coupang'].forEach(function(name){const platformRate=Math.max(0,Number(data.get(name+'_platformRate')||0)),invoiceRate=Math.max(0,Number(data.get(name+'_invoiceRate')||0));platforms[name]={enabled:true,platformRate:platformRate,invoiceRate:invoiceRate,commissionRate:platformRate,paymentRate:invoiceRate,monthlyFixedFee:0,monthlyAdvertisingFee:0,allocationMethod:'order_count'};});await state.db.collection(COLLECTIONS.settings).doc('platformFeeSettings').set({platforms:platforms,updatedAt:serverTimestamp(),updatedBy:userLabel(),version:VERSION},{merge:true});state.platformFeeSettings=platforms;await writeAudit('更新平台費用設定','platformFeeSettings','platformFeeSettings','EasyStore／MOMO／Coupang');closeDrawer();toast('平台費用設定已儲存','已依平台費與發票稅重新計算。','success');renderKeepingViewport();}
-function setPlatformSyncProgress(busy,message){
-  state.platformSyncBusy=busy;state.platformSyncMessage=message;
-  queryAll('[data-action="platform-sync-now"]').forEach(function(button){button.disabled=busy;button.setAttribute('aria-busy',busy?'true':'false');button.textContent=busy?'⟳ '+message:'立即同步';});
-  queryAll('[data-platform-sync-progress]').forEach(function(node){node.textContent=message;});
+function setPlatformSyncProgress(busy,title,detail,tone,buttonLabel){
+  state.platformSyncBusy=busy;
+  state.platformSyncMessage=title;
+  state.platformSyncFeedback={title,detail,tone};
+  state.platformSyncButton=buttonLabel||(busy?'同步中…':'立即同步');
+  queryAll('[data-action="platform-sync-now"]').forEach(function(button){
+    button.disabled=busy;
+    button.setAttribute('aria-busy',String(busy));
+    button.textContent=state.platformSyncButton;
+  });
+  queryAll('[data-platform-sync-progress]').forEach(function(node){node.innerHTML=platformOrderSyncFeedback();});
 }
+
+// 只保留本分頁的請求編號與起始時間。重整、重新連線和重新讀取都不得送出第二個同步要求。
+function platformSyncSession(task){
+  try{
+    const key='ops-order-sync-v1:'+userLabel();
+    if(task===undefined)return JSON.parse(global.sessionStorage.getItem(key)||'null');
+    if(task)global.sessionStorage.setItem(key,JSON.stringify({id:task.ref.id,started:task.started}));
+    else global.sessionStorage.removeItem(key);
+  }catch(error){/* 私密瀏覽仍可在本頁追蹤。 */}
+}
+function resumePlatformOrderSync(){
+  state.platformSyncRestored=true;
+  const saved=platformSyncSession();
+  if(state.platformSyncTask||!saved||!/^\w{20}$/.test(saved.id)||!Number.isFinite(saved.started))return;
+  const ref=state.db.collection(COLLECTIONS.platformSyncRequests).doc(saved.id);
+  watchPlatformSyncRequest({ref,started:saved.started},true);
+}
+function stopPlatformSyncWatch(task){
+  clearInterval(task.timer);
+  if(task.unsubscribe){task.unsubscribe();task.unsubscribe=null;}
+  if(task.wake){
+    global.removeEventListener('online',task.wake);
+    global.document.removeEventListener('visibilitychange',task.wake);
+    task.wake=null;
+  }
+}
+function pausePlatformSyncWatch(task){
+  if(state.platformSyncTask!==task||task.result)return;
+  stopPlatformSyncWatch(task);
+  task.paused=true;
+  setPlatformSyncProgress(false,'尚未取得同步結果','請確認店內電腦與網路連線。重新查詢只會檢查原來的進度。','warning','重查進度');
+}
+function watchPlatformSyncRequest(task,resume){
+  state.platformSyncTask=task;
+  task.until=Date.now()+15*60*1000;
+  task.nextRead=Date.now()+15000;
+  task.failures=0;
+  task.paused=false;
+  task.stage='';
+  const watchId=task.watchId=(task.watchId||0)+1;
+  const active=()=>state.platformSyncTask===task&&task.watchId===watchId&&!task.result&&!task.paused;
+  const show=(stage,title,detail,button)=>{
+    if(!active()||task.stage===stage)return;
+    task.stage=stage;
+    setPlatformSyncProgress(true,title,detail,'busy',button);
+  };
+  let revision=0;
+  const accept=async function(snap){
+    if(!active()||!snap.exists)return;
+    const row=snap.data(),status=clean(row.status);
+    revision++;
+    task.failures=0;
+    if(['completed','completed-with-errors','failed'].includes(status)){
+      task.result=row;
+      stopPlatformSyncWatch(task);
+      return finishPlatformOrderSync(task);
+    }
+    if(status==='pending'){
+      if(Date.now()-task.started>60000)show('delayed','仍在等待店內電腦','可能有其他同步工作尚未結束。請確認店內電腦已開機並連上網路。','等待接收…');
+      else show('pending','已送出同步要求','等待店內電腦接收，接收後會自動更新進度。','等待接收…');
+    }
+    if(status==='running'){
+      const progress=row.progressSummary||{};
+      const lines=progress.orders?.lines;
+      const prefix=lines==null?'':'已讀取 '+lines+' 筆訂單明細。';
+      if(row.stage==='orders')show('orders','正在同步平台訂單','店內電腦已接收，正在核對各平台訂單。','同步中…');
+      else if(row.stage==='inventory')show('inventory','正在同步庫存',prefix+'正在核對商品可售數量。','同步庫存…');
+      else if(row.stage==='price')show('price','正在核對平台售價',prefix+'正在確認改價結果。','核對售價…');
+      else show('running','訂單與庫存同步中','店內電腦已接收。完成後會自動更新訂單清單。','同步中…');
+    }
+  };
+  // 監聽為主，連線停滯時僅補查同一筆請求。網路異常時限制重試次數與總時間。
+  const check=async function(){
+    if(!active()||task.checking)return;
+    task.checking=true;
+    const prior=revision;
+    try{
+      const snap=await getOperationDocument(task.ref);
+      if(prior!==revision)return;
+      if(!snap.exists)throw Error('尚未收到伺服器確認');
+      task.failures=0;
+      await accept(snap);
+    }catch(error){
+      if(!active()||prior!==revision)return;
+      task.failures++;
+      if(task.failures>=3)return pausePlatformSyncWatch(task);
+      show('retry','重新確認同步進度','連線暫時不穩，系統將自動重查同一筆要求。','重連中…');
+    }finally{
+      task.nextRead=Date.now()+(task.failures?5000*task.failures:15000);
+      task.checking=false;
+    }
+  };
+  task.wake=function(){if(!global.document.hidden)check();};
+  global.addEventListener('online',task.wake);
+  global.document.addEventListener('visibilitychange',task.wake);
+  task.timer=setInterval(function(){
+    if(!active())return;
+    if(Date.now()>=task.until)return pausePlatformSyncWatch(task);
+    const elapsed=Math.max(0,Math.floor((Date.now()-task.started)/1000));
+    queryAll('[data-platform-sync-elapsed]').forEach(node=>{node.textContent='已用 '+elapsed+' 秒';});
+    if(Date.now()>=task.nextRead)check();
+  },1000);
+  const subscribe=function(){
+    if(!active())return;
+    if(!resume)show('pending','已送出同步要求','等待店內電腦接收，接收後會自動更新進度。','等待接收…');
+    try{
+      task.unsubscribe=task.ref.onSnapshot(accept,function(){
+        show('retry','重新確認同步進度','即時通知中斷，改為定期查詢原來的進度。','重連中…');
+        check();
+      });
+    }catch(error){check();}
+  };
+  if(resume){
+    show('resume','正在確認原同步進度','這次查詢不會重新執行同步。','查詢中…');
+    subscribe();
+    return check();
+  }
+  show('submit','正在送出同步要求','正在連線至訂單系統。','送出中…');
+  return subscribe;
+}
+
 async function syncPlatformOrdersNow(){
   if(state.platformSyncBusy)return;
-  setPlatformSyncProgress(true,'正在送出同步要求…');
+  const current=state.platformSyncTask;
+  if(current){
+    if(current.result)return finishPlatformOrderSync(current);
+    return watchPlatformSyncRequest(current,true);
+  }
+  if(global.navigator&&global.navigator.onLine===false){
+    setPlatformSyncProgress(false,'同步要求未送出','請先連上網路，再按立即同步。','error');
+    return;
+  }
+  const ref=state.db.collection(COLLECTIONS.platformSyncRequests).doc();
+  const task={ref,started:Date.now()};
+  platformSyncSession(task);
+  const subscribe=watchPlatformSyncRequest(task,false);
   try{
-    const ref=state.db.collection(COLLECTIONS.platformSyncRequests).doc();
     await ref.set({requestId:ref.id,status:'pending',requestedAt:serverTimestamp(),requestedBy:userLabel(),source:'operations-hub',version:VERSION});
-    setPlatformSyncProgress(true,'等待店內電腦接收…');
-    const unsubscribe=ref.onSnapshot(async function(snap){
-      const row=snap.exists?snap.data():{},status=clean(row.status);
-      if(status==='pending'){setPlatformSyncProgress(true,'等待店內電腦接收…');return;}
-      if(status==='running'){setPlatformSyncProgress(true,'訂單與庫存同步中…');return;}
-      if(['completed','completed-with-errors','failed'].includes(status)){
-        unsubscribe();const ok=status==='completed';
-        setPlatformSyncProgress(false,ok?'同步完成':status==='failed'?'同步失敗':'同步完成，部分項目待處理');
-        toast(ok?'同步完成':'同步結果需要確認',clean(row.error)||(ok?'訂單與庫存資料已更新。':'部分平台項目未成功，請查看同步紀錄。'),ok?'success':'warning');
-        await loadAll(true);renderKeepingViewport();
-      }
-    },function(error){setPlatformSyncProgress(false,'同步進度連線中斷');toast('同步請求已送出，但進度讀取失敗',errorMessage(error),'warning');});
-  }catch(error){setPlatformSyncProgress(false,'同步要求未送出');toast('無法啟動同步',errorMessage(error),'error');}
+    subscribe();
+  }catch(error){
+    if(state.platformSyncTask!==task||task.result)return;
+    stopPlatformSyncWatch(task);
+    state.platformSyncTask=null;
+    platformSyncSession(null);
+    setPlatformSyncProgress(false,'同步要求未送出',errorMessage(error),'error');
+  }
+}
+
+function orderSyncWarnings(row,run){
+  const summary=run&&run.summary||{},progress=row.progressSummary||{};
+  const sourceErrors=Object.values(summary.platformFetch||{}).some(x=>x&&x.status==='error');
+  return row.status==='completed-with-errors'||(run&&run.status!=='completed')||sourceErrors||
+    [summary.processing,summary.inventorySync,summary.reconciliation,progress.orders,progress.inventory,progress.price].some(x=>x&&(Number(x.errors)>0||x.status==='completed-with-errors'||x.status==='failed'));
+}
+async function refreshPlatformOrderStock(run){
+  const summary=run.summary||{};
+  if(!Number(summary.changedProducts))return;
+  // 只補本次交易可能異動的庫存，保留各商品其餘編輯內容與舊交易紀錄。
+  const count=Number(summary.processing?.applied||0)+Number(summary.processing?.reversed||0);
+  const recent=await getCollection(COLLECTIONS.inventory,Math.max(100,count+30),'createdAt','desc');
+  const ids=new Set(recent.filter(r=>r.orderLineId&&r.productId&&syncTimestampMillis(r.createdAt)>=syncTimestampMillis(run.startedAt)).map(r=>r.productId));
+  if(ids.size<summary.changedProducts||ids.size>20){
+    const rows=await getCollection(COLLECTIONS.products,10000);
+    state.internalProducts=rows.map(r=>normalizeInternal(r,r.__id));
+  }else{
+    const changes=await Promise.all(Array.from(ids,async function(id){
+      const snap=await getOperationDocument(state.db.collection(COLLECTIONS.products).doc(id));
+      if(!snap.exists)throw Error('商品資料暫時無法讀取');
+      return normalizeInternal(snap.data(),id);
+    }));
+    const patch=new Map(changes.map(r=>[r.docId,r]));
+    state.internalProducts=state.internalProducts.map(r=>{
+      const fresh=patch.get(r.docId);
+      if(!fresh)return r;
+      patch.delete(r.docId);
+      return syncTimestampMillis(r.updatedAt)>syncTimestampMillis(fresh.updatedAt)?r:fresh;
+    }).concat(Array.from(patch.values()));
+  }
+  const transactions=new Set(recent.map(r=>r.__id));
+  state.inventory=recent.map(normalizeInventory).concat(state.inventory.filter(r=>!transactions.has(r.id)));
+  mergeCatalog();
+}
+async function refreshPlatformOrderList(row){
+  // 若正好有較早的全頁讀取，先讓它結束，避免舊結果蓋回本次同步。
+  for(let i=0;state.loading&&i<60;i++)await new Promise(resolve=>setTimeout(resolve,250));
+  if(state.loading)throw Error('營運資料仍在讀取中');
+  const [rows,snap]=await Promise.all([
+    getCollection(COLLECTIONS.platformOrders,10000,'orderedAt','desc'),
+    row.runId?getOperationDocument(state.db.collection(COLLECTIONS.platformSyncRuns).doc(row.runId)):null
+  ]);
+  const run=snap&&snap.exists?normalizePlatformSyncRun(Object.assign({__id:row.runId},snap.data())):null;
+  if(row.runId&&!run)throw Error('同步紀錄尚未載入');
+  state.platformOrders=rows.map(normalizePlatformOrder);
+  if(run){
+    state.platformSyncRuns=[run].concat(state.platformSyncRuns.filter(r=>r.runId!==run.runId)).slice(0,500);
+    await refreshPlatformOrderStock(run);
+  }
+  loadPlatformInventoryQueueErrors();
+  loadPlatformLocalAgent();
+  return run;
+}
+async function finishPlatformOrderSync(task){
+  if(task.finishing||state.platformSyncTask!==task)return;
+  task.finishing=true;
+  const row=task.result;
+  let status=row.status,detail='',title='',tone='success';
+  const receipt={status,runId:row.runId,finishedAt:row.finishedAt||new Date()};
+  const stamp=platformOrderSyncStamp(receipt.finishedAt);
+  if(status==='failed'){
+    title='同步失敗';
+    detail=clean(row.error)||'請確認店內電腦與網路連線後再試。';
+    tone='error';
+  }else{
+    setPlatformSyncProgress(true,status==='completed'?'同步作業已結束':'同步作業結束，部分項目待確認','正在更新訂單清單與庫存。','busy','更新清單…');
+    let run;
+    try{run=await refreshPlatformOrderList(row);}
+    catch(error){
+      task.finishing=false;
+      setPlatformSyncProgress(false,'同步作業已結束，畫面尚未更新','請重新讀取訂單與庫存資料，不會再次執行同步。','warning','重新讀取');
+      return;
+    }
+    const summary=run&&run.summary||{},progress=row.progressSummary||{};
+    const lines=summary.fetchedLines??progress.orders?.lines;
+    const pieces=['訂單清單已更新'];
+    if(lines!=null)pieces.push('讀取 '+lines+' 筆訂單明細');
+    if(summary.processing?.applied)pieces.push('扣庫 '+summary.processing.applied+' 筆');
+    if(summary.processing?.reversed)pieces.push('回補 '+summary.processing.reversed+' 筆');
+    const amount=value=>Math.max(0,Number(value)||0);
+    const delayedPrice=amount(progress.price?.deferred??summary.priceSync?.deferred);
+    const needsReview=amount(progress.price?.needsReview??summary.priceSync?.needsReview);
+    const delayedStock=amount(progress.inventory?.deferred??summary.inventorySync?.deferred);
+    const superseded=amount(progress.inventory?.superseded??summary.inventorySync?.superseded);
+    if(delayedPrice)pieces.push('售價延後重試 '+delayedPrice+' 項');
+    if(needsReview)pieces.push('售價待人工確認 '+needsReview+' 項');
+    if(delayedStock)pieces.push('庫存延後重試 '+delayedStock+' 項');
+    if(superseded)pieces.push('庫存已有較新異動 '+superseded+' 項');
+    if(orderSyncWarnings(row,run)||delayedPrice||needsReview||delayedStock||superseded){
+      receipt.status='completed-with-errors';
+      title='同步完成，部分項目待確認';
+      tone='warning';
+      if(clean(row.error))pieces.push(clean(row.error));
+      else if(pieces.length<3)pieces.push('請查看同步紀錄');
+    }else title='同步完成';
+    detail=pieces.join(' · ');
+  }
+  state.platformSyncReceipt=receipt;
+  state.platformSyncTask=null;
+  platformSyncSession(null);
+  setPlatformSyncProgress(false,title+'　'+stamp,detail,tone);
+  if(state.view==='sync'){
+    if(global.document.activeElement?.id==='platformOrderSearch')rerenderKeepingFocus('platformOrderSearch',state.platformOrderSearch);
+    else renderKeepingViewport();
+  }
+  toast(title,detail,tone);
 }
 
 

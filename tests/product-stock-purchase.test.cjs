@@ -134,7 +134,7 @@ test('average or receipt-cost changes block stock edits, even if the quantity st
 
 test('editing one platform price preserves other targets and fresh sync metadata',async()=>{
   const f=fixture({after:0,fields:{momoPrice:800},serverChanges:{easyStorePrice:900,platformPriceSync:{MOMO:{status:'synced',ack:'new'},EasyStore:{status:'synced',targetPrice:900}}}});
-  await f.save();const p=f.list('products')[0];assert.equal(p.momoPrice,800);assert.equal(p.easyStorePrice,900);assert.equal(p.platformPriceSync.MOMO.targetPrice,800);assert.equal(p.platformPriceSync.MOMO.status,'pending');assert.equal(p.platformPriceSync.MOMO.ack,'new');assert.equal(p.platformPriceSync.EasyStore.targetPrice,900);assert.equal(f.list('priceQueue').length,1);
+  await f.save();const p=f.list('products')[0];assert.equal(p.momoPrice,800);assert.equal(p.easyStorePrice,900);assert.equal(p.platformPriceSync.MOMO.targetPrice,800);assert.equal(p.platformPriceSync.MOMO.status,'pending');assert.equal(p.platformPriceSync.MOMO.ack,'new');assert.equal(p.platformPriceSync.EasyStore.targetPrice,900);assert.equal(f.list('priceQueue').length,1);assert.deepEqual(Array.from(f.list('priceQueue')[0].platforms),['MOMO']);
 });
 test('transaction retries, repeated saves and a failed post-save read never add stock twice',async()=>{
   const f=fixture({retry:true});await f.save();await f.save();assert.equal(f.list('purchases').length,1);assert.equal(f.list('inventory').length,1);assert.equal(f.list('products')[0].currentStock,4);

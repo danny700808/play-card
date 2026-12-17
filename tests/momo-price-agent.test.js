@@ -7,8 +7,13 @@ test('MOMO targets contain only explicitly deferred products with exact platform
 });
 test('MOMO reports update MOMO only and stale price reports cannot overwrite a newer target',async()=>{
   const writes=[];
-  const raw={momoPrice:900,coupangPrice:800,platformPriceSync:{Coupang:{status:'success',lastSyncedPrice:800}}};
-  const db={collection:()=>({doc:()=>({get:async()=>({exists:true,data:()=>raw}),set:async data=>writes.push(data)})})};
+  const raw={momoPrice:900,coupangPrice:800,platformPriceSync:{MOMO:{status:'agent-required',targetPrice:900,runId:'run'},Coupang:{status:'success',lastSyncedPrice:800}}};
+  const db={collection:()=>({doc:()=>({})}),runTransaction:fn=>fn({
+    get:async()=>({exists:true,data:()=>raw}),set:(_,data,options)=>{
+      assert.equal(options.merge,true);
+      assert.equal(data.platformPriceSync.Coupang,undefined);
+      writes.push({platformPriceSync:{...raw.platformPriceSync,...data.platformPriceSync}});
+    }})};
   await recordAgentCoupangPriceResults(db,[{productId:'p',platform:'MOMO',targetPrice:880,status:'success'}],'run','report');
   assert.equal(writes.length,0);
   const result=await recordAgentCoupangPriceResults(db,[{productId:'p',platform:'MOMO',targetPrice:900,status:'success'}],'run','report');
