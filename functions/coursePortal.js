@@ -7547,19 +7547,41 @@ function checkoutChanged() {
   throw new HttpsError('failed-precondition','期別、金額或審核狀態已變動，請重新整理後確認。');
 }
 
+async function studentPaymentLedger(tx,studentId) {
+  const byStudent=collection=>tx.get(db.collection(collection).where('studentId','==',studentId));
+  const mirror=await tx.get(db.collection(MIRROR.tuitionPeriods).where('source.studentId','==',studentId));
+  const portal=await byStudent(TUITION_PERIODS);
+  const payments=await byStudent(TUITION_TRANSACTIONS);
+  const bases=mirror.docs.filter(d=>d.data().sourceActive===true).map(d=>({__id:d.id,...d.data().source}));
+  return mergePortalTuitionRows(bases,portal.docs,payments.docs).filter(p=>clean(p.studentId)===studentId && p.active!==false && p.status!=='cancelled');
+}
+
+async function requireAllDuesForAdvance(tx,studentId,peers,items) {
+  // Use the same student history boundary and hidden group records as the pass.
+  const group=await tx.get(db.collection('coursePortalStudentGroups').doc(studentId));
+  const visible=projectCourseGroups('tuitionPeriods',peers,group.exists?[{...group.data(),id:studentId}]:[]);
+  const periods=visible.filter(tuitionPeriodUsableIdentity).map(p=>({
+    id:sourceId(p),studentId,subjectId:clean(p.subjectId),teacherId:clean(p.teacherId),
+    startDate:dateKey(p.startDate||p.beginDate),endDate:dateKey(p.expiryDate||p.endDate),
+    periodNo:tuitionPeriodNumber(p),usedCount:tuitionUsedCount(p),lessonCount:tuitionLessonCount(p),
+    outstandingAmount:tuitionOutstandingAmount(p)
+  }));
+  const covered=new Set(items.map(i=>i.periodId));
+  if (selectHistoryPeriods(periods,'').some(p=>p.outstandingAmount>0 && !covered.has(p.id))) {
+    throw new HttpsError('failed-precondition','請先勾選所有未繳期別。其他科目或待確認的欠費須先入帳，才能預繳。');
+  }
+}
+
 async function checkoutLedger(tx, row) {
   const {studentId,subjectId} = row;
   const byStudent = collection=>tx.get(db.collection(collection).where('studentId','==',studentId));
   const versionRef = scheduleVersionRef();
   const version = await tx.get(versionRef);
   assertScheduleWritable(version);
-  const mirror = await tx.get(db.collection(MIRROR.tuitionPeriods).where('source.studentId','==',studentId));
-  const portal = await byStudent(TUITION_PERIODS);
-  const payments = await byStudent(TUITION_TRANSACTIONS);
+  const peers = await studentPaymentLedger(tx,studentId);
+  if (row.prepayCount) await requireAllDuesForAdvance(tx,studentId,peers,row.items);
   const numbers = await byStudent(TUITION_SYSTEM_PERIODS);
   const requests = await byStudent(TUITION_PAYMENT_REQUESTS);
-  const bases = mirror.docs.filter(doc=>doc.data().sourceActive===true).map(doc=>({__id:doc.id,...doc.data().source}));
-  const peers = mergePortalTuitionRows(bases,portal.docs,payments.docs).filter(p=>clean(p.studentId)===studentId && p.active!==false && p.status!=='cancelled');
   const own = peers.filter(p=>clean(p.subjectId)===subjectId && tuitionPeriodUsableIdentity(p))
     .sort((a,b)=>tuitionPeriodNumber(a)-tuitionPeriodNumber(b)||sourceId(a).localeCompare(sourceId(b)));
   const source = own.at(-1);
@@ -7826,6 +7848,10 @@ async function studentSubmitTuitionPayment(data) {
   try {
     await db.runTransaction(async (tx) => {
       const current = await tx.get(ref);
+      if (!requestRow.targetPeriodId) {
+        const peers=await studentPaymentLedger(tx,requestRow.studentId);
+        await requireAllDuesForAdvance(tx,requestRow.studentId,peers,[]);
+      }
       const others = await tx.get(db.collection(TUITION_PAYMENT_REQUESTS).where('studentId','==',requestRow.studentId));
       if (others.docs.some(doc=>{
         const r=doc.data();
@@ -12879,6 +12905,10 @@ async function adminTuitionPaymentAction(data) {
     const requestRow = requestSnapshot.exists ? requestSnapshot.data() || {} : null;
     if (!requestRow || !['pending_review', 'onsite_pending'].includes(clean(requestRow.status))) {
       throw new HttpsError('failed-precondition', '這筆學費已被其他人處理，請重新整理。');
+    }
+    if (!targetPeriodId && !periodSnapshot.exists) {
+      const peers=await studentPaymentLedger(tx,requestRow.studentId);
+      await requireAllDuesForAdvance(tx,requestRow.studentId,peers,[]);
     }
     const currentConfirmed = Math.max(0, Number(requestRow.confirmedAmount || 0));
     const currentRemaining = Math.max(0, Number(requestRow.expectedAmount || 0) - currentConfirmed);

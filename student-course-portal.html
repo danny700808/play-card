@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="student-navigation.css?v=20260910-tab-colors-v1">
   <link rel="stylesheet" href="student-class-pass.css?v=20261217-pass-1">
   <link rel="stylesheet" href="student-pass-tabs.css?v=20261217-pass-1">
-  <link rel="stylesheet" href="student-payment.css?v=20261217-1">
+  <link rel="stylesheet" href="student-payment.css?v=20261217-2">
 </head>
 <body class="clean-portal-ui student-parent-app">
   <main class="portal-shell">
@@ -83,7 +83,7 @@
             <div id="unpaidTerms" role="group" aria-label="未繳期別"></div>
           </div>
           <div id="advanceGroup" class="pay-row">
-            <label><input type="checkbox" id="addAdvance">增加預繳</label>
+            <label><input type="checkbox" id="addAdvance" disabled>增加預繳</label>
             <div class="pay-row pay-step">
               <button type="button" id="lessAdvance" aria-label="減少預繳一期">−</button>
               <output id="advanceCount">0 期</output>
@@ -132,7 +132,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-functions-compat.js"></script>
 <script src="course-lesson-units.js?v=20261009-duration-v1"></script>
-  <script src="student-class-pass.js?v=20261217-checkout-1"></script>
+  <script src="student-class-pass.js?v=20261217-checkout-2"></script>
   <script src="course-portal-common.js?v=20261009-duration-v1"></script>
   <script>
   (function () {
@@ -226,11 +226,18 @@
       const {dues,advance}=paymentCart;
       const checks=[...payEl('unpaidTerms').querySelectorAll('input')];
       const picked=dues.filter((_,index)=>checks[index].checked);
-      advanceCount=advance ? Math.max(0,Math.min(100-picked.length,count)) : 0;
+      const blocked=activeTuitionPayments().filter(r=>r.targetPeriodId && !picked.some(item=>item.targetPeriodId===r.targetPeriodId));
+      const locked=!advance || blocked.length>0 || picked.length>=100;
+      const pending=blocked.some(r=>['pending_review','onsite_pending'].includes(r.status));
+      const reason=pending?'待前筆入帳':blocked.some(r=>r.subjectId!==selectedPaymentSubjectId)?'其他科目未繳':'';
+      payEl('advanceGroup').classList.toggle('advance-locked',locked);
+      payEl('advanceGroup').title=locked?(reason||'勾選所有未繳期別後即可預繳'):'';
+      payEl('addAdvance').disabled=locked;
+      advanceCount=locked ? 0 : Math.max(0,Math.min(100-picked.length,count));
       payEl('addAdvance').checked=advanceCount>0;
       payEl('lessAdvance').disabled=advanceCount<=0;
-      payEl('moreAdvance').disabled=advanceCount+picked.length>=100;
-      payEl('advanceCount').textContent=advanceCount+' 期';
+      payEl('moreAdvance').disabled=locked || advanceCount+picked.length>=100;
+      payEl('advanceCount').textContent=reason||advanceCount+' 期';
       payEl('paySelectAll').textContent=picked.length===dues.length?'取消全選':'全選';
       const extra=advanceCount*Number(advance?.expectedAmount||0);
       const amount=picked.reduce((sum,r)=>sum+Number(r.remainingAmount??r.expectedAmount),extra);
@@ -565,6 +572,11 @@
       const version = paymentVersion;
       const selection = selectedTuitionPayment();
       if (!tuitionPaymentMatchesSelection(selection) || !selection.id) return;
+      if (advanceCount && activeTuitionPayments().some(r=>r.targetPeriodId && !paymentCart.picked.some(o=>o.targetPeriodId===r.targetPeriodId))) {
+        paymentStage('choose');
+        updateCart(0);
+        return;
+      }
       if (method === 'bank_transfer' && !tuitionReceiptDataUrl) {
         P.toast('請先上傳匯款截圖。', 'error');
         return;

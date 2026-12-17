@@ -46,6 +46,10 @@ function validateCart(input, choices, fail) {
   if (!Array.isArray(periodIds) || new Set(periodIds).size!==periodIds.length ||
       !Number.isSafeInteger(prepayCount) || prepayCount<0 || !Number.isSafeInteger(expectedAmount) ||
       expectedAmount<=0 || periodIds.length+prepayCount>100 || periodIds.length+prepayCount===0) fail();
+  // Pending transfers are still balances until approved. A different subject
+  // must be settled separately, since a checkout covers one course only.
+  if (prepayCount && choices.some(r=>r.studentId===studentId && r.targetPeriodId &&
+      (r.subjectId!==subjectId || pending(r) || !periodIds.includes(r.targetPeriodId)))) fail();
   const available=choices.filter(r=>r.studentId===studentId && r.subjectId===subjectId &&
     ['payment_due','needs_resubmission'].includes(r.status));
   const items=periodIds.map(id=>{

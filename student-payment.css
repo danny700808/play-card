@@ -25,6 +25,10 @@
 #tuitionPaymentModal #advanceGroup{padding:8px 0;font-weight:700}
 #tuitionPaymentModal .pay-step button{background:#edf5f1;min-width:38px;font-size:21px;line-height:1.2}
 #advanceCount{min-width:38px;text-align:center}
+#tuitionPaymentModal #advanceGroup.advance-locked{color:#848f8b}
+#tuitionPaymentModal #advanceGroup.advance-locked :is(label,input,button){cursor:not-allowed}
+#tuitionPaymentModal #advanceGroup.advance-locked button{background:#f2f4f3;color:#aeb7b3;opacity:1}
+#advanceGroup.advance-locked #advanceCount{font-size:13px;font-weight:500}
 #tuitionPaymentModal #tuitionPaymentSummary,.pay-amount{border-radius:11px;padding:10px 12px;color:#164d39;background:#edf6f1;margin:4px 0 6px}
 #tuitionPaymentSummary strong,.pay-amount strong{font-size:22px;font-weight:800}
 #tuitionPaymentModal #tuitionPaymentSummary small{display:block;font-size:12px;font-weight:500;margin-top:2px;color:#416354}

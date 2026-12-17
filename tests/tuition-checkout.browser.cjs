@@ -34,6 +34,8 @@ const origin=live?'https://danny700808.github.io/play-card/':'https://portal.tes
           lessonCount:4,usedCount:i===0?1:0,outstandingAmount:paid?0:2800,paidAmount:paid?2800:0}));
         const checkout=paid?[]:periods.map((r,i)=>({...base,id:'term-'+i,targetPeriodId:r.id,nextPeriodNo:r.periodNo,
           nextSystemPeriodNo:i+1,status:pending&&i===0?'pending_review':'payment_due',remainingAmount:2800}));
+        if(location.search.includes('other'))checkout.push({...base,subjectId:'b',id:'other-debt',targetPeriodId:'t2',status:'payment_due',remainingAmount:2800});
+        if(location.search.includes('waiting'))checkout[2].status='pending_review';
         checkout.push({...base,id:'advance',prepaySourceId:'p'+(n-1),prepayCount:pending?2:1,status:pending?'pending_review':'payment_due'});
         return {data:{periods,lessons:[{periodId:'p0',status:'attended',date:'2026-12-17'}],tuitionPayment:{checkout}}};
       }
@@ -53,11 +55,28 @@ const origin=live?'https://danny700808.github.io/play-card/':'https://portal.tes
   await capture('single');
   await go('many');
   await p.locator('.yc-pay-now').first().click();
-  await p.click('#paySelectAll');assert.match(await total(),/14,000/);
+  const locked=async expected=>{
+    assert.equal(await p.isDisabled('#addAdvance'),expected);
+    assert.equal(await p.isDisabled('#moreAdvance'),expected);
+    if(expected){
+      assert(await p.isDisabled('#lessAdvance'));
+      assert(!await p.isChecked('#addAdvance'));
+      assert.match(await total(),/預繳 0 期/);
+    }
+  };
+  await locked(true);await capture('locked');
+  await p.click('#paySelectAll');assert.match(await total(),/14,000/);await locked(false);
+  await p.click('#moreAdvance');await p.click('#moreAdvance');
+  assert.match(await total(),/19,600/);
+  await p.locator('#unpaidTerms label').nth(1).click();
+  await locked(true);assert.match(await total(),/11,200/);
+  assert(!await p.isDisabled('#reportTransfer'));
+  await p.locator('#unpaidTerms label').nth(1).click();
+  await locked(false);assert.match(await total(),/14,000/);
   await p.click('#paySelectAll');assert(await p.isDisabled('#reportTransfer'));
-  await p.locator('#unpaidTerms label').first().click();
+  await locked(true);await p.click('#paySelectAll');await locked(false);
   await p.click('#addAdvance');await p.click('#moreAdvance');
-  assert.match(await total(),/8,400/);
+  assert.match(await total(),/19,600/);
   for(const [width,height] of [[320,610],[360,660],[375,667],[390,746],[430,790],[768,900]]){
     await p.setViewportSize({width,height});
     const metrics=await p.locator('.payment-sheet').evaluate(e=>[e.scrollWidth-e.clientWidth,e.scrollHeight-e.clientHeight,e.getBoundingClientRect().bottom,document.querySelector('.student-bottom-tabs').getBoundingClientRect().top]);
@@ -74,7 +93,7 @@ const origin=live?'https://danny700808.github.io/play-card/':'https://portal.tes
   assert(await p.inputValue('#transferDate'));assert(await p.inputValue('[name=transferTime]'));
   await p.fill('#transferLast5','01234');
   await capture('report');
-  await p.click('#checkoutBack');assert.match(await total(),/8,400/);
+  await p.click('#checkoutBack');assert.match(await total(),/19,600/);
   await p.click('#reportTransfer');await p.fill('[name=payerName]','測試家長');
   await p.setInputFiles('#tuitionReceiptFile','student-fee-mark.png');
   await p.waitForSelector('#tuitionReceiptPreview:visible');await p.click('#submitTuitionPayment');
@@ -82,11 +101,15 @@ const origin=live?'https://danny700808.github.io/play-card/':'https://portal.tes
   const reports=await p.evaluate(()=>window.reports);
   assert.equal(reports.length,1);
   const r=reports[0];
-  assert.equal(r.expectedAmount,8400);assert.equal(r.prepayCount,2);assert.equal(r.prepaySourceId,'p4');
-  assert.equal(r.transferLast5,'01234');assert.equal(r.payerName,'測試家長');assert.deepEqual(r.periodIds,['p0']);
+  assert.equal(r.expectedAmount,19600);assert.equal(r.prepayCount,2);assert.equal(r.prepaySourceId,'p4');
+  assert.equal(r.transferLast5,'01234');assert.equal(r.payerName,'測試家長');assert.deepEqual(r.periodIds,['p0','p1','p2','p3','p4']);
   assert.match(r.receiptDataUrl,/^data:image/);assert.equal(r.checkoutVersion,1);assert.equal(r.paymentMethod,'bank_transfer');
+  for(const state of ['waiting','other']){
+    await go(state);await p.locator('.yc-pay-now').first().click();await p.click('#paySelectAll');
+    await locked(true);assert(!await p.isDisabled('#reportTransfer'));
+  }
   await go('paid');await p.locator('[data-pay-tuition]').click();
-  assert.match(await total(),/2,800/);assert(!await p.isVisible('#unpaidGroup'));
+  assert.match(await total(),/2,800/);assert(!await p.isVisible('#unpaidGroup'));await locked(false);
   assert.deepEqual(errors,[]); console.log(live?'Published UI / isolated billing OK':'Local checkout OK');
  } finally {await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

@@ -40,16 +40,16 @@ function fixture(){
       return r;
     }};
   const storage={writeBucket:()=>({name:'unit.test',file:p=>({save:async buffer=>images.set(p,buffer)})}),deletePath:async p=>images.delete(p)};
-  const base={studentId:'s',subjectId:'g',subjectName:'木吉他',teacherId:'t',teacherName:'老師',lessonCount:4,lessonUnitMinutes:60,usedCount:1,expectedAmount:3000,discount:200,discountType:'amount',paidAmount:0,active:true};
+  const base={studentId:'s',startDate:'2026-12-01',subjectId:'g',subjectName:'木吉他',teacherId:'t',teacherName:'老師',lessonCount:4,lessonUnitMinutes:60,usedCount:1,expectedAmount:3000,discount:200,discountType:'amount',paidAmount:0,active:true};
   const periods=[{...base,id:'p',periodNo:5,systemPeriodNo:1,paidAmount:100},{...base,id:'q',periodNo:6,systemPeriodNo:2}];
   const displayed=periods.map(p=>({...p,expectedAmount:2800,outstandingAmount:2800-p.paidAmount}));
-  const choices=()=>checkout.optionsFor(displayed,Object.values(table(names.requests)),{id:'s',name:'測試生'});
+  const choices=()=>checkout.optionsFor(displayed.map(p=>({...p,outstandingAmount:p.expectedAmount-(p.id==='p'?t('mirror').p.source:t('periods').q).paidAmount})),Object.values(table(names.requests)),{id:'s',name:'測試生'});
   const names=backend.init(db,storage,async()=>({tuitionPayment:{checkout:choices()}}));
   const t=key=>table(names[key]);
   const rows=key=>Object.values(t(key));
   t('mirror').p={sourceActive:true,source:periods[0]};
   t('periods').q=periods[1];
-  t('periods').other={...base,id:'other',subjectId:'h',periodNo:8,systemPeriodNo:9};
+  t('periods').other={...base,id:'other',subjectId:'h',periodNo:8,systemPeriodNo:9,paidAmount:2800};
   t('bindings').bound={status:'active',studentId:'s',lineUserId:'fake'};
   t('bindings').duplicate={...t('bindings').bound};
   t('bindings').old={...t('bindings').bound,status:'revoked',lineUserId:'revoked'};
@@ -109,8 +109,37 @@ test('reject unlocks existing dues, stale balance does not post or notify, retry
   await review(id,{action:'reject'});
   assert.equal(t('requests').renew.status,'payment_due');
   t('periods').q.paidAmount=0;
+  await assert.rejects(submit({periodIds:[],prepayCount:1,expectedAmount:2800}));
+  t('mirror').p.source.paidAmount=2800;
+  t('periods').q.paidAmount=2800;
   const next=await submit({periodIds:[],prepayCount:1,expectedAmount:2800});
   await review(next.id,{confirmedAmount:2800});
   assert.equal(rows('txs').length,1);
   await assert.rejects(submit({periodIds:[],prepayCount:1,expectedAmount:2800}));
+});
+
+test('no prepay with omitted dues, partial selections alone are valid, pending stays unpaid',async()=>{
+  const {submit,review,rows}=fixture();
+  await assert.rejects(submit({periodIds:['p'],expectedAmount:8300}));
+  await assert.rejects(submit({periodIds:['q'],expectedAmount:8400}));
+  await assert.rejects(submit({periodIds:[],prepayCount:1,expectedAmount:2800}));
+  assert.equal(rows('queue').length,0);
+  const {id}=await submit({periodIds:['q'],prepayCount:0,expectedAmount:2800});
+  await assert.rejects(submit({periodIds:['p'],prepayCount:1,expectedAmount:5500}));
+  await review(id,{confirmedAmount:2800});
+  assert.equal(rows('txs').length,1);
+  assert.equal(rows('periods').length,2);
+});
+
+test('other course debt is checked atomically at submission and approval',async()=>{
+  const {submit,review,rows,t}=fixture();
+  t('periods').other.paidAmount=0;
+  await assert.rejects(submit(),/未繳期別/);
+  t('periods').other.paidAmount=2800;
+  const {id}=await submit();
+  t('periods').other.paidAmount=500;
+  await assert.rejects(review(id),/未繳期別/);
+  assert.equal(rows('txs').length,0);
+  assert.equal(rows('receipts').length,0);
+  assert.equal(t('requests')[id].status,'pending_review');
 });

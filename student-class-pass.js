@@ -96,6 +96,11 @@
         if (r.prepaySourceId) {
           if (r.status==='pending_review' || r.status==='onsite_pending') return '<p class="pass-info">預繳 '+Number(r.prepayCount)+' 期 · 待確認</p>';
           if (r.status!=='needs_resubmission' && own.some(item=>item.targetPeriodId && ['payment_due','needs_resubmission'].includes(item.status))) return '';
+          const openBalance=requests.filter(item=>item.studentId===student.id && item.targetPeriodId);
+          if (openBalance.length && !own.some(item=>item.targetPeriodId && ['payment_due','needs_resubmission'].includes(item.status))) {
+            const reason=openBalance.some(item=>['pending_review','onsite_pending'].includes(item.status))?'待前筆入帳':'其他科目未繳';
+            return '<button type="button" class="btn soft" disabled style="opacity:.5;cursor:not-allowed">預繳學費（'+reason+'）</button>';
+          }
           return '<button type="button" class="btn soft" data-pay-tuition="'+escape(r.id)+'">'+(r.status==='needs_resubmission'?'重新回報預繳':'預繳學費')+'</button>';
         }
         const title = r.status==='pending_review' ? '待確認' : r.status==='onsite_pending' ? '待現場繳費' : '';
