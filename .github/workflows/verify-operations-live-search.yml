@@ -114,7 +114,7 @@ jobs:
           grep -Eq 'operations-phase1[.]css[?]v=[0-9]{8}-' operations-hub.html
           grep -Eq 'operations-phase1[.]js[?]v=[0-9]{8}-' portal.html
           grep -Eq 'operations-phase1[.]js[?]v=[0-9]{8}-' operations-hub.html
-          grep -Fq 'operations-manager-auth.js?v=20261024-session-stability-v1' portal.html
-          grep -Fq 'operations-manager-auth.js?v=20261024-session-stability-v1' operations-hub.html
+          grep -Fq 'operations-manager-auth.js?v=20261121-manager-home' portal.html
+          grep -Fq 'operations-manager-auth.js?v=20261121-manager-home' operations-hub.html
           ! grep -Fq 'operations-search-product-ux-v1' portal.html
           ! grep -Fq 'operations-search-product-ux-v1' operations-hub.html
