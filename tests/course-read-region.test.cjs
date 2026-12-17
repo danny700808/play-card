@@ -23,13 +23,18 @@ test('regional copies preserve the same handlers, auth wrappers and resource set
   assert.equal(regional.replace(name+'Taiwan =',name+' =').replace("region: 'asia-east1', ",''),old);
  }
  const regionalLines=backend.split('\n').filter(l=>/region:\s*'asia-east1'/.test(l));
- assert.equal(regionalLines.length,21);
+ // Count paired Taiwan exports separately from admin-only handlers in the same region.
+ assert.equal(regionalLines.filter(l=>/exportsObject\.\w+Taiwan\s*=/.test(l)).length,21);
+ assert.match(backend,/coursePortalStudentInvite = callable\(withPortalReads\(acceptInvitation\)/);
  assert(!regionalLines.some(l=>/onSchedule|onDocument/.test(l)));
 });
 test('teacher uses shared region routing and all portal pages load the updated common script',()=>{
- assert.match(fs.readFileSync('teacher-course-portal-v8.js','utf8'),/PortalAuth\.callableFor\(name, \{ timeout: 180000 \}\)/);
+ assert.match(fs.readFileSync('teacher-course-portal-v8.js','utf8'),/PortalAuth\.callableFor\(name, \{ timeout: weeklyRead \? Math\.max\(1, deadline - Date\.now\(\)\) : safeRead \? 20000 : 180000 \}\)/);
  for(const file of fs.readdirSync('.').filter(n=>n.endsWith('.html'))){
-  const page=fs.readFileSync(file,'utf8');if(page.includes('course-portal-common.js'))assert.match(page,/course-portal-common\.js\?v=20260919-taiwan-v2/);
+  const page=fs.readFileSync(file,'utf8');
+  if(!page.includes('course-portal-common.js'))continue;
+  const version=['student-binding-invite.html','student-course-portal.html','teacher-course-portal.html'].includes(file)?'20261009-duration-v1':'20260919-taiwan-v2';
+  assert.ok(page.includes('course-portal-common.js?v='+version+'"'),file);
  }
 });
 test('verified Taiwan teacher routes are enabled and retain a reversible deployment flag',async()=>{
@@ -48,7 +53,7 @@ test('unified Taiwan setting routes login and remaining mutations without retryi
   const calls=[],global={APP_CONFIG:{FIREBASE_CONFIG:{},FUNCTION_REGION:region},firebase:{apps:[{}],app:()=>({functions:location=>({httpsCallable:name=>async()=>{calls.push({location,name});throw Error('network error');}})})}};
   const code=common.slice(common.indexOf('  const config'),common.indexOf('  const CACHE_PREFIX'));
   vm.runInNewContext(code+'\nglobal.resolve=callableFor;',{global});
-  for(const name of ['coursePortalStartLineLogin','coursePortalExchangeAccess','coursePortalCreateRoomBooking','coursePortalStudentSubmitTuitionPayment']){
+  for(const name of ['coursePortalStartLineLogin','coursePortalStudentInvite','coursePortalExchangeAccess','coursePortalCreateRoomBooking','coursePortalStudentSubmitTuitionPayment']){
    const before=calls.length;await assert.rejects(global.resolve(name)({}),/network error/);
    assert.equal(calls.length,before+1);assert.equal(calls.at(-1).location,region);assert.equal(calls.at(-1).name,name);
   }

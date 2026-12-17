@@ -1170,6 +1170,7 @@ async function prepareLineRegistrationIdentity(data, type) {
     clean(setup.status) !== 'pending' ||
     asMillis(setup.expiresAt) < Date.now() ||
     clean(setup.type) !== type ||
+    setup.inviteMode ||
     !clean(setup.lineUserId)
   ) {
     throw new HttpsError('permission-denied', 'LINE 登入資料已失效，請重新登入。');
@@ -1210,6 +1211,10 @@ async function sendEmailOtp(data, helpers = {}) {
   } else {
     identity = await findEmailLoginAccount(type, email);
   }
+  return deliverEmailChallenge({purpose,type,email,identity},helpers);
+}
+
+async function deliverEmailChallenge({purpose,type,email,identity,studentProof},helpers) {
   const challenge = randomToken(32);
   const code = randomEmailOtp();
   const expiresAt = Timestamp.fromMillis(Date.now() + EMAIL_OTP_TTL_MS);
@@ -1238,7 +1243,9 @@ async function sendEmailOtp(data, helpers = {}) {
   } else {
     payload.decoy = true;
   }
-  const ref = db.collection('coursePortalEmailOtps').doc(hash(challenge));
+  // Invitation challenges cannot be redeemed by a regular sign-in or registration.
+  if (studentProof) payload.studentProof = studentProof;
+  const ref = db.collection('coursePortalEmailOtps').doc((studentProof ? 'invite-' : '') + hash(challenge));
   await ref.set(payload);
   let recoveryRef = null;
   let recoveryUrl = '';
@@ -1260,7 +1267,7 @@ async function sendEmailOtp(data, helpers = {}) {
       await helpers.sendEmail({
         channel: 'email',
         targetEmail: email,
-        title: `柚子樂器${['bind', 'line-registration'].includes(purpose) ? '首次驗證' : '登入'}驗證碼`,
+        title: studentProof ? '柚子樂器｜學生與家長綁定驗證碼' : `柚子樂器${['bind', 'line-registration'].includes(purpose) ? '首次驗證' : '登入'}驗證碼`,
         body: [
           `您的四碼驗證碼是：${code}`,
           '',
@@ -1553,13 +1560,13 @@ async function studentPhoneAccess(data) {
   );
 }
 
-async function verifyEmailOtp(data) {
+async function consumeEmailChallenge(data, invitation = false) {
   const challenge = clean(data.challengeToken);
   const code = clean(data.code).replace(/\D/g, '');
   if (!challenge || !/^\d{4}$/.test(code)) {
     throw new HttpsError('invalid-argument', '請輸入四碼驗證碼。');
   }
-  const ref = db.collection('coursePortalEmailOtps').doc(hash(challenge));
+  const ref = db.collection('coursePortalEmailOtps').doc((invitation ? 'invite-' : '') + hash(challenge));
   let source = null;
   let verificationError = null;
   await db.runTransaction(async (tx) => {
@@ -1593,6 +1600,11 @@ async function verifyEmailOtp(data) {
   if (!source || source.decoy) {
     throw new HttpsError('permission-denied', '驗證碼不正確或帳號資料不相符。');
   }
+  return source;
+}
+
+async function verifyEmailOtp(data) {
+  const source = await consumeEmailChallenge(data);
   if (source.purpose === 'line-registration') {
     return completeVerifiedLineRegistration(source);
   }
@@ -2004,6 +2016,18 @@ async function lineLoginCallback(req, res) {
   }
 }
 
+async function checkInvitingTeacher(teacherId,targetId) {
+  const today = currentTaipeiDay();
+  const [bundle,teachers] = await Promise.all([
+    scheduleBundle(today,addDays(today,6),teacherId,{teacherHome:true}),
+    db.collection('coursePortalTeacherBindings').where('teacherId','==',teacherId).get()
+  ]);
+  if (!bundle.maps.teachers[teacherId] || !teachers.docs.some(doc => doc.data().status === 'active') ||
+      !teacherFollowupSnapshot(bundle,teacherId).roster.some(s => s.id === targetId && s.subjectIds.length)) {
+    throw new HttpsError('permission-denied','授課資料已變更，請向現在的授課老師索取邀請。');
+  }
+}
+
 async function completeVerifiedLineRegistration(data) {
   const lineSetupId = clean(data.lineSetupId);
   const requestedType = clean(data.type).toLowerCase();
@@ -2121,15 +2145,7 @@ async function completeVerifiedLineRegistration(data) {
     if (!teacherId || invite.studentId !== targetId || invite.status !== 'pending' || asMillis(invite.expiresAt) <= Date.now()) {
       throw new HttpsError('failed-precondition','邀請已失效或學生資料不符，請向老師確認。');
     }
-    const today = currentTaipeiDay();
-    const [bundle,teachers] = await Promise.all([
-      scheduleBundle(today,addDays(today,6),teacherId,{teacherHome:true}),
-      db.collection('coursePortalTeacherBindings').where('teacherId','==',teacherId).get()
-    ]);
-    if (!bundle.maps.teachers[teacherId] || !teachers.docs.some(doc => doc.data().status === 'active') ||
-        !teacherFollowupSnapshot(bundle,teacherId).roster.some(s => s.id === targetId && s.subjectIds.length)) {
-      throw new HttpsError('permission-denied','授課資料已變更，請向現在的授課老師索取邀請。');
-    }
+    await checkInvitingTeacher(teacherId,targetId);
   }
   await db.runTransaction(async (tx) => {
     const currentSetup = await tx.get(setupRef);
@@ -14221,6 +14237,15 @@ function registerCoursePortal(exportsObject, helpers = {}) {
   },{region:'asia-east1'});
 
   exportsObject.coursePortalStartBinding = callable(startBinding);
+  const acceptInvitation = require('./studentInvitation').createStudentInvitation({
+    db,FieldValue,Timestamp,normalizeName,normalizeEmail,validEmail,hash,sourceActive,
+    mirrorProfilesByIds,readCourseGroups,checkInvitingTeacher,regularAccountId,lineAccountId,
+    consumeRateLimit,consumeEmailChallenge,issueSession,queueDirectLineBindingNotice,
+    sendChallenge:(email,studentProof)=>deliverEmailChallenge({
+      purpose:'student-invite',type:'student',email,identity:{},studentProof
+    },helpers)
+  });
+  exportsObject.coursePortalStudentInvite = callable(withPortalReads(acceptInvitation),{memory:'1GiB'});
   exportsObject.coursePortalStudentPhoneAccess = callable(studentPhoneAccess);
   exportsObject.coursePortalDirectRegularAccess = callable(directRegularAccess);
   exportsObject.coursePortalSendEmailOtp = callable((data) => sendEmailOtp(data, {

@@ -6,31 +6,87 @@
   <meta name="referrer" content="no-referrer">
   <title>學生與家長綁定邀請｜柚子樂器</title>
   <style>
-    *{box-sizing:border-box}
-    body{margin:0;background:#eff7f2;color:#1a4235;font:16px/1.65 -apple-system,BlinkMacSystemFont,"PingFang TC","Microsoft JhengHei",sans-serif}
-    main{max-width:430px;margin:clamp(28px,10vh,108px) auto 0;padding:0 18px 28px}
-    img{display:block;margin:0 auto 24px;width:148px;max-height:76px;object-fit:contain}
-    section{padding:28px 22px;background:#fff;border-radius:20px;border:1px solid #dbe9e0;box-shadow:0 8px 24px #19372d08}
-    h1{font-size:23px;text-align:center;margin:0 0 12px;letter-spacing:.03em}
-    p{margin:0 0 22px;color:#40594e}
-    button{background:#147c46;color:white;border:0;border-radius:12px;padding:14px 8px;width:100%;font:inherit;font-weight:700;cursor:pointer}
-    button:disabled{opacity:.6}
-    small{font-size:14px;color:#597368;display:block;text-align:center;margin-top:18px}
-    #message:not(:empty){display:block;color:#9c4427;margin-top:14px}
-    a{color:#17654a;text-underline-offset:4px}
+    *{box-sizing:border-box} [hidden]{display:none!important}
+    body{margin:0;background:#eff7f2;color:#163f31;font:16px/1.55 -apple-system,BlinkMacSystemFont,"PingFang TC","Microsoft JhengHei",sans-serif}
+    main{max-width:458px;margin:clamp(22px,7vh,76px) auto 0;padding:0 16px calc(24px + env(safe-area-inset-bottom))}
+    img{display:block;margin:0 auto 22px;width:148px;max-height:76px;object-fit:contain}
+    section{padding:25px 20px 20px;background:#fff;border-radius:20px;border:1px solid #dbe9e0;box-shadow:0 8px 24px #19372d08}
+    h1{font-size:22px;text-align:center;margin:0 0 7px;letter-spacing:.03em}
+    p{margin:0 0 20px;color:#496356;text-align:center;overflow-wrap:anywhere}
+    button,input,select,.enter{width:100%;border-radius:12px;font:inherit;font-size:16px;min-height:50px}
+    button,.enter{display:block;border:0;background:#117847;color:white;font-weight:700;cursor:pointer;padding:13px 10px;text-align:center;text-decoration:none}
+    button:disabled{opacity:.57;cursor:wait} :focus-visible{outline:3px solid #86c7af;outline-offset:2px}
+    .choice{display:grid;grid-template-columns:40px minmax(0,1fr) 8px;align-items:center;gap:11px;margin-top:12px;background:white;color:#194633;border:1px solid #c9dfd3;text-align:left;padding:15px 12px}
+    .choice:first-of-type{background:#effaf2;border-color:#73bd93}
+    .choice:active{background:#e3f5eb}
+    .choice:after{content:"";width:7px;height:7px;border-top:2px solid #58826e;border-right:2px solid #58826e;transform:rotate(45deg);justify-self:end}
+    .icon{height:40px;width:40px;background:#e6f4ec;color:#177b50;border-radius:12px;display:grid;place-items:center}
+    .icon svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+    .line{background:#077c41;color:white;font-size:12px;font-weight:800}
+    .choice strong{display:block;font-size:17px}.choice small{display:block;font-weight:400;color:#4f695c;font-size:14px;margin-top:3px}
+    .badge{display:inline-block;vertical-align:2px;margin-left:8px;padding:1px 7px;border-radius:6px;background:#167e48;color:#fff;font-size:12px}
+    .tip,footer{text-align:center;font-size:14px;color:#577264;margin:18px 0 0}
+    label{display:block;margin-bottom:16px;font-weight:600}
+    input,select{display:block;min-width:0;background:#fff;border:1px solid #b6cfc2;color:#173f31;font-weight:400;margin-top:6px;padding:11px}
+    input::placeholder{color:#6c8075}
+    .secondary{color:#1d684b;background:transparent;padding:10px 4px;margin-top:4px}
+    #message:not(:empty){color:#9e3f26;padding:10px 12px;margin-top:10px;background:#fff4ef;border-radius:10px}
+    #code{text-align:center;font-size:24px;letter-spacing:.4em;padding-left:.8em;font-variant-numeric:tabular-nums}
+    .check{display:grid;place-items:center;width:54px;height:54px;border-radius:50%;background:#dff5e6;color:#167846;font-size:30px;margin:0 auto 12px}
+    a{color:#156249;text-underline-offset:4px}#busy{margin:14px 0 0;font-size:15px}
+    @media(max-width:360px){main{padding-inline:10px}section{padding-inline:14px}.choice{padding:12px 9px;gap:8px}.choice strong{font-size:16px}}
   </style>
 </head>
 <body>
   <main>
     <img src="yuzu-logo-green.png" alt="柚子樂器">
-    <section>
-      <h1>學生與家長綁定邀請</h1>
-      <p>請用您自己的 LINE 登入，填寫學生的姓名、留存電話，再完成 Email 驗證。</p>
-      <button type="button" id="accept">使用 LINE 登入並綁定</button>
+    <section aria-labelledby="title">
+      <div id="choices" hidden>
+        <h1 id="title">學生／家長帳號綁定</h1>
+        <p>請選擇綁定方式</p>
+        <button type="button" class="choice" data-mode="line" id="accept">
+          <span class="icon line" aria-hidden="true">LINE</span>
+          <span><strong>LINE 綁定<span class="badge">推薦</span></strong><small>用 LINE 登入及接收通知</small></span>
+        </button>
+        <button type="button" class="choice" data-mode="email">
+          <span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="m3 7 9 6 9-6"/></svg></span>
+          <span><strong>Email 綁定</strong><small>用信箱收取驗證碼及通知</small></span>
+        </button>
+        <button type="button" class="choice" data-mode="both">
+          <span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m10 13 4-4m-6 1-3 3a4 4 0 0 0 6 6l3-3m-4-8 3-3a4 4 0 0 1 6 6l-3 3"/></svg></span>
+          <span><strong>LINE＋Email 同時綁定</strong><small>兩邊都能登入及收通知，只算一人</small></span>
+        </button>
+        <p class="tip">每份邀請限一人使用，請勿轉傳。</p>
+      </div>
+      <form id="info" hidden>
+        <h1 id="formTitle"></h1>
+        <p id="hint"></p>
+        <label>學生全名<input name="name" placeholder="請輸入登記的完整姓名" autocomplete="off" maxlength="100" required></label>
+        <label>與學生的關係<select name="relationship" required>
+          <option value="" disabled selected>請選擇</option><option>本人</option><option value="父親">爸爸</option><option value="母親">媽媽</option><option value="其他監護人">其他監護人</option>
+        </select></label>
+        <label id="mailField">Email<input name="email" type="email" autocomplete="email" inputmode="email" placeholder="請輸入您自己的信箱" maxlength="254" required></label>
+        <button type="submit" id="submitInfo">確認綁定</button>
+        <button type="button" class="secondary" id="chooseAgain">重新選擇綁定方式</button>
+      </form>
+      <form id="verify" hidden>
+        <h1 id="verifyTitle">驗證 Email</h1>
+        <p id="destination"></p>
+        <label>四碼驗證碼<input id="code" type="text" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="one-time-code" required></label>
+        <button type="submit">確認並完成綁定</button>
+        <button type="button" class="secondary" id="resend">重新寄送</button>
+        <button type="button" class="secondary" id="edit">修改資料</button>
+      </form>
+      <div id="success" hidden>
+        <div class="check" aria-hidden="true">✓</div>
+        <h1 id="successTitle">綁定完成</h1>
+        <p id="doneText"></p>
+        <a class="enter" href="student-course-portal.html">進入學生入口</a>
+      </div>
+      <p id="busy" role="status" hidden>處理中，請稍候…</p>
       <div id="message" role="alert"></div>
-      <small>每份邀請僅限一人使用，請勿轉傳。</small>
     </section>
-    <small>已經綁定了嗎？ <a href="student-course-portal.html">進入學生入口</a></small>
+    <footer>已經綁定了嗎？ <a href="student-course-portal.html">進入學生入口</a></footer>
   </main>
   <script src="config.js?v=20260919-taiwan-storage-v3"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
@@ -38,31 +94,113 @@
   <script src="course-portal-common.js?v=20261009-duration-v1"></script>
   <script>
     (() => {
-      const invite = location.hash.slice(1);
-      const accept = document.getElementById('accept');
-      const message = document.getElementById('message');
-      if (!/^[0-9a-f]{64}$/.test(invite)) {
-        accept.disabled = true;
-        message.textContent = '邀請連結不完整，請重新開啟老師傳來的連結。';
+      const $=id=>document.getElementById(id);
+      const hash=location.hash.slice(1);
+      const invite=/^[a-f0-9]{64}$/.test(hash)?hash:'';
+      const setup=/^(line|both)=([\w-]{48})$/.exec(hash);
+      const titles={line:'LINE 綁定',email:'Email 綁定',both:'LINE＋Email 同時綁定'};
+      let mode='',busy=false,challenge='',waitUntil=0,clock;
+      const api=window.CoursePortal;
+      function show(id) {
+        for(const view of ['choices','info','verify','success']) $(view).hidden=view!==id;
+        $('message').textContent='';
+        document.querySelector('section').setAttribute('aria-labelledby',$(id).querySelector('h1').id);
+        if(id!=='verify') clearInterval(clock);
+      }
+      function countdown() {
+        const left=Math.max(0,Math.ceil((waitUntil-Date.now())/1000));
+        $('resend').disabled=busy||left>0;
+        $('resend').textContent=left?'重新寄送（'+left+' 秒）':'重新寄送';
+        if(!left)clearInterval(clock);
+      }
+      function loading(value) {
+        busy=value;
+        $('busy').hidden=!value;
+        document.querySelectorAll('button').forEach(b=>b.disabled=value);
+        if(!$('verify').hidden) countdown();
+      }
+      async function run(fn) {
+        if(busy)return;
+        loading(true);
+        $('message').textContent='';
+        try {
+          if(!api)throw Error('無法連線，請重新開啟老師的邀請。');
+          await fn();
+        } catch(error) {
+          $('message').textContent=error.message||'目前無法連線，請稍後再試。';
+        } finally {loading(false);}
+      }
+      function details(selected) {
+        mode=selected;
+        $('formTitle').textContent=titles[mode];
+        $('hint').textContent=mode==='line'?'LINE 已授權，請填寫學生資料。':
+          mode==='both'?'LINE 已授權，請再驗證您的 Email。':'請填寫學生資料及您自己的信箱。';
+        $('mailField').hidden=$('info').elements.email.disabled=mode==='line';
+        $('submitInfo').textContent=mode==='line'?'確認綁定':'寄送四碼驗證碼';
+        $('chooseAgain').hidden=!invite;
+        show('info');
+      }
+      function complete(result) {
+        if(!result.sessionToken||result.role!=='student')throw Error('請從學生入口重新登入。');
+        api.setSession('student',result.sessionToken);
+        try {history.replaceState(null,'',location.pathname);} catch(_){}
+        $('doneText').textContent=(mode==='both'?'LINE 和 Email 都已綁定，可使用任一方式登入。':
+          '下次可直接使用 '+(mode==='line'?'LINE':'Email')+' 登入。')+
+          (result.reminderReady===false?'請將柚子樂器官方 LINE 加為好友，才能收到 LINE 通知。':'');
+        document.querySelector('footer').hidden=true;
+        $('info').reset();$('verify').reset();challenge='';formData=null;
+        show('success');
+      }
+      let formData=null;
+      function submit(action,extra={}) {
+        return api.call('coursePortalStudentInvite',{...formData,mode,action,
+          ...(mode==='email'?{invite}:{setupToken:setup[2]}),...extra});
+      }
+      async function sendCode() {
+        const result=await submit('send');
+        if(!result.challengeToken)throw Error('寄送未完成，請稍後再試。');
+        challenge=result.challengeToken;
+        $('destination').textContent='已寄至 '+result.maskedEmail+'，請於 5 分鐘內輸入。';
+        $('verify').reset();show('verify');
+        waitUntil=Date.now()+30000;
+        clearInterval(clock);clock=setInterval(countdown,1000);
+        $('code').focus();
+      }
+      if(!invite&&!setup) {
+        $('message').textContent='邀請連結不完整，請重新開啟老師傳來的連結。';
         return;
       }
-      accept.addEventListener('click',async () => {
-        if (accept.disabled) return;
-        accept.disabled = true;
-        message.textContent = '';
-        try {
-          const result = await window.CoursePortal.call('coursePortalStartLineLogin',{
-            type:'student',linkAnother:true,studentInvite:invite
+      if(setup) details(setup[1]);else show('choices');
+      $('choices').addEventListener('click',event=>{
+        const selected=event.target.closest('[data-mode]')?.dataset.mode;
+        if(!invite||!selected||busy)return;
+        if(selected==='email')return details('email');
+        run(async()=>{
+          const result=await api.call('coursePortalStartLineLogin',{
+            type:'student',linkAnother:true,studentInvite:invite,inviteMode:selected
           });
-          const url = new URL(result.authorizationUrl);
-          if (url.origin !== 'https://access.line.me') throw new Error('LINE 登入暫時無法使用。');
+          const url=new URL(result.authorizationUrl);
+          if(url.origin!=='https://access.line.me')throw Error('LINE 登入暫時無法使用。');
           location.assign(url.href);
-        } catch (error) {
-          message.textContent = error.message || '目前無法連線，請稍後再試。';
-          accept.disabled = false;
-        }
+        });
       });
-      window.addEventListener('pageshow',() => {accept.disabled=false;});
+      $('chooseAgain').onclick=()=>show('choices');
+      $('info').onsubmit=event=>{
+        event.preventDefault();
+        if(busy)return;
+        formData=Object.fromEntries(new FormData(event.currentTarget));
+        if(!formData.name.trim()){$('message').textContent='請輸入學生全名。';return;}
+        run(async()=>{
+          if(mode==='line')complete(await submit('confirm'));
+          else await sendCode();
+        });
+      };
+      $('verify').onsubmit=event=>{
+        event.preventDefault();
+        run(async()=>complete(await submit('verify',{code:$('code').value,challengeToken:challenge})));
+      };
+      $('edit').onclick=()=>{challenge='';show('info');};
+      $('resend').onclick=()=>run(sendCode);
     })();
   </script>
 </body>

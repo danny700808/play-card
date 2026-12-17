@@ -1437,6 +1437,11 @@ async function processNotificationQueueDoc(docRef, row, options = {}) {
       await markQueue(docRef,{status:'已取消',cancelReason:'出勤或班表已更新，不再需要打卡提醒。'});
       return {ok:true,skipped:true,queueId};
     }
+    row = await require('./portalNotificationPolicy').prepareStudentDelivery(db,row,queueId,admin.firestore.FieldValue.serverTimestamp());
+    if (!row) {
+      await markQueue(docRef,{status:'已取消',cancelReason:'學生已解除綁定或變更收件信箱。'});
+      return {ok:true,skipped:true,queueId};
+    }
     const result = channel === 'line' ? await sendLinePush(row) : await sendEmailViaSendGrid(row);
     await markQueue(docRef, {
       status: '已發送',

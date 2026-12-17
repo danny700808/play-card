@@ -15,6 +15,7 @@ function harness({fixture=database(),env={},tokenFails=false}={}){
     'firebase-functions/params':{defineSecret:()=>({value:()=> 'fixture-only-secret'})},
     'firebase-admin':admin,crypto,
     './courseLoginPolicy':require('../functions/courseLoginPolicy'),
+    './studentRosterBindings':{checkInvite:async()=>({id:'fixture-invite',studentId:'fixture-student'})},
     './unifiedLogin':{createUnifiedLogin:()=>({issue:async()=> 'fixture-ticket'})},
     './coursePortal':{},
     './enrollment':{callback:async(req,res,{exchange,profile})=>{const token=await exchange('enrollment-code',TW,'browser-pkce-fixture');await profile(token.access_token);res.redirect(302,'https://danny700808.github.io/play-card/enrollment.html#enrollmentTicket=fixture');}}
@@ -26,8 +27,8 @@ function harness({fixture=database(),env={},tokenFails=false}={}){
     return {ok:true,json:async()=>({friendFlag:true})};
   }});
   module.exports.registerCourseLoginAuthV3(api);
-  async function start(type='unified'){
-    const result=await api.coursePortalStartLineLogin({data:{type,challenge:'a'.repeat(64)}});
+  async function start(type='unified',additional={}){
+    const result=await api.coursePortalStartLineLogin({data:{type,challenge:'a'.repeat(64),...additional}});
     const url=new URL(result.authorizationUrl),state=url.searchParams.get('state'),path='coursePortalLineOAuthStates/'+hash(state);
     return {url,state,path,row:fixture.rows.get(path)};
   }
@@ -37,6 +38,19 @@ function harness({fixture=database(),env={},tokenFails=false}={}){
   }
   return {fixture,calls,start,callback};
 }
+test('student invitation mode survives OAuth and no student data is included in the redirect',async()=>{
+  for(const inviteMode of ['line','both']){
+    const h=harness(),s=await h.start('student',{studentInvite:'a'.repeat(64),inviteMode});
+    const res=await h.callback({state:s.state,code:'fixture-code'});
+    const url=new URL(res.url);
+    assert.equal(url.pathname,'/play-card/student-binding-invite.html');
+    assert.equal(url.search,'');
+    assert.ok(url.hash.startsWith('#'+inviteMode+'='));
+    const setup=h.fixture.rows.get('coursePortalLineSetupTokens/'+hash(url.hash.split('=')[1]));
+    assert.equal(setup.inviteMode,inviteMode);assert.equal(setup.inviteId,'fixture-invite');
+    assert.equal(setup.lineUserId,'fixture-line-user');
+  }
+});
 test('new authorizations for all portal roles pin the exact Taiwan callback in server state',async()=>{
  const h=harness();
  for(const type of ['teacher','student','renter','unified']){const s=await h.start(type);assert.equal(s.url.searchParams.get('client_id'),'2010902226');assert.equal(s.url.searchParams.get('redirect_uri'),TW);assert.equal(s.row.callbackUrl,TW);assert.equal(s.row.type,type);}

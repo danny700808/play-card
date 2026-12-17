@@ -24,7 +24,7 @@ function ui(preview=false) {
     throw Error('Unexpected write');
   };
   const api=w.createRosterBindings({session:()=>preview?'readonly-preview':'test',week:()=> '2026-12-16',
-    roster:()=>[student],invoke,showQuick:(title,subtitle,html,context)=>{modal.innerHTML=html;ctx=context;},
+    roster:()=>[student],invoke,showQuick:(title,subtitle,html,context)=>{modal.dataset.title=title;modal.innerHTML=html;ctx=context;},
     current:()=>ctx,escapeHtml:v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;'),toast:()=>{}});
   const click=action=>api.click({target:modal.querySelector('[data-binding="'+action+'"]')},ctx);
   return {api,click,calls,modal,student,invites,nav:w.navigator,btn:w.document.querySelector('[data-student-action]')};
@@ -45,7 +45,7 @@ test('teacher has to confirm removing precisely one account before generating an
   assert.equal(url.pathname,'/play-card/student-binding-invite.html');
   assert.equal(url.search,'');assert.equal(url.hash,'#'+'a'.repeat(64));
 });
-test('copy and share keep the selected name and one-time URL together, including replacement invitations',async()=>{
+test('copy and share never include the name, even on replacement. Teacher keeps the name in the sheet',async()=>{
   const {api,click,modal,calls,student,nav,invites}=ui();
   const copies=[],shares=[];
   nav.clipboard={writeText:async text=>copies.push(text)};
@@ -54,12 +54,15 @@ test('copy and share keep the selected name and one-time URL together, including
   await api.open(student);
   await click('invite');
   assert.equal(copies.length+shares.length,0);
-  assert.equal(modal.querySelector('strong').textContent,'【柚子樂器】王小明的綁定邀請');
+  assert.match(modal.dataset.title,/王小明/);
+  assert.equal(modal.querySelector('strong').textContent,'【柚子樂器｜數位上課證綁定邀請】');
   await click('copy');
   await click('share');
   assert.equal(shares[0].text,copies[0]);
   assert.equal(shares[0].url,undefined);
-  const [title,note,url]=copies[0].split('\n');
+  assert.doesNotMatch(copies[0],/王小明/);
+  const [title,instructions,note,url]=copies[0].split('\n');
+  assert.match(instructions,/學生全名/);
   assert.equal(title,modal.querySelector('strong').textContent);
   assert.match(note,/限用一次，請勿轉傳/);
   assert.equal(url,'https://example.org/play-card/student-binding-invite.html#'+'a'.repeat(64));
@@ -71,8 +74,8 @@ test('copy and share keep the selected name and one-time URL together, including
   assert.equal(calls.at(-1).key,'previous');
   await click('share');
   await click('copy');
-  assert.match(shares[1].text,/林小華的綁定邀請/);
-  assert.doesNotMatch(shares[1].text,/王小明/);
+  assert.match(modal.dataset.title,/林小華/);
+  assert.doesNotMatch(shares[1].text,/王小明|林小華/);
   assert.equal(copies[1],shares[1].text);
   assert.ok(copies[1].endsWith('#'+'b'.repeat(64)));
 });
@@ -84,7 +87,7 @@ test('manual copy selects the full labelled invitation when clipboard is unavail
   assert.equal(modal.querySelector('em'),null);
   await click('copy');
   const text=modal.querySelector('textarea');
-  assert.match(text.value,/^【柚子樂器】王小明 <em>甲<\/em>的綁定邀請\n/);
+  assert.doesNotMatch(text.value,/王小明|<em>/);
   assert.ok(text.value.endsWith('#'+'a'.repeat(64)));
   assert.equal(text.selectionStart,0);
   assert.equal(text.selectionEnd,text.value.length);
@@ -105,5 +108,86 @@ test('opening a link sends no login request or notification on its own',()=>{
     w.document.getElementById('accept').click();
     assert.equal(calls,hash.length===65?1:0);
     w.close();
+  }
+});
+
+const settle=()=>new Promise(resolve=>setImmediate(resolve));
+const inviteHtml=fs.readFileSync('student-binding-invite.html','utf8');
+function screen(hash) {
+  const dom=new JSDOM(inviteHtml,{url:'https://example.org/play-card/student-binding-invite.html#'+hash,runScripts:'outside-only'});
+  const w=dom.window,$=id=>w.document.getElementById(id),calls=[],saved=[];
+  w.CoursePortal={
+    setSession:(role,token)=>saved.push({role,token}),
+    call:async (endpoint,payload)=>{
+      calls.push({endpoint,payload});
+      if(endpoint==='coursePortalStartLineLogin')return new Promise(()=>{});
+      if(payload.action==='send')return {challengeToken:'verify-1',maskedEmail:'t**@example.org'};
+      return {role:'student',sessionToken:'session'};
+    }
+  };
+  w.eval([...w.document.scripts].at(-1).textContent);
+  return {w,$,calls,saved};
+}
+test('one invite shows three choices without personal data and passes the correct LINE mode',async()=>{
+  for(const mode of ['line','both']){
+    const {w,$,calls}=screen('a'.repeat(64));
+    assert.equal($('choices').hidden,false);
+    assert.equal($('choices').querySelectorAll('[data-mode]').length,3);
+    assert.equal(calls.length,0);
+    assert.equal(w.document.querySelector('[name=phone]'),null);
+    $('choices').querySelector('[data-mode='+mode+'] strong').click();
+    $('accept').click();
+    assert.equal(calls.length,1);assert.equal(calls[0].payload.inviteMode,mode);
+    assert.equal(calls[0].payload.studentInvite,'a'.repeat(64));
+    w.close();
+  }
+});
+for(const mode of ['line','email','both']){
+  test('mobile invitation '+mode+' submits only the requested credentials and finishes with a student session',async()=>{
+    const {w,$,calls,saved}=screen(mode==='email'?'f'.repeat(64):mode+'='+'Z'.repeat(48));
+    try {
+      if(mode==='email')$('choices').querySelector('[data-mode=email]').click();
+      assert.equal($('info').hidden,false);assert.equal(calls.length,0);
+      const el=$('info').elements;
+      assert.equal(el.name.value,'');assert.equal(el.email.disabled,mode==='line');
+      assert.equal($('mailField').hidden,mode==='line');
+      el.name.value='王妤';el.relationship.value='母親';
+      if (mode!=='line')el.email.value='test@example.org';
+      $('submitInfo').click();await settle();
+      assert.equal(calls[0].endpoint,'coursePortalStudentInvite');
+      const p=calls[0].payload;
+      assert.equal(p.name,'王妤');assert.equal(p.mode,mode);assert.equal(p.phone,undefined);
+      assert.equal(p.invite,mode==='email'?'f'.repeat(64):undefined);
+      assert.equal(p.setupToken,mode!=='email'?'Z'.repeat(48):undefined);
+      if(mode==='line'){
+        assert.equal(p.action,'confirm');assert.equal(p.email,undefined);assert.equal(calls.length,1);
+      } else {
+        assert.equal(p.action,'send');assert.equal(p.email,'test@example.org');assert.equal(saved.length,0);
+        assert.equal($('verify').hidden,false);assert.equal($('resend').disabled,true);
+        $('code').value='0456';$('verify').querySelector('[type=submit]').click();await settle();
+        assert.equal(calls[1].payload.action,'verify');assert.equal(calls[1].payload.code,'0456');
+        assert.equal(calls[1].payload.challengeToken,'verify-1');
+      }
+      assert.equal(w.location.hash,'');assert.equal($('success').hidden,false);
+      assert.deepEqual(saved,[{role:'student',token:'session'}]);
+    }finally{w.close();}
+  });
+}
+test('returning students log in via verified email alone; other roles retain existing forms',async()=>{
+  const html=fs.readFileSync('course-portal.html','utf8');
+  for (const role of ['student','teacher','renter']) {
+    const dom=new JSDOM(html,{url:'https://example.org/course-portal.html?method=email&role='+role,runScripts:'outside-only'});
+    const w=dom.window,requests=[];
+    w.CoursePortal={loading:()=>{},call:async(fn,payload)=>{requests.push(payload);return new Promise(()=>{});}};
+    try {
+      await w.eval([...w.document.scripts].at(-1).textContent);
+      const form=w.document.getElementById('emailForm');
+      assert.equal(Boolean(form.elements.phone),role!=='student');
+      if(role==='student'){
+        form.elements.email.value='test@example.org';form.querySelector('[type=submit]').click();await settle();
+        assert.equal(requests[0].purpose,'login');assert.equal(requests[0].phone,undefined);
+        assert.equal(requests[0].type,'student');
+      }
+    }finally{w.close();}
   }
 });

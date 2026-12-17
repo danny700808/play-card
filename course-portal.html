@@ -354,7 +354,14 @@
         pendingFlow = 'regular';
         document.getElementById('emailFormTitle').textContent = 'Email 登入';
         document.getElementById('emailFormCopy').textContent = '驗證碼會寄到您填寫的 Email 信箱。請開啟自己的信箱收信，再回來輸入四碼驗證碼。';
-        emailForm.innerHTML = identityFields(role, '寄送驗證碼到 Email', 'data-email-cancel');
+        if (role.id === 'student') {
+          pendingFlow = 'student-login';
+          document.getElementById('emailFormCopy').textContent = '請輸入已綁定的 Email，收取四碼驗證碼。首次綁定請開啟老師傳來的邀請。';
+          emailForm.innerHTML = '<div class="field"><label>Email<input name="email" type="email" autocomplete="email" required></label></div>'+
+            '<div class="entry-form-actions"><button class="btn primary" type="submit">寄送四碼驗證碼</button><button class="btn soft" type="button" data-email-cancel>取消</button></div>';
+        } else {
+          emailForm.innerHTML = identityFields(role, '寄送驗證碼到 Email', 'data-email-cancel');
+        }
         showOnly(emailView);
         const first = emailForm.querySelector('input');
         if (first) setTimeout(function () { first.focus(); }, 50);
@@ -472,7 +479,7 @@
           const fields = Object.fromEntries(new FormData(form).entries());
           const payload = Object.assign({
             type:selectedRole.id,
-            purpose:flow === 'line-registration' ? 'line-registration' : 'account'
+            purpose:flow === 'line-registration' ? 'line-registration' : flow === 'student-login' ? 'login' : 'account'
           }, fields);
           if (flow === 'line-registration') payload.setupToken = lineSetupToken;
           const result = await P.call('coursePortalSendEmailOtp', payload);
@@ -508,7 +515,7 @@
       });
       emailForm.addEventListener('submit', function (event) {
         event.preventDefault();
-        requestOtp(event.currentTarget, 'regular', event.submitter);
+        requestOtp(event.currentTarget, pendingFlow, event.submitter);
       });
 
       otpForm.addEventListener('submit', async function (event) {

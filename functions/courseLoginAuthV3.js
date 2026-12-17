@@ -99,6 +99,7 @@ async function startLineLogin(data) {
 
   const invite = type === 'student' && data.studentInvite
     ? await require('./studentRosterBindings').checkInvite(db,clean(data.studentInvite)) : null;
+  if (invite && ['line','both'].includes(data.inviteMode)) invite.mode = data.inviteMode;
   const state = randomToken(32);
   const expiresAt = Timestamp.fromMillis(Date.now() + LINE_OAUTH_STATE_TTL_MS);
   await db.collection('coursePortalLineOAuthStates').doc(hash(state)).set({
@@ -232,12 +233,13 @@ async function issueAccessToken({ type, profile, binding }) {
   return raw;
 }
 
-async function issueSetupToken(type, profile, inviteId) {
+async function issueSetupToken(type, profile, inviteId, inviteMode) {
   const raw = randomToken(36);
   const expiresAt = Timestamp.fromMillis(Date.now() + LINE_SETUP_TTL_MS);
   await db.collection('coursePortalLineSetupTokens').doc(hash(raw)).set({
     type,
     ...(type === 'student' && inviteId ? {inviteId} : {}),
+    ...(type === 'student' && inviteId && inviteMode ? {inviteMode} : {}),
     lineUserId: profile.lineUserId,
     lineDisplayName: profile.lineDisplayName,
     linePictureUrl: profile.linePictureUrl,
@@ -415,8 +417,10 @@ async function lineLoginCallback(req, res) {
         access: accessToken
       });
     } else {
-      const setupToken = await issueSetupToken(type, profile, invite && invite.id);
-      redirectUrl = portalEntryUrl({
+      const setupToken = await issueSetupToken(type, profile, invite && invite.id, invite && invite.mode);
+      redirectUrl = invite && ['line','both'].includes(invite.mode)
+        ? PORTAL_BASE+'/student-binding-invite.html#'+invite.mode+'='+encodeURIComponent(setupToken)
+        : portalEntryUrl({
         method: 'line',
         role: type,
         lineSetup: setupToken

@@ -63,17 +63,22 @@ async function commitStudent({db,tx,groups,ref,payload,inviteId,FieldValue}) {
     invite = db.collection(INVITES).doc(inviteId);
     const row = (await tx.get(invite)).data();
     if (!available(row)) expired();
-    if (ids.length !== 1 || row.studentId !== studentId || !payload.lineUserId) fail('學生資料與老師的邀請不符，請重新確認。');
-    if (same) fail('這個 LINE 已經綁定，請直接使用學生入口。');
+    const verifiedMail = payload.emailVerified && clean(payload.emailNormalized);
+    if (ids.length !== 1 || row.studentId !== studentId || (!payload.lineUserId && !verifiedMail)) fail('學生資料與老師的邀請不符，請重新確認。');
+    if (same || (verifiedMail && linked.some(group => group.some(doc =>
+      clean(doc.data().emailNormalized || doc.data().email).toLowerCase() === verifiedMail)))) {
+      fail('此帳號已綁定，請直接使用學生入口。');
+    }
   }
   if (!same && linked.length >= LIMIT) full();
-  if (invite) tx.update(invite,{status:'used',usedAt:FieldValue.serverTimestamp(),bindingId:ref.id});
+  if (invite) tx.update(invite,{status:'used',usedAt:FieldValue.serverTimestamp(),bindingId:ref.id,
+    ...(payload.inviteMode ? {bindingMode:payload.inviteMode} : {})});
   tx.set(ref,{...payload,revokedReason:null,revokedByTeacherId:null,
     ...(invite ? {teacherInviteId:inviteId,approvalSource:'teacher-invite-verified'} : {})},{merge:true});
 }
 function masked(row) {
   const name = Array.from(clean(row.lineDisplayName || row.email));
-  return (row.lineUserId ? 'LINE' : 'Email') + (name.length ? ' · '+name[0]+'＊＊' : '');
+  return (row.lineUserId ? row.emailVerified && row.email ? 'LINE＋Email' : 'LINE' : 'Email') + (name.length ? ' · '+name[0]+'＊＊' : '');
 }
 async function rosterBindings({db,FieldValue,Timestamp,session,data,roster,groups,preview}) {
   const teacherId = session.teacherId;

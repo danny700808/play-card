@@ -8,17 +8,20 @@ function fixture() {
   const data = new Map();
   const FieldValue = {arrayUnion:v=>[v],serverTimestamp:()=>new Date()};
   const Timestamp = {fromMillis:n=>({toMillis:()=>n})};
+  let serial=Promise.resolve();
   const db = {
     collection(type) {
       const doc = (id=String(data.size)) => {
         const path = type+'/'+id;
-        return {id,path,get:async()=>({id,ref:doc(id),data:()=>data.get(path)})};
+        return {id,path,get:async()=>({id,ref:doc(id),exists:data.has(path),data:()=>data.get(path)}),
+          set:async row=>data.set(path,row),delete:async()=>data.delete(path)};
       };
       return {doc,where:(field,op,value)=>({get:async()=>({docs:await Promise.all([...data.entries()]
         .filter(([key,row])=>key.startsWith(type+'/') && (op==='in'?value.includes(row[field]):row[field]===value))
         .map(([key])=>doc(key.split('/')[1]).get()))})})};
     },
-    runTransaction:async fn=>{
+    runTransaction:fn=>{
+      const task=serial.then(async()=>{
       const writes=[];
       const tx={get:target=>{assert.equal(writes.length,0,'no reads after writes');return target.get();},
         create:(ref,row)=>{assert.ok(!data.has(ref.path));writes.push([ref,row]);},
@@ -27,13 +30,16 @@ function fixture() {
       const result=await fn(tx);
       for(const [ref,value] of writes)data.set(ref.path,value);
       return result;
+      });
+      serial=task.catch(()=>{});
+      return task;
     }
   };
   const call=(action,opts={},extra={})=>rosterBindings({db,FieldValue,Timestamp,session:{teacherId:'teacher'},groups:[],preview:false,
     data:{studentId:'s',action,confirmed:true,...opts},roster:[{id:'s',name:'test',subjectIds:['a']}],...extra});
   const commit=(id,inviteId,studentId='s',extra={})=>db.runTransaction(tx=>commitStudent({db,tx,FieldValue,groups:[],
     ref:db.collection('coursePortalStudentBindings').doc(id),inviteId,payload:{status:'active',approvalStatus:'approved',studentId,lineUserId:id,...extra}}));
-  return {db,data,call,commit,Timestamp};
+  return {db,data,call,commit,Timestamp,FieldValue};
 }
 test('scope, read only preview and explicit confirmation',async()=>{
   const {call,data}=fixture();
@@ -91,4 +97,120 @@ test('revoke only this student, preserve history, require a new invitation to re
   await commit('a',invite.key);
   assert.equal((await call('detail')).count,2);
   assert.ok([...data.keys()].some(k=>k.startsWith('coursePortalStudentBindingHistory/')));
+});
+
+const {createStudentInvitation}=require('../functions/studentInvitation');
+const {prepareStudentDelivery}=require('../functions/portalNotificationPolicy');
+const portal=require('node:fs').readFileSync('functions/coursePortal.js','utf8');
+async function invited(name='王小明') {
+  const env=fixture(),{db,call,data,Timestamp}=env;
+  const mail=[],sessions=[],notices=[];
+  const take=(a,b)=>portal.slice(portal.indexOf('async function '+a+'('),portal.indexOf('async function '+b+'('));
+  const ctx={...env,hash,clean:v=>String(v??'').trim(),maskedEmail:()=>'*',normalizePhone:v=>v||'',
+    randomEmailOtp:()=>'0456',randomToken:()=>require('node:crypto').randomBytes(32).toString('hex'),
+    EMAIL_OTP_TTL_MS:300000,EMAIL_OTP_MAX_ATTEMPTS:5,asMillis:x=>x.toMillis(),safeEqual:(a,b)=>a===b,
+    HttpsError:class extends Error{constructor(code,text){super(text);this.code=code;}}};
+  const otp=require('node:vm').runInNewContext(take('deliverEmailChallenge','activeStudentIdsForAccount')+
+    take('consumeEmailChallenge','verifyEmailOtp')+';({deliverEmailChallenge,consumeEmailChallenge})',ctx);
+  const deps={...env,hash,normalizeName:v=>String(v||'').replace(/\s/g,''),normalizeEmail:v=>v.toLowerCase(),
+    validEmail:v=>v.includes('@'),sourceActive:r=>r.active,
+    mirrorProfilesByIds:async(type,ids)=>{assert.deepEqual(ids,['s']);return [{name,id:'s',active:true}]},
+    readCourseGroups:async()=>[],checkInvitingTeacher:async t=>assert.equal(t,'teacher'),
+    lineAccountId:(type,id)=>'line:'+id,regularAccountId:(type,id)=>'email:'+id,consumeRateLimit:async()=>{},
+    sendChallenge:(email,studentProof)=>otp.deliverEmailChallenge({purpose:'student-invite',type:'student',identity:{},email,studentProof},
+      {sendEmail:async msg=>mail.push(msg)}),
+    consumeEmailChallenge:otp.consumeEmailChallenge,
+    issueSession:async entry=>{sessions.push(entry);return {sessionToken:'fixture-session'}},
+    queueDirectLineBindingNotice:async row=>notices.push(row)
+  };
+  const invite=await call('invite');
+  const params=(mode,signup=invite,who='one')=>{
+    const base={name,mode,relationship:'母親',email:who+'@example.org'};
+    if (mode==='email')return {...base,invite:signup.raw,action:'send'};
+    const setupToken='TEST-'+mode+who;
+    data.set('coursePortalLineSetupTokens/'+hash(setupToken),{type:'student',inviteId:signup.key,inviteMode:mode,
+      status:'pending',expiresAt:Timestamp.fromMillis(Date.now()+120000),lineUserId:who,lineDisplayName:'測試'});
+    return {...base,setupToken,action:mode==='line'?'confirm':'send'};
+  };
+  const verify=(req,challenge)=>({...req,action:'verify',challengeToken:challenge.challengeToken,code:'0456'});
+  return {...env,invite,params,verify,mail,sessions,notices,deps,run:createStudentInvitation(deps),
+    bindings:()=>[...data].filter(([k])=>k.startsWith('coursePortalStudentBindings/')).map(([,v])=>v)};
+}
+test('LINE-only registration uses the selected student and no phone or email even if injected',async()=>{
+  const h=await invited('林安'),p=h.params('line');
+  const results=await Promise.allSettled([h.run({...p,studentId:'x',phone:'000',lineUserId:'other'}),h.run(p)]);
+  assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
+  const [r]=h.bindings();
+  assert.equal(r.studentId,'s');assert.equal(r.lineUserId,'one');assert.equal(r.email,'');
+  assert.equal(r.emailVerified,false);assert.equal(r.phoneHash,undefined);
+  assert.equal(h.mail.length,0);assert.equal(h.sessions.length,1);assert.equal(h.notices.length,1);
+  assert.equal((await h.call('detail')).count,1);
+});
+test('verified Email, dual and LINE use three slots total with isolated OTP and no partial writes',async()=>{
+  const h=await invited('歐陽小雨');
+  for (const [index,mode] of ['email','both','line'].entries()) {
+    const p=h.params(mode,index?await h.call('invite'):h.invite,'user'+index);
+    if(mode==='line')await h.run(p);
+    else{
+      const challenge=await h.run(p);
+      assert.match(h.mail.at(-1).body,/0456/);
+      assert.equal(h.bindings().length,index);
+      const verify=h.verify(p,challenge);
+      await assert.rejects(h.deps.consumeEmailChallenge(verify,false),/失效/);
+      await assert.rejects(h.run({...verify,code:'1234'}),/不正確/);
+      assert.equal(h.bindings().length,index);
+      await h.run(verify);
+      await assert.rejects(h.run(verify),/失效|過期/);
+    }
+    assert.equal((await h.call('detail')).count,index+1);
+  }
+  const [e,b,l]=h.bindings();
+  assert.equal(e.lineUserId,'');assert.equal(e.emailVerified,true);
+  assert.equal(b.lineUserId,'user1');assert.equal(b.emailVerified,true);
+  assert.equal(b.email,'user1@example.org');assert.equal(l.email,'');
+  assert.match((await h.call('detail')).accounts[1].label,/LINE＋Email/);
+  assert.equal(h.sessions.length,3);
+  await assert.rejects(h.call('invite'),/3 人/);
+});
+test('wrong full name locks the same invitation across all choices after five failures',async()=>{
+  const h=await invited();
+  for(const mode of ['line','email','both','email','line']){
+    await assert.rejects(h.run({...h.params(mode),name:'小明'}),/姓名/);
+  }
+  await assert.rejects(h.run(h.params('email')),/過期/);
+  assert.equal(h.mail.length,0);assert.equal(h.sessions.length,0);
+  assert.equal((await h.call('detail')).invites.length,0);
+});
+test('cannot skip LINE or email, reuse a code with another address, or claim a revoked invite',async()=>{
+  const h=await invited(),p=h.params('both');
+  await assert.rejects(h.run({...p,mode:'line',action:'confirm'}),/授權/);
+  await assert.rejects(h.run({...p,setupToken:''}),/授權/);
+  const signed=h.verify(p,await h.run(p));
+  await assert.rejects(h.run({...signed,email:'different@example.org'}),/不符/);
+  await h.call('cancel',{key:h.invite.key});
+  await assert.rejects(h.run(signed),/失效/);assert.equal(h.sessions.length,0);
+});
+test('existing verified email cannot be registered a second time on a different LINE',async()=>{
+  const h=await invited(),p=h.params('email');
+  await h.run(h.verify(p,await h.run(p)));
+  const both=h.params('both',await h.call('invite'));
+  await assert.rejects(h.run(h.verify(both,await h.run(both))),/已綁定/);
+  assert.equal((await h.call('detail')).count,1);
+});
+test('only a verified dual binding queues one email alongside LINE and disables fallback',async()=>{
+  const h=await invited(),p=h.params('both');
+  await h.run(h.verify(p,await h.run(p)));
+  const row={source:'course-portal',studentId:'s',targetEmail:p.email,targetLineUserId:'one',channel:'line',emailFallbackEnabled:true};
+  const emails=new Map();
+  const db={collection:name=>name==='notificationQueue'?{doc:id=>({create:async body=>{
+    if(emails.has(id))throw Object.assign(Error(),{code:6});emails.set(id,body);
+  }})}:h.db.collection(name)};
+  const send=v=>prepareStudentDelivery(db,v,'notice',new Date());
+  assert.equal((await send(row)).emailFallbackEnabled,false);
+  await send(row);assert.equal(emails.size,1);
+  const copy=emails.get('notice-student-email');
+  assert.equal(copy.channel,'email');assert.equal((await send(copy)).targetEmail,p.email);
+  assert.equal((await send({...row,targetEmail:'another@example.org'})).emailFallbackEnabled,true);
+  await h.call('remove',{key:(await h.call('detail')).accounts[0].key});
+  assert.equal(await send(copy),null);
 });
