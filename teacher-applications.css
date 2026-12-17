@@ -72,3 +72,11 @@ dialog.edu-app::backdrop{background:rgba(12,33,25,.52)}
  .edu-app .edu-switch button{font-size:15px}
  .edu-app label{margin-top:11px}
 }
+
+.edu-app #eduChoice{margin:1px 0 0;min-height:40px}
+.edu-app #eduChoice:not([hidden])+.edu-price input{margin-top:0}
+.edu-app #eduAmount:disabled+span{display:none}
+.edu-app #eduAmountHelp{font-size:14px;color:#435d53;line-height:1.5;margin-top:6px}
+.edu-app #eduExample p:nth-child(2){margin-top:5px}
+.edu-app .edu-calculation{font-weight:650;color:#155b47;font-variant-numeric:tabular-nums}
+.edu-app .edu-calculation b{border-radius:5px;padding:1px 6px;background:#e0f1e6}

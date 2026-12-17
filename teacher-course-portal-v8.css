@@ -277,3 +277,15 @@ body.teacher-course-app.teacher-more-open{overflow:hidden}
 .attendance-duration-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;border:0;padding:0;margin:10px 0 16px;grid-column:1/-1}.attendance-duration-options legend{margin-bottom:8px;font-weight:700}.attendance-duration-options label{position:relative;cursor:pointer;min-width:0}.attendance-duration-options input{position:absolute;opacity:0}.attendance-duration-options span{display:flex;flex-direction:column;gap:6px;min-height:88px;justify-content:center;padding:10px 4px;border:2px solid #cbdad3;border-radius:12px;background:#fff;text-align:center}.attendance-duration-options strong{font-size:17px}.attendance-duration-options small{font-size:11px}.attendance-duration-options input:checked+span{border-color:#17664e;background:#e6f4ee;color:#124936}.attendance-duration-options input:focus-visible+span{outline:3px solid #dca941;outline-offset:2px}
 
 .teacher-course-app .intro-trial-label{display:inline-block;margin-inline-start:3px;padding:1px 4px;border-radius:4px;background:#fff0bf;color:#49300a;font-size:10px;font-weight:750;line-height:1.15;vertical-align:baseline;white-space:nowrap}
+
+.teacher-quick-sheet:has(.binding-sheet) .teacher-quick-subtitle{font-size:14px;color:#45675c}
+.teacher-quick-actions .binding-sheet button{font-size:15px}
+.teacher-quick-actions .binding-sheet button.primary{color:#fff;background:#155b47;border-color:#155b47}
+.binding-unused{border-radius:12px;background:#f5f8f6;padding:0 12px;font-size:15px}
+.binding-unused summary{cursor:pointer;padding:13px 0;font-weight:700}
+.binding-pending{border-top:1px solid #dbe5df;padding:12px 0}
+.binding-pending b{font-size:14px}
+.binding-pending button[data-binding=reopen]{margin-top:8px;width:100%;background:#e3f2eb;color:#155b47}
+.teacher-quick-actions .binding-pending .binding-pair>button{font-size:14px;padding-inline:4px;background:#fff}
+.teacher-quick-actions .binding-sheet>strong,.teacher-quick-actions .binding-row strong{min-width:0;font-size:15px;line-height:1.5}
+.teacher-course-app:has(#teacherQuickBackdrop:not(.hidden) .binding-sheet) .portal-toast{top:calc(10px + env(safe-area-inset-top,0px));bottom:auto;font-size:14px}

@@ -100,7 +100,9 @@
       fields.amount.disabled=off;
       fields.amount.required=!off;
       if(off)fields.amount.value='';
-      fields.amount.placeholder=off?'待教室核定':'請輸入金額';
+      fields.amount.placeholder=off?'待教室核定':type==='reward'?'請輸入應得獎金':'請輸入扣款金額';
+      byId('eduExample').hidden=off;
+      byId('eduDeferred').hidden=!off;
     }
     function changeKind(next){
       if(busy)return;
@@ -110,6 +112,9 @@
       requestId=crypto.randomUUID();
       form.querySelectorAll('[data-kind]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.kind===type)));
       byId('eduPerson').hidden=byId('eduReward').hidden=!reward;
+      byId('eduChoice').hidden=byId('eduAmountHelp').hidden=!reward;
+      if(reward)fields.amount.setAttribute('aria-describedby','eduAmountHelp');
+      else fields.amount.removeAttribute('aria-describedby');
       byId('bonusStudentName').textContent=reward?student.name:'';
       byId('eduDescLabel').textContent=reward?'內容或備註':'事件';
       fields.description.placeholder=reward?'請簡述商品名稱，例如課本、移調夾':'請填寫扣款事件';

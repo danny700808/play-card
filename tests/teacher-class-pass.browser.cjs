@@ -30,8 +30,14 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright'), assert=re
     }
     if(q.studentBindings){
       if(!q.action)return {data:{limit:3,counts:[{id:'student',pending:false,count:window.removed?2:3}]}};
-      if(q.action==='detail')return {data:{limit:3,count:window.removed?2:3,accounts:['LINE','Email','LINE＋Email'].slice(0,window.removed?2:3).map((method,i)=>({label:method+' · 王＊＊',relation:'家長',code:'BA120'+i,method,key:'id'+i})),invites:[],readOnly:false,requests:[]}};
+      if(q.action==='detail')return {data:{limit:3,count:window.removed?2:3,accounts:['LINE','Email','LINE＋Email'].slice(0,window.removed?2:3).map((method,i)=>({label:method+' · 王＊＊',relation:'家長',code:'BA120'+i,method,key:'id'+i})),invites:window.invites||[],readOnly:false,requests:[]}};
       if(q.action==='remove'){window.removed=q;return {data:{ok:true}};}
+      if(q.action==='invite'||q.action==='replace'){
+        const key=q.action==='invite'?'a':'b',expires=Date.now()+86400000;
+        window.invites=[{key,expires}];
+        return {data:{ok:true,key,raw:key.repeat(64),expires}};
+      }
+      if(q.action==='cancel'){window.cancelled=q;window.invites=[];return {data:{ok:true}};}
       throw Error('unexpected write');
     }
     if(name.startsWith('coursePortalTeacherData')) return {data:{teacher:{id:'t',name:'示範老師'},roster:[{id:'student',name:'測試同學',subjectIds:['s']}],lessons:[],events:[],irregularCourses:[],stoppedCourses:[],subjects:[],rooms:[],weekStart:q.weekStart}};
@@ -62,6 +68,36 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright'), assert=re
  await page.locator('[data-binding="remove"]').click();
  await binding.getByText('2/3',{exact:false}).waitFor({state:'attached'});
  assert.equal(await page.evaluate(()=>window.removed.key),'id2');
+ const action=name=>page.locator('[data-binding="'+name+'"]');
+ const act=async name=>action(name).click();
+ await action('invite').waitFor();
+ assert.equal(await page.locator('.binding-row small').count(),0);
+ await page.waitForFunction(()=>document.getElementById('portalToast').getBoundingClientRect().bottom < document.querySelector('.binding-sheet').getBoundingClientRect().top);
+ await shot('add');
+ await act('invite');
+ const original=await page.locator('#bindingLink').inputValue();
+ assert.ok(original.endsWith('#'+'a'.repeat(64)));
+ await shot('link');
+ await act('reload');
+ await action('reopen').waitFor();
+ assert.equal(await action('invite').count(),0);
+ await shot('pending');
+ await act('reopen');
+ assert.equal(await page.locator('#bindingLink').inputValue(),original);
+ await act('reload');
+ await act('ask-replace');
+ assert.match(await page.locator('.binding-sheet').innerText(),/舊連結將立即失效/);
+ await shot('swap');
+ await act('replace');
+ assert.ok((await page.locator('#bindingLink').inputValue()).endsWith('#'+'b'.repeat(64)));
+ await act('reload');
+ await act('ask-cancel');
+ assert.match(await page.locator('.binding-sheet').innerText(),/只有這條連結會失效/);
+ assert.equal(await page.evaluate(()=>window.cancelled),undefined);
+ await act('cancel');
+ await action('invite').waitFor();
+ assert.equal(await page.evaluate(()=>window.cancelled.key),'b');
+ assert.equal(await page.locator('.binding-row').count(),2);
  await page.reload();
  await page.locator('[data-view-history]').click();
  await page.locator('.yc-term').first().waitFor();

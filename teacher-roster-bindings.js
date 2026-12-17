@@ -76,19 +76,28 @@
     function sheet(ctx,subtitle,html) {
       showQuick(ctx.student.name+' · 綁定權限',subtitle,'<div class="binding-sheet">'+html+'</div>',ctx);
     }
-    function showInvite(ctx,result) {
+    // Only keep this tab's live links. The server stores a digest, never the invitation secret.
+    const issued=new Map();
+    function forgetOldLinks(ctx) {
+      for(const [key,entry] of issued){
+        if(entry.account!==ctx.account || entry.result.expires<=Date.now() ||
+           (entry.studentId===ctx.student.id && (ctx.detail.readOnly || !ctx.detail.invites.some(r=>r.key===key)))) issued.delete(key);
+      }
+    }
+    function showInvite(ctx,result,mode='invite') {
       if (!/^[a-f0-9]{64}$/.test(result.raw)) throw new Error('請重新查看邀請狀態。');
+      if(result.key)issued.set(result.key,{account:ctx.account,studentId:ctx.student.id,result});
       const title='【柚子樂器｜數位上課證綁定邀請】';
       const note='請於 '+at(result.expires)+' 前完成綁定。限用一次，請勿轉傳。';
       const link=new URL('student-binding-invite.html#'+result.raw,document.baseURI).href;
-      // The teacher sees the student's name in the sheet header only.
       ctx.inviteText=[title,'請開啟連結，選擇 LINE、Email 或兩者一起綁定，並填寫學生全名。',note,link].join('\n');
-      sheet(ctx,'請核對姓名，個別傳給學生或家長',
-        '<div><strong>'+esc(title)+'</strong><small>邀請訊息不含學生姓名。'+esc(note)+'</small></div>'+
+      ctx.expires=result.expires;
+      const heading=mode==='replace'?'已換發，原連結已失效':mode==='reopen'?'原連結仍有效，未新增名額':'新增 1 人，原有帳號和連結仍有效';
+      sheet(ctx,heading,
+        '<strong>'+esc(title)+'</strong><p>複製連結後，請私訊給'+(mode==='invite'?'要新增的那一位':'原本要邀請的那一位')+'。每條連結限 1 人使用。</p>'+
         '<input id="bindingLink" aria-label="專屬邀請連結" readonly value="'+esc(link)+'">'+
-        (navigator.share ? btn('share','分享綁定邀請','','primary') : '')+
-        btn('copy','複製綁定邀請','',navigator.share?'':'primary')+
-        '<p class="muted">關閉後如需再次分享，請重新產生連結。</p>'+btn('reload','返回綁定管理'));
+        btn('copy','複製邀請連結','','primary')+
+        '<div class="binding-pair">'+(navigator.share ? btn('share','直接分享') : '')+btn('reload','返回綁定權限')+'</div>');
     }
     function who(person){
       return person.name+(person.relationship?' · '+person.relationship:'')+(person.code?' · '+person.code:'');
@@ -105,27 +114,36 @@
     function accountName(row){
       return row.relation+' · '+row.label+(row.code?' · '+row.code:'');
     }
+    const shortName=row=>row.relation+' · '+(row.method||row.label.split(' · ')[0]);
+    const inviteLabel=(row,i)=>'連結 '+(i+1)+' · '+at(row.expires)+' 到期';
     function details(ctx) {
       const {limit,count,accounts,invites,readOnly}=ctx.detail;
       const requests=readOnly?[]:ctx.detail.requests||[];
+      const free=Math.max(0,limit-count-invites.length);
       const rows=accounts.map(row=>{
         const pending=row.code && requests.some(r=>r.kind==='remove'&&r.target.code===row.code);
-        return '<div class="binding-row"><div><strong>'+esc(row.relation)+' · '+esc(row.method || row.label.split(' · ')[0])+'</strong>'+
-          '<small>'+esc([row.label.split(' · ').slice(1).join(' · '),row.code].filter(Boolean).join(' · '))+'</small></div>'+
-          (readOnly?'':pending?'<small>待審核</small>':btn('ask-remove','取消綁定',row.key,'danger'))+'</div>';
+        // Add a masked identifier only if the short labels would be indistinguishable.
+        const same=accounts.some(other=>other!==row&&shortName(other)===shortName(row));
+        return '<div class="binding-row"><strong>'+esc(same?accountName(row):shortName(row))+'</strong>'+
+          (readOnly?'':pending?'<span>待審核</span>':btn('ask-remove','解除此帳號',row.key,'danger'))+'</div>';
       }).join('');
       let html=requests.map(requestCard).join('')+(rows ? '<strong>可查看課程與學費的帳號</strong>'+rows : '<p>目前尚無綁定帳號。</p>');
       if (readOnly) {
-        html+='<p class="muted">'+(session()==='readonly-preview'?'目前為唯讀檢視。授課老師登入後可邀請或取消綁定。':'此筆課程僅供查看，請洽門市協助綁定。')+'</p>';
+        html+='<p>'+(session()==='readonly-preview'?'唯讀預覽，請以授課老師帳號管理綁定。':'此筆課程僅供查看，請洽門市協助綁定。')+'</p>';
       } else {
-        if (count+invites.length<limit) html+=btn('invite','產生綁定邀請','','primary');
-        if (count>=limit) html+='<p>已達 '+limit+' 人上限，取消一位後即可邀請新帳號。</p>';
-        if (invites.length) html+='<strong>待使用的邀請</strong>'+invites.map((row,i)=>
-          '<div class="binding-pending"><small>邀請 '+(i+1)+' · '+esc(at(row.expires))+' 到期</small><div class="binding-pair">'+
-          (count<limit ? btn('ask-replace','重新產生',row.key) : '')+btn('ask-cancel','撤銷邀請',row.key)+'</div></div>').join('');
-        if (count<limit) html+='<p class="muted">一人一份邀請，24 小時內有效。LINE 和 Email 同時綁定也只算一人。</p>';
+        if(free)html+=btn('invite','＋ 新增 1 人，取得邀請連結','','primary');
+        else if(count>=limit)html+='<p>已滿 '+limit+' 人，請先解除要更換的帳號。</p>';
+        else html+='<p>剩餘名額已保留給下方連結。要另邀 1 人，請先停用不再使用的連結。</p>';
+        if(invites.length){
+          html+='<details class="binding-unused"'+(!free?' open':'')+'><summary>管理未使用的連結（'+invites.length+'）</summary>'+
+            invites.map((row,i)=>'<div class="binding-pending"><b>'+esc(inviteLabel(row,i))+'</b>'+
+              (issued.has(row.key)?btn('reopen','查看並複製原連結',row.key):'')+
+              '<div class="binding-pair">'+(count<limit?btn('ask-replace','換發新連結',row.key):'')+
+              btn('ask-cancel','停用此連結',row.key)+'</div></div>').join('')+'</details>';
+        }
       }
-      sheet(ctx,label(count,limit),html);
+      const quota=readOnly||count>=limit?'':' · '+(invites.length?invites.length+' 人待綁定 · ':'')+'可再邀請 '+free+' 人';
+      sheet(ctx,label(count,limit)+quota,html);
     }
     async function open(student) {
       if (!student) return;
@@ -136,6 +154,8 @@
         if (current()!==ctx || session()!==ctx.account) return;
         if (!Array.isArray(result.accounts)) throw new Error('目前無法取得綁定資料。');
         ctx.detail=result;
+        ctx.detail.invites=[...(result.invites||[])].sort((a,b)=>a.expires-b.expires);
+        forgetOldLinks(ctx);
         if (state?.account===ctx.account && state.counts) {
           state.counts.set(String(student.id),result.count);
           if(result.requests?.length)state.waiting?.add(String(student.id));
@@ -154,10 +174,22 @@
       const student=ctx.student;
       if (action==='reload') return open(student);
       if (ctx.detail?.readOnly) return;
+      if(action==='reopen'){
+        const entry=issued.get(key);
+        if(!entry||entry.account!==ctx.account||entry.studentId!==student.id||entry.result.expires<=Date.now())return open(student);
+        return showInvite(ctx,entry.result,'reopen');
+      }
+      if(['copy','share'].includes(action)&&(!ctx.inviteText||ctx.expires<=Date.now())){
+        toast('連結已到期，請建立新的邀請。','error');
+        return open(student);
+      }
       if (action==='copy') {
         try {
           await navigator.clipboard.writeText(ctx.inviteText);
-          if (current()===ctx) toast('已複製邀請，請個別傳給學生或家長');
+          if(current()===ctx){
+            button.textContent='已複製，可貼到 LINE 私訊';
+            toast('已複製，請只傳給一位學生或家長。');
+          }
         } catch (_) {
           if (current()!==ctx || session()!==ctx.account) return;
           const field=document.createElement('textarea');
@@ -175,7 +207,7 @@
       }
       if (action==='share') {
         try {await navigator.share({text:ctx.inviteText});}
-        catch(error) {if(error.name!=='AbortError')toast('請改用「複製綁定邀請」','error');}
+        catch(error) {if(error.name!=='AbortError')toast('請改用「複製邀請連結」','error');}
         return;
       }
       if(['review-approve','review-reject'].includes(action)) {
@@ -202,29 +234,35 @@
       }
       if (action.startsWith('ask-')) {
         const op=action.slice(4);
+        if(!['remove','replace','cancel'].includes(op))return;
         const account=ctx.detail.accounts.find(row=>row.key===key);
-        if(op==='remove'&&!account)return;
-        ctx.confirmRemoval=op==='remove'?key:null;
-        const msg=op==='remove' ? '這個帳號將無法再進入「'+student.name+'」的上課證或查看學費。其他帳號及其他學生不受影響。' :
-          '原來的連結將立即失效。'+(op==='replace'?'請將新連結傳給對方。':'');
-        const verb={remove:'取消綁定',replace:'重新產生',cancel:'撤銷邀請'}[op];
-        sheet(ctx,'確定要'+verb+'嗎？',(account?'<strong>'+esc(accountName(account))+'</strong>':'')+
-          '<p>'+esc(msg)+'</p><div class="binding-pair">'+btn('reload','返回')+btn(op,'確定'+verb,key,'danger')+'</div>');
+        const index=ctx.detail.invites.findIndex(row=>row.key===key);
+        if(!key || (op==='remove'?!account:index<0))return;
+        const target=op==='remove'?accountName(account):inviteLabel(ctx.detail.invites[index],index);
+        const msg=op==='remove' ? '只有這個帳號會失去查看權限，無法再進入「'+student.name+'」的上課證或查看學費。其他帳號和其他學生不受影響。' :
+          (op==='replace'?'這條舊連結將立即失效，請將新連結傳給原收件人。':'只有這條連結會失效，收件人無法再用它綁定。')+
+          '其他連結和已綁定的帳號不受影響。';
+        const verb={remove:'解除此帳號',replace:'換發新連結',cancel:'停用此連結'}[op];
+        ctx.confirmation={op,key};
+        sheet(ctx,'確定要'+verb+'嗎？','<strong>'+esc(target)+'</strong><p>'+esc(msg)+'</p><div class="binding-pair">'+
+          btn('reload','保持原狀')+btn(op,{remove:'確認解除',replace:'確認換發',cancel:'確認停用'}[op],key,'danger')+'</div>');
         return;
       }
       if (!['remove','replace','cancel','invite'].includes(action)) return;
-      if (action==='remove' && (!key || ctx.confirmRemoval!==key))return;
+      if (action!=='invite' && (!key || ctx.confirmation?.op!==action || ctx.confirmation.key!==key))return;
+      ctx.confirmation=null;
       busy=true;
       button.disabled=true;
       try {
         const result=await call(action,student.id,key);
         if (ctx.account!==session()) return;
         if (action==='remove') load(true);
+        if (action==='replace'||action==='cancel') issued.delete(key);
         if (current()!==ctx) return;
         if (action==='invite'||action==='replace') {
-          showInvite(ctx,result);
+          showInvite(ctx,result,action);
         } else {
-          toast(action==='remove'?'已取消這個帳號的綁定':'已撤銷邀請');
+          toast(action==='remove'?'已解除此帳號，其他帳號不受影響':'已停用此連結，已綁定的帳號不受影響');
           await open(student);
         }
       } catch(error) {

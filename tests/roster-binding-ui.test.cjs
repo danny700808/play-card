@@ -226,3 +226,21 @@ test('returning students log in via verified email alone; other roles retain exi
     }finally{w.close();}
   }
 });
+
+test('one active account and one pending link leave one more independent invitation',async()=>{
+  const {api,student,invites,modal,click,calls}=ui();
+  invites.push({key:'previous',expires:Date.now()+12345});
+  await api.open(student);
+  assert.equal(modal.querySelector('.binding-row strong').textContent,'母親 · LINE');
+  assert.equal(modal.querySelector('.binding-row small'),null);
+  assert.match(modal.querySelector('[data-binding="invite"]').textContent,/新增 1 人/);
+  assert.equal(modal.querySelector('details').open,false);
+  modal.querySelector('summary').click();
+  assert.equal(modal.querySelector('details').open,true);
+  assert.equal(modal.querySelector('[data-binding="reopen"]'),null);
+  await click('ask-cancel');
+  assert.match(modal.textContent,/其他連結和已綁定的帳號不受影響/);
+  await click('reload');
+  await click('invite');
+  assert.deepEqual(calls.map(q=>q.action),['detail','detail','invite']);
+});
