@@ -17,6 +17,7 @@ import hashlib
 import hmac
 import importlib.util
 import json
+import math
 import os
 import socket
 import subprocess
@@ -42,7 +43,7 @@ CACHE_DIR = ROOT / "cache"
 TEMP_DIR = ROOT / "temp"
 LOCK_PATH = CACHE_DIR / "agent_run.lock"
 TAIWAN_TZ = timezone(timedelta(hours=8))
-VERSION = "2026.12.17-order-progress-v1"
+VERSION = "2026.12.17-order-progress-v2"
 
 for folder in (LOG_DIR, CACHE_DIR, TEMP_DIR):
     folder.mkdir(parents=True, exist_ok=True)
@@ -511,6 +512,8 @@ def run_inventory_sync(config: Dict[str, Any], targets: List[Dict[str, Any]], lo
     process = subprocess.run(
         [executable, str(source), "--config", str(temp_config), "--platform", "all", "--apply"],
         cwd=str(ROOT),
+        # Only the captured child streams use UTF-8. Keep the parent's locale and console unchanged.
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -555,11 +558,13 @@ def event_time(value: Any) -> Optional[float]:
 def defer_unmapped_stock(data: Dict[str, Any], product: Dict[str, Any], sku: str,
                          now: float) -> bool:
     """Keep the entry pending. Never suppress new stock or retryable platform failures."""
-    if data.get("lastAttemptStatus") != "error" or not sku or clean(data.get("sku")) != sku:
+    if data.get("lastAttemptStatus") != "error" or not sku:
         return False
-    if product.get("currentStock") is None or clean(product.get("onlinePackSku")):
+    current = number(product.get("currentStock"), float("nan"))
+    if not math.isfinite(current) or not current.is_integer() or clean(product.get("onlinePackSku")):
         return False
-    if number(data.get("targetStock"), float("nan")) != number(product.get("currentStock"), float("nan")):
+    # merge_targets sends 0 when the internal balance is negative. Never change the balance itself.
+    if number(data.get("targetStock"), float("nan")) != max(0, current):
         return False
     last = event_time(data.get("lastAttemptAt"))
     changed = event_time(data.get("updatedAt"))
@@ -572,6 +577,17 @@ def defer_unmapped_stock(data: Dict[str, Any], product: Dict[str, Any], sku: str
     results = data.get("results")
     if not isinstance(results, dict) or set(results) != {"EasyStore", "MOMO", "Coupang"}:
         return False
+    # The queue stores the original SKU even after a rename. Only the most recent
+    # signed attempt is evidence for the new SKU. Merge writes can retain older keys.
+    renamed = clean(data.get("sku")) != sku
+    if (renamed or current < 0) and product.get("updatedAt") is None:
+        return False
+    receipt = results.get("Coupang")
+    if not isinstance(receipt, dict):
+        return False
+    if renamed or "attemptedSku" in receipt or "attemptedAt" in receipt:
+        if clean(receipt.get("attemptedSku")) != sku or receipt.get("attemptedAt") != data.get("lastAttemptAt"):
+            return False
     missing = False
     for platform, row in results.items():
         if not isinstance(row, dict):
@@ -720,15 +736,23 @@ def update_queue_results(fs: FirestoreRest, inventory_summary: Dict[str, Any], r
             groups.setdefault(row["queueId"], []).append(row)
     for queue_id, rows in groups.items():
         item = dict(rows[-1])
+        attempted_at = utc_now_iso()
         if len(rows) > 1:
             item["success"] = all(row.get("success") for row in rows)
             item["platforms"] = {row["sku"]: row.get("platforms") or {} for row in rows}
+        elif item.get("sku") and isinstance((item.get("platforms") or {}).get("Coupang"), dict):
+            # The bridge allows nested results only. Preserve the original queue SKU
+            # and avoid copying this receipt into the agent's raw platform report.
+            item["platforms"] = {
+                **item["platforms"],
+                "Coupang": {**item["platforms"]["Coupang"], "attemptedSku": item["sku"], "attemptedAt": attempted_at},
+            }
         response = fs.patch_document(f"opsPlatformInventoryQueue/{queue_id}", {
             # 失敗時保留 pending，下一次排程會自動重試。
             "status": "completed" if item.get("success") else "pending",
             "lastAttemptStatus": "success" if item.get("success") else "error",
             "processedAt": utc_now_iso() if item.get("success") else None,
-            "lastAttemptAt": utc_now_iso(),
+            "lastAttemptAt": attempted_at,
             "runId": run_id,
             "targetStock": integer(item.get("targetStock"), 0),
             "results": item.get("platforms") or {},
