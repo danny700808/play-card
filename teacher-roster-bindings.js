@@ -24,7 +24,7 @@
         const waiting=state?.waiting?.has(button.dataset.studentAction);
         const text = ready ? label(count,state.limit) : state?.pending ? '讀取中' : '查看帳號';
         const title=document.createElement('span');
-        title.textContent='上課證查看權限';
+        title.textContent='綁定權限';
         const line=document.createElement('span');
         line.className='teacher-access-status';
         line.textContent=ready ? status(count) : text;
@@ -40,7 +40,7 @@
         button.dataset.bound = ready ? count ? 'yes' : 'no' : '';
         const name = button.parentNode.querySelector('strong');
         if (!name.title) name.title = name.textContent;
-        button.setAttribute('aria-label',name.title+'，上課證查看權限，'+text+(waiting?'，待處理':''));
+        button.setAttribute('aria-label',name.title+'，綁定權限，'+text+(waiting?'，待處理':''));
       });
     }
     function call(action,studentId,key,change={}) {
@@ -74,7 +74,7 @@
       hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(value);
     const btn=(action,text,key='',style='')=>'<button type="button" class="'+style+'" data-binding="'+action+'" data-key="'+esc(key)+'">'+esc(text)+'</button>';
     function sheet(ctx,subtitle,html) {
-      showQuick(ctx.student.name+' · 上課證查看權限',subtitle,'<div class="binding-sheet">'+html+'</div>',ctx);
+      showQuick(ctx.student.name+' · 綁定權限',subtitle,'<div class="binding-sheet">'+html+'</div>',ctx);
     }
     function showInvite(ctx,result) {
       if (!/^[a-f0-9]{64}$/.test(result.raw)) throw new Error('請重新查看邀請狀態。');

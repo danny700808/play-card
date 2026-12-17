@@ -62,7 +62,7 @@ for(const [kind,decision] of [['remove','approve'],['add','approve'],['remove','
 }
 test('teacher has to confirm removing precisely one account before generating an invitation',async()=>{
   const {api,click,calls,modal,student,btn}=ui();
-  await api.load();assert.equal(btn.textContent,'上課證查看權限已綁定 1/3 ›');
+  await api.load();assert.equal(btn.textContent,'綁定權限已綁定 1/3 ›');
   await api.open(student);await click('ask-remove');
   assert.match(modal.textContent,/無法再進入/);
   assert.match(modal.textContent,/母親 · LINE · 乙/);
@@ -72,8 +72,8 @@ test('teacher has to confirm removing precisely one account before generating an
   assert.equal(calls.length,3);
   await click('remove');
   assert.equal(calls.filter(r=>r.action==='remove').length,1);
-  assert.equal(btn.textContent,'上課證查看權限未綁定 0/3 ›');
-  assert.equal(btn.getAttribute('aria-label'),'甲，上課證查看權限，未綁定 0/3');
+  assert.equal(btn.textContent,'綁定權限未綁定 0/3 ›');
+  assert.equal(btn.getAttribute('aria-label'),'甲，綁定權限，未綁定 0/3');
   assert.equal(btn.querySelector('.teacher-binding-count').textContent.trim(),'0/3');
   await click('invite');
   const url=new URL(modal.querySelector('input').value);
