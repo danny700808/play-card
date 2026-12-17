@@ -31,7 +31,7 @@
     employeeSalaryConfigHistory:'employeeSalaryConfigHistory',
     parttimeRecords:'parttimeRecords'
   };
-  const OPERATION_PRODUCT_READ_FIELDS = ["archivedProductImageUrls", "alternateNames", "autoCreated", "averageCost", "avgCost", "barcode", "brand", "category", "code", "color", "commonProductDescription", "completedListingImageUrls", "costLayers", "countryOfOrigin", "coupangCategoryCode", "coupangPrice", "createdAt", "currentStock", "ean", "easyStoreHasMultipleVariants", "easyStoreHasVariantImage", "easyStoreMatched", "easyStorePrice", "easyStoreProductVariantCount", "easyStoreSyncedAt", "easyStoreVariantImageId", "easyStoreVariantImageStatus", "enabled", "imageSource", "imageUrl", "imageUrls", "importInitialized", "includedItems", "internalName", "internalSku", "latestPurchaseCost", "material", "minStock", "model", "modelNo", "momoCategoryCode", "momoPrice", "movingAverageCost", "name", "note", "onHand", "onlineName", "onlinePrice", "onlineUrl", "openingStock", "openingUnitCost", "originalName", "originalSalePrice", "packageHeightCm", "packageLengthCm", "packageMeasurementMode", "packageResearchNote", "packageResearchSourceUrl", "packageResearchStatus", "packageWeightKg", "packageWidthCm", "parentImageUrls", "physicalImageUrls", "physicalImages", "physicalImagesUpdatedAt", "physicalOriginalImageUrls", "platformListingStatus", "platformMappings", "platformMediaAudit", "platformPriceOverrides", "platformPriceSync", "platformPricesInitialized", "productArchived", "productCode", "productResearchSourceUrls", "productResearchStatus", "productResearchUpdatedAt", "productVideoUrls", "productVideos", "productVideosUpdatedAt", "purchaseCost", "purchasePrice", "referencePurchaseCost", "remark", "reserved", "reservedStock", "retailPrice", "safetyStock", "salePrice", "saleRewardPercent", "searchKeywords", "sellingPoints", "sharedOnlinePrice", "shippingDecision", "shopeeCategoryPath", "sku", "source", "sourceCollection", "sourceFile", "sourceKey", "sourceProductId", "sourceVariantId", "specificationText", "status", "stock", "storePrice", "updatedAt", "variantImageUrl", "variantImageUrls", "variantName", "warrantyInfo", "zeroCostConfirmed", "zeroCostConfirmedAt", "zeroCostConfirmedBy", "備註", "商品名稱", "商品編號", "型號", "條碼"];
+  const OPERATION_PRODUCT_READ_FIELDS = ["archivedProductImageUrls", "alternateNames", "autoCreated", "averageCost", "avgCost", "barcode", "brand", "category", "code", "color", "commonProductDescription", "completedListingImageUrls", "costLayers", "countryOfOrigin", "coupangCategoryCode", "coupangPrice", "createdAt", "currentStock", "ean", "easyStoreHasMultipleVariants", "easyStoreHasVariantImage", "easyStoreMatched", "easyStorePrice", "easyStoreProductVariantCount", "easyStoreSyncedAt", "easyStoreVariantImageId", "easyStoreVariantImageStatus", "enabled", "imageSource", "imageUrl", "imageUrls", "importInitialized", "includedItems", "internalName", "internalSku", "latestPurchaseCost", "material", "minStock", "model", "modelNo", "momoCategoryCode", "momoPrice", "movingAverageCost", "name", "note", "onHand", "onlineName", "onlinePackSku", "onlinePackUnits", "onlinePrice", "onlineUrl", "openingStock", "openingUnitCost", "originalName", "originalSalePrice", "packageHeightCm", "packageLengthCm", "packageMeasurementMode", "packageResearchNote", "packageResearchSourceUrl", "packageResearchStatus", "packageWeightKg", "packageWidthCm", "parentImageUrls", "physicalImageUrls", "physicalImages", "physicalImagesUpdatedAt", "physicalOriginalImageUrls", "platformListingStatus", "platformMappings", "platformMediaAudit", "platformPriceOverrides", "platformPriceSync", "platformPricesInitialized", "productArchived", "productCode", "productResearchSourceUrls", "productResearchStatus", "productResearchUpdatedAt", "productVideoUrls", "productVideos", "productVideosUpdatedAt", "purchaseCost", "purchasePrice", "referencePurchaseCost", "remark", "reserved", "reservedStock", "retailPrice", "safetyStock", "salePrice", "saleRewardPercent", "searchKeywords", "sellingPoints", "sharedOnlinePrice", "shippingDecision", "shopeeCategoryPath", "sku", "source", "sourceCollection", "sourceFile", "sourceKey", "sourceProductId", "sourceVariantId", "specificationText", "status", "stock", "storePrice", "updatedAt", "variantImageUrl", "variantImageUrls", "variantName", "warrantyInfo", "zeroCostConfirmed", "zeroCostConfirmedAt", "zeroCostConfirmedBy", "備註", "商品名稱", "商品編號", "型號", "條碼"];
   const READ_LIMIT = 10000;
   const FIRESTORE_READ_TIMEOUT_MS = 45 * 1000;
   const BATCH_SIZE = 400;
@@ -882,6 +882,7 @@ const DEFAULT_PLATFORM_FEE_SETTINGS = {
     }
     return {
       productArchived:obj.productArchived===true,docId:docId,sourceKey:clean(obj.sourceKey),sourceCollection:clean(obj.sourceCollection),sourceProductId:clean(obj.sourceProductId),sourceVariantId:clean(obj.sourceVariantId),
+      onlinePackSku:clean(obj.onlinePackSku),onlinePackUnits:numberOrNull(obj.onlinePackUnits),shopeeStockKnown:numberOrNull(obj.currentStock)!=null,
       internalSku:normalizeCode(firstValue(obj,['internalSku','sku','code','productCode','商品編號'])),barcode:clean(firstValue(obj,['barcode','ean','條碼'])),model:clean(firstValue(obj,['model','modelNo','型號'])),
       internalName:clean(firstValue(obj,['internalName','originalName','name','商品名稱'])),originalName:clean(firstValue(obj,['originalName','internalName','name'])),onlineName:clean(obj.onlineName),
       archivedProductImageUrls:normalizeProductResearchSourceUrls(obj.archivedProductImageUrls),
@@ -3333,7 +3334,7 @@ function renderOverviewV7(){
     const previewHtml=renderProductPreviewModal();
     const recentCount=state.catalog.filter(function(p){return !(p.internal&&p.internal.productArchived)&&productAppearsInRecentListing(p);}).length,queueCount=productListingQueueRows().length+productMediaQueueRows().length;
     const productSortHtml='<select class="ops-select ops-product-sort-select" id="productSort"><option value="sku">排序：SKU 預設</option><option value="missing-variant-image"'+(state.productSort==='missing-variant-image'?' selected':'')+'>官網缺細項圖優先</option><option value="price"'+(state.productSort==='price'?' selected':'')+'>依價格</option><option value="stock"'+(state.productSort==='stock'?' selected':'')+'>依數量</option><option value="ready-to-list"'+(state.productSort==='ready-to-list'?' selected':'')+'>有庫存未上架</option></select>';
-    return '<section class="ops-card ops-product-section"><div class="ops-product-title-row"><div class="ops-product-title-group"><h2>商品庫存</h2><div class="ops-product-title-stat">成本總額：<b>'+money(inventoryValue)+'</b></div></div><div class="ops-card-actions"><button class="ops-button primary" data-action="product-new">新增商品</button><button class="ops-button soft" data-action="product-listing-queue-open">待網路上架商品'+(queueCount?'（'+formatNumber(queueCount)+'）':'')+'</button><button class="ops-button soft '+(state.productRecentOnly?'active':'')+'" data-action="product-recent">新增未上架'+(recentCount?'（'+formatNumber(recentCount)+'）':'')+'</button><button class="ops-button soft" data-action="product-archived-toggle">'+(state.productArchivedOnly?'返回商品清單':'查看已下架')+'</button><button class="ops-button soft" data-action="product-platform-audit">檢測全部網路商品</button></div></div>'+productSeriesTabs()+'<div class="ops-product-toolbar"><input class="ops-input" id="productSearch" type="search" inputmode="search" autocomplete="off" autocapitalize="off" enterkeyhint="search" spellcheck="false" aria-label="搜尋商品名稱或貨號" placeholder="搜尋商品名稱或貨號（SKU）" value="'+attr(state.productSearch)+'">'+productSortHtml+displayModeToggleHtml('product-display-mode',state.productDisplayMode,'商品顯示方式')+'</div>'+mobileSearchPadHtml('productSearch')+editorHtml+'<div id="productSearchResults">'+productSearchResultsHtml()+'</div></section><div class="ops-inventory-search-dock"><input id="productDockSearch" type="search" placeholder="搜尋商品名稱或貨號（SKU）" aria-label="搜尋商品名稱或貨號" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" value="'+attr(state.productSearch)+'"></div>'+previewHtml;
+    return '<section class="ops-card ops-product-section"><div class="ops-product-title-row"><div class="ops-product-title-group"><h2>商品庫存</h2><div class="ops-product-title-stat">成本總額：<b>'+money(inventoryValue)+'</b></div></div><div class="ops-card-actions"><button class="ops-button primary" data-action="product-new">新增商品</button><button class="ops-button soft" data-action="product-listing-queue-open">待網路上架商品'+(queueCount?'（'+formatNumber(queueCount)+'）':'')+'</button><button class="ops-button soft '+(state.productRecentOnly?'active':'')+'" data-action="product-recent">新增未上架'+(recentCount?'（'+formatNumber(recentCount)+'）':'')+'</button><button class="ops-button soft" data-action="product-archived-toggle">'+(state.productArchivedOnly?'返回商品清單':'查看已下架')+'</button><button class="ops-button soft" data-action="product-platform-audit">檢測全部網路商品</button><button type="button" class="ops-button soft" data-action="product-shopee-compare">蝦皮價量比對</button></div></div>'+productSeriesTabs()+'<div class="ops-product-toolbar"><input class="ops-input" id="productSearch" type="search" inputmode="search" autocomplete="off" autocapitalize="off" enterkeyhint="search" spellcheck="false" aria-label="搜尋商品名稱或貨號" placeholder="搜尋商品名稱或貨號（SKU）" value="'+attr(state.productSearch)+'">'+productSortHtml+displayModeToggleHtml('product-display-mode',state.productDisplayMode,'商品顯示方式')+'</div>'+mobileSearchPadHtml('productSearch')+editorHtml+'<div id="productSearchResults">'+productSearchResultsHtml()+'</div></section><div class="ops-inventory-search-dock"><input id="productDockSearch" type="search" placeholder="搜尋商品名稱或貨號（SKU）" aria-label="搜尋商品名稱或貨號" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" value="'+attr(state.productSearch)+'"></div>'+previewHtml;
   }
 
   function estimateFifoCostForProduct(p,qty){if(!p||!p.internal)return 0;try{return consumeFifo(p.internal,qty).costTotal;}catch(err){return qty*Number(p.averageCost||0);}}
@@ -4427,9 +4428,20 @@ function platformOrderSyncTools(){
   const latest=state.platformSyncRuns.filter(function(run){
     return run.finishedAt&&run.trigger!=='local-agent-coupang-price-report'&&!(run.summary&&run.summary.priceReport);
   }).sort(function(a,b){return dateFrom(b.finishedAt)-dateFrom(a.finishedAt);})[0];
-  const last=state.platformSyncReceipt;
-  const showReceipt=last&&(!latest||last.runId===latest.runId||dateFrom(last.finishedAt)>=dateFrom(latest.finishedAt));
-  const run=showReceipt?last:latest;
+  // 雲端先寫完訂單，店內程式還要核對庫存、售價。重新開頁時採用同一批的最終結果。
+  const agent=state.platformLocalAgent||{};
+  const receipts=[state.platformSyncReceipt];
+  if(latest&&latest.runId&&agent.lastRunId===latest.runId&&dateFrom(agent.lastRunFinishedAt)&&
+      ['completed','completed-with-errors','failed'].includes(agent.lastRunStatus)){
+    const summary=latest.summary||{};
+    const unresolved=Number(summary.inventorySync?.deferred)||Number(summary.inventorySync?.errors)||
+      Number(summary.priceSync?.needsReview)||Number(summary.priceSync?.deferred);
+    receipts.push({runId:agent.lastRunId,finishedAt:agent.lastRunFinishedAt,
+      status:agent.lastRunStatus==='completed'&&(unresolved||latest.status==='completed-with-errors')?'completed-with-errors':agent.lastRunStatus});
+  }
+  const run=receipts.reduce(function(best,item){
+    return item&&(!best||dateFrom(item.finishedAt)>=dateFrom(best.finishedAt))?item:best;
+  },latest);
   const label=run?(run.status==='completed'?'最近完成':run.status==='completed-with-errors'?'最近部分完成':run.status==='failed'?'最近失敗':'最近結束'):'尚無完成紀錄';
   return '<div class="ops-platform-sync-tools"><span class="ops-platform-last-sync"><span>'+label+' <b>'+escapeHtml(run?platformOrderSyncStamp(run.finishedAt):'')+'</b></span><small>每天 14:00、21:00 自動同步</small></span><button type="button" class="ops-button small ghost" data-action="platform-fee-settings">費用設定</button><button type="button" class="ops-button small primary" data-action="platform-sync-now" '+(state.platformSyncBusy?'disabled aria-busy="true"':'')+'>'+escapeHtml(state.platformSyncButton||'立即同步')+'</button></div>';
 }
@@ -7634,6 +7646,168 @@ executionPolicy:{workflowVersion:PRODUCT_LISTING_WORKFLOW_VERSION,imageStandardV
     const blob=new Blob([content],{type:type||'text/plain;charset=utf-8'}); const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download=filename; document.body.appendChild(a); a.click(); a.remove(); setTimeout(function(){URL.revokeObjectURL(url);},500);
   }
   function csvCell(value){ const text=clean(value).replace(/"/g,'""'); return '"'+text+'"'; }
+  function shopeeComparisonItem(p){
+    const raw=p.internal||{},sku=clean(p.sku);
+    if(!sku||!p.docId||raw.enabled===false||raw.productArchived||p.status==='inactive'||
+       raw.onlinePackSku||raw.onlinePackUnits>1||p.onlinePackSku||p.onlinePackUnits>1)return null;
+    const map=p.platformMappings?.shopee||{},link=p.platformListingStatus?.shopee||{},es=p.platformListingStatus?.easyStore||{};
+    const priceAudit=productPlatformAuditEvidence(p,'shopee','price')||{};
+    // 舊版曾將官網的商品及規格編號存在蝦皮欄。這些欄位不能作為蝦皮商品身分。
+    const esIds=new Set([es.listingId,p.sourceProductId,raw.sourceProductId,es.variantId,raw.sourceVariantId,p.platformMappings?.easyStore?.productId].map(clean).filter(Boolean));
+    const unique=values=>Array.from(new Set(values.flat().map(clean).filter(v=>v&&!esIds.has(v))));
+    const alias=/^https?:\/\/admin\.easystore\.co\//i.test(link.url||'')||esIds.has(clean(link.listingId));
+    const items=unique([map.itemId,map.itemIds,map.channelProductId,map.channelProductIds,map.listingId,map.productId,alias?'':link.listingId,priceAudit.listingId]);
+    const models=unique([map.modelId,map.modelIds,map.variantId,alias?'':link.variantId,priceAudit.variantId]);
+    if(items.length>1||models.length>1)return null;
+    const info=productPriceInfo(p,'easyStore'),sync=p.platformPriceSync?.EasyStore||{};
+    const audit=productPlatformAuditEvidence(p,'easyStore','price')||{};
+    const linked=info.tone==='verified'&&info.date&&(!sync.status||['success','same','completed'].includes(sync.status))&&
+      (info.label==='已同步'?['success','same'].includes(sync.status):
+        info.label==='已查驗'&&!['pending','error','failed','guess','estimated','mismatch'].includes(audit.status)&&
+        !/guess|estimate|推估|推算|猜測/i.test(clean(audit.source)));
+    return {sku,name:p.name||p.originalName,docId:p.docId,shopeeId:items[0]||'',modelId:models[0]||'',
+      price:linked&&Number.isSafeInteger(info.amount)&&info.amount>0?info.amount:null,
+      stock:raw.shopeeStockKnown&&Number.isSafeInteger(p.availableStock)&&p.availableStock>=0?p.availableStock:null};
+  }
+  function shopeeComparisonCatalog(){
+    const ids=new Map();
+    for(const p of state.catalog){
+      const sku=clean(p.sku);
+      if(sku)ids.set(sku,(ids.get(sku)||0)+1);
+    }
+    return state.catalog.filter(p=>ids.get(clean(p.sku))===1).map(shopeeComparisonItem).filter(Boolean);
+  }
+  async function validateShopeeExport(rows,picks,originals){
+    const latest=new Map(shopeeComparisonCatalog().map(v=>[v.sku,v]));
+    const bySku=new Map(rows.map(v=>[v.sku,v]));
+    await loadOperationDatasets(picks,async function(pick){
+      const row=bySku.get(pick.sku),before=originals.get(pick.sku),current=latest.get(pick.sku);
+      const stale=()=>{throw Error('商品 '+pick.sku+' 的價格、庫存或配對已改變。請重新整理商品資訊並重新比對。');};
+      if(!before||!row||!current||current.docId!==before.docId)stale();
+      const snap=await getOperationDocument(state.db.collection(COLLECTIONS.products).doc(before.docId));
+      if(!snap.exists)stale();
+      const internal=normalizeInternal(snap.data(),before.docId);
+      const fresh=shopeeComparisonItem(Object.assign({internal,docId:before.docId},buildCatalogValues(null,internal)));
+      if(!fresh||fresh.sku!==row.sku||fresh.shopeeId!==before.shopeeId||fresh.modelId!==before.modelId||
+         (fresh.shopeeId&&fresh.shopeeId!==row.shopeeId)||(fresh.modelId&&fresh.modelId!==row.modelId)||
+         (pick.price&&(!row.priceChanged||fresh.price==null||fresh.price!==row.newPrice))||
+         (pick.stock&&(!row.stockChanged||fresh.stock==null||fresh.stock!==row.newStock)))stale();
+    });
+  }
+  function openShopeeCompare(){
+    const api=global.YouziShopeeCompare;
+    if(!api||!global.XLSX?.CFB)return toast('尚未載入 Excel 工具','請重新整理頁面後再試。','warning');
+    const seller='https://seller.shopee.tw/portal/product-mass/mass-update/download';
+    openDrawer('蝦皮價量比對','本機比對並下載 Excel，須自行到蝦皮上傳才會變更商品。',
+      '<section id="opsShopeeCompare"><div class="ops-sh-file"><div><b>先下載最新的「價格及庫存」</b><p>選擇蝦皮原始 .xlsx。檔案只在此裝置處理，匯出不包含圖片或商品介紹。</p></div>'+
+      '<a class="ops-button ghost" target="_blank" rel="noopener noreferrer" href="'+seller+'">開啟蝦皮下載／上傳 ↗</a>'+
+      '<input type="file" aria-label="選擇蝦皮價格及庫存原始檔" accept=".xlsx"><small data-sh-file></small></div>'+
+      '<p role="status" data-sh-status>僅採用已查驗或同步成功的官網價。可售量已扣除保留量和安全庫存。</p>'+
+      '<div data-sh-body hidden><div class="ops-sh-filters"><input type="search" class="ops-input" placeholder="搜尋商品名稱或貨號" aria-label="篩選比對結果">'+
+      '<select class="ops-select" aria-label="顯示比對範圍"><option value="changed">有差異</option><option value="selected">已勾選</option><option value="all">全部配對</option></select></div>'+
+      '<div data-sh-list></div><div class="ops-sh-pager"><button type="button" data-go="prev" class="ops-button small ghost">上一頁</button><span></span><button type="button" data-go="next" class="ops-button small ghost">下一頁</button></div>'+
+      '<div class="ops-sh-footer"><div><b data-sh-count></b><small>每列的價格與庫存都是蝦皮必填欄位。未勾的欄位將保留原檔數值，舊檔可能覆蓋新資料。</small></div>'+
+      '<button type="button" data-go="review" class="ops-button primary">核對匯出</button><div data-sh-confirm hidden><label><input type="checkbox"> 我已確認使用最新範本，並核對每列價格與庫存</label>'+
+      '<button type="button" data-go="edit" class="ops-button ghost">返回修改</button><button type="button" data-go="save" class="ops-button primary" disabled>下載更新檔</button></div></div></div></section>');
+    const panel=byId('opsShopeeCompare'),get=s=>query(s,panel),file=get('input[type=file]'),status=get('[data-sh-status]');
+    const body=get('[data-sh-body]'),search=get('input[type=search]'),filter=get('select'),list=get('[data-sh-list]');
+    const confirm=get('[data-sh-confirm]'),verified=get('[data-sh-confirm] input'),save=get('[data-go=save]');
+    const checked=new Map(),pageSize=40;
+    let report,originals,page=0,review=false,busy=false,summary='';
+    const active=()=>panel.isConnected&&byId('opsDrawer').classList.contains('open');
+    function tell(message,error=false){
+      status.textContent=message;
+      status.classList.toggle('is-warning',error);
+    }
+    function tally(){
+      const picks=Array.from(checked.values());
+      get('[data-sh-count]').textContent='已選 '+picks.length+' 款 · 價格 '+picks.filter(v=>v.price).length+' 筆 · 庫存 '+picks.filter(v=>v.stock).length+' 筆';
+      get('[data-go=review]').disabled=!picks.length;
+    }
+    function field(row,key){
+      const isPrice=key==='price',change=row[key+'Changed'],target=isPrice?row.newPrice:row.newStock;
+      const selected=!!checked.get(row.sku)?.[key],value=v=>isPrice?money(v):formatNumber(v);
+      const label=isPrice?'價格':'庫存';
+      const control=review||!change?'':'<input type="checkbox" data-col="'+key+'" aria-label="'+attr(row.sku+' '+label)+'"'+(selected?' checked':'')+'>';
+      const right=review&&!selected?'保留原值':target==null?'待查':change?'→ '+value(target):'相同';
+      return '<label class="ops-sh-choice'+(selected?' chosen':'')+'">'+control+'<span><small>'+label+'　'+value(row[key])+'</small><b>'+right+'</b></span></label>';
+    }
+    function draw(){
+      const term=lower(search.value).trim();
+      const rows=report.rows.filter(row=>review?checked.has(row.sku):
+        (filter.value==='all'||(filter.value==='selected'?checked.has(row.sku):row.priceChanged||row.stockChanged))&&
+        (!term||lower(row.sku+' '+row.name).includes(term)));
+      const pages=Math.max(1,Math.ceil(rows.length/pageSize));
+      page=Math.max(0,Math.min(page,pages-1));
+      get('.ops-sh-filters').hidden=review;
+      get('[data-go=review]').hidden=review;
+      confirm.hidden=!review;
+      get('[data-go=prev]').disabled=!page;
+      get('[data-go=next]').disabled=page===pages-1;
+      get('.ops-sh-pager span').textContent=rows.length+' 款 · 第 '+(page+1)+' / '+pages+' 頁';
+      list.innerHTML=rows.slice(page*pageSize,(page+1)*pageSize).map(row=>
+        '<article data-sku="'+attr(row.sku)+'"><div><b>'+escapeHtml(row.sku)+'</b><span>'+escapeHtml(row.name)+'</span><small>蝦皮 '+escapeHtml(row.shopeeId)+' ／ '+escapeHtml(row.modelId)+'</small></div>'+
+        field(row,'price')+field(row,'stock')+'</article>').join('')||'<p>這個範圍沒有符合的商品。</p>';
+      list.scrollTop=0;
+      tally();
+    }
+    file.onchange=async function(){
+      if(busy)return;
+      const source=file.files[0];
+      if(!source)return;
+      busy=true;file.disabled=true;body.hidden=true;checked.clear();report=null;review=false;page=0;search.value='';filter.value='changed';
+      get('[data-sh-file]').textContent=source.name+' · 檔案修改時間 '+dateTimeText(new Date(source.lastModified));
+      tell('正在本機比對商品與規格…');
+      try{
+        if(!/\.xlsx$/i.test(source.name)||source.size>16*1024*1024)throw Error('請選擇蝦皮下載的原始 .xlsx 檔。');
+        const bytes=await source.arrayBuffer();
+        if(!active())return;
+        const catalog=shopeeComparisonCatalog();
+        originals=new Map(catalog.map(v=>[v.sku,v]));
+        report=await api.compare(bytes,catalog);
+        if(!active())return;
+        const diff=report.rows.filter(v=>v.priceChanged||v.stockChanged).length;
+        summary='配對 '+report.matched+' 款，'+diff+' 款有差異。跳過 '+report.skipped+' 款未配對、重複或無法確認的規格。左側為蝦皮檔案值，箭頭後是建議值。';
+        tell(summary);body.hidden=false;draw();
+      }catch(error){tell(errorMessage(error),true);}
+      finally{busy=false;file.disabled=false;file.value='';}
+    };
+    search.oninput=filter.onchange=function(){page=0;draw();};
+    list.onchange=function(event){
+      const el=event.target,key=el.dataset.col;
+      if(review||!key)return;
+      const sku=el.closest('[data-sku]').dataset.sku,pick=checked.get(sku)||{sku,price:false,stock:false};
+      pick[key]=el.checked;
+      if(pick.price||pick.stock)checked.set(sku,pick);else checked.delete(sku);
+      el.closest('label').classList.toggle('chosen',el.checked);
+      if(filter.value==='selected'&&!checked.has(sku))draw();else tally();
+    };
+    verified.onchange=function(){save.disabled=!verified.checked||busy;};
+    panel.onclick=async function(event){
+      const go=event.target.closest('[data-go]')?.dataset.go;
+      if(!go||busy||!report)return;
+      if(go==='prev'||go==='next'){page+=go==='next'?1:-1;draw();return;}
+      if(go==='review'||go==='edit'){
+        review=go==='review';page=0;verified.checked=false;save.disabled=true;
+        tell(review?'核對所有勾選的商品。標示「保留原值」的欄位也會一併送入更新檔。':summary);
+        draw();return;
+      }
+      if(go!=='save'||!review||!verified.checked||!checked.size)return;
+      busy=true;file.disabled=save.disabled=verified.disabled=true;
+      const picks=Array.from(checked.values());
+      tell('正在重新核對已選商品的最新資料…');
+      try{
+        await validateShopeeExport(report.rows,picks,originals);
+        if(!active())return;
+        const bytes=await api.generate(report,picks);
+        if(!active())return;
+        downloadBlob('蝦皮價格及庫存_'+dateText(new Date())+'_'+picks.length+'款.xlsx',bytes,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        tell('已產生 '+picks.length+' 款更新檔，尚未上傳。請到蝦皮「大量更新」上傳並確認結果。');
+      }catch(error){tell(errorMessage(error),true);}
+      finally{busy=false;file.disabled=verified.disabled=verified.checked=false;save.disabled=true;}
+    };
+  }
+
   function downloadProductTemplate(){
     const header=['code','name','brand','model','barcode','category','salePrice','easyStorePrice','momoPrice','coupangPrice','purchasePrice','withoutWarehouseStocks','reservedStock','safetyStock','onlineName','onlinePrice','matchedOnline','imageUrl','saleRewardPercent','remark'];
     const rows=state.catalog.filter(function(p){return p.initialized;}).map(function(p){const i=p.internal||{};return [p.sku,p.originalName||'',p.brand||'',p.model||'',p.barcode||'',p.category||'',p.storePrice==null?'':p.storePrice,p.easyStorePrice==null?'':p.easyStorePrice,p.momoPrice==null?'':p.momoPrice,p.coupangPrice==null?'':p.coupangPrice,p.latestPurchaseCost==null?'':p.latestPurchaseCost,p.currentStock,p.reservedStock,p.safetyStock,p.onlineName||'',p.onlinePrice==null?'':p.onlinePrice,p.matchedOnline?'是':'否',p.imageUrl||'',p.saleRewardPercent==null?'':p.saleRewardPercent,i.note||''];});
@@ -8204,7 +8378,13 @@ async function finishPlatformOrderSync(task){
     const delayedPrice=amount(progress.price?.deferred??summary.priceSync?.deferred);
     const needsReview=amount(progress.price?.needsReview??summary.priceSync?.needsReview);
     const delayedStock=amount(progress.inventory?.deferred??summary.inventorySync?.deferred);
+    const stockErrors=amount(progress.inventory?.errors??summary.inventorySync?.errors);
+    const priceErrors=amount(progress.price?.errors);
+    const orderErrors=amount(progress.orders?.errors??summary.processing?.errors);
     const superseded=amount(progress.inventory?.superseded??summary.inventorySync?.superseded);
+    if(orderErrors)pieces.push('訂單異常 '+orderErrors+' 項');
+    if(stockErrors)pieces.push('庫存同步異常 '+stockErrors+' 項');
+    if(priceErrors)pieces.push('售價同步異常 '+priceErrors+' 項');
     if(delayedPrice)pieces.push('售價延後重試 '+delayedPrice+' 項');
     if(needsReview)pieces.push('售價待人工確認 '+needsReview+' 項');
     if(delayedStock)pieces.push('庫存延後重試 '+delayedStock+' 項');
@@ -8278,6 +8458,7 @@ async function finishPlatformOrderSync(task){
   }
 
   function handleAction(action,el){
+    if(action==='product-shopee-compare')return openShopeeCompare();
     if(action==='invoice-proof')return openInvoiceProof(el.dataset.id,el.dataset.format);
     if(action==='invoice-test-amount')return openSaleEdit(el.dataset.id,true);
     if(action==='invoice-test-refresh')return refreshInvoiceDetail(el.dataset.id);

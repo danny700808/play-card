@@ -188,3 +188,18 @@ test('a stalled store computer is explained and a late success is still recogniz
   await x.done();assert.match(x.panel.innerHTML,/同步完成/);
   assert.equal(x.writes,1);
 });
+
+test('reload keeps final store completion time separate from the earlier order import and ignores unrelated heartbeat',()=>{
+  const x=setup();
+  x.state.platformSyncRuns=[{runId:'r1',finishedAt:'2026-12-17T08:32:17Z',status:'completed',summary:{priceSync:{needsReview:4}}}];
+  x.state.platformLocalAgent={lastRunId:'r1',lastRunStatus:'completed',lastRunFinishedAt:finish};
+  assert.match(x.ctx.platformOrderSyncTools(),/最近部分完成.*08:33:45/);
+  x.state.platformLocalAgent.lastRunId='unrelated';
+  assert.match(x.ctx.platformOrderSyncTools(),/最近完成.*08:32:17/);
+});
+
+test('sync errors and deferred work have separate visible counts',async()=>{
+  const x=setup({summary:{inventorySync:{errors:12,deferred:258}}});
+  await x.start();await x.done({progressSummary:{price:{errors:2},inventory:{errors:12}}});
+  assert.match(x.panel.innerHTML,/庫存同步異常 12 項.*售價同步異常 2 項.*庫存延後重試 258 項/);
+});
