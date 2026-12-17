@@ -56,6 +56,7 @@
   if(path.length>1){const back=element('a','management-up','← 上一層');back.href=localLink(path[path.length-2]);toolbar.append(back);}host.append(toolbar);
   const crumbs=element('nav','management-ancestors');crumbs.setAttribute('aria-label','樹狀位置');
   path.forEach((n,i)=>{if(i){const sep=element('span','management-ancestor-line','›');sep.setAttribute('aria-hidden','true');crumbs.append(sep);}const a=element('a','management-ancestor'+(i===path.length-1?' is-current':''),n.label);a.href=localLink(n);if(i===path.length-1){a.setAttribute('aria-current','page');a.id='managementCurrentNode';a.tabIndex=-1;}crumbs.append(a);});host.append(crumbs);
+  window.TeacherRegistrationProgress?.mount(host,current.id);
   const viewport=element('div','management-map-viewport');viewport.tabIndex=0;viewport.setAttribute('aria-label','管理功能導覽');
   const map=element('div','management-map'+(current.id==='root'?' is-root':''));
   map.append(nodeLink(current,'management-node management-origin'));

@@ -1,0 +1,85 @@
+.teacher-progress {
+  --ink: #213f55;
+  --teal: #146660;
+  margin: 4px 0 18px;
+  padding: 14px;
+  border: 1px solid #cfdfe5;
+  border-radius: 12px;
+  color: var(--ink);
+  background: #f6f9fb;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.teacher-progress, .teacher-progress * { box-sizing: border-box; }
+.teacher-progress .trp-head, .teacher-progress .trp-title, .teacher-progress .trp-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.teacher-progress .trp-head { justify-content: space-between; margin-bottom: 8px; }
+.teacher-progress .trp-head h2 { margin: 0; color: var(--ink); font-size: 18px; }
+.teacher-progress button, .teacher-progress .trp-record {
+  background: transparent;
+  color: var(--teal);
+  border: none;
+  width: auto;
+  margin: 0;
+  padding: 6px 10px;
+  min-height: 40px;
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.4;
+  cursor: pointer;
+  border-radius: 8px;
+  text-decoration: none;
+}
+.teacher-progress button:disabled { color: #637785; cursor: default; }
+.teacher-progress :is(button,summary,textarea):focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+.trp-choices { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 8px; }
+.teacher-progress .trp-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 12px;
+  background: white;
+  border: 1px solid #cadbe2;
+  color: var(--ink);
+  min-height: 52px;
+  font-size: 15px;
+}
+.trp-choice b { color: var(--teal); font-size: 18px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.teacher-progress .trp-choice:hover:not(:disabled) { border-color: var(--teal); }
+.teacher-progress .trp-choice[aria-expanded=true], .teacher-progress .trp-copy { background: var(--teal); color: white; }
+.trp-choice[aria-expanded=true] b { color: white; }
+.trp-list:not(:empty) { display: grid; gap: 10px; margin-top: 12px; }
+.trp-person { background: white; border: 1px solid #dae5ea; border-radius: 9px; padding: 14px 16px; }
+.trp-title strong { font-size: 17px; }
+.trp-title span, .trp-meta { color: #576d7b; font-size: 14px; }
+.trp-step { color: var(--teal); font-size: 15px; font-weight: 650; margin: 4px 0; }
+.trp-preview { margin: 6px 0; border-top: 1px solid #e2eaef; }
+.trp-preview summary { color: #365773; padding: 10px 0 4px; font-size: 14px; cursor: pointer; }
+.trp-preview textarea { display: block; width: 100%; padding: 9px; border: 1px solid #b8ced6; color: var(--ink); background: #f9fbfc; margin: 6px 0 10px; line-height: 1.6; resize: vertical; }
+.trp-actions { justify-content: flex-end; }
+.teacher-progress .trp-record { display: inline-flex; align-items: center; border: 1px solid #b3cfcd; }
+.teacher-progress .trp-copy,.teacher-progress .trp-record { min-height: 44px; padding: 8px 16px; font-size: 15px; }
+.trp-feedback:not(:empty) { margin-top: 8px; font-size: 14px; color: var(--teal); text-align: right; }
+@media (max-width: 740px) {
+  .teacher-progress { padding: 10px; margin-bottom: 12px; }
+  .teacher-progress .trp-head { margin-bottom: 4px; }
+  .teacher-progress .trp-head h2 { font-size: 16px; }
+  .teacher-progress .trp-refresh { padding: 4px 0; }
+  .trp-choices { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px; }
+  .teacher-progress .trp-choice { font-size: 14px; padding: 6px 8px; min-height: 46px; }
+  .trp-choice b { font-size: 16px; }
+  .trp-person { padding: 10px; }
+  .teacher-progress .trp-actions { gap: 8px; }
+  .teacher-progress .trp-actions > * { flex: 1; justify-content: center; padding-inline: 4px; }
+}
+@media (max-width: 350px) {
+  .teacher-progress .trp-choice { flex-direction: column; justify-content: center; }
+}
+.teacher-progress .trp-preview textarea { field-sizing: content; }
+@media print { .teacher-progress { display:none; } }

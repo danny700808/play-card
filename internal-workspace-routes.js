@@ -366,6 +366,7 @@
     leaf('parttime-certificate','在職證明','employment-certificate-hub.html?identity=parttime')
    ]),
    branch('external','外聘老師',[
+    leaf('external-progress','申請進度','settings.html?teacherProgress=1#external'),
     leaf('external-mobile','手機版檢視','dashboard.html?preview=teacher'),
     leaf('external-people','名單與資料','employee-admin.html?type=external&source=teacher-hub'),
     leaf('external-payroll','課務薪資','portal.html#course-teachers'),

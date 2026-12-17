@@ -51,6 +51,8 @@
   if(busy||!root.InternalManagementTree)return;busy=true;
   let status=document.getElementById('pendingTreeStatus');if(!status){status=document.createElement('div');status.id='pendingTreeStatus';status.className='personal-pending-status';status.setAttribute('role','status');document.querySelector('[data-management-tree]')?.after(status);}
   root.InternalManagementTree.clearCounts();
+  const progress=root.TeacherRegistrationProgress;
+  progress?.loading();
   try{
    const user=root.getUser();if(!user||!root.hasSettingsZoneAccess(user))return;
    status.textContent='待處理數字讀取中…';await root.ensureHrSession(user);
@@ -58,7 +60,16 @@
    const request=async(action)=>{const r=await root.api(action,{userId:user.id});if(!r||r.ok===false||!Array.isArray(r.rows||r.list))throw Error(r?.message||action);return r.rows||r.list;};
    const server=async(name)=>{const r=await root.YZProtectedData.call(name,{});if(!Array.isArray(r.rows))throw Error(name);return r.rows;};
    const readCollection=async name=>(await root.firebase.firestore().collection(name).get()).docs.map(d=>({...d.data(),id:d.id,__id:d.id}));
-   const teacherSource=async()=>{const [contracts,profiles,assignments]=await Promise.all([readCollection('externalTeacherContracts'),readCollection('externalTeacherProfiles'),server('personDataAdminContractInventory')]);return policy.mergeExternalTeacherRows(contracts,profiles).concat(assignments);};
+   const teacherSource=async()=>{
+    // The sign-up overview is independent of the annual contract inventory.
+    const registrations=Promise.all([readCollection('externalTeacherContracts'),readCollection('externalTeacherProfiles')])
+     .then(([contracts,profiles])=>policy.mergeExternalTeacherRows(contracts,profiles));
+    registrations.then(rows=>progress?.update(rows)).catch(()=>progress?.failed());
+    const [teachers,assignments]=await Promise.allSettled([registrations,server('personDataAdminContractInventory')]);
+    if(teachers.status==='rejected')throw teachers.reason;
+    if(assignments.status==='rejected')throw assignments.reason;
+    return teachers.value.concat(assignments.value);
+   };
    const rentalSource=async()=>{const [applications,contracts]=await Promise.all([readCollection('rentalApplications'),readCollection('rentalContracts')]);return applications.map(r=>({...r,kind:'application'})).concat(contracts.map(r=>({...r,kind:'contract'})));};
    const enrollmentSource=async()=>{const rows=await policy.readEnrollmentRows((name,data)=>root.YZProtectedData.call(name,data));return rows.map(r=>({id:r.id,status:r.status}));};
    // Legacy GAS applications are retained under Common functions. They are not current teacher registrations.
@@ -69,7 +80,7 @@
    const counts=countsFor(sources,roster.rows,root.PersonnelApprovalScope);for(const[id,count]of Object.entries(counts))root.InternalManagementTree.setNodeCount(id,count);root.InternalManagementTree.setCount('badge-approval',counts.people);
    const errors=results.flatMap((r,i)=>r.status==='rejected'?[labels[i]+'：'+(r.reason?.message||'讀取失敗')]:[]);
    status.textContent=errors.length?'部分待辦尚未能讀取，相關數字暫不顯示。'+errors.join('；'):'';last=Date.now();
-  }catch(e){root.InternalManagementTree.clearCounts();status.textContent='待處理資料讀取失敗，數字暫不顯示，請重新整理。';}finally{busy=false;}
+  }catch(e){progress?.failed();root.InternalManagementTree.clearCounts();status.textContent='待處理資料讀取失敗，數字暫不顯示，請重新整理。';}finally{busy=false;}
  }
  root.PersonalPendingCounts={refresh};root.addEventListener('load',refresh);root.addEventListener('focus',()=>{if(Date.now()-last>30000)refresh();});document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-last>30000)refresh();});
 })(typeof window==='object'?window:this);
