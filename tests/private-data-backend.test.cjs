@@ -39,8 +39,14 @@ test('legacy contract submissions remain closed even from a cached signing page'
 test('notification preparation failure cannot leave a created employee or teacher contract behind',async()=>{
   const f=database(),fail=async()=>{throw Error('queue unavailable');};
   await assert.rejects(createEmployeeRegistration({...f,notify:fail})({name:'New',email:'new@example.test'}));assert.equal(f.rows.size,0);
-  const api=createLegacyTeacherForms({...f,baseUrl:'https://example.test/',queueManager:fail,queueEmail:async()=>{}});
-  await assert.rejects(api.create({record:{name:'Teacher',mobile:'0900',bindingMethod:'line',contractYear:2026}}));assert.equal(f.rows.size,0);
+  const api=createLegacyTeacherForms({...f,baseUrl:'https://example.test/',queueManager:fail,queueEmail:fail});
+  const record={name:'Teacher',mobile:'0900',contractYear:new Date().getFullYear()};
+  // Email verification is queued on creation. Manager notices wait for step 3.
+  await assert.rejects(api.create({record:{...record,bindingMethod:'email',email:'test@example.test'}}),/queue unavailable/);
+  assert.equal(f.rows.size,0);
+  const draft=await api.create({record:{...record,bindingMethod:'line'}});
+  assert.equal(draft.ok,true);
+  assert(![...f.rows.keys()].some(key=>key.startsWith('notificationQueue/')));
 });
 test('self-service binding and notification preferences cannot change another person or login email',async()=>{
   const f=database({'employees/e1':employee,'employees/e2':{employeeId:'e2',email:'other@example.test'}}),api=createEmployeeDataGateway(f);

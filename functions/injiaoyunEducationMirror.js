@@ -2310,7 +2310,7 @@ function registerInjiaoyunEducationMirror(exportsObject) {
   // 課表、簽到與租用仍只套用最新 audit 已核對涵蓋的交集。
   exportsObject.applyInjiaoyunEducationMirrorOnOperationsSuccess = onDocumentWritten({
     document: 'opsSettings/injiaoyunCloudSync',
-    region: FUNCTION_REGION,
+    region: 'asia-east1',
     timeoutSeconds: 540,
     memory: '2GiB'
   }, async (event) => {
@@ -2386,7 +2386,7 @@ function registerInjiaoyunEducationMirror(exportsObject) {
   // 原始抓取完成並切換 lastRunId 後自動套用；沒有新 run 時不會重寫資料。
   exportsObject.applyInjiaoyunEducationMirrorOnMigration = onDocumentWritten({
     document: 'opsSettings/injiaoyunDataMigration',
-    region: FUNCTION_REGION,
+    region: 'asia-east1',
     timeoutSeconds: 540,
     memory: '2GiB'
   }, async (event) => {
@@ -2406,7 +2406,7 @@ function registerInjiaoyunEducationMirror(exportsObject) {
   // 舊日表核對抓取完成後，以該次日期範圍的最終結果覆蓋新版課表。
   exportsObject.applyInjiaoyunEducationMirrorOnAudit = onDocumentWritten({
     document: 'opsInjiaoyunCourseAuditV3Runs/{runId}',
-    region: FUNCTION_REGION,
+    region: 'asia-east1',
     timeoutSeconds: 540,
     memory: '2GiB'
   }, async (event) => {

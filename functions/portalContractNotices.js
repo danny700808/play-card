@@ -7,7 +7,7 @@ const { isRegistrationOnly } = require('./teacherRegistrationPolicy');
 const clean = value => String(value == null ? '' : value).trim();
 const BASE = 'https://danny700808.github.io/play-card';
 function registerPortalContractNotices(exports) {
-  exports.portalAnnualContractAssignments = onSchedule({ schedule: '0 9 * * *', timeZone: 'Asia/Taipei', region: 'us-central1', timeoutSeconds: 300 }, async () => {
+  exports.portalAnnualContractAssignments = onSchedule({ schedule: '0 9 * * *', timeZone: 'Asia/Taipei', region: 'asia-east1', timeoutSeconds: 300 }, async () => {
     const db = admin.firestore();
     const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
     const targetYear = Number(today.slice(0, 4)) + (today.slice(5) >= '12-15' ? 1 : 0);
@@ -98,7 +98,7 @@ function registerPortalContractNotices(exports) {
       catch (error) { if (String(error.code) !== '6' && !/already.exists/i.test(String(error.code))) throw error; }
     }
   }
-  exports.portalContractAssignmentNotice = onDocumentWritten({ document: 'teacherContractAssignments/{id}', region: 'us-central1' }, event => notice(event, false));
-  exports.portalLegacyContractNotice = onDocumentWritten({ document: 'externalTeacherContracts/{id}', region: 'us-central1' }, event => notice(event, true));
+  exports.portalContractAssignmentNotice = onDocumentWritten({ document: 'teacherContractAssignments/{id}', region: 'asia-east1' }, event => notice(event, false));
+  exports.portalLegacyContractNotice = onDocumentWritten({ document: 'externalTeacherContracts/{id}', region: 'asia-east1' }, event => notice(event, true));
 }
 module.exports = { registerPortalContractNotices };

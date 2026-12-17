@@ -23,7 +23,7 @@ function ensureFirebaseApp(){if(firebase.apps&&firebase.apps.length)return fireb
 function db(){ensureFirebaseApp();return firebase.firestore();}
 
 async function waitForManagerAuth(){const session=await window.YZManagerAuth.requireManagerSession({next:'external-teacher-admin.html'});return session.user;}
-async function managerCall(name,data){const user=await waitForManagerAuth();await user.getIdToken();const result=await firebase.app().functions(((window.APP_CONFIG&&window.APP_CONFIG.FUNCTION_REGION)||'us-central1')).httpsCallable(name)(data||{});return result&&result.data||{};}
+async function managerCall(name,data){const user=await waitForManagerAuth();await user.getIdToken();const result=await firebase.app().functions(((window.APP_CONFIG&&window.APP_CONFIG.FUNCTION_REGION)||'asia-east1')).httpsCallable(name)(data||{});return result&&result.data||{};}
 function esc(v){return String(v??'').replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]));}
 function setLoading(on){document.body.classList.toggle('loading',!!on)}function rocYear(y){return Number(y)-1911}function wantsLine(m){return m==='line'||m==='both'}function wantsEmail(m){return m==='email'||m==='both'}function bindingLabel(m){return m==='both'?'LINE + Email':(m==='email'?'Email':'LINE')}
 function bindingSummary(c){const m=c.bindingMethod||'both';const label=c.bindingMethodLabel||bindingLabel(m);const done=[];if(wantsLine(m)&&c.lineBindStatus==='bound')done.push('LINE');if(wantsEmail(m)&&c.emailBindStatus==='bound')done.push('Email');return `<span class="pill">${esc(label)}</span>${done.length?`<br><span class="muted">已完成：${esc(done.join(' + '))}</span>`:''}`;}

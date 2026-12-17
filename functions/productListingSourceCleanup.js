@@ -4,7 +4,7 @@ const { onDocumentWrittenWithAuthContext } = require('firebase-functions/v2/fire
 const admin = require('firebase-admin');
 const storageRouting = require('./storageRouting');
 
-const REGION = 'us-central1';
+
 const LISTING_CASE_COLLECTION = 'opsProductListingCases';
 const JOB_COLLECTION = 'opsSyncJobs';
 const WORKFLOW_VERSION = 'youzi-four-channel-listing-v3';
@@ -299,7 +299,7 @@ function finalizeSourceCleanupEvent(result, productId) {
 function registerProductListingSourceCleanup(target) {
   target.cleanupProductListingSourceImages = onDocumentWrittenWithAuthContext({
     document: `${LISTING_CASE_COLLECTION}/{productId}`,
-    region: REGION,
+    region: 'asia-east1',
     timeoutSeconds: 540,
     memory: '512MiB',
     maxInstances: 2,

@@ -20,7 +20,7 @@
   <script>
     const params=new URLSearchParams(location.search); const teacherId=params.get('teacherId')||params.get('userId')||localStorage.getItem('employeeUserId')||''; const token=params.get('token')||'';
     function ensureFirebaseApp(){ if(firebase.apps&&firebase.apps.length)return firebase.apps[0]; return firebase.initializeApp(window.APP_CONFIG.FIREBASE_CONFIG); }
-    function fn(name){ ensureFirebaseApp(); return firebase.app().functions(((window.APP_CONFIG&&window.APP_CONFIG.FUNCTION_REGION)||'us-central1')).httpsCallable(name); }
+    function fn(name){ ensureFirebaseApp(); return firebase.app().functions(((window.APP_CONFIG&&window.APP_CONFIG.FUNCTION_REGION)||'asia-east1')).httpsCallable(name); }
     function val(id){return document.getElementById(id).value.trim();}
     async function save(){ try{ await fn('externalTeacherSavePayroll')({teacherId,token,bankName:val('bankName'),bankBranch:val('bankBranch'),bankAccountName:val('bankAccountName'),bankAccountNumber:val('bankAccountNumber')}); alert('薪資／匯款資料已補填完成'); location.href='teacher-home.html'; }catch(e){ alert(e.message||e); } }
   </script>

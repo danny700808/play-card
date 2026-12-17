@@ -1599,7 +1599,7 @@ async function getContractForToken(contractId, token, options = {}) {
 
 exports.sendNotificationQueueOnCreate = onDocumentCreated({
   document: `${QUEUE_COLLECTION}/{queueId}`,
-  region: 'us-central1',
+  region: 'asia-east1',
   timeoutSeconds: 180,
   memory: '512MiB',
 }, async (event) => {
@@ -1608,7 +1608,7 @@ exports.sendNotificationQueueOnCreate = onDocumentCreated({
   return await processNotificationQueueDoc(snap.ref, snap.data() || {}, { processor: 'onCreate' });
 });
 
-exports.flushNotificationQueue = onSchedule({ schedule: 'every 5 minutes', region: 'us-central1', timeoutSeconds: 120, memory: '512MiB' }, async () => {
+exports.flushNotificationQueue = onSchedule({ schedule: 'every 5 minutes', region: 'asia-east1', timeoutSeconds: 120, memory: '512MiB' }, async () => {
   const snap = await db.collection(QUEUE_COLLECTION).where('status', 'in', ['待發送', 'pending', 'queued', 'retry', '發送失敗']).limit(50).get();
   const results = [];
   for (const doc of snap.docs) {
@@ -1617,7 +1617,7 @@ exports.flushNotificationQueue = onSchedule({ schedule: 'every 5 minutes', regio
   return results;
 });
 
-exports.rentalExpiryReminderDaily = onSchedule({ schedule: '0 10 * * *', timeZone: 'Asia/Taipei', region: 'us-central1', timeoutSeconds: 180, memory: '512MiB' }, async () => {
+exports.rentalExpiryReminderDaily = onSchedule({ schedule: '0 10 * * *', timeZone: 'Asia/Taipei', region: 'asia-east1', timeoutSeconds: 180, memory: '512MiB' }, async () => {
   const activeStatuses = ['租賃中', '到期提醒中', '續約待確認', '續約待付款'];
   const today = todayYmdTaipei();
   const snap = await db.collection('rentalContracts').where('status', 'in', activeStatuses).limit(300).get();
@@ -2442,7 +2442,7 @@ exports.privateContractAssetHttp=onRequest({region:['us-central1', 'asia-east1']
 const employeeAttendance=require('./employeeAttendance').createEmployeeAttendance({db,FieldValue:admin.firestore.FieldValue});
 exports.employeeAttendanceReminders=onSchedule({schedule:'every 1 minutes',timeZone:'Asia/Taipei',region:'asia-east1',timeoutSeconds:120,memory:'512MiB',maxInstances:1},async()=>{const result=await employeeAttendance.run();console.log('employee-attendance-reminders',JSON.stringify(result));if(!result.ok)throw Error('部分員工提醒讀取失敗');return result;});
 exports.refreshConfirmedShiftHours=require('firebase-functions/v2/firestore').onDocumentUpdated({
-  document:'clockCorrections/{requestId}',region:'us-central1',retry:true
+  document:'clockCorrections/{requestId}',region:'asia-east1',retry:true
 }, async event=>{
   const before=event.data.before.data(),after=event.data.after.data();
   if((after.status||after['狀態'])!=='已核准'||(before.status||before['狀態'])==='已核准')return;

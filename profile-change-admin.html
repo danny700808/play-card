@@ -49,7 +49,7 @@
     function setMsg(t,type){$('msg').innerHTML=t?`<div class="${type||'success'}">${esc(t)}</div>`:''}
     function ensureFirebaseApp(){if(firebase.apps&&firebase.apps.length)return firebase.apps[0];return firebase.initializeApp(window.APP_CONFIG.FIREBASE_CONFIG)}
     async function waitForManagerAuth(){const session=await window.YZManagerAuth.requireManagerSession({next:'profile-change-admin.html',expectedManager:currentUser});currentUser=session.manager;return session.user;}
-    async function managerCall(name,data){const user=await waitForManagerAuth();await user.getIdToken();const result=await firebase.app().functions(((window.APP_CONFIG&&window.APP_CONFIG.FUNCTION_REGION)||'us-central1')).httpsCallable(name)(data||{});return result&&result.data||{}}
+    async function managerCall(name,data){const user=await waitForManagerAuth();await user.getIdToken();const result=await firebase.app().functions(((window.APP_CONFIG&&window.APP_CONFIG.FUNCTION_REGION)||'asia-east1')).httpsCallable(name)(data||{});return result&&result.data||{}}
     function errorText(error){return clean(error&&(error.details||error.message)||error||'目前無法處理。').replace(/^FirebaseError:\s*/i,'')}
     function isPending(row){if(row&&row.pending===true)return true;return ['待審核','pending','pending_review','未處理'].includes(lower(row&&row.status||'待審核'))}
     function pill(status){const s=clean(status||'待審核');const cls=s==='已核准'?'approved':(s==='已駁回'?'rejected':(s==='待審核'?'pending':'history'));return `<span class="approval-pill ${cls}">${esc(s)}</span>`}

@@ -2423,7 +2423,7 @@ function registerPlatformOrderSync(target) {
   target.platformOrderSyncDaily = onSchedule({
     schedule: '0 0 1 1 *',
     timeZone: TIME_ZONE,
-    region: REGION,
+    region: 'asia-east1',
     timeoutSeconds: 60,
     memory: '256MiB',
   }, async () => {

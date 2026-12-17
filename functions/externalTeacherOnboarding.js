@@ -1891,7 +1891,7 @@ ${externalTeacherApprovalUrl(contractId)}`, {
   });
 
   exportsObj.externalTeacherAnnualRenewalReminderEveryDay = onSchedule({
-    region: REGION,
+    region: 'asia-east1',
     schedule: '0 10 * * *',
     timeZone: 'Asia/Taipei',
     timeoutSeconds: 300,
@@ -1902,7 +1902,7 @@ ${externalTeacherApprovalUrl(contractId)}`, {
   });
 
   exportsObj.externalTeacherPayrollReminderEveryDay = onSchedule({
-    region: REGION,
+    region: 'asia-east1',
     schedule: '0 10 * * *',
     timeZone: 'Asia/Taipei',
     timeoutSeconds: 180,

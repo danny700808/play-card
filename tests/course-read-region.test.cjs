@@ -2,7 +2,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('fs'),vm=require('vm');
 const names=['TeacherData','TeacherAvailability','TeacherSlotOptions','StudentData','LessonHistory','RentalWeekBoard','RentalAvailability'].map(n=>'coursePortal'+n);
 const common=fs.readFileSync('course-portal-common.js','utf8');
-test('course reads and teacher attendance route to Taiwan; unrelated writes and login retain their endpoints',async()=>{
+test('portal reads, writes and sign-in use Taiwan when no region is configured',async()=>{
  const calls=[];
  const global={APP_CONFIG:{FIREBASE_CONFIG:{}},firebase:{apps:[{}],app:()=>({functions:region=>({httpsCallable:(name,options)=>async payload=>{calls.push({region,name,options,payload});return {data:payload};}})})}};
  const code=common.slice(common.indexOf('  const config'),common.indexOf('  const CACHE_PREFIX'));
@@ -11,7 +11,7 @@ test('course reads and teacher attendance route to Taiwan; unrelated writes and 
   const payload={sessionToken:'test-only',date:'2026-09-10'},options={timeout:180000};
   await global.resolve(name,options)(payload);
   const call=calls.at(-1),regional=names.includes(name)||name==='coursePortalTeacherAttendance';
-  assert.equal(call.region,regional?'asia-east1':'us-central1');
+  assert.equal(call.region,'asia-east1');
   assert.equal(call.name,name+(regional?'Taiwan':''));assert.equal(call.payload,payload);assert.equal(call.options,options);
  }
 });
@@ -26,7 +26,7 @@ test('regional copies preserve the same handlers, auth wrappers and resource set
  // Count paired Taiwan exports separately from admin-only handlers in the same region.
  assert.equal(regionalLines.filter(l=>/exportsObject\.\w+Taiwan\s*=/.test(l)).length,21);
  assert.match(backend,/coursePortalStudentInvite = callable\(withPortalReads\(acceptInvitation\)/);
- assert(!regionalLines.some(l=>/onSchedule|onDocument/.test(l)));
+ assert.equal(regionalLines.filter(l=>/onSchedule|onDocument/.test(l)).length,2);
 });
 test('teacher uses shared region routing and all portal pages load the updated common script',()=>{
  assert.match(fs.readFileSync('teacher-course-portal-v8.js','utf8'),/PortalAuth\.callableFor\(name, \{ timeout: weeklyRead \? Math\.max\(1, deadline - Date\.now\(\)\) : safeRead \? 20000 : 180000 \}\)/);
@@ -43,7 +43,7 @@ test('verified Taiwan teacher routes are enabled and retain a reversible deploym
   const calls=[],global={APP_CONFIG:{FIREBASE_CONFIG:{},COURSE_PORTAL_TAIWAN_EXTENDED:enabled},firebase:{apps:[{}],app:()=>({functions:region=>({httpsCallable:name=>async()=>{calls.push({region,name});return {data:{}};}})})}};
   const code=common.slice(common.indexOf('  const config'),common.indexOf('  const CACHE_PREFIX'));
   vm.runInNewContext(code+'\nglobal.resolve=callableFor;',{global});
-  for(const name of names){await global.resolve(name)({});assert.equal(calls.at(-1).region,enabled?'asia-east1':'us-central1');assert.equal(calls.at(-1).name,name+(enabled?'Taiwan':''));}
+  for(const name of names){await global.resolve(name)({});assert.equal(calls.at(-1).region,'asia-east1');assert.equal(calls.at(-1).name,name+(enabled?'Taiwan':''));}
  }
  const config=fs.readFileSync('config.js','utf8');assert.match(config,/COURSE_PORTAL_TAIWAN_EXTENDED:\s*true/);
 });

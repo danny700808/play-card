@@ -47,7 +47,7 @@
   const auth=await restoredAuth(),current=auth.currentUser,claims=current?(await current.getIdTokenResult()).claims:{};
   if(claims.employee!==true||claims.manager!==true)throw Error('請以管理者帳號開啟員工檢視。');
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),170000);
-  try{const response=await fetch('https://'+(APP_CONFIG.FUNCTION_REGION||'us-central1')+'-'+APP_CONFIG.FIREBASE_CONFIG.projectId+'.cloudfunctions.net/personalWorkspace',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+await current.getIdToken()},body:JSON.stringify({data:{action,...data,expectedEmployeeId:claims.employeeId}}),signal:controller.signal});const result=await response.json();if(!response.ok||result.error)throw Error(result.error?.message||'讀取失敗。');if(auth.currentUser?.uid!==current.uid)throw Error('帳號已切換，請重新開啟。');return result.result||result.data;}finally{clearTimeout(timer);}
+  try{const response=await fetch('https://'+(APP_CONFIG.FUNCTION_REGION||'asia-east1')+'-'+APP_CONFIG.FIREBASE_CONFIG.projectId+'.cloudfunctions.net/personalWorkspace',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+await current.getIdToken()},body:JSON.stringify({data:{action,...data,expectedEmployeeId:claims.employeeId}}),signal:controller.signal});const result=await response.json();if(!response.ok||result.error)throw Error(result.error?.message||'讀取失敗。');if(auth.currentUser?.uid!==current.uid)throw Error('帳號已切換，請重新開啟。');return result.result||result.data;}finally{clearTimeout(timer);}
  }
  async function personalRead(action,payload){
   if(!['getTodaySchedule','getEditableClockHistory','getClockHistoryRange','getMySalaryInfo','getParttimeHistory'].includes(action))throw Error('檢視模式不支援這個操作。');

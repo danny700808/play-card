@@ -222,7 +222,7 @@ jobs:
             --data '{"data":{"source":"operations-hub"}}' \
             --output "$response" \
             --write-out '%{http_code}' \
-            'https://us-central1-youzi-c1b74.cloudfunctions.net/loadInjiaoyunEducationMirrorAuto')"
+            'https://asia-east1-youzi-c1b74.cloudfunctions.net/loadInjiaoyunEducationMirrorAuto')"
           printf '\nHTTP_STATUS=%s\n' "$http_code" >> "$response"
           echo "Course mirror HTTP status: $http_code"
           if [ "$http_code" -lt 200 ] || [ "$http_code" -ge 300 ]; then

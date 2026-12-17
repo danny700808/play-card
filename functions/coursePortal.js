@@ -65,7 +65,7 @@ const TAIPEI = 'Asia/Taipei';
 const ADMIN_PIN = defineSecret('INJIAOYUN_MANUAL_SYNC_PIN');
 const LINE_LOGIN_CHANNEL_SECRET = defineSecret('LINE_LOGIN_CHANNEL_SECRET');
 const LINE_LOGIN_CHANNEL_ID = String(process.env.LINE_LOGIN_CHANNEL_ID || '2010902226').trim();
-const LINE_LOGIN_CALLBACK_URL = String(process.env.LINE_LOGIN_CALLBACK_URL || 'https://us-central1-youzi-c1b74.cloudfunctions.net/coursePortalLineLoginCallback').trim();
+const LINE_LOGIN_CALLBACK_URL = String(process.env.LINE_LOGIN_CALLBACK_URL || 'https://asia-east1-youzi-c1b74.cloudfunctions.net/coursePortalLineLoginCallback').trim();
 const PORTAL_BASE = String(process.env.PUBLIC_WEB_BASE_URL || 'https://danny700808.github.io/play-card').replace(/\/$/, '');
 const EMAIL_OTP_TTL_MS = 300 * 1000;
 const EMAIL_OTP_MAX_ATTEMPTS = 5;
@@ -14325,12 +14325,12 @@ function registerCoursePortal(exportsObject, helpers = {}) {
   exportsObject.coursePortalRentalAvailability = callable(withPortalReads(rentalAvailability), { timeoutSeconds: 180, memory: '1GiB' });
   exportsObject.coursePortalRentalAvailabilityTaiwan = callable(withPortalReads(rentalAvailability), { region: 'asia-east1', timeoutSeconds: 180, memory: '1GiB' });
   exportsObject.coursePortalRoomBookingOperation = callable(roomBookingOperation);
-  exportsObject.coursePortalRoomBookingNoticeRecovery = onSchedule({ schedule: 'every 10 minutes', region: REGION, timeoutSeconds: 180, memory: '512MiB' }, async () => {
+  exportsObject.coursePortalRoomBookingNoticeRecovery = onSchedule({ schedule: 'every 10 minutes', region: 'asia-east1', timeoutSeconds: 180, memory: '512MiB' }, async () => {
     const pending = await db.collection('coursePortalBookingNotices').where('status', '==', 'pending').limit(50).get();
     const results = await Promise.allSettled(pending.docs.map(doc => deliverRoomBookingNotice(doc.id)));
     if (results.some(result => result.status === 'rejected')) throw new Error('Some room booking notices remain pending');
   });
-  exportsObject.coursePortalRoomBookingNotice = onDocumentCreated({ document: 'coursePortalBookingNotices/{bookingId}', region: REGION, retry: true, timeoutSeconds: 120, memory: '512MiB' }, event => deliverRoomBookingNotice(event.params.bookingId));
+  exportsObject.coursePortalRoomBookingNotice = onDocumentCreated({ document: 'coursePortalBookingNotices/{bookingId}', region: 'asia-east1', retry: true, timeoutSeconds: 120, memory: '512MiB' }, event => deliverRoomBookingNotice(event.params.bookingId));
   exportsObject.coursePortalCreateRoomBooking = callable(createRoomBooking, { timeoutSeconds: 180, memory: '1GiB' });
   exportsObject.coursePortalRentalMyBookings = callable(rentalMyBookings);
   exportsObject.coursePortalCancelRoomBooking = callable(cancelRoomBooking);
@@ -14454,14 +14454,14 @@ function registerCoursePortal(exportsObject, helpers = {}) {
   exportsObject.coursePortalStudentReminderDaily = onSchedule({
     schedule: '0 9 * * *',
     timeZone: TAIPEI,
-    region: REGION,
+    region: 'asia-east1',
     timeoutSeconds: 180,
     memory: '512MiB'
   }, async () => dailyStudentReminders(helpers.pushLineMessage));
   exportsObject.coursePortalTeacherDailyReminder = onSchedule({
     schedule: '0 9,22 * * 0,2-6',
     timeZone: TAIPEI,
-    region: REGION,
+    region: 'asia-east1',
     timeoutSeconds: 180,
     memory: '512MiB'
   }, async (event) => dailyTeacherCourseReminders(helpers.pushLineMessage, helpers.teacherWorkPendingCounts, new Date(event.scheduleTime || Date.now())));

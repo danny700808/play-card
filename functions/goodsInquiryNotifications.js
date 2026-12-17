@@ -43,7 +43,7 @@ async function teacherRecipient(db, row) {
   return recipient.lineUserId || recipient.email ? recipient : null;
 }
 function registerGoodsInquiryNotifications(exports, {db, admin, managerRecipient}) {
-  exports.teacherGoodsInquiryNotification = onDocumentWritten({document:'teacherGoodsInquiry/{inquiryId}',region:'us-central1',retry:true}, async event => {
+  exports.teacherGoodsInquiryNotification = onDocumentWritten({document:'teacherGoodsInquiry/{inquiryId}',region:'asia-east1',retry:true}, async event => {
     const before = event.data.before.exists ? event.data.before.data() : null;
     const after = event.data.after.exists ? event.data.after.data() : null;
     const kind = inquiryEvent(before, after);

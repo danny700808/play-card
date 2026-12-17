@@ -6,7 +6,7 @@
     if (action !== 'register' && action !== 'verifyEmail') {
       return global.YZProtectedData.call('parttimeOnboarding', data);
     }
-    const { FIREBASE_CONFIG, FUNCTION_REGION = 'us-central1' } = global.APP_CONFIG;
+    const { FIREBASE_CONFIG, FUNCTION_REGION = 'asia-east1' } = global.APP_CONFIG;
     const url = 'https://' + FUNCTION_REGION + '-' + FIREBASE_CONFIG.projectId + '.cloudfunctions.net/parttimeOnboarding';
     const response = await fetch(url, {
       method: 'POST',

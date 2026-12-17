@@ -6298,7 +6298,7 @@ function registerProductListingPublish(target) {
 
   target.autoPublishProductListingCase = onDocumentWritten({
     document: `${LISTING_CASE_COLLECTION}/{productId}`,
-    region: REGION,
+    region: 'asia-east1',
     timeoutSeconds: 540,
     memory: '512MiB',
     secrets: [EASYSTORE_ACCESS_TOKEN]
@@ -6435,7 +6435,7 @@ function registerProductListingPublish(target) {
 
   target.applyProductListingQueueReceipt = onDocumentWritten({
     document: `${PLATFORM_QUEUE_COLLECTION}/{queueId}`,
-    region: REGION,
+    region: 'asia-east1',
     timeoutSeconds: 540,
     memory: '512MiB',
     secrets: [EASYSTORE_ACCESS_TOKEN]

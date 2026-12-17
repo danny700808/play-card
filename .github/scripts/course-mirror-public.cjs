@@ -3,7 +3,7 @@
 const { GoogleAuth } = require('../../functions/node_modules/google-auth-library');
 
 const PROJECT = 'youzi-c1b74';
-const LOCATION = 'us-central1';
+const LOCATION = 'asia-east1';
 const FUNCTION_ID = 'loadInjiaoyunEducationMirrorAuto';
 const CLOUD_PLATFORM_SCOPE = 'https://www.googleapis.com/auth/cloud-platform';
 const IAM_RETRY_DELAYS_MS = [15000, 30000, 60000];
