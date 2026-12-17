@@ -14,6 +14,12 @@
 <style>.teacher-followup-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,110px));gap:8px;margin-bottom:10px}.teacher-course-app .teacher-followup-tabs .btn{width:100%;min-height:44px;margin:0;padding:8px 10px;background:#fff;color:var(--ink);border:1px solid var(--line);font-size:14px;font-weight:800;line-height:1.4}</style>
   <link rel="preload" as="script" href="teacher-course-portal-v8.js?v=20261216-roster-names">
   <style>.teacher-course-app #weekGrid{min-width:100%;width:auto}@media(max-width:760px){.teacher-course-app #weekGrid{width:max-content}}#scheduleDate{grid-column:1/-1;grid-row:1;min-width:0;justify-self:center;font:inherit}</style>
+  <style>
+    #bindingInbox:not([hidden]){display:grid;gap:8px;margin:8px 0 14px}
+    #bindingInbox .btn{color:#75470b;background:#fff7df;border:1px solid #ead4a3;min-height:46px}
+    .binding-review{border-radius:12px;border:1px solid #c8dcd3;background:#f3f8f6;display:grid;gap:6px;padding:12px;min-width:0}
+    .binding-review p{white-space:pre-wrap;overflow-wrap:anywhere}
+  </style>
 </head>
 <body class="teacher-course-app clean-portal-ui">
   <main class="portal-shell">
@@ -101,6 +107,7 @@
 
       <section class="card tab-panel hidden" data-panel="students">
         <div class="section-title"><h2>我的學生</h2><span class="badge" id="rosterBadge">0 位</span></div>
+        <div id="bindingInbox" hidden></div>
         <div class="teacher-roster-search">
           <input id="rosterSearch" type="search" inputmode="search" autocomplete="off" aria-label="搜尋學生姓名" placeholder="搜尋學生姓名">
         </div>
@@ -193,7 +200,7 @@
   <script src="teacher-operation-state.js?v=20260915-teacher-speed-v1"></script>
   <script src="payroll-payout-view.js?v=20261101-weekend-note-v1"></script>
   <script src="class-closure-banner.js?v=20261024-v2"></script>
-  <script src="teacher-roster-bindings.js?v=20261217-invite-choice"></script>
+  <script src="teacher-roster-bindings.js?v=20261217-review"></script>
   <script src="teacher-course-portal-v8.js?v=20261216-roster-names"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script>
   <script src="teacher-personal-entry.js?v=20261031-mobile2"></script>

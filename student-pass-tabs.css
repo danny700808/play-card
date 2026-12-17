@@ -4,3 +4,21 @@
 :is(.student-parent-app,.student-rental-mode) .student-bottom-tabs .btn.active:not(.danger){background:#e0f1e7;color:#115639}
 .student-bottom-tabs svg{height:21px;width:21px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 @media(min-width:700px){:is(.student-parent-app,.student-rental-mode) .student-bottom-tabs{padding-inline:calc((100% - 620px)/2)}}
+
+:is(.student-parent-app,.student-rental-mode) .student-bottom-tabs.hide-rental{grid-template-columns:repeat(4,minmax(0,1fr))}
+:is(.student-parent-app,.student-rental-mode) .student-bottom-tabs.hide-rental a.btn[href^="room-booking.html"]{display:none}
+.student-parent-app #bindingAccounts:has(.account-request:not([hidden])) > :not(.account-request){display:none}
+.student-parent-app #bindingAccounts{margin-top:10px;gap:10px}
+.student-parent-app .binding-account.card{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;margin:0;padding:12px}
+.student-parent-app #bindingAccounts .btn{font-size:15px;line-height:1.4;min-height:46px;margin:0;padding:8px 12px}
+.student-parent-app #bindingAccounts .account-request:not([hidden]){background:#f4f9f6;border:1px solid #d2e1d7;border-radius:12px;padding:12px;display:grid;gap:10px;line-height:1.5;font-size:15px;overflow-wrap:anywhere;scroll-margin-bottom:100px}
+.student-parent-app #bindingAccounts .account-request label{display:grid;gap:5px;font-size:15px}
+.student-parent-app #bindingAccounts .account-request :is(textarea,select,input){width:100%;min-width:0;padding:10px;font-size:16px;line-height:1.5;background:white;color:#19382d;border:1px solid #b2cfc2;border-radius:9px;box-sizing:border-box}
+.student-parent-app #bindingAccounts .account-request [role=status]{color:#963924}
+.student-parent-app #bindingAccounts .account-request [role=status]:empty{display:none}
+.student-parent-app #bindingAccounts .account-request div:last-child{display:grid;grid-template-columns:1fr 2fr;gap:8px}
+.student-parent-app #bindingAccounts [role=status]{scroll-margin:80px 0 100px}
+.student-parent-app .pass-records .fee-history{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 10px;padding:10px 0;line-height:1.5}
+.fee-history small{grid-column:1/-1;font-size:14px;color:#52685d}
+.fee-history .fee-open{color:#983f34}
+.fee-history .fee-wait{color:#7a5205}

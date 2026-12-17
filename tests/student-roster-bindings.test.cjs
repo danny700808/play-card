@@ -6,7 +6,7 @@ const {createHash} = require('node:crypto');
 const hash = v=>createHash('sha256').update(v).digest('hex');
 function fixture() {
   const data = new Map();
-  const FieldValue = {arrayUnion:v=>[v],serverTimestamp:()=>new Date()};
+  const FieldValue = {arrayUnion:v=>[v],arrayRemove:v=>[],serverTimestamp:()=>new Date()};
   const Timestamp = {fromMillis:n=>({toMillis:()=>n})};
   let serial=Promise.resolve();
   const db = {
@@ -74,7 +74,7 @@ test('cap and deduplication, active accounts only, no leakage across students',a
   await commit('a');await commit('b');await commit('other',null,'other');
   data.set('coursePortalStudentBindings/old',{studentId:'s',status:'revoked'});
   data.set('coursePortalStudentBindings/dup',{studentId:'s',status:'active',lineUserId:'a'});
-  assert.deepEqual((await call('list')).counts,[{id:'s',count:2}]);
+  assert.deepEqual((await call('list')).counts,[{id:'s',pending:false,count:2}]);
   const invite=await call('invite');
   await commit('email',null,'s',{lineUserId:'',authAccountId:'mail-only'});
   await assert.rejects(commit('c',invite.key),/3 人/);

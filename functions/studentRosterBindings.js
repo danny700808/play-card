@@ -80,14 +80,14 @@ function masked(row) {
   const name = Array.from(clean(row.lineDisplayName || row.email));
   return (row.lineUserId ? row.emailVerified && row.email ? 'LINE＋Email' : 'LINE' : 'Email') + (name.length ? ' · '+name[0]+'＊＊' : '');
 }
-async function rosterBindings({db,FieldValue,Timestamp,session,data,roster,groups,preview}) {
+async function rosterBindings({db,FieldValue,Timestamp,session,data,roster,groups,preview,review}) {
   const teacherId = session.teacherId;
   const action = clean(data.action) || 'list';
   const studentId = clean(data.studentId);
   const rows = roster.filter(r => r && r.id && r.name);
   if (action === 'list') {
     const ids = [...new Set(rows.flatMap(r => members(r.id,groups)))];
-    const docs = await byStudents(db,ids);
+    const [docs,requests] = await Promise.all([byStudents(db,ids),preview||!review?[]:review.pending(teacherId)]);
     const map = new Map();
     for (const doc of docs) {
       const key = canonicalStudentId(doc.data().studentId,groups);
@@ -95,6 +95,7 @@ async function rosterBindings({db,FieldValue,Timestamp,session,data,roster,group
       map.get(key).push(doc);
     }
     return {limit:LIMIT,readOnly:preview,counts:rows.map(r => ({id:r.id,
+      pending:r.subjectIds?.length && requests.some(req=>req.studentId===r.id) || false,
       count:accounts(map.get(canonicalStudentId(r.id,groups)) || []).length}))};
   }
   const student = rows.find(r => r.id === studentId);
@@ -107,9 +108,9 @@ async function rosterBindings({db,FieldValue,Timestamp,session,data,roster,group
   const invites = db.collection(INVITES).where('studentId','==',studentId);
   const activeInvites = snapshot => snapshot.docs.filter(doc => available(doc.data()) && doc.data().teacherId === teacherId);
   if (action === 'detail') {
-    const [docs,snap] = await Promise.all([byStudents(db,ids),invites.get()]);
+    const [docs,snap,requests] = await Promise.all([byStudents(db,ids),invites.get(),readOnly||!review?[]:review.pending(teacherId)]);
     const linked = accounts(docs);
-    return {readOnly,limit:LIMIT,count:linked.length,
+    return {readOnly,limit:LIMIT,count:linked.length,requests:requests.filter(req=>req.studentId===studentId),
       accounts:linked.map(group => {const doc=group[0];return {key:digest(doc.id),label:masked(doc.data()),relation:clean(doc.data().relationship)||'本人'};}),
       invites:activeInvites(snap).map(doc => ({key:doc.id,expires:doc.data().expiresAt.toMillis()}))};
   }
@@ -124,33 +125,27 @@ async function rosterBindings({db,FieldValue,Timestamp,session,data,roster,group
     if (action === 'remove') {
       const peers = linked.find(group => group.some(doc => digest(doc.id) === key));
       if (!peers) fail('綁定已異動，請重新查看。');
-      const sessions = new Map();
-      for (const doc of peers) {
-        for (const field of ['lineUserId','authAccountId']) {
-          const value = doc.data()[field];
-          if (!value) continue;
-          const matches = await tx.get(db.collection('coursePortalSessions').where(field,'==',value));
-          for (const s of matches.docs) if (s.data().role === 'student' && s.data().status === 'active' && s.data().expiresAt?.toMillis() > Date.now()) sessions.set(s.id,s.ref);
-        }
-      }
-      for (const ref of sessions.values()) tx.update(ref,{revokedStudentIds:FieldValue.arrayUnion(studentId)});
-      for (const doc of peers) {
-        tx.update(doc.ref,{status:'revoked',approvalStatus:'revoked',revokedByTeacherId:teacherId,revokedReason:'teacher-unbound',revokedAt:now,updatedAt:now});
-        tx.create(db.collection('coursePortalStudentBindingHistory').doc(),{action:'teacher-unbound',teacherId,studentId,bindingId:doc.id,at:now});
-      }
+      const service=review || require('./studentBindingReview').createBindingReview({db,FieldValue});
+      await service.revoke({tx,affected:peers,teacherId,studentId});
       return {ok:true};
+    }
+    if (action === 'review' && review) {
+      return review.review({tx,data,docs,teacherId,studentId,invite:issueInvite});
     }
     if (!['invite','replace','cancel'].includes(action)) fail('未知的綁定操作。');
     if (action !== 'invite' && !selected) expired();
     if (action === 'cancel') { revoke(selected);return {ok:true}; }
-    if (linked.length >= LIMIT) full();
-    if (action === 'invite' && pending.length + linked.length >= LIMIT) fail('已有待使用的邀請，請重新產生或取消。');
-    if (action === 'replace') revoke(selected);
-    const raw = crypto.randomBytes(32).toString('hex');
-    const expires = Date.now()+DAY;
-    const ref = db.collection(INVITES).doc(digest(raw));
-    tx.create(ref,{studentId,teacherId,status:'pending',createdAt:now,expiresAt:Timestamp.fromMillis(expires)});
-    return {ok:true,raw,expires,key:ref.id};
+    return issueInvite();
+    function issueInvite() {
+      if (linked.length >= LIMIT) full();
+      if (action !== 'replace' && pending.length + linked.length >= LIMIT) fail('已有待使用的邀請，請重新產生或取消。');
+      if (action === 'replace') revoke(selected);
+      const raw = crypto.randomBytes(32).toString('hex');
+      const expires = Date.now()+DAY;
+      const ref = db.collection(INVITES).doc(digest(raw));
+      tx.create(ref,{studentId,teacherId,status:'pending',createdAt:now,expiresAt:Timestamp.fromMillis(expires)});
+      return {ok:true,raw,expires,key:ref.id};
+    }
   });
 }
 module.exports = {rosterBindings,commitStudent,checkInvite};

@@ -3,8 +3,8 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const {JSDOM}=require('jsdom');
 const source=fs.readFileSync('teacher-roster-bindings.js','utf8');
-function ui(preview=false) {
-  const dom=new JSDOM('<div id="rosterList"><article><strong>甲</strong><button data-student-action="s"></button></article></div><div id="modal"></div>',
+function ui(preview=false, requests=[]) {
+  const dom=new JSDOM('<div id="bindingInbox"></div><div id="rosterList"><article><strong>甲</strong><button data-student-action="s"></button></article></div><div id="modal"></div>',
     {url:'https://example.org/play-card/teacher-course-portal.html',runScripts:'outside-only'});
   const w=dom.window;
   w.eval(source);
@@ -16,8 +16,10 @@ function ui(preview=false) {
     assert.equal(name,'coursePortalTeacherData');
     assert.ok(payload.studentBindings);
     calls.push(payload);
-    if (!payload.action) return {limit:3,counts:[{id:'s',count}]};
-    if (payload.action==='detail') return {limit:3,count,accounts:count?[{label:'LINE · 乙',relation:'母親',key:'x'}]:[],invites,readOnly:preview};
+    if (!payload.action) return {limit:3,counts:[{id:'s',count,pending:!preview&&requests.length>0}]};
+    if (payload.action==='review') return payload.kind==='add'&&payload.decision==='approve'
+      ? {ok:true,raw:'c'.repeat(64),expires:Date.now()+10000} : {ok:true};
+    if (payload.action==='detail') return {requests,limit:3,count,accounts:count?[{label:'LINE · 乙',relation:'母親',key:'x'}]:[],invites,readOnly:preview};
     if (payload.action==='remove') {assert.ok(payload.confirmed);count=0;return {ok:true};}
     if (payload.action==='invite') return {ok:true,raw:'a'.repeat(64),expires:Date.now()+12345};
     if (payload.action==='replace') return {ok:true,raw:'b'.repeat(64),expires:Date.now()+12345};
@@ -27,7 +29,36 @@ function ui(preview=false) {
     roster:()=>[student],invoke,showQuick:(title,subtitle,html,context)=>{modal.dataset.title=title;modal.innerHTML=html;ctx=context;},
     current:()=>ctx,escapeHtml:v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;'),toast:()=>{}});
   const click=action=>api.click({target:modal.querySelector('[data-binding="'+action+'"]')},ctx);
-  return {api,click,calls,modal,student,invites,nav:w.navigator,btn:w.document.querySelector('[data-student-action]')};
+  return {w,api,click,calls,modal,student,invites,nav:w.navigator,btn:w.document.querySelector('[data-student-action]')};
+}
+for(const [kind,decision] of [['remove','approve'],['add','approve'],['remove','reject']]){
+  test('teacher must confirm family request '+kind+' '+decision,async()=>{
+    const row={key:'slot',requestId:'request',kind,target:{id:kind==='add'?'':'peer',name:'王爸爸'},
+      applicant:{name:'王媽媽'},reason:'理由 <script>bad</script>',requestedAt:Date.now()};
+    const {w,api,click,calls,modal,student}=ui(false,[row]);
+    await api.load();
+    assert.match(w.document.getElementById('bindingInbox').textContent,/待處理.*甲/);
+    await api.open(student);
+    assert.equal(modal.querySelector('script'),null);
+    assert.match(modal.textContent,/理由 <script>/);
+    w.confirm=()=>false;
+    await click('review-'+decision);
+    assert.ok(!calls.some(r=>r.action==='review'));
+    let prompt;
+    w.confirm=msg=>{prompt=msg;return true;};
+    await click('review-'+decision);
+    assert.match(prompt,/甲[\s\S]*王媽媽[\s\S]*王爸爸/);
+    const writes=calls.filter(r=>r.action==='review');
+    assert.equal(writes.length,1);
+    const result=writes[0];
+    assert.equal(result.key,row.key);
+    assert.equal(result.confirmed,true);
+    assert.equal(result.requestId,row.requestId);
+    assert.equal(result.bindingId,row.target.id);
+    assert.equal(result.decision,decision);
+    assert.equal(result.kind,kind);
+    if(kind==='add')assert.equal(new URL(modal.querySelector('input').value).hash,'#'+'c'.repeat(64));
+  });
 }
 test('teacher has to confirm removing precisely one account before generating an invitation',async()=>{
   const {api,click,calls,modal,student,btn}=ui();

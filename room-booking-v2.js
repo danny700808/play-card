@@ -246,6 +246,8 @@
   function updateStudentRentalNavigation() {
     const nav = document.getElementById('studentRentalNav');
     nav.classList.toggle('hidden', role !== 'student');
+    nav.classList.toggle('hide-rental',role==='student' && typeof studentOptions!=='undefined' &&
+      studentOptions.some(row=>row.id===selectedStudentId && row.hideRental===true));
     document.body.classList.toggle('student-rental-mode', role === 'student');
     nav.querySelectorAll('[data-student-tab]').forEach(link => {
       const tab = link.dataset.studentTab;

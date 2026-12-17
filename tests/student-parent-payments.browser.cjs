@@ -13,18 +13,21 @@ const root=process.cwd();
   return route.fulfill({body,contentType:file.endsWith('.html')?'text/html':file.endsWith('.css')?'text/css':'text/javascript'});
  });
  await page.addInitScript(()=>{
-  window.calls=[];window.historyResolvers=[];window.savedReminders={};window.peerRemoved=false;
+  window.calls=[];window.historyResolvers=[];window.savedReminders={};window.pending=new Set();
   window.CoursePortal={escapeHtml:s=>String(s||''),money:n=>'$'+n,installAuth(){},exchangeAccess:async()=> 'mock',isSessionAuthError:()=>false,toast(){},setSession(){},loading(){},
    call:async(name,input)=>{
     window.calls.push({name,...input});
-    if(name==='coursePortalUpdateStudentReminder'){window.savedReminders={studentId:input.studentId,reminderContactBook:input.reminderContactBook,reminderPayment:input.reminderPayment};return {ok:true};}
+    if(name==='coursePortalUpdateStudentReminder'){window.savedReminders={studentId:input.studentId,hideRental:input.hideRental,reminderContactBook:input.reminderContactBook,reminderPayment:input.reminderPayment};return {ok:true};}
     if(name==='coursePortalStudentBindingAccounts'){
-      if(input.action==='remove'){window.peerRemoved=true;return {ok:true};}
-      return {accounts:[{id:'own',name:'測試 LINE 名稱',nameSource:'LINE 名稱',relationship:'本人',mine:true},...(window.peerRemoved?[]:[{id:'peer',name:'p***@example.com',nameSource:'Email',relationship:'其他監護人',mine:false}])]};
+      if(input.action==='request-add')return {status:'pending',lineQueued:false};
+      if(input.action==='request-removal') {window.pending.add(input.bindingId);return {status:'pending',lineQueued:true};}
+      return {accounts:[{id:'own',name:'測試 LINE 名稱',nameSource:'LINE 名稱',relationship:'本人',mine:true},
+        {id:'peer',name:'p***@example.com',nameSource:'Email',relationship:'其他監護人',mine:false}]
+        .map(row=>({...row,version:'v',pending:window.pending.has(row.id)}))};
     }
     if(name==='coursePortalLessonHistory')return new Promise(resolve=>window.historyResolvers.push(resolve));
     if(input.section==='contact')return {fromDate:'2026-08-01',contactBook:[{studentId:input.studentId,id:'post',date:'2026-09-10',text:'練習內容',images:[]}]};
-    if(input.section==='overview')return {selectedStudentId:input.studentId||'a',students:[{id:'a',name:'測試甲',accessStatus:'active'},{id:'b',name:'測試乙',accessStatus:'active'}],bindings:[window.savedReminders],teachers:[{teacherId:'t',teacherName:'老師'}],upcoming:[{date:'2026-09-12',startTime:'12:00',endTime:'13:00',studentIds:[input.studentId||'a'],teacherName:'老師',subjectName:'鋼琴'}],periods:[],attendance:[],contactBook:[],tuitionPayment:{requests:[]}};
+    if(input.section==='overview')return {selectedStudentId:input.studentId||'a',students:[{id:'a',name:'測試甲',accessStatus:'active'},{id:'b',name:'測試乙',accessStatus:'active'}],bindings:[window.savedReminders],teachers:[{teacherId:'t',teacherName:'測試甲'},...(input.studentId==='b'?[]:[{teacherId:'other',teacherName:'測試乙'}])],upcoming:[{date:'2026-09-12',startTime:'12:00',endTime:'13:00',studentIds:[input.studentId||'a'],teacherName:'老師',subjectName:'鋼琴'}],periods:[],attendance:[],contactBook:[],tuitionPayment:{requests:[]}};
     throw new Error(name);
    }};
  });
@@ -47,6 +50,28 @@ const root=process.cwd();
  assert.equal(await page.locator('.yc-day').last().textContent(),'');
  assert.match(await page.locator('.yc-mark').textContent(),/馬上繳費/);
  assert.equal(await page.locator('.yc-paid').textContent(),'');
+ await page.getByText('繳費紀錄',{exact:true}).click();
+ await page.waitForFunction(()=>historyResolvers.length===1);
+ await page.evaluate(()=>{
+   const r={studentId:'a',subjectId:'p',expectedAmount:3000};
+   historyResolvers.shift()({periods:[
+     {...r,id:'1',periodNo:1,paidAmount:3000,outstandingAmount:0,transactions:[
+       {type:'payment',status:'confirmed',date:'2026-09-12'},{type:'refund',date:'2026-09-13'}]},
+     {...r,id:'2',periodNo:2,paidAmount:0,outstandingAmount:3000},
+     {...r,id:'3',periodNo:3,paidAmount:2000,outstandingAmount:1000,transactions:[{date:'2026-10-03',status:'confirmed'}]},
+     {...r,id:'4',periodNo:4,studentId:'b',paidAmount:0,outstandingAmount:3000}
+   ]});
+ });
+ const historyRows=page.locator('.fee-history');
+ await historyRows.first().waitFor();
+ assert.equal(await historyRows.count(),3);
+ assert.deepEqual(await historyRows.locator('b').allTextContents(),['已繳清','未繳','未繳清']);
+ assert.match(await historyRows.first().textContent(),/第 1 期.*學費 NT\$3,000/);
+ assert.equal(await historyRows.first().locator('time').getAttribute('datetime'),'2026-09-12');
+ assert.match(await historyRows.nth(1).textContent(),/繳費日期\s+—/);
+ assert.match(await historyRows.last().textContent(),/最近繳費日期\s+2026年10月3日/);
+ assert.doesNotMatch((await historyRows.allTextContents()).join(''),/尚欠|應繳/);
+ await page.getByText('繳費紀錄',{exact:true}).click();
  await page.screenshot({path:path.join(root,'../mobile-pass.png')});
  assert.equal(await page.locator('#studentTeacherContact').count(),0);
  assert.equal(await page.locator('#sessionLoading p').count(),0);
@@ -89,11 +114,14 @@ const root=process.cwd();
  assert.equal(await page.locator('[name=reminderPayment]').isChecked(),true);
  assert.equal(await page.locator('#reminderForm .switch-row small').first().isVisible(),true);
  await page.locator('[name=reminderContactBook]').uncheck();
+ await page.locator('[name=hideRental]').check();
  await page.locator('#reminderForm button[type=submit]').click();
  await page.waitForFunction(()=>calls.some(x=>x.name==='coursePortalUpdateStudentReminder'));
- assert.deepEqual(await page.evaluate(()=>savedReminders),{studentId:'a',reminderContactBook:false,reminderPayment:true});
+ assert.deepEqual(await page.evaluate(()=>savedReminders),{studentId:'a',hideRental:true,reminderContactBook:false,reminderPayment:true});
  await page.waitForFunction(()=>historyResolvers.length===1);
  assert.equal(await page.locator('[name=reminderContactBook]').isChecked(),false);
+ assert.equal(await page.locator('.student-bottom-tabs .btn:visible').count(),4);
+ assert.equal(await page.locator('.student-bottom-tabs a').isVisible(),false);
  await page.setViewportSize({width:390,height:650});
  await page.locator('#reminderForm button[type=submit]').scrollIntoViewIfNeeded();
  const saveBox=await page.locator('#reminderForm button[type=submit]').boundingBox();
@@ -103,21 +131,29 @@ const root=process.cwd();
  await page.locator('#manageBindings').click();
  await page.getByText('測試 LINE 名稱',{exact:true}).waitFor();
  assert.equal(await page.locator('#bindingAccounts').getByText('Email',{exact:true}).isVisible(),true);
- assert((await page.locator('[data-remove-binding]').boundingBox()).height>=44);
- await page.screenshot({path:path.join(root,'../parent-reminders-bindings.png'),fullPage:true});
- page.on('dialog',dialog=>dialog.accept());
- await page.locator('[data-remove-binding]').click();
- await page.waitForFunction(()=>peerRemoved===true);
- assert.equal(await page.evaluate(()=>calls.find(x=>x.action==='remove').confirmed),true);
+ assert.equal(await page.locator('[data-remove-binding]').count(),0);
+ await page.locator('[data-request-index="1"]').click();
+ await page.locator('[name=teacherId]').selectOption('other');
+ await page.locator('[name=reason]').fill('   ');
+ await page.locator('.account-request [type=submit]').click();
+ assert.equal(await page.evaluate(()=>calls.some(x=>x.action==='request-removal')),false);
+ await page.locator('[name=reason]').fill('已更換帳號');
+ await page.screenshot({path:path.join(root,'../family-request-form.png'),fullPage:true});
+ await page.locator('.account-request [type=submit]').click();
+ await page.getByText('待老師審核',{exact:true}).waitFor();
+ const req=await page.evaluate(()=>calls.find(x=>x.action==='request-removal'));
+ assert.deepEqual([req.studentId,req.bindingId,req.version,req.reason,req.teacherId],['a','peer','v','已更換帳號','other']);
+ assert.equal(await page.locator('.binding-account').count(),2);
  assert.deepEqual(errors,[]);
  const overflow=await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1);
  assert.equal(overflow,false);
  await page.screenshot({path:path.join(root,'../portal-loading-mobile.png'),fullPage:true});
- console.log(JSON.stringify({engine:browser.browserType().name(),largeControls:true,onsiteNeverSubmits:true,defaultReminders:true,savedOptOutPreserved:true,accountSources:true,peerRemovalConfirmed:true,overflow,errors}));
+ console.log(JSON.stringify({engine:browser.browserType().name(),largeControls:true,onsiteNeverSubmits:true,defaultReminders:true,savedOptOutPreserved:true,accountSources:true,reviewSubmitted:true,overflow,errors}));
  await page.locator('#studentSelect').selectOption('b');
  await page.locator('#reminderForm').waitFor({state:'visible'});
  assert.equal(await page.evaluate(()=>calls.filter(x=>x.section==='overview').at(-1).studentId),'b');
  assert.equal(await page.locator('#studentSelect').inputValue(),'b');
+ assert.equal(await page.locator('.student-bottom-tabs .btn:visible').count(),5);
  assert.equal(await page.locator('#bindingAccounts').isVisible(),false);
  assert.equal(await page.locator('#bindingAccounts').textContent(),'');
  assert.equal(await page.locator('[name=reminderContactBook]').isChecked(),true);
@@ -139,8 +175,19 @@ const root=process.cwd();
  assert.equal(await page.evaluate(()=>calls.find(x=>x.section==='overview').studentId),'b');
  assert.deepEqual(errors,[]);
  await page.locator('#unbindSelf').click();
- await page.waitForFunction(()=>calls.some(x=>x.action==='remove-self' && x.studentId==='b' && x.confirmed===true));
+ await page.locator('[data-request-index="add"]').click();
+ await page.locator('[name=person]').fill('母親');
+ await page.locator('[name=reason]').fill('協助查看學費');
+ await page.locator('.account-request [type=submit]').click();
+ await page.getByText(/老師目前未連結/).waitFor();
+ assert.equal(await page.evaluate(()=>calls.find(x=>x.action==='request-add').teacherId),'t');
+ await page.locator('[data-request-index="0"]').click();
+ await page.locator('[name=reason]').fill('我要更換自己的帳號');
+ await page.locator('.account-request [type=submit]').click();
+ await page.getByText('待老師審核',{exact:true}).waitFor();
+ assert.equal(await page.evaluate(()=>calls.find(x=>x.action==='request-removal').bindingId),'own');
+ assert.equal(await page.evaluate(()=>calls.some(x=>['remove','remove-self'].includes(x.action))),false);
  assert.equal(await page.locator('#logoutBtn').count(),0);
- console.log('Student rental navigation, teacher isolation, selected-student return and confirmed self removal passed');
+ console.log('Student rental navigation, teacher isolation, selected-student return and teacher-only reviews passed');
  await browser.close();
-})().catch(error=>{console.error(error.message);process.exit(1);});
+})().catch(error=>{console.error(error);process.exit(1);});

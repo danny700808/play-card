@@ -42,12 +42,16 @@
     }).join('');
   }
   function periodNumber(p) { return Number(p.systemPeriodNo || p.periodNo) || 1; }
+  function paymentDay(period) {
+    const dates=(period.transactions||[]).filter(tx=>tx.type!=='refund' && tx.date && tx.active!==false &&
+      (!tx.status||tx.status==='confirmed')).map(tx=>tx.date).sort();
+    return day(dates.at(-1));
+  }
   function term(period, rows, request) {
     const num = periodNumber(period);
     const due = Number(period.outstandingAmount);
     const paid = due === 0 && Number(period.paidAmount)>0;
-    const dates = (period.transactions || []).filter(tx=>tx.type!=='refund' && tx.date && tx.active!==false && (!tx.status||tx.status==='confirmed')).map(tx=>tx.date).sort();
-    const date = paid ? day(dates.at(-1)) : '';
+    const date = paid ? paymentDay(period) : '';
     let mark = '';
     if (paid) mark = '<img class="yc-img" alt="已收費" src="student-fee-mark.png">';
     else if (due > 0) {
@@ -117,10 +121,14 @@
           if (!details.isConnected || !all) return;
           const lines = all.periods.filter(p=>(!p.studentId || p.studentId===student.id) && p.subjectId===id);
           area.innerHTML = lines.map(p => {
-            const txs=(p.transactions||[]).map(t=>`<div>${day(t.date)}　${t.type==='refund'?'退款':'收費'} ${money(t.amount)}</div>`).join('');
-            return `<section><strong>第 ${periodNumber(p)} 期 · ${escape(p.subjectName)}</strong>
-            <div>應繳 ${money(p.expectedAmount)}　已繳 ${money(p.paidAmount)}</div>
-            ${p.outstandingAmount>0?'尚欠 '+money(p.outstandingAmount):''}${txs}</section>`;
+            const due=Number(p.outstandingAmount);
+            const paid=Number(p.paidAmount)>0;
+            const pending=own.some(r=>r.targetPeriodId===p.id && r.status==='pending_review');
+            const label=due===0 && Number(p.expectedAmount)===0?'免繳':
+              due===0 && paid?'已繳清':pending?'待確認':paid?'未繳清':'未繳';
+            const style=due===0?'':pending?'fee-wait':'fee-open';
+            return `<section class="fee-history"><strong>第 ${periodNumber(p)} 期　學費 ${money(p.expectedAmount)}</strong>
+              <b class="${style}">${label}</b><small>${paid && due>0?'最近繳費日期':'繳費日期'}　${paid?paymentDay(p)||'—':'—'}</small></section>`;
           }).join('') || '目前沒有繳費紀錄。';
         } catch(error) { area.textContent=error.message || '讀取失敗，請重新開啟。'; }
       });

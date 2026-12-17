@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="student-parent-layout.css?v=20260910-compact-nav-v1">
   <link rel="stylesheet" href="student-navigation.css?v=20260910-tab-colors-v1">
   <link rel="stylesheet" href="student-class-pass.css?v=20261217-pass-1">
-  <link rel="stylesheet" href="student-pass-tabs.css?v=20261217-pass-1">
+  <link rel="stylesheet" href="student-pass-tabs.css?v=20261217-review-1">
   <link rel="stylesheet" href="student-payment.css?v=20261217-2">
 </head>
 <body class="clean-portal-ui student-parent-app">
@@ -39,7 +39,7 @@
         <button class="btn active" type="button" data-tab="courses"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v16H3z M3 9h18 M8 9v11 M12 13h5 M12 16h4"/></svg><span>課程與學費</span></button>
         <button class="btn" type="button" data-tab="contact"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6C8 3 4 4 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14 M6 9l2 .4 M16 10l2-.4"/></svg><span>課堂聯絡簿</span></button>
         <a class="btn soft" href="room-booking.html?from=student"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 21h18 M5 21V5l10-2v18 M15 7h4v14 M11 12v1"/></svg><span>租用教室</span></a>
-        <button class="btn" type="button" data-tab="reminders"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 17c2-2 2-4 2-7a6 6 0 0 1 12 0c0 3 0 5 2 7H4z M10 20q2 2 4 0 M12 4V2"/></svg><span>LINE 提醒</span></button><button class="btn danger" type="button" id="unbindSelf"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 14l4-4 M7 11l-2 2a4 4 0 0 0 6 6l2-2 M17 13l2-2a4 4 0 0 0-6-6l-2 2 M3 3l4 4 M17 17l4 4"/></svg><span>解除綁定</span></button>
+        <button class="btn" type="button" data-tab="reminders"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 17c2-2 2-4 2-7a6 6 0 0 1 12 0c0 3 0 5 2 7H4z M10 20q2 2 4 0 M12 4V2"/></svg><span>LINE 提醒</span></button><button class="btn" type="button" id="unbindSelf"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 20v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2 M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M16 4a4 4 0 0 1 0 7 M18 14a5 5 0 0 1 4 5v1"/></svg><span>綁定申請</span></button>
       </nav>
 
       <section class="tab-panel" data-panel="courses">
@@ -58,11 +58,12 @@
       </section>
       <section class="card tab-panel hidden student-sensitive" data-panel="reminders">
         <div class="section-title"><div><h2>LINE 提醒</h2><p class="muted">提醒設定只適用於您目前的帳號。</p></div></div>
-        <div class="binding-management"><button class="btn" type="button" id="manageBindings">查看已綁定帳號</button><p>查看哪些帳號可以存取這位學生的資料，也可解除其他帳號的綁定。</p><div id="bindingAccounts" class="stack hidden"></div></div>
+        <div class="binding-management"><button class="btn" type="button" id="manageBindings" aria-expanded="false" aria-controls="bindingAccounts">誰可以查看我的資料</button><div id="bindingAccounts" class="stack hidden"></div></div>
         <form class="stack" id="reminderForm">
           <label class="switch-row"><span><strong>聯絡簿提醒</strong><small class="muted">老師新增聯絡簿內容時通知</small></span><input type="checkbox" name="reminderContactBook" checked></label>
           <label class="switch-row"><span><strong>未繳費提醒</strong><small class="muted">當天有課且本期尚未繳清時，早上 9 點提醒</small></span><input type="checkbox" name="reminderPayment" checked></label>
-          <p class="reminder-help">預設開啟提醒；如不需要，請取消勾選，再按儲存。</p><div class="parent-submit-area"><button class="btn primary" type="submit">儲存提醒設定</button></div>
+          <label class="switch-row"><span><strong>隱藏租用教室</strong><small class="muted">隱藏這位學生的底部選項，取消勾選即可恢復。</small></span><input type="checkbox" name="hideRental"></label>
+          <div class="parent-submit-area"><button class="btn primary" type="submit">儲存設定</button></div>
         </form>
       </section>
     </section>
@@ -131,7 +132,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-functions-compat.js"></script>
 <script src="course-lesson-units.js?v=20261009-duration-v1"></script>
-  <script src="student-class-pass.js?v=20261217-checkout-2"></script>
+  <script src="student-class-pass.js?v=20261217-review-1"></script>
   <script src="course-portal-common.js?v=20261009-duration-v1"></script>
   <script>
   (function () {
@@ -347,6 +348,9 @@
       document.getElementById('studentName').textContent = student.name;
       const binding = data.bindings.find(row=>row.studentId===studentId) || {};
       document.querySelector('[name="reminderPayment"]').checked = binding.reminderPayment !== false;
+      const hideRental=binding.hideRental===true;
+      document.querySelector('[name="hideRental"]').checked=hideRental;
+      document.querySelector('.student-bottom-tabs').classList.toggle('hide-rental',hideRental);
       document.querySelector('[name="reminderContactBook"]').checked = binding.reminderContactBook !== false;
       document.querySelectorAll('a[href^="room-booking.html?from=student"]').forEach(link => {
         link.href = 'room-booking.html?from=student&studentId='+encodeURIComponent(studentId);
@@ -408,25 +412,94 @@
     document.addEventListener('visibilitychange',refreshPendingPass);
     window.addEventListener('pageshow',e=>{if(e.persisted) refreshPendingPass();});
 
-    async function showBindingAccounts() {
-      const host = document.getElementById('bindingAccounts');
-      host.classList.remove('hidden'); host.textContent = '讀取中…';
-      try {
-        const owner = studentId;
-        const result = await P.call('coursePortalStudentBindingAccounts', { sessionToken: token, studentId: owner });
-        if (owner !== studentId) return;
-        host.innerHTML = result.accounts.map(row => `<div class="card binding-account"><div><span class="binding-name-source">${P.escapeHtml(row.nameSource || '帳號名稱')}</span><strong>${P.escapeHtml(row.name)}</strong><span>與學生關係：${P.escapeHtml(row.relationship)}</span></div>${row.mine ? '<span class="binding-current">您目前的帳號</span>' : `<button type="button" class="btn danger" data-remove-binding="${P.escapeHtml(row.id)}">解除綁定</button>`}</div>`).join('');
-      } catch (error) { host.textContent = error.message; }
+    const accountsHost = document.getElementById('bindingAccounts');
+    const manageBindings = document.getElementById('manageBindings');
+    let accountView = 0;
+    function closeAccounts() {
+      ++accountView;
+      accountsHost.classList.add('hidden');
+      accountsHost.replaceChildren();
+      manageBindings.setAttribute('aria-expanded','false');
     }
-    document.getElementById('manageBindings').addEventListener('click', showBindingAccounts);
-    document.getElementById('bindingAccounts').addEventListener('click', async event => {
-      const button = event.target.closest('[data-remove-binding]');
-      if (!button || !confirm('確定解除此帳號對目前學生的綁定？對方將無法查看此學生資料，並會收到通知；仍可重新驗證加入。')) return;
-      button.disabled = true;
+    async function showBindingAccounts() {
+      const owner=studentId, version=++accountView;
+      const current=()=>owner===studentId && version===accountView;
+      const student=data.students.find(row=>row.id===owner);
+      const teachers=data.teachers||[];
+      const teacherLabel=t=>P.escapeHtml((t.teacherName||'').replace(/老師$/,'')+'老師');
+      const esc=P.escapeHtml;
+      manageBindings.setAttribute('aria-expanded','true');
+      accountsHost.classList.remove('hidden');
+      accountsHost.textContent='正在讀取帳號…';
       try {
-        await P.call('coursePortalStudentBindingAccounts', { sessionToken: token, studentId, bindingId: button.dataset.removeBinding, action: 'remove', confirmed: true });
-        await showBindingAccounts();
-      } catch (error) { P.toast(error.message, 'error'); button.disabled = false; }
+        const result=await P.call('coursePortalStudentBindingAccounts',{sessionToken:token,studentId:owner});
+        if(!current())return;
+        const person=row=>row.name+'（'+row.relationship+'）';
+        accountsHost.innerHTML=result.accounts.map((row,i)=>`<div class="card binding-account">
+          <div><span class="binding-name-source">${esc(row.nameSource)}${row.code?' · '+esc(row.code):''}</span>
+          <strong>${esc(row.name)}</strong><span>${esc(row.relationship)}${row.mine?' · 您目前的帳號':''}</span>
+          ${row.rejected?'<span>上次申請未通過，原綁定仍有效。</span>':''}</div>
+          ${row.pending?'<span class="binding-current">待老師審核</span>':`<button type="button" class="btn" data-request-index="${i}">申請解除</button>`}
+        </div>`).join('')+(result.addStatus==='pending'?'<p>新增帳號申請已送出，待老師處理。</p>':
+          (result.addStatus==='rejected'?'<p>上次新增申請未通過，請聯絡老師。</p>':'')+
+          '<button type="button" class="btn soft" data-request-index="add">請老師新增查看帳號</button>');
+        const form=document.createElement('form');
+        form.className='account-request';
+        form.oninput=()=>{form.querySelector('[role=status]').textContent='';};
+        form.hidden=true;
+        accountsHost.append(form);
+        let target=null,busy=false;
+        accountsHost.querySelectorAll('[data-request-index]').forEach(button=>button.onclick=()=>{
+          if(busy || !current())return;
+          target=result.accounts[button.dataset.requestIndex]||null;
+          form.hidden=false;
+          form.innerHTML=`<strong>${esc(student.name)} · ${target?'申請解除綁定':'申請新增查看帳號'}</strong>`+
+            (target?`<span>解除對象　${esc(person(target))} ${esc(target.code||'')}${target.mine?' · 目前帳號':''}</span>`:
+              '<label>希望新增誰<input name="person" required maxlength="60" placeholder="姓名或稱呼、與學生的關係"></label>')+
+            (teachers.length>1?`<label>交給哪位老師<select name="teacherId" required><option value="">請選擇授課老師</option>${teachers.map(t=>`<option value="${esc(t.teacherId)}">${teacherLabel(t)}</option>`).join('')}</select></label>`:
+              `<span>${teachers.length?'交給 '+teacherLabel(teachers[0]):'目前沒有可受理的授課老師，請直接聯絡教室。'}</span>`)+
+            `<label>申請理由<textarea name="reason" required maxlength="500" rows="3" placeholder="請簡述原因，供老師核對"></textarea></label>
+            <small>${target?'老師確認後才會解除這位學生的綁定。':'核准後由老師提供專屬邀請連結，完成驗證後才能查看。'}</small>
+            <div role="status"></div><div><button type="button" class="btn" data-close>取消</button>
+            <button type="submit" class="btn primary" ${teachers.length?'':'disabled'}>送交老師</button></div>`;
+          form.querySelector('[data-close]').onclick=()=>{ if(!busy){form.hidden=true;form.replaceChildren();button.focus();} };
+          form.scrollIntoView({block:'center'});
+        });
+        form.onsubmit=async event=>{
+          event.preventDefault();
+          if(busy||!current()||!teachers.length)return;
+          const reason=form.elements.reason.value.trim(),personName=form.elements.person?.value.trim();
+          const teacherId=teachers.length===1?teachers[0].teacherId:form.elements.teacherId.value;
+          const status=form.querySelector('[role=status]');
+          if(!target&&!personName){status.textContent='請填寫希望新增的人。';return;}
+          if(!reason){status.textContent='請填寫申請理由。';return;}
+          const submit=form.querySelector('[type=submit]');
+          busy=true;
+          P.loading(submit,true,'送出中…');
+          try{
+            const sent=await P.call('coursePortalStudentBindingAccounts',{
+              sessionToken:token,studentId:owner,teacherId,reason,
+              ...(target?{action:'request-removal',bindingId:target.id,version:target.version}:
+                {action:'request-add',person:personName})
+            });
+            if(!current())return;
+            if(sent.status!=='pending')throw Error('未收到申請確認，請重新整理。');
+            const text=sent.alreadyPending?'已有申請待處理，無須重複送出。':sent.lineQueued?
+              '已送交老師，LINE 通知已排入發送。':'已送交老師。老師目前未連結可通知的 LINE，請提醒老師查看。';
+            await showBindingAccounts();
+            if(owner===studentId && version+1===accountView){
+              const message=document.createElement('p');
+              message.setAttribute('role','status');message.textContent=text;
+              accountsHost.prepend(message);message.scrollIntoView({block:'center'});
+            }
+          }catch(error){if(current())status.textContent=error.message;}
+          finally{busy=false;P.loading(submit,false);}
+        };
+      }catch(error){if(current())accountsHost.textContent=error.message;}
+    }
+    manageBindings.addEventListener('click',()=>{
+      if(accountsHost.classList.contains('hidden'))showBindingAccounts();
+      else closeAccounts();
     });
 
     async function load(requested) {
@@ -441,7 +514,7 @@
       document.getElementById('studentName').textContent = '';
       contactVersion++; contactLoaded = false; contactPending = false; contactFromDate = '';
       document.getElementById('olderContactBook').hidden = true;
-      document.getElementById('bindingAccounts').classList.add('hidden');
+      closeAccounts();
       document.getElementById('studentLoadError').classList.add('hidden');
       document.getElementById('sessionLoading').classList.remove('hidden');
       document.querySelector('#sessionLoading strong').textContent = '正在讀取學生資料';
@@ -629,29 +702,21 @@
           sessionToken: token,
           studentId,
           reminderPayment: event.currentTarget.elements.reminderPayment.checked,
+          hideRental: event.currentTarget.elements.hideRental.checked,
           reminderContactBook: event.currentTarget.elements.reminderContactBook.checked
         });
-        P.toast('提醒設定已儲存。');
+        P.toast('設定已儲存。');
         await load(studentId);
       } catch (error) { P.toast(error.message, 'error'); }
       finally { P.loading(button, false); }
     });
-    async function removeOwnBinding() {
-      const student = (data?.students || []).find(row => row.id === studentId);
-      if (!student) return;
-      if (!confirm(`確定解除與「${student.name}」的綁定嗎？\n解除後，您將無法查看這位學生的資料，也不再收到相關通知。\n原有課程、繳費紀錄及租用預約仍會保留，以同一帳號重新驗證綁定後即可查看。`)) return;
-      const button = document.getElementById('unbindSelf');
-      button.disabled = true;
-      try {
-        await P.call('coursePortalStudentBindingAccounts', {sessionToken:token, studentId, action:'remove-self', confirmed:true});
-        closeTuitionPayment();
-        const remaining = data.students.find(row => row.id !== studentId);
-        if (remaining) await load(remaining.id);
-        else { P.setSession('student', ''); location.replace('course-portal.html?role=student'); }
-      } catch(error) { P.toast(error.message, 'error'); }
-      finally { button.disabled = false; }
+    function openBindingRequests() {
+      if(!studentId || !data)return;
+      document.querySelector('[data-tab="reminders"]').click();
+      if(accountsHost.classList.contains('hidden')) showBindingAccounts();
+      manageBindings.scrollIntoView({block:'start'});
     }
-    document.getElementById('unbindSelf').addEventListener('click', removeOwnBinding);
+    document.getElementById('unbindSelf').addEventListener('click', openBindingRequests);
 
     window.addEventListener('pagehide', () => appView.classList.add('hidden'));
     window.addEventListener('pageshow', event => {
@@ -668,7 +733,7 @@
           const params = new URLSearchParams(location.search);
           await load(params.get('studentId') || '');
           if (!data || !studentId) return;
-          if (params.get('action') === 'unbind' && params.get('studentId') === studentId) { history.replaceState(null, '', location.pathname + '?studentId=' + encodeURIComponent(studentId)); await removeOwnBinding(); }
+          if (params.get('action') === 'unbind' && params.get('studentId') === studentId) { history.replaceState(null, '', location.pathname + '?studentId=' + encodeURIComponent(studentId)); openBindingRequests(); }
           if (params.get('return') === 'room-booking.html') {
             location.href = `room-booking.html?from=student&studentId=${encodeURIComponent(studentId)}`;
           }

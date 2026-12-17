@@ -194,7 +194,8 @@ assert(!adminPortal.includes('section.card:not(.binding-admin-card)'), '從客�
 assert(adminPortal.includes('id="bindingSearch"'), '登入帳號管理缺少搜尋');
 assert(adminPortal.includes('data-action="approve"'), '管理者缺少登入綁定核准');
 assert(adminPortal.includes('data-action="force_logout"'), '管理者缺少強制登出裝置');
-assert(studentPortal.includes("老師提供的另一位學生專屬邀請連結"));
+assert(!studentPortal.includes('addStudentBinding') && studentPortal.includes('誰可以查看我的資料'));
+assert(studentPortal.includes('request-removal') && studentPortal.includes('request-add') && !studentPortal.includes('remove-self'));
 assert(studentPortal.includes('id="inactiveStudentView"'), '停課學生缺少受限功能畫面');
 assert(!studentPortal.includes('過去課表') && !studentPortal.includes('inactiveHistoryList') && studentPortal.includes('if (!active) return;'));
 assert(studentPortal.includes('studentPass:true'));
@@ -696,6 +697,9 @@ async function runBackendScheduleRegressionTests() {
       ],
       coursePortalRenters: [
         { id: 'renter-1', data: { name: '林租客', phone: '0912345678', email: 'renter@example.com' } }
+      ],
+      coursePortalStudentBindings: [
+        {id:'student-binding-1',data:{status:'active',studentId:'student-1',authAccountId:'account-student'}}
       ],
       coursePortalTeacherBindings: [
         {
@@ -1974,7 +1978,7 @@ async function runBackendScheduleRegressionTests() {
       '一小時原課程仍可被縮成半小時並卡住相鄰課程'
     );
   });
-  const [renterDisplayName, teacherDisplayName, studentDisplayName] = await Promise.all([
+  const [renterDisplayName, teacherDisplayName, studentDisplayName, unboundDisplayName] = await Promise.all([
     duplicatePermanentBackend.__testRentalSessionDisplayName({
       role: 'renter',
       renterId: 'renter-1',
@@ -1989,6 +1993,9 @@ async function runBackendScheduleRegressionTests() {
       role: 'student',
       studentIds: ['student-1'],
       authAccountId: 'account-student'
+    }),
+    duplicatePermanentBackend.__testRentalSessionDisplayName({
+      role: 'student', studentIds: ['student-1'], authAccountId: 'no-active-binding'
     })
   ]);
   const mappedSystemPeriods = await duplicatePermanentBackend.__testAssignNewSystemPeriodNumbers([{
@@ -2134,6 +2141,7 @@ async function runBackendScheduleRegressionTests() {
   check(() => {
     assert.strictEqual(renterDisplayName, '林租客', '一般或 LINE 租用登入未保留已註冊姓名');
     assert.strictEqual(teacherDisplayName, '王老師', '老師租用頁未優先使用目前 teacherId 的綁定姓名');
+    assert.strictEqual(unboundDisplayName, '', '已解除綁定的工作階段不可再讀取學生姓名');
     assert.strictEqual(studentDisplayName, '學生', '學生租用頁缺少 mirror 姓名 fallback');
     assert.strictEqual(mappedSystemPeriods[0].systemPeriodNo, 5, 'mirror 期別缺 systemPeriodNo 時沒有解析持久 mapping');
     assert.strictEqual(mappedSystemRollover.period.systemPeriodNo, 6, '續期沒有承接真實 mapping，仍誤寫為新系統第 2 期');
