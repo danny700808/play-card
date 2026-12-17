@@ -8,6 +8,7 @@
 }
 #tuitionPaymentModal .payment-sheet *{box-sizing:border-box;letter-spacing:0}
 #tuitionPaymentModal .pay-row,#tuitionPaymentModal #tuitionPaymentSummary{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#tuitionPaymentModal .pay-head{position:sticky;top:0;z-index:1;background:#fff;box-shadow:0 -16px #fff}
 #tuitionPaymentModal button,.pay-proof label{border:0;background:transparent;min-height:38px;margin:0;padding:4px;color:#116345;font:inherit;font-size:14px;font-weight:700;cursor:pointer;border-radius:9px}
 #tuitionPaymentModal button:disabled{opacity:.4;cursor:default}
 #tuitionPaymentModal button:active:not(:disabled){background:#e1f1e9}
@@ -32,14 +33,30 @@
 #tuitionPaymentModal #tuitionPaymentSummary,.pay-amount{border-radius:11px;padding:10px 12px;color:#164d39;background:#edf6f1;margin:4px 0 6px}
 #tuitionPaymentSummary strong,.pay-amount strong{font-size:22px;font-weight:800}
 #tuitionPaymentModal #tuitionPaymentSummary small{display:block;font-size:12px;font-weight:500;margin-top:2px;color:#416354}
+#tuitionPaymentModal .pay-methods{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:14px 0 4px}
+#paymentMethodsLabel{grid-column:1/-1}
+#tuitionPaymentModal .pay-methods button{
+  display:flex;align-items:center;justify-content:center;gap:8px;min-height:52px;
+  font-size:16px;color:#14563f;background:#fff;border:1px solid #8eb6a6;border-radius:11px
+}
+#tuitionPaymentModal .pay-methods span{
+  display:grid;place-items:center;width:24px;height:24px;border-radius:50%;font-size:15px;
+  line-height:1;color:white;background:#146644
+}
+#tuitionPaymentModal .pay-methods button[aria-expanded=true]{color:white;background:#146644;border-color:#146644}
+#tuitionPaymentModal .pay-methods button[aria-expanded=true] span{color:#146644;background:white}
+#tuitionPaymentModal .pay-methods button:focus-visible{outline:2px solid #14563f;outline-offset:2px}
+#bankTransferPanel,#onsitePaymentPanel{margin-top:10px;border-top:1px solid #dfe8e3;padding-top:6px}
+#tuitionPaymentModal #onsitePaymentPanel{padding-top:12px}
+#onsitePaymentPanel p{margin:4px 0 0;line-height:1.65;font-size:15px;color:#425e54}
 #tuitionPaymentModal #showCheckoutQR{display:flex;align-items:center;gap:5px}
 #showCheckoutQR svg{stroke:currentColor;fill:none;stroke-width:1.8;width:19px;height:19px}
 .pay-bank{font-size:14px;line-height:1.65;color:#425e54}
 #tuitionBankAccount{font-size:19px;letter-spacing:.5px!important;user-select:all;color:#143329}
-#tuitionPaymentModal .pay-primary{border-radius:11px;background:#146644;color:white;font-size:17px;width:100%;font-weight:700;min-height:52px;margin-top:7px}
+#tuitionPaymentModal .pay-report{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-top:8px;color:#425e54;font-size:14px}
+#tuitionPaymentModal .pay-primary{border-radius:9px;background:#146644;color:white;font-size:15px;width:auto;padding:8px 18px;min-height:44px}
+#tuitionPaymentModal #submitTuitionPayment{display:block;margin:12px auto 0}
 #tuitionPaymentModal .pay-primary:active:not(:disabled){background:#0d5137}
-#tuitionPaymentModal #onsitePaymentPanel{margin:10px 0 0;font-size:14px;text-align:center;color:#51675f;line-height:1.55}
-#tuitionPaymentModal #onsitePaymentPanel strong{color:#263f36}
 #tuitionPaymentModal .tuition-payment-qr{margin:10px 0}
 #tuitionPaymentModal .payment-qr-frame{max-width:min(55vh,255px);border:10px solid white}
 #tuitionPaymentModal .pay-form-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 8px;margin:16px 0}
@@ -51,6 +68,9 @@
 #tuitionPaymentModal .pay-proof input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
 .pay-proof label:focus-within{outline:2px solid #146644}
 #tuitionPaymentModal #tuitionReceiptPreview{width:58px;height:58px;object-fit:contain}
+@media(max-height:780px){
+  #tuitionPaymentModal #unpaidTerms{max-height:90px}
+}
 @media(max-width:375px),(max-height:710px){
   .student-parent-app #tuitionPaymentModal .payment-sheet{padding:7px 12px 11px}
   #tuitionPaymentModalSubtitle{padding-bottom:5px;margin-bottom:3px}
@@ -59,7 +79,8 @@
   #tuitionPaymentModal .pay-bank{line-height:1.45;font-size:13px}
   #tuitionPaymentModal #tuitionPaymentSummary{padding:7px 9px}
   #tuitionPaymentSummary strong,#tuitionBankAccount{font-size:18px}
-  #tuitionPaymentModal #onsitePaymentPanel{font-size:13px;margin-top:7px}
+  #tuitionPaymentModal .pay-methods{margin-top:10px;gap:6px}
+  #tuitionPaymentModal .pay-methods button{min-height:48px;gap:6px}
 }
 @media(max-width:350px){
   #tuitionPaymentModal #unpaidTerms{grid-template-columns:minmax(0,1fr)}

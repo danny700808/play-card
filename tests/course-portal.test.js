@@ -490,6 +490,7 @@ function createBackendFixtureDb(state) {
           if (operator === '>=') return actual >= expected;
           if (operator === '<=') return actual <= expected;
           if (operator === 'in') return Array.isArray(expected) && expected.includes(actual);
+          if (operator === 'array-contains') return Array.isArray(actual) && actual.includes(expected);
           throw new Error(`unsupported fixture query operator: ${operator}`);
         })
       ));
@@ -553,6 +554,7 @@ function loadBackendForScheduleTests(state) {
     fixtureModule._compile(
       `${backend}\n` +
       'module.exports.__testScheduleBundle = scheduleBundle;\n' +
+      'module.exports.__testNextStudentLessons = nextStudentLessons;\n' +
       'module.exports.__testAssertScheduleWritable = assertScheduleWritable;\n' +
       'module.exports.__testRecordingRentalSelection = recordingRentalSelection;\n' +
       'module.exports.__testRentalAmount = rentalAmount;\n' +
@@ -2349,6 +2351,29 @@ async function runBackendScheduleRegressionTests() {
       '同一 cutover 的舊 permanent_move 未被新版取代，造成固定系列雙展開'
     );
   });
+
+  // Read the same schedule projection that the student overview requests after teacher changes.
+  const studentState = { collections: scheduleFixtureCollections({
+    ...sharedMirrors,
+    opsEducationMirrorFixedCourses: [{id:fixedCourse.id,data:mirrorFixture(fixedCourse)}]
+  }) };
+  const studentBackend = loadBackendForScheduleTests(studentState);
+  async function upcomingAfter(changes) {
+    studentState.collections.coursePortalScheduleChanges = changes.map(data=>({id:data.id,data}));
+    const bundle = await studentBackend.__testScheduleBundle('2026-07-15','2026-07-31','',{historyStudentId:'student-1'});
+    return studentBackend.__testNextStudentLessons(bundle.resourceEvents, new Set(['student-1']),
+      Date.parse('2026-07-15T00:00:00+08:00')).map(row=>[row.date,row.startTime,row.endTime]);
+  }
+  const once = {
+    id:'move-one', active:true, action:'single_move', sourceCourseId:fixedCourse.id, sourceDate:'2026-07-15',
+    event:{...fixedCourse,id:'moved',fixedCourseId:fixedCourse.id,date:'2026-07-17',startTime:'12:30',endTime:'13:30'}
+  };
+  assert.deepEqual(await upcomingAfter([]),[['2026-07-15','18:00','19:00'],['2026-07-22','18:00','19:00']]);
+  assert.deepEqual(await upcomingAfter([once]),[['2026-07-17','12:30','13:30'],['2026-07-22','18:00','19:00']]);
+  assert.deepEqual(await upcomingAfter([{...once,action:'cancel',event:null}]),
+    [['2026-07-22','18:00','19:00'],['2026-07-29','18:00','19:00']]);
+  assert.deepEqual(await upcomingAfter([{...newPermanent,event:{...newPermanent.event,startTime:'11:00',endTime:'12:00'}}]),
+    [['2026-07-16','11:00','12:00'],['2026-07-23','11:00','12:00']]);
 
   const canonicalAuditEvent = Object.assign({}, fixedCourse, {
     id: 'audit_fixed_1_2026_07_22',

@@ -48,11 +48,34 @@ const origin=live?'https://danny700808.github.io/play-card/':'https://portal.tes
   const go=async query=>{await p.goto(origin+'student-course-portal.html?checkout=1217&'+query);await p.waitForSelector('.yc-term');};
   const capture=async name=>{if(process.env.PAYMENT_SCREEN_DIR)await p.screenshot({path:path.join(process.env.PAYMENT_SCREEN_DIR,name+'.png')});};
   const total=()=>p.locator('#tuitionPaymentSummary').innerText();
+  const bank=p.getByRole('button',{name:/1\s*轉帳繳款/});
+  const onsite=p.getByRole('button',{name:/2\s*現場繳款/});
+  const compact=async selector=>{
+    const button=await p.locator(selector).boundingBox();
+    assert(button.height>=44 && button.height<52 && button.width<180,selector+' is compact and tappable');
+  };
   await go('one');
   await p.locator('.yc-pay-now').click();
   assert.match(await total(),/2,800/);
   assert.equal(await p.locator('#onsitePaymentPanel input,#onsitePaymentPanel button,[value=onsite]').count(),0);
+  assert(await bank.isVisible() && await onsite.isVisible());
+  assert(!await p.isVisible('#bankTransferPanel') && !await p.isVisible('#onsitePaymentPanel'));
   await capture('single');
+  await onsite.click();
+  assert.equal(await onsite.getAttribute('aria-expanded'),'true');
+  assert.match(await p.innerText('#onsitePaymentPanel'),/櫃檯.*無需回報匯款/);
+  assert(!await p.isVisible('#reportTransfer') && !await p.isVisible('#tuitionPaymentForm'));
+  await capture('onsite');
+  await bank.click();
+  assert.equal(await onsite.getAttribute('aria-expanded'),'false');
+  assert.equal(await bank.getAttribute('aria-expanded'),'true');
+  assert(!await p.isVisible('#onsitePaymentPanel') && await p.isVisible('#copyTuitionAccount'));
+  await compact('#reportTransfer');
+  await capture('transfer');
+  await p.click('[data-close-tuition-payment]');
+  await p.locator('.yc-pay-now').click();
+  assert.equal(await p.locator('.pay-methods button[aria-expanded=true]').count(),0);
+  assert.deepEqual(await p.evaluate(()=>window.reports),[]);
   await go('many');
   await p.locator('.yc-pay-now').first().click();
   const locked=async expected=>{
@@ -79,19 +102,33 @@ const origin=live?'https://danny700808.github.io/play-card/':'https://portal.tes
   assert.match(await total(),/19,600/);
   for(const [width,height] of [[320,610],[360,660],[375,667],[390,746],[430,790],[768,900]]){
     await p.setViewportSize({width,height});
+    for(const option of [onsite,bank]){
+      await option.click();
+      const boxes=await p.locator('.pay-methods button').evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect()));
+      assert.equal(boxes[0].y,boxes[1].y);
+      assert.equal(boxes[0].width,boxes[1].width);
+      assert(boxes[0].height>=44 && boxes[1].right<=width);
+      assert(await p.locator('.payment-sheet').evaluate(e=>e.scrollWidth===e.clientWidth));
+      assert.match(await total(),/19,600/);
+    }
     const metrics=await p.locator('.payment-sheet').evaluate(e=>[e.scrollWidth-e.clientWidth,e.scrollHeight-e.clientHeight,e.getBoundingClientRect().bottom,document.querySelector('.student-bottom-tabs').getBoundingClientRect().top]);
     console.log(width,metrics);
     assert(metrics[0]===0&&metrics[2]<=metrics[3]+1);
+    const report = await p.locator('#reportTransfer').boundingBox();
+    assert(report.y+report.height<=metrics[2]);
+    assert((await p.locator('[data-close-tuition-payment]').boundingBox()).y>=0);
     await capture('multi-'+width);
   }
   await p.setViewportSize({width:390,height:746});
   await p.click('#showCheckoutQR');
   await p.waitForFunction(()=>document.querySelector('.payment-qr-frame img').naturalWidth>0);
+  await compact('#qrReport');
   assert(!await p.isVisible('#chooseFees'));await capture('qr');
   await p.click('#qrReport');
   assert.equal(await p.inputValue('[name=payerName]'),'王小明');
   assert(await p.inputValue('#transferDate'));assert(await p.inputValue('[name=transferTime]'));
   await p.fill('#transferLast5','01234');
+  await compact('#submitTuitionPayment');
   await capture('report');
   await p.click('#checkoutBack');assert.match(await total(),/19,600/);
   await p.click('#reportTransfer');await p.fill('[name=payerName]','測試家長');

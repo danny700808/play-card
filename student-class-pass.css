@@ -59,6 +59,11 @@
 .pass-records section,.pass-info{font-size:15px;line-height:1.65;padding:12px 0}
 .pass-records section{border-top:1px solid #d2e1d7}
 .student-parent-app #nextLessons{margin-top:10px}
+.student-parent-app .lesson-sync-note,.student-parent-app #lessonSyncStatus{margin:0 0 9px;font-size:14px;line-height:1.55;color:#486659}
+.student-parent-app #lessonSyncStatus:empty{display:none}
+.student-parent-app #lessonSyncStatus{font-weight:600;color:#146644}
+.student-parent-app #lessonSyncStatus button{margin-left:4px;background:none;border:0;color:#14563f;text-decoration:underline;font:inherit;cursor:pointer;min-height:40px}
+.student-parent-app .lesson-empty{margin:0;font-size:14px;padding:8px 0}
 .student-parent-app .upcoming-course-row strong,.student-parent-app .upcoming-course-row span{font-size:14px;white-space:normal}
 .student-parent-app #inactiveStudentView{padding:22px 16px;text-align:center}
 .student-parent-app #inactiveStudentView h2{font-size:18px}

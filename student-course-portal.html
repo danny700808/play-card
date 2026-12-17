@@ -9,9 +9,9 @@
   <link rel="stylesheet" href="portal-clean-ui-v1.css?v=20260730-student-phone-v1">
   <link rel="stylesheet" href="student-parent-layout.css?v=20260910-compact-nav-v1">
   <link rel="stylesheet" href="student-navigation.css?v=20260910-tab-colors-v1">
-  <link rel="stylesheet" href="student-class-pass.css?v=20261217-pass-1">
+  <link rel="stylesheet" href="student-class-pass.css?v=20261217-pass-2">
   <link rel="stylesheet" href="student-pass-tabs.css?v=20261217-review-1">
-  <link rel="stylesheet" href="student-payment.css?v=20261217-2">
+  <link rel="stylesheet" href="student-payment.css?v=20261217-3">
 </head>
 <body class="clean-portal-ui student-parent-app">
   <main class="portal-shell">
@@ -49,6 +49,8 @@
         <div id="studentCourseHistory" aria-live="polite"></div>
         <details id="nextLessons" class="pass-records" hidden>
           <summary>接下來的課程</summary>
+          <p class="lesson-sync-note">老師調課後，這裡會自動更新上課日期和時間。</p>
+          <div id="lessonSyncStatus" role="status"></div>
           <div class="upcoming-course-list" id="upcomingCourseList"></div>
         </details>
       </section>
@@ -91,21 +93,29 @@
             </div>
           </div>
           <div id="tuitionPaymentSummary" aria-live="polite"></div>
-          <div id="bankTransferPanel">
+          <div class="pay-methods" role="group" aria-labelledby="paymentMethodsLabel">
+            <strong id="paymentMethodsLabel">請選擇繳款方式</strong>
+            <button type="button" aria-expanded="false" aria-controls="bankTransferPanel"><span>1</span>轉帳繳款</button>
+            <button type="button" aria-expanded="false" aria-controls="onsitePaymentPanel"><span>2</span>現場繳款</button>
+          </div>
+          <div id="bankTransferPanel" hidden>
             <div class="pay-row"><strong>銀行轉帳</strong><button type="button" id="showCheckoutQR"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 2h6v6H2zM12 2h6v6h-6zM2 12h6v6H2zM12 11v4h4v3m2-6h-2m-4 6h1"/></svg>QR Code</button></div>
             <div class="pay-bank">
               <div><span id="tuitionBankName"></span>（<span id="tuitionBankCode"></span>）<span id="tuitionBankBranch"></span></div>
               <div>戶名　<span id="tuitionBankAccountName"></span></div>
               <div class="pay-row"><strong id="tuitionBankAccount"></strong><button type="button" id="copyTuitionAccount">複製帳號</button></div>
             </div>
-            <button type="button" class="pay-primary" id="reportTransfer">回報匯款</button>
+            <div class="pay-report">已完成轉帳？<button type="button" class="pay-primary" id="reportTransfer">回報匯款</button></div>
           </div>
-          <p id="onsitePaymentPanel"><strong>門市現場繳費</strong>　直接至櫃檯繳費即可。</p>
+          <div id="onsitePaymentPanel" hidden>
+            <strong>門市現場繳費</strong>
+            <p>請到門市櫃檯告知學生姓名及繳費期別，直接繳費即可，無需回報匯款。</p>
+          </div>
         </div>
         <div id="checkoutQR" hidden>
           <figure class="tuition-payment-qr"><div class="payment-qr-frame"><img src="assets/tuition-payment-account-20260910.jpg" alt="柚子樂器收款 QR Code" loading="lazy"></div>
             <figcaption id="qrAccount"></figcaption></figure>
-          <button type="button" class="pay-primary" id="qrReport">回報匯款</button>
+          <div class="pay-report">已完成轉帳？<button type="button" class="pay-primary" id="qrReport">回報匯款</button></div>
         </div>
         <form id="tuitionPaymentForm" hidden>
           <input type="hidden" name="paymentMethod" value="bank_transfer">
@@ -192,6 +202,20 @@
     const payEl = id => document.getElementById(id);
     const payMoney = n => 'NT$' + Number(n).toLocaleString('zh-TW');
     const paymentForm = payEl('tuitionPaymentForm');
+    const methodButtons = document.querySelectorAll('.pay-methods button');
+    function selectPaymentMethod(selected) {
+      for (const button of methodButtons) {
+        button.setAttribute('aria-expanded', String(button === selected));
+        payEl(button.getAttribute('aria-controls')).hidden = button !== selected;
+      }
+    }
+    for (const button of methodButtons) {
+      button.onclick = () => {
+        selectPaymentMethod(button);
+        const sheet = button.closest('.payment-sheet');
+        sheet.scrollTop = sheet.scrollHeight;
+      };
+    }
     let advanceCount = 0, paymentCart = null, reporting = false;
     function selectedTuitionPayment() {
       return activeTuitionPayments().find(row=>row.id===activeTuitionPaymentId);
@@ -211,7 +235,8 @@
       const heading=payEl('tuitionPaymentModalTitle');
       heading.textContent={choose:'繳交學費',qr:'收款 QR Code',report:'回報匯款'}[stage];
       heading.focus({preventScroll:true});
-      heading.closest('.modal-panel').scrollTop=0;
+      const sheet = heading.closest('.modal-panel');
+      sheet.scrollTop = stage==='choose' && !payEl('bankTransferPanel').hidden ? sheet.scrollHeight : 0;
       if(stage==='report') {
         const now=new Date();
         const date=paymentForm.elements.transferDate;
@@ -273,6 +298,7 @@
       const advance=rows.find(r=>r.prepaySourceId);
       const dues=data.tuitionPayment.checkout ? rows.filter(r=>r.targetPeriodId) : [row];
       paymentCart={dues,advance};
+      selectPaymentMethod(null);
       paymentForm.reset();
       tuitionReceiptDataUrl='';
       payEl('tuitionReceiptPreview').classList.add('hidden');
@@ -357,16 +383,69 @@
       });
       const active = student.accessStatus === 'active';
       document.getElementById('inactiveStudentView').classList.toggle('hidden',active);
-      const schedule = (data.upcoming || []).filter(row=>row.studentIds?.includes(studentId)).slice(0,2);
-      document.getElementById('nextLessons').hidden = !active || !schedule.length;
+      nextLessons.hidden = !active;
+      lessonStatus.replaceChildren();
       if (!active) return;
-      document.getElementById('upcomingCourseList').innerHTML = schedule.map(row => {
+      renderUpcoming(data.upcoming);
+      loadPass(student,version);
+    }
+
+    const nextLessons = document.getElementById('nextLessons');
+    const lessonStatus = document.getElementById('lessonSyncStatus');
+    const lessonList = document.getElementById('upcomingCourseList');
+    function renderUpcoming(upcoming) {
+      const schedule = (upcoming || []).filter(row=>row.studentIds?.includes(studentId)).slice(0,2);
+      lessonList.innerHTML = schedule.map(row => {
         const date = new Date(row.date+'T12:00:00+08:00');
         const day = date.toLocaleDateString('zh-TW',{weekday:'long',timeZone:'Asia/Taipei'});
         return `<div class="upcoming-course-row"><strong>${P.escapeHtml(row.date)}（${day}）${P.escapeHtml(row.startTime)}～${P.escapeHtml(row.endTime)}</strong><span>${P.escapeHtml(row.subjectName)} · ${P.escapeHtml(row.teacherName)}</span></div>`;
-      }).join('');
-      loadPass(student,version);
+      }).join('') || '<p class="lesson-empty">目前沒有排定的課程。</p>';
     }
+
+    // Only refresh the schedule. Replacing the overview would reset payment and contact book state.
+    let refreshingLessons = null;
+    async function refreshUpcoming({background = false} = {}) {
+      const version = studentLoadVersion;
+      const id = studentId;
+      if (!id || refreshingLessons === version || document.hidden || paymentCart ||
+          appView.classList.contains('hidden') || !document.querySelector('[data-tab=courses].active')) return;
+      const current = () => version === studentLoadVersion && id === studentId;
+      refreshingLessons = version;
+      if (!background) lessonStatus.textContent = '正在更新課表…';
+      try {
+        const result = await P.call('coursePortalStudentData', { sessionToken:token, studentId:id, section:'overview' });
+        if (!current()) return;
+        const student = result.students?.find(row=>row.id===id);
+        if (!student || result.selectedStudentId !== id) return load('');
+        if (student.accessStatus !== data.students.find(row=>row.id===id).accessStatus) {
+          lessonStatus.replaceChildren();
+          if (!paymentCart) return load(id);
+          return;
+        }
+        const previous = lessonList.textContent;
+        data.upcoming = result.upcoming;
+        renderUpcoming(data.upcoming);
+        lessonStatus.textContent = previous === lessonList.textContent ? '' : '課表已更新，請確認最新安排。';
+      } catch (error) {
+        if (!current()) return;
+        if (P.isSessionAuthError(error)) return P.invalidateSession('student',error);
+        if (/permission-denied/i.test(error.code || '')) return load('');
+        lessonStatus.textContent = '無法更新，以下為上次的課表。';
+        const retry = document.createElement('button');
+        retry.type = 'button';
+        retry.textContent = '重新整理';
+        retry.onclick = refreshUpcoming;
+        lessonStatus.append(retry);
+      } finally {
+        if (refreshingLessons === version) refreshingLessons = null;
+      }
+    }
+    nextLessons.addEventListener('toggle', () => { if (nextLessons.open) refreshUpcoming(); });
+    document.addEventListener('visibilitychange', refreshUpcoming);
+    window.addEventListener('online', refreshUpcoming);
+    window.setInterval(() => {
+      if (nextLessons.open && !nextLessons.hidden) refreshUpcoming({background:true});
+    }, 60_000);
 
     let passRequest = 0;
     async function loadPass(student,version,refresh=false) {
@@ -690,7 +769,10 @@
       document.getElementById('passTitle').textContent = tabNames[button.dataset.tab];
       document.querySelectorAll('[data-tab]').forEach(node=>node.setAttribute('aria-current',node===button?'page':'false'));
       if (button.dataset.tab === 'contact' && !contactLoaded) loadContactBook();
-      if (button.dataset.tab === 'courses') refreshPendingPass();
+      if (button.dataset.tab === 'courses') {
+        refreshPendingPass();
+        refreshUpcoming();
+      }
       window.scrollTo(0,0);
     }));
     document.getElementById('reminderForm').addEventListener('submit', async (event) => {
