@@ -49,7 +49,6 @@
 .pass-filter label,#studentSelectField label{font-size:13px;white-space:nowrap;margin:0}
 .student-parent-app #studentSelectField:not(.hidden){display:flex;flex:1;align-items:center;gap:7px}
 .student-parent-app #studentName{font-size:17px;line-height:1.3}
-.student-parent-app #addStudentBinding{background:none;border:none;color:#1e694d;padding:3px 0;font-size:13px}
 .student-parent-app .pass-actions{display:grid;gap:10px;margin-top:12px}
 .student-parent-app .pass-actions:empty{display:none}
 .student-parent-app .pass-records{background:#fff;border:1px solid #d2e1d7;border-radius:10px;padding:0 14px;color:#184734}
@@ -65,4 +64,4 @@
 .student-parent-app #inactiveStudentView h2{font-size:18px}
 .student-parent-app #inactiveStudentView p{font-size:15px}
 .student-parent-app #contactBookList,.student-parent-app #olderContactBook,.student-parent-app #contactBookList *{font-size:15px}
-@media(max-width:350px){.student-parent-app .portal-shell{padding-inline:10px}.student-parent-app #studentSelectField label{display:none}.student-parent-app #addStudentBinding{font-size:12px}}
+@media(max-width:350px){.student-parent-app .portal-shell{padding-inline:10px}.student-parent-app #studentSelectField label{display:none}}

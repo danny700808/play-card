@@ -172,6 +172,36 @@ test('verified Email, dual and LINE use three slots total with isolated OTP and 
   assert.equal(h.sessions.length,3);
   await assert.rejects(h.call('invite'),/3 人/);
 });
+test('a parent verifies each child separately with the same login, even across teachers',async()=>{
+  for (const mode of ['line','email','both']) for (const teacherId of ['teacher','another']) {
+    const h=await invited('測試甲');
+    const accept=async request=>{
+      if (mode==='line') return h.run(request);
+      const challenge=await h.run(request);
+      return h.run(h.verify(request,challenge));
+    };
+    await accept(h.params(mode));
+    const second=await h.call('invite',{studentId:'s2'},{
+      session:{teacherId},roster:[{id:'s2',name:'測試乙',subjectIds:['b']}]
+    });
+    h.deps.mirrorProfilesByIds=async(_type,ids)=>{
+      assert.deepEqual(ids,['s2']);
+      return [{id:'s2',name:'測試乙',active:true}];
+    };
+    h.deps.checkInvitingTeacher=async(t,s)=>assert.deepEqual([t,s],[teacherId,'s2']);
+    h.run=createStudentInvitation(h.deps);
+    const request=h.params(mode,second);
+    await assert.rejects(accept(request),/姓名/);
+    assert.deepEqual(h.bindings().map(b=>b.studentId),['s']);
+    await accept({...request,name:'測試乙'});
+    assert.deepEqual(h.bindings().map(b=>b.studentId),['s','s2']);
+    assert.equal(h.sessions.length,2);
+    assert.ok(h.sessions[0].authAccountId);
+    assert.equal(h.sessions[0].authAccountId,h.sessions[1].authAccountId);
+    assert.equal(h.sessions[0].lineUserId,h.sessions[1].lineUserId);
+    assert.equal((await h.call('detail')).count,1);
+  }
+});
 test('wrong full name locks the same invitation across all choices after five failures',async()=>{
   const h=await invited();
   for(const mode of ['line','email','both','email','line']){
