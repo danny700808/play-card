@@ -8,9 +8,9 @@
   <link rel="stylesheet" href="course-portal.css?v=20260731-final-rules-v1">
   <link rel="stylesheet" href="portal-clean-ui-v1.css?v=20260730-student-phone-v1">
   <link rel="stylesheet" href="student-parent-layout.css?v=20260910-compact-nav-v1">
-  <link rel="stylesheet" href="student-navigation.css?v=20260910-tab-colors-v1">
+  <link rel="stylesheet" href="student-navigation.css?v=20261217-merged-1">
   <link rel="stylesheet" href="student-class-pass.css?v=20261217-pass-2">
-  <link rel="stylesheet" href="student-pass-tabs.css?v=20261217-review-1">
+  <link rel="stylesheet" href="student-pass-tabs.css?v=20261217-merged-1">
   <link rel="stylesheet" href="student-payment.css?v=20261217-3">
 </head>
 <body class="clean-portal-ui student-parent-app">
@@ -39,7 +39,7 @@
         <button class="btn active" type="button" data-tab="courses"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v16H3z M3 9h18 M8 9v11 M12 13h5 M12 16h4"/></svg><span>課程與學費</span></button>
         <button class="btn" type="button" data-tab="contact"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6C8 3 4 4 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14 M6 9l2 .4 M16 10l2-.4"/></svg><span>課堂聯絡簿</span></button>
         <a class="btn soft" href="room-booking.html?from=student"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 21h18 M5 21V5l10-2v18 M15 7h4v14 M11 12v1"/></svg><span>租用教室</span></a>
-        <button class="btn" type="button" data-tab="reminders"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 17c2-2 2-4 2-7a6 6 0 0 1 12 0c0 3 0 5 2 7H4z M10 20q2 2 4 0 M12 4V2"/></svg><span>LINE 提醒</span></button><button class="btn" type="button" id="unbindSelf"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 20v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2 M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M16 4a4 4 0 0 1 0 7 M18 14a5 5 0 0 1 4 5v1"/></svg><span>綁定申請</span></button>
+        <button class="btn" type="button" data-tab="reminders"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 17c2-2 2-4 2-7a6 6 0 0 1 12 0c0 3 0 5 2 7H4z M10 20q2 2 4 0 M12 4V2"/></svg><span>提醒與綁定</span></button>
       </nav>
 
       <section class="tab-panel" data-panel="courses">
@@ -58,15 +58,22 @@
         <div class="section-title"><div><h2>課堂聯絡簿</h2><p class="muted">老師上課後留下的內容與照片，僅供已綁定家長查看。</p></div></div>
         <div class="list" id="contactBookList"></div><button class="btn" type="button" id="olderContactBook" hidden>查看更早的聯絡簿</button>
       </section>
-      <section class="card tab-panel hidden student-sensitive" data-panel="reminders">
-        <div class="section-title"><div><h2>LINE 提醒</h2><p class="muted">提醒設定只適用於您目前的帳號。</p></div></div>
-        <div class="binding-management"><button class="btn" type="button" id="manageBindings" aria-expanded="false" aria-controls="bindingAccounts">誰可以查看我的資料</button><div id="bindingAccounts" class="stack hidden"></div></div>
-        <form class="stack" id="reminderForm">
-          <label class="switch-row"><span><strong>聯絡簿提醒</strong><small class="muted">老師新增聯絡簿內容時通知</small></span><input type="checkbox" name="reminderContactBook" checked></label>
-          <label class="switch-row"><span><strong>未繳費提醒</strong><small class="muted">當天有課且本期尚未繳清時，早上 9 點提醒</small></span><input type="checkbox" name="reminderPayment" checked></label>
-          <label class="switch-row"><span><strong>隱藏租用教室</strong><small class="muted">隱藏這位學生的底部選項，取消勾選即可恢復。</small></span><input type="checkbox" name="hideRental"></label>
-          <div class="parent-submit-area"><button class="btn primary" type="submit">儲存設定</button></div>
-        </form>
+      <section class="tab-panel hidden student-sensitive" data-panel="reminders">
+        <section class="card student-setting" aria-labelledby="remindersTitle">
+          <h2 id="remindersTitle"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 17c2-2 2-4 2-7a6 6 0 0 1 12 0c0 3 0 5 2 7H4z M10 20q2 2 4 0 M12 4V2"/></svg>LINE 提醒</h2>
+          <form class="stack" id="reminderForm">
+            <label class="switch-row"><span><strong>聯絡簿提醒</strong><small class="muted">老師新增聯絡簿內容時通知</small></span><input type="checkbox" name="reminderContactBook" checked></label>
+            <label class="switch-row"><span><strong>未繳費提醒</strong><small class="muted">當天有課且本期尚未繳清時，早上 9 點提醒</small></span><input type="checkbox" name="reminderPayment" checked></label>
+            <label class="switch-row rental-visibility"><span><strong>隱藏租用教室</strong><small class="muted">取消勾選即可恢復底部選項</small></span><input type="checkbox" name="hideRental"></label>
+            <div class="parent-submit-area"><button class="btn primary" type="submit">儲存設定</button></div>
+          </form>
+        </section>
+        <section class="card student-setting" id="bindingRequests" aria-labelledby="bindingTitle">
+          <h2 id="bindingTitle"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 20v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2 M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M16 4a4 4 0 0 1 0 7 M18 14a5 5 0 0 1 4 5v1"/></svg>綁定申請</h2>
+          <p>誰可以查看我的資料？綁定變更須經老師審核。</p>
+          <button class="btn" type="button" id="manageBindings" aria-expanded="false" aria-controls="bindingAccounts">查看綁定帳號與申請變更</button>
+          <div id="bindingAccounts" class="stack hidden"></div>
+        </section>
       </section>
     </section>
 
@@ -499,6 +506,7 @@
       accountsHost.classList.add('hidden');
       accountsHost.replaceChildren();
       manageBindings.setAttribute('aria-expanded','false');
+      manageBindings.textContent='查看綁定帳號與申請變更';
     }
     async function showBindingAccounts() {
       const owner=studentId, version=++accountView;
@@ -508,6 +516,7 @@
       const teacherLabel=t=>P.escapeHtml((t.teacherName||'').replace(/老師$/,'')+'老師');
       const esc=P.escapeHtml;
       manageBindings.setAttribute('aria-expanded','true');
+      manageBindings.textContent='收合綁定帳號';
       accountsHost.classList.remove('hidden');
       accountsHost.textContent='正在讀取帳號…';
       try {
@@ -577,7 +586,7 @@
       }catch(error){if(current())accountsHost.textContent=error.message;}
     }
     manageBindings.addEventListener('click',()=>{
-      if(accountsHost.classList.contains('hidden'))showBindingAccounts();
+      if(accountsHost.classList.contains('hidden')) expandBindingRequests();
       else closeAccounts();
     });
 
@@ -761,7 +770,7 @@
       } catch (error) { if (version === paymentVersion) P.toast(error.message, 'error'); }
       finally { reporting=false; payEl('checkoutBack').disabled=false; P.loading(button, false); }
     });
-    const tabNames = {courses:'數位上課證',contact:'課堂聯絡簿',reminders:'提醒與帳號'};
+    const tabNames = {courses:'數位上課證',contact:'課堂聯絡簿',reminders:'提醒與綁定'};
     document.querySelectorAll('[data-tab]').forEach((button) => button.addEventListener('click', () => {
       closeTuitionPayment();
       document.querySelectorAll('[data-tab]').forEach((node) => node.classList.toggle('active', node === button));
@@ -792,13 +801,14 @@
       } catch (error) { P.toast(error.message, 'error'); }
       finally { P.loading(button, false); }
     });
-    function openBindingRequests() {
+    async function expandBindingRequests() {
       if(!studentId || !data)return;
-      document.querySelector('[data-tab="reminders"]').click();
-      if(accountsHost.classList.contains('hidden')) showBindingAccounts();
-      manageBindings.scrollIntoView({block:'start'});
+      const owner = studentId;
+      await showBindingAccounts();
+      if(owner===studentId && !accountsHost.classList.contains('hidden') && document.querySelector('[data-tab=reminders].active')) {
+        document.getElementById('bindingRequests').scrollIntoView({block:'start'});
+      }
     }
-    document.getElementById('unbindSelf').addEventListener('click', openBindingRequests);
 
     window.addEventListener('pagehide', () => appView.classList.add('hidden'));
     window.addEventListener('pageshow', event => {
@@ -815,7 +825,11 @@
           const params = new URLSearchParams(location.search);
           await load(params.get('studentId') || '');
           if (!data || !studentId) return;
-          if (params.get('action') === 'unbind' && params.get('studentId') === studentId) { history.replaceState(null, '', location.pathname + '?studentId=' + encodeURIComponent(studentId)); openBindingRequests(); }
+          if (params.get('action') === 'unbind' && (!params.get('studentId') || params.get('studentId') === studentId)) {
+            history.replaceState(null, '', location.pathname + '?tab=reminders&studentId=' + encodeURIComponent(studentId));
+            document.querySelector('[data-tab="reminders"]').click();
+            expandBindingRequests();
+          }
           if (params.get('return') === 'room-booking.html') {
             location.href = `room-booking.html?from=student&studentId=${encodeURIComponent(studentId)}`;
           }

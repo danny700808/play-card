@@ -208,11 +208,12 @@ assert(studentPortal.includes('id="tuitionReceiptFile"'), '學生入口缺少匯
 assert(studentPortal.includes('28881010149129'), '學生入口缺少既有台新銀行帳號 fallback');
 assert(studentPortal.includes('coursePortalStudentSubmitTuitionPayment'), '學生繳費資料未連接後端');
 assert(studentPortal.includes('data-tab="contact"'), '學生入口缺少課堂聯絡簿入口');
-assert(studentPortal.includes('課程與學費') && studentPortal.includes('租用教室') && studentPortal.includes('LINE 提醒'), '學生底部入口不完整');
+assert(studentPortal.includes('課程與學費') && studentPortal.includes('租用教室') && studentPortal.includes('提醒與綁定'), '學生底部入口不完整');
 assert(studentPass.includes('繳費紀錄') && studentPortal.includes('payload.minDate'));
 assert(studentPass.includes('老師簽到') && studentPass.includes('補簽到') && !studentPass.includes('未使用'));
 assert(studentPortal.includes('studentSwitcher') && studentPortal.includes('data.students.length <= 1'), '只有一位學生時仍顯示不必要的學生切換');
-assert(studentPortal.includes('student-bottom-tabs') && studentPortal.includes('student-pass-tabs.css') && studentPortal.includes('id="unbindSelf"'));
+assert(studentPortal.includes('student-bottom-tabs') && studentPortal.includes('student-pass-tabs.css') && studentPortal.includes('提醒與綁定'));
+assert(studentPortal.includes('id="bindingRequests"') && !studentPortal.includes('id="unbindSelf"'));
 assert(studentPortal.includes('coursePortalStudentContactBookImage'), '學生入口無法安全查看聯絡簿照片');
 assert(studentPortal.includes('newSystemPeriodNumber(row)'), '學生繳費視窗沒有換算新系統期數');
 assert(!studentPortal.includes('第 ${Number(row.nextPeriodNo || 0)} 期'), '學生繳費視窗仍直接顯示舊系統原始期數');

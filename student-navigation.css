@@ -1,19 +1,32 @@
 /* Shared student navigation, including the student rental entry. */
 .student-parent-app .student-bottom-tabs .btn:not(.danger),.student-rental-mode .student-bottom-tabs .btn:not(.danger){background:#fff;color:var(--ink);border-color:var(--line);font-family:inherit}
 .student-parent-app .student-bottom-tabs .btn.active:not(.danger),.student-rental-mode .student-bottom-tabs .btn.active:not(.danger){background:var(--ink);color:#fff;border-color:var(--ink)}
-.student-parent-app .student-bottom-tabs,.student-rental-mode .student-bottom-tabs{position:fixed;z-index:20;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin:0;padding:8px max(8px,env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left));background:rgba(255,255,255,.98);border-top:1px solid var(--line);box-sizing:border-box}
+.student-parent-app .student-bottom-tabs,.student-rental-mode .student-bottom-tabs{position:fixed;z-index:20;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:0;padding:8px max(8px,env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left));background:rgba(255,255,255,.98);border-top:1px solid var(--line);box-sizing:border-box}
 .student-parent-app .student-bottom-tabs .btn,.student-rental-mode .student-bottom-tabs .btn{display:flex;align-items:center;justify-content:center;min-width:0;min-height:54px;height:auto;padding:8px 3px;font-size:13px;font-weight:700;line-height:1.4;text-align:center;white-space:normal;text-decoration:none;box-sizing:border-box}
 .student-parent-app .portal-shell,.student-rental-mode .portal-shell{padding-bottom:calc(100px + env(safe-area-inset-bottom))}
 .student-parent-app .student-bottom-tabs+.tab-panel{margin-bottom:0}
-.student-parent-app #reminderForm{gap:10px}
+.student-parent-app .student-setting.card{padding:16px;margin:0;border:1px solid #cdded6;border-radius:14px}
+.student-parent-app .student-setting + .student-setting{margin-top:14px;scroll-margin-top:14px}
+.student-parent-app .student-setting h2{display:flex;align-items:center;gap:8px;font-size:18px;line-height:1.4;color:#174d39;margin:0 0 10px}
+.student-setting h2 svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.student-parent-app #bindingRequests p{font-size:14px;line-height:1.55;margin:0 0 12px;color:#465f55}
+.student-parent-app #reminderForm{gap:8px}
 .student-parent-app #reminderForm .switch-row{padding:12px;min-height:66px;gap:12px}
 .student-parent-app #reminderForm .switch-row strong{font-size:16px}
 .student-parent-app #reminderForm .switch-row small{font-size:13px;margin-top:3px;line-height:1.45}
-.student-parent-app #reminderForm .parent-submit-area{margin-top:0;padding-top:10px}
+.student-parent-app #reminderForm .parent-submit-area{margin-top:4px;padding-top:0;border:0}
 .student-parent-app #reminderForm .parent-submit-area .btn{min-height:48px;padding:10px 14px}
-.student-parent-app .binding-management{padding-bottom:12px;margin-bottom:12px}
-.student-parent-app .binding-management>p{margin:8px 0 0;font-size:13px;line-height:1.5}
-.student-parent-app #manageBindings{min-height:46px;padding:10px 14px;font-size:15px}
+.student-parent-app #reminderForm .rental-visibility{background:#f5f8f6}
+.student-parent-app #manageBindings{min-height:46px;padding:10px 14px;font-size:15px;color:#14583f;border-color:#96bca9;background:#f3faf6}
+.student-parent-app #bindingRequests #bindingAccounts [role=status]{color:#963924;margin:0}
+@media(max-width:360px),(max-height:720px){
+  .student-parent-app .student-setting.card{padding:10px 12px}
+  .student-parent-app .student-setting + .student-setting{margin-top:10px}
+  .student-parent-app .student-setting h2,.student-parent-app #bindingRequests p{margin-bottom:6px}
+  .student-parent-app #reminderForm{gap:5px}
+  .student-parent-app #reminderForm .switch-row{padding:6px 10px;min-height:56px}
+  .student-parent-app #reminderForm .parent-submit-area{margin-top:2px}
+}
 .student-parent-app .reminder-help{font-size:13px;line-height:1.5;margin:0}
 .student-parent-app .binding-account{padding:12px;gap:10px}
 .student-parent-app .binding-account .btn{min-height:46px;padding:10px 14px}
