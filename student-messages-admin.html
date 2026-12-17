@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="robots" content="noindex,nofollow">
+  <title>學生與家長留言｜柚子樂器</title>
+  <link rel="stylesheet" href="student-messages.css?v=20261217-1">
+</head>
+<body class="msg-admin">
+  <main class="yz-messages">
+    <header class="msg-row">
+      <img src="yuzu-logo-green.png" alt="柚子樂器" width="108">
+      <a href="portal.html#course-students">返回營運中心</a>
+    </header>
+    <div class="msg-row"><h1>學生與家長留言</h1><button type="button" class="msg-refresh">重新整理</button></div>
+    <div class="msg-filters" role="group" aria-label="篩選留言">
+      <button type="button" data-status="pending" aria-pressed="true">待回覆</button>
+      <button type="button" data-status="answered" aria-pressed="false">已回覆</button>
+    </div>
+    <p class="msg-result" role="status"></p>
+    <div class="msg-list"></div>
+    <p class="msg-progress" role="status">正在確認主管權限…</p>
+    <button type="button" class="msg-more" hidden>查看更早的留言</button>
+  </main>
+  <script src="config.js?v=20260919-taiwan-storage-v3"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-functions-compat.js"></script>
+  <script src="manager-auth.js?v=20261024-session-stability-v1"></script>
+  <script src="course-portal-common.js?v=20260919-taiwan-v2"></script>
+  <script src="student-messages.js?v=20261217-1"></script>
+  <script>StudentMessages.manager();</script>
+</body>
+</html>

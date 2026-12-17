@@ -8,10 +8,11 @@
   <link rel="stylesheet" href="course-portal.css?v=20260731-final-rules-v1">
   <link rel="stylesheet" href="portal-clean-ui-v1.css?v=20260730-student-phone-v1">
   <link rel="stylesheet" href="student-parent-layout.css?v=20260910-compact-nav-v1">
-  <link rel="stylesheet" href="student-navigation.css?v=20261217-merged-1">
+  <link rel="stylesheet" href="student-navigation.css?v=20261217-messages-1">
   <link rel="stylesheet" href="student-class-pass.css?v=20261217-pass-2">
-  <link rel="stylesheet" href="student-pass-tabs.css?v=20261217-merged-1">
+  <link rel="stylesheet" href="student-pass-tabs.css?v=20261217-messages-1">
   <link rel="stylesheet" href="student-payment.css?v=20261217-3">
+  <link rel="stylesheet" href="student-messages.css?v=20261217-1">
 </head>
 <body class="clean-portal-ui student-parent-app">
   <main class="portal-shell">
@@ -40,6 +41,7 @@
         <button class="btn" type="button" data-tab="contact"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6C8 3 4 4 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14 M6 9l2 .4 M16 10l2-.4"/></svg><span>課堂聯絡簿</span></button>
         <a class="btn soft" href="room-booking.html?from=student"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 21h18 M5 21V5l10-2v18 M15 7h4v14 M11 12v1"/></svg><span>租用教室</span></a>
         <button class="btn" type="button" data-tab="reminders"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 17c2-2 2-4 2-7a6 6 0 0 1 12 0c0 3 0 5 2 7H4z M10 20q2 2 4 0 M12 4V2"/></svg><span>提醒與綁定</span></button>
+        <button class="btn" type="button" data-tab="messages"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M19 3H5a3 3 0 0 0-3 3v9a3 3 0 0 0 3 3h2v4l5-4h7a3 3 0 0 0 3-3V6a3 3 0 0 0-3-3Z"/><path d="M7 9h10M7 13h6"/></svg><span>留言給柚子</span></button>
       </nav>
 
       <section class="tab-panel" data-panel="courses">
@@ -73,6 +75,32 @@
           <p>誰可以查看我的資料？綁定變更須經老師審核。</p>
           <button class="btn" type="button" id="manageBindings" aria-expanded="false" aria-controls="bindingAccounts">查看綁定帳號與申請變更</button>
           <div id="bindingAccounts" class="stack hidden"></div>
+        </section>
+      </section>
+      <section class="tab-panel hidden student-sensitive yz-messages" data-panel="messages" aria-label="留言給柚子">
+        <form id="messageForm" class="msg-card">
+          <h2><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M19 3H5a3 3 0 0 0-3 3v9a3 3 0 0 0 3 3h2v4l5-4h7a3 3 0 0 0 3-3V6a3 3 0 0 0-3-3Z"/><path d="M7 9h10M7 13h6"/></svg>留言給柚子樂器</h2>
+          <div class="msg-row"><p id="messageSender" class="msg-muted">正在確認留言帳號…</p><button id="messageJump" type="button" hidden>查看回覆 ↓</button></div>
+          <fieldset class="msg-topics">
+            <legend>想詢問什麼？</legend>
+            <label><input type="radio" name="topic" value="沒收到通知" required><span>沒收到通知</span></label>
+            <label><input type="radio" name="topic" value="操作問題" required><span>操作問題</span></label>
+            <label><input type="radio" name="topic" value="課程與調課" required><span>課程與調課</span></label>
+            <label><input type="radio" name="topic" value="學費與繳款" required><span>學費與繳款</span></label>
+            <label><input type="radio" name="topic" value="帳號綁定" required><span>帳號綁定</span></label>
+            <label><input type="radio" name="topic" value="其他問題" required><span>其他問題</span></label>
+          </fieldset>
+          <div class="msg-row"><label for="messageText">問題描述</label><span class="msg-muted" id="messageLength">0 / 1000</span></div>
+          <textarea id="messageText" name="body" rows="4" maxlength="1000" required placeholder="例如，老師調課後，我沒有收到 LINE 提醒。"></textarea>
+          <p id="messageHint" class="msg-muted">門市人員會在這裡回覆您。請勿填寫密碼或驗證碼。</p>
+          <button type="submit" class="msg-primary" disabled>送出留言</button>
+          <p class="msg-result" id="messageResult" role="status"></p>
+        </form>
+        <section class="msg-history" aria-labelledby="messageHistoryTitle">
+          <div class="msg-row"><h2 id="messageHistoryTitle">我的留言與回覆</h2><button type="button" class="msg-refresh">重新整理</button></div>
+          <div class="msg-list"></div>
+          <p class="msg-progress" role="status"></p>
+          <button type="button" class="msg-more" hidden>查看更早的留言</button>
         </section>
       </section>
     </section>
@@ -151,6 +179,7 @@
 <script src="course-lesson-units.js?v=20261009-duration-v1"></script>
   <script src="student-class-pass.js?v=20261217-review-1"></script>
   <script src="course-portal-common.js?v=20261009-duration-v1"></script>
+  <script src="student-messages.js?v=20261217-1"></script>
   <script>
   (function () {
     const P = window.CoursePortal;
@@ -158,6 +187,12 @@
     let data = null;
     let studentId = '';
     let studentLoadVersion = 0;
+    const mailbox = window.StudentMessages?.student();
+    function openMessages() {
+      if (!studentId || !document.querySelector('[data-tab=messages].active')) return;
+      if (mailbox) mailbox.open(studentId,token);
+      else document.getElementById('messageSender').textContent='留言功能未載入，請重新整理頁面。';
+    }
     let contactVersion = 0;
     let contactFromDate = '';
     let contactLoaded = false;
@@ -592,6 +627,7 @@
 
     async function load(requested) {
       const version = ++studentLoadVersion;
+      mailbox?.reset();
       pendingStudentId = requested || '';
       closeTuitionPayment();
       if (studentId !== requested) selectedPaymentSubjectId = '';
@@ -618,6 +654,7 @@
         document.getElementById('studentIdentityField').classList.toggle('hidden', data.students.length > 1);
         render(version);
         showBound(true);
+        openMessages();
         if (document.querySelector('[data-tab="contact"]').classList.contains('active')) loadContactBook();
       } catch (error) {
         if (version !== studentLoadVersion) return;
@@ -770,7 +807,7 @@
       } catch (error) { if (version === paymentVersion) P.toast(error.message, 'error'); }
       finally { reporting=false; payEl('checkoutBack').disabled=false; P.loading(button, false); }
     });
-    const tabNames = {courses:'數位上課證',contact:'課堂聯絡簿',reminders:'提醒與綁定'};
+    const tabNames = {courses:'數位上課證',contact:'課堂聯絡簿',reminders:'提醒與綁定',messages:'留言給柚子'};
     document.querySelectorAll('[data-tab]').forEach((button) => button.addEventListener('click', () => {
       closeTuitionPayment();
       document.querySelectorAll('[data-tab]').forEach((node) => node.classList.toggle('active', node === button));
@@ -778,6 +815,7 @@
       document.getElementById('passTitle').textContent = tabNames[button.dataset.tab];
       document.querySelectorAll('[data-tab]').forEach(node=>node.setAttribute('aria-current',node===button?'page':'false'));
       if (button.dataset.tab === 'contact' && !contactLoaded) loadContactBook();
+      if (button.dataset.tab === 'messages') openMessages();
       if (button.dataset.tab === 'courses') {
         refreshPendingPass();
         refreshUpcoming();
@@ -819,7 +857,7 @@
       try {
         const requestedTab = new URLSearchParams(location.search).get('tab');
         document.querySelector('[data-tab=courses]').setAttribute('aria-current','page');
-        if (['courses','contact','reminders'].includes(requestedTab)) document.querySelector(`[data-tab="${requestedTab}"]`).click();
+        if (['courses','contact','reminders','messages'].includes(requestedTab)) document.querySelector(`[data-tab="${requestedTab}"]`).click();
         token = await P.exchangeAccess('student');
         if (token) {
           const params = new URLSearchParams(location.search);

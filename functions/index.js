@@ -50,6 +50,8 @@ registerInjiaoyunManualSync(exports);
 registerInjiaoyunEducationPreview(exports);
 registerInjiaoyunEducationMirror(exports);
 registerCoursePortal(exports, {
+  queueManager:queueManagerNotification,
+  requireManager:req=>requireHttpManager(req),
   pushLineMessage,
   sendEmail: sendEmailViaGmail,
   teacherWorkPendingCounts: pendingCountsForIdentity

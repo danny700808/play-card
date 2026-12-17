@@ -14611,6 +14611,10 @@ function registerCoursePortal(exportsObject, helpers = {}) {
   exportsObject.coursePortalAdminBonusRequests = callable(async (data,request)=>{assertAdminPin(request);return adminBonusRequests();},{secrets:[ADMIN_PIN]});
   exportsObject.coursePortalAdminApproveBonus = callable(async (data,request)=>{assertAdminPin(request);return adminApproveBonus(data);},{secrets:[ADMIN_PIN]});
   exportsObject.coursePortalStudentBindingAccounts = callable(studentBindingAccounts);
+  exportsObject.coursePortalStudentMessages = callable(require('./studentMessages').createStudentMessages({
+    db,FieldValue,requireSession,bindingsFor:activeStudentBindingsForSession,
+    requireManager:helpers.requireManager,queueManager:helpers.queueManager,maskedEmail,portalBase:PORTAL_BASE
+  }),{region:'asia-east1'});
   exportsObject.coursePortalUpdateStudentReminder = callable(updateStudentReminder);
   exportsObject.coursePortalAdminData = callable(async (data, request) => {
     assertAdminPin(request);

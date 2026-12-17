@@ -1,0 +1,49 @@
+.msg-admin{margin:0;background:#f3f7f4;color:#193a30;font-family:system-ui,"Microsoft JhengHei",sans-serif}
+.msg-admin .yz-messages{max-width:720px;margin:auto;padding:12px 16px 54px}
+.msg-admin header{padding:8px 0 14px;border-bottom:1px solid #d2dfd7;margin-bottom:16px}
+.msg-admin header a{color:#1c6b56;text-decoration:none;font-size:15px;font-weight:650}
+.msg-admin h1{font-size:clamp(20px,4.7vw,26px);margin:0}
+.yz-messages,.yz-messages *{box-sizing:border-box;min-width:0}
+.yz-messages{font-size:16px;line-height:1.55;color:#193a30;overflow-wrap:anywhere}
+.yz-messages [hidden]{display:none!important}
+.yz-messages .msg-card{background:#fff;padding:16px;border:1px solid #cdded6;border-radius:14px;display:grid;gap:10px;margin:0}
+.yz-messages h2{margin:0;display:flex;gap:8px;align-items:center;font-size:18px;line-height:1.45;color:#184f3c;font-weight:750}
+.yz-messages svg{width:21px;height:21px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.yz-messages button,.yz-messages textarea{font:inherit;line-height:1.5}
+.yz-messages button{cursor:pointer;border:1px solid #aacbbb;background:white;color:#185e48;font-size:15px;font-weight:650;border-radius:10px;padding:8px 14px;min-height:44px;margin:0}
+.yz-messages .msg-primary{width:100%;border:0;background:#197058;color:white;font-size:17px;min-height:47px}
+.yz-messages button:disabled{cursor:wait;opacity:.65}
+.yz-messages .msg-row{display:flex;gap:8px;align-items:center;justify-content:space-between}
+.yz-messages p{margin:0;line-height:1.6}
+.yz-messages .msg-muted,.yz-messages .msg-progress{font-size:14px;color:#50695f;line-height:1.55}
+.yz-messages .msg-topics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;border:0;margin:3px 0 4px;padding:0}
+.yz-messages legend,.yz-messages label{font-size:16px;line-height:1.5;font-weight:700;margin:0;color:inherit}
+.yz-messages legend{padding:0 0 8px}
+.yz-messages .msg-topics label{position:relative;cursor:pointer}
+.yz-messages .msg-topics input{position:absolute;width:1px;height:1px;pointer-events:none;opacity:0;left:50%;top:50%;margin:0}
+.yz-messages .msg-topics span{display:flex;justify-content:center;align-items:center;min-height:42px;height:100%;font-size:clamp(13px,3.85vw,16px);font-weight:600;border-radius:9px;border:1px solid #c5d8ce;background:#fafcfb;letter-spacing:0}
+.yz-messages .msg-topics input:checked+span,.yz-messages .msg-filters [aria-pressed=true]{color:#11543b;background:#e1f3e9;border-color:#18715a;box-shadow:inset 0 0 0 1px #18715a;font-weight:750}
+.yz-messages .msg-topics input:focus-visible+span,.yz-messages textarea:focus-visible,.yz-messages button:focus-visible{outline:2px solid #29785c;outline-offset:2px}
+.yz-messages textarea{width:100%;height:auto;resize:vertical;border:1px solid #adcbba;border-radius:10px;font-size:16px;color:#173a2d;font-weight:400;background:white;padding:10px 12px;display:block;scroll-margin-block:72px 110px}
+.yz-messages textarea::placeholder{color:#6d7f77}
+.yz-messages .msg-history{margin-top:14px}
+.yz-messages .msg-list{display:grid;gap:12px;margin-top:6px}
+.yz-messages .msg-refresh{font-size:14px;border:0;padding:6px;background:none;white-space:nowrap}
+.yz-messages .msg-badge{color:#865116;font-size:14px;border-radius:8px;font-weight:650;padding:3px 10px;background:#fff4d8}
+.yz-messages .msg-badge.answered{color:#195940;background:#e1f3e9}
+.yz-messages .msg-body{white-space:pre-wrap;font-size:16px;color:#17392d;user-select:text}
+.yz-messages .msg-answer{display:grid;gap:6px;padding:12px;border-radius:10px;background:#f0f7f3;color:#1b694d}
+.yz-messages .msg-response{display:grid;gap:10px;padding-top:12px;border-top:1px solid #dce6e0}
+.yz-messages .msg-response textarea{margin-top:6px}
+.yz-messages .msg-more{display:block;margin:14px auto}
+.yz-messages .msg-result{color:#145f49;font-size:15px;background:#e7f5ee;border-radius:10px;padding:10px 12px}
+.yz-messages .msg-progress{padding:8px 0}
+.yz-messages .msg-result:empty,.yz-messages .msg-progress:empty{display:none}
+.yz-messages .msg-error{color:#9d382a;background:#fff5f0}
+.yz-messages .msg-filters{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0}
+.msg-admin .msg-primary{width:max-content;max-width:100%;justify-self:end}
+.msg-admin .msg-list{margin-top:14px}
+@media(max-width:360px){.yz-messages .msg-card{padding:12px}.yz-messages .msg-topics{gap:5px}}
+@media(min-width:700px){.msg-admin .msg-card{padding:22px}.msg-admin .yz-messages{padding-top:24px}}
+.yz-messages #messageJump{min-height:38px;padding:5px 6px;color:#16634b;background:#f1f8f4;border:1px solid #cadfd3;font-size:14px;white-space:nowrap}
+.yz-messages .msg-history{scroll-margin-top:14px}
