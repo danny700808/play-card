@@ -1,9 +1,10 @@
 const fs=require('fs'),path=require('path'),assert=require('node:assert/strict');
-const {webkit}=require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const {webkit,chromium}=require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const root=process.cwd();
 (async()=>{
- const browser=await webkit.launch({headless:true});
+ const browser=process.env.EDGE_TEST_PATH?await chromium.launch({headless:true,executablePath:process.env.EDGE_TEST_PATH}):await webkit.launch({headless:true});
  const page=await browser.newPage({viewport:{width:390,height:844}});const errors=[];
+ page.setDefaultTimeout(5000);
  page.on('pageerror',e=>errors.push(e.message));
  await page.route('**/*',route=>{
   const u=new URL(route.request().url());const file=path.join(root,u.pathname.slice(1));
@@ -28,16 +29,22 @@ const root=process.cwd();
    }};
  });
  // Shared view must exist before the inline boot code.
- await page.addInitScript({content:fs.readFileSync(path.join(root,'course-history-view.js'),'utf8')});
+ await page.addInitScript({content:['course-lesson-units.js','student-class-pass.js'].map(f=>fs.readFileSync(path.join(root,f),'utf8')).join('\n')});
  await page.goto('http://portal.test/student-course-portal.html');
  await page.locator('#appView').waitFor({state:'visible'});
  assert.match(await page.locator('#upcomingCourseList').textContent(),/2026-09-12/);
  assert.equal(await page.evaluate(()=>calls.filter(x=>x.section==='contact').length),0);
  assert.equal(await page.evaluate(()=>historyResolvers.length),1);
  await page.evaluate(()=>historyResolvers.shift()({subjects:[{id:'p',name:'鋼琴'}],periods:[{id:'period',subjectId:'p',subjectName:'鋼琴',teacherName:'測試老師甲',periodNo:3,lessonCount:4,usedCount:1,expectedAmount:3000,paidAmount:0,outstandingAmount:3000,transactions:[]}],lessons:[{periodId:'period',date:'2026-09-01',status:'attended'}],tuitionPayment:{requests:[{id:'due',studentId:'a',subjectId:'p',targetPeriodId:'period',status:'payment_due',active:true,expectedAmount:3000}]}}));
- await page.locator('.period-card').waitFor();
- assert.equal(await page.locator('.lesson-slot').count(),4);
- assert.match(await page.locator('.period-card-title').textContent(),/測試老師甲/);
+ await page.locator('.yc-term').waitFor();
+ assert.equal(await page.locator('.yc-term tbody tr').count(),4);
+ assert.equal(await page.locator('.yc-sig').first().textContent(),'簽到');
+ assert.equal(await page.locator('.yc-day').first().textContent(),'2026年9月1日');
+ assert.equal(await page.locator('.yc-sig').last().textContent(),'');
+ assert.equal(await page.locator('.yc-day').last().textContent(),'');
+ assert.match(await page.locator('.yc-mark').textContent(),/馬上繳費/);
+ assert.equal(await page.locator('.yc-paid').textContent(),'');
+ await page.screenshot({path:path.join(root,'../mobile-pass.png')});
  assert.equal(await page.locator('#studentTeacherContact').count(),0);
  assert.equal(await page.locator('#sessionLoading p').count(),0);
  assert((await page.locator('.student-bottom-tabs .btn').first().boundingBox()).height>=54);
@@ -98,7 +105,7 @@ const root=process.cwd();
  const overflow=await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1);
  assert.equal(overflow,false);
  await page.screenshot({path:path.join(root,'../portal-loading-mobile.png'),fullPage:true});
- console.log(JSON.stringify({webkitMobile:true,largeControls:true,onsiteNeverSubmits:true,defaultReminders:true,savedOptOutPreserved:true,accountSources:true,peerRemovalConfirmed:true,overflow,errors}));
+ console.log(JSON.stringify({engine:browser.browserType().name(),largeControls:true,onsiteNeverSubmits:true,defaultReminders:true,savedOptOutPreserved:true,accountSources:true,peerRemovalConfirmed:true,overflow,errors}));
  await page.goto('http://portal.test/room-booking.html?from=student&studentId=b');
  const rentalSource=fs.readFileSync(path.join(root,'room-booking-v2.js'),'utf8');
  const navFunction=rentalSource.slice(rentalSource.indexOf('  function updateStudentRentalNavigation()'),rentalSource.indexOf('  function showBooking('));

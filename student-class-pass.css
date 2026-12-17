@@ -1,0 +1,68 @@
+.yc-ledger{--yc-fee:#fff1cf;--yc-fee-type:#694217;--yc-paper:#fffefa;--yc-tint:#e6f1e9;--yc-line:#9db3a7;--yc-outer:#789886;--yc-type:#1d382e;--yc-call:#166048;--yc-ming:"Songti TC","Noto Serif TC","PMingLiU","MingLiU",serif;container-type:inline-size;display:grid;gap:10px;grid-template-columns:minmax(0,1fr);font:15px/1.35 "PingFang TC","Microsoft JhengHei",sans-serif;color:var(--yc-type);font-variant-numeric:tabular-nums;width:100%;text-align:center}
+.yc-ledger *{box-sizing:border-box}
+.yc-ledger table{border:1px solid var(--yc-outer);border-spacing:0;table-layout:fixed;border-collapse:separate;background:var(--yc-paper);width:100%;font:inherit;text-align:center;margin:0}
+.yc-ledger col:nth-child(1){width:22%}
+.yc-ledger col:nth-child(2){width:46%}
+.yc-ledger col:nth-child(3){width:32%}
+.yc-ledger table tr,.yc-ledger table th,.yc-ledger table td{background:none;color:inherit;vertical-align:middle;text-align:center}
+.yc-ledger table th,.yc-ledger table td{border:0;border-top:1px solid var(--yc-line);padding:2px 1px;height:30px}
+.yc-ledger thead tr:first-child th{border-top:0}
+.yc-ledger table tr>*+*,.yc-ledger table tr.yc-values>td:first-child{border-left:1px solid var(--yc-line)}
+.yc-ledger thead th{font:600 14px/1.3 var(--yc-ming);letter-spacing:.09em;height:27px;background:var(--yc-tint)}
+.yc-ledger .yc-info tbody td{font-size:16px;font-weight:550;letter-spacing:.04em;height:34px;overflow-wrap:anywhere}
+.yc-ledger .yc-paybox .yc-id{font:600 16px/1.4 var(--yc-ming);letter-spacing:.03em;white-space:nowrap;background:var(--yc-paper);color:var(--yc-type)}
+.yc-ledger table.yc-term .yc-lessons th{border-top:2px solid var(--yc-outer);height:29px}
+.yc-ledger .yc-paybox tr:first-child th:not(.yc-id),.yc-ledger .yc-paybox tr.yc-values>td{background:var(--yc-fee);color:var(--yc-fee-type)}
+.yc-ledger .yc-paybox tr:first-child th:not(.yc-id){font-weight:700}
+.yc-ledger .yc-paybox .yc-mark img.yc-img{background:transparent}
+.yc-ledger .yc-mark .yc-due{min-height:44px;display:flex;align-items:center;justify-content:center;gap:4px;background:transparent;color:#99501a;width:100%;font:650 14px/1.3 "PingFang TC","Microsoft JhengHei",sans-serif;padding:0;border:0;border-radius:0;white-space:nowrap}
+.yc-ledger .yc-mark button.yc-due:after{content:"›";font:600 18px Arial}
+.yc-ledger .yc-mark button.yc-pay-now{flex-direction:column;gap:2px;line-height:1.2;padding:4px 0 5px}
+.yc-ledger .yc-mark button.yc-pay-now:after{display:none}
+.yc-ledger .yc-mark button.yc-pay-now span{font:600 12px/1.25 "PingFang TC","Microsoft JhengHei",sans-serif}
+.yc-ledger .yc-mark button.yc-pay-now b{display:block;min-width:74px;max-width:100%;border-radius:6px;padding:5px 4px;background:#1c7052;color:#fff;font:650 13px/1.25 "PingFang TC","Microsoft JhengHei",sans-serif}
+.yc-ledger .yc-mark button.yc-pay-now:hover{text-decoration:none}
+.yc-ledger .yc-mark button.yc-due:hover{text-decoration:underline;text-underline-offset:3px}
+.yc-ledger .yc-mark .yc-pending{color:var(--yc-call)}
+.yc-ledger .yc-paybox td{height:39px;padding:0 1px}
+.yc-ledger .yc-paid time,.yc-ledger .yc-day time{font-size:clamp(13px,4.45cqi,16px);word-spacing:-.11em;white-space:nowrap}
+.yc-ledger .yc-paid time{font-weight:650}
+.yc-ledger .yc-mark img{display:block;width:min(100%,96px);height:auto;margin:0 auto}
+
+.yc-ledger tbody th{font:italic 600 18px/1.2 Georgia,"Times New Roman",serif}
+.yc-ledger .yc-day{font-size:15px}
+.yc-ledger .yc-sig{font:600 15px/1.35 "Kaiti TC","DFKai-SB","BiauKai",var(--yc-ming);letter-spacing:.12em;color:var(--yc-call)}
+
+@container (max-width:330px) {
+  .yc-ledger .yc-paybox .yc-id,.yc-ledger .yc-info tbody td,.yc-ledger .yc-sig,.yc-ledger .yc-day{font-size:14px;letter-spacing:0}
+  .yc-ledger .yc-paid time,.yc-ledger .yc-day time{font-size:13px}
+  .yc-ledger thead th{font-size:13px;letter-spacing:.05em}
+}
+.yc-ledger .yc-sig {line-height:1.55;letter-spacing:.04em}
+.student-parent-app .portal-shell{width:min(100%,620px);padding:0 15px calc(102px + env(safe-area-inset-bottom))}
+.student-parent-app .pass-top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:15px 0 12px;border-bottom:1px solid #cddcd3}
+.pass-top img{display:block;width:108px;height:39px;object-fit:contain}
+.student-parent-app .pass-top h1{font:700 20px/1.45 "PingFang TC","Microsoft JhengHei",sans-serif;letter-spacing:.05em;color:#144936;margin:0}
+.pass-switch,.pass-filter:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:58px}
+.pass-filter:not([hidden]){justify-content:flex-start;margin:-4px 0 6px}
+.pass-filter select,#studentSelectField select{flex:1;width:auto;min-width:0;height:40px;padding:4px 6px;font-size:16px;background:white;color:#184c3b;border:1px solid #c3d7cb;border-radius:8px}
+.pass-filter label,#studentSelectField label{font-size:13px;white-space:nowrap;margin:0}
+.student-parent-app #studentSelectField:not(.hidden){display:flex;flex:1;align-items:center;gap:7px}
+.student-parent-app #studentName{font-size:17px;line-height:1.3}
+.student-parent-app #addStudentBinding{background:none;border:none;color:#1e694d;padding:3px 0;font-size:13px}
+.student-parent-app .pass-actions{display:grid;gap:10px;margin-top:12px}
+.student-parent-app .pass-actions:empty{display:none}
+.student-parent-app .pass-records{background:#fff;border:1px solid #d2e1d7;border-radius:10px;padding:0 14px;color:#184734}
+.student-parent-app .pass-records summary{cursor:pointer;font-size:16px;font-weight:600;min-height:46px;display:flex;align-items:center;justify-content:space-between;list-style:none}
+.pass-records summary::-webkit-details-marker{display:none}
+.pass-records summary::after{content:"";height:8px;width:8px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin-right:4px}
+.pass-records[open] summary::after{transform:rotate(225deg)}
+.pass-records section,.pass-info{font-size:15px;line-height:1.65;padding:12px 0}
+.pass-records section{border-top:1px solid #d2e1d7}
+.student-parent-app #nextLessons{margin-top:10px}
+.student-parent-app .upcoming-course-row strong,.student-parent-app .upcoming-course-row span{font-size:14px;white-space:normal}
+.student-parent-app #inactiveStudentView{padding:22px 16px;text-align:center}
+.student-parent-app #inactiveStudentView h2{font-size:18px}
+.student-parent-app #inactiveStudentView p{font-size:15px}
+.student-parent-app #contactBookList,.student-parent-app #olderContactBook,.student-parent-app #contactBookList *{font-size:15px}
+@media(max-width:350px){.student-parent-app .portal-shell{padding-inline:10px}.student-parent-app #studentSelectField label{display:none}.student-parent-app #addStudentBinding{font-size:12px}}

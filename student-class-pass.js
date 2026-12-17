@@ -1,0 +1,122 @@
+(function (root) {
+  'use strict';
+  const escape = value => String(value ?? '').replace(/[&<>"']/g, ch =>
+    ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'})[ch]);
+  const money = value => 'NT$' + Number(value || 0).toLocaleString('zh-TW');
+  const columns = '<colgroup><col><col><col></colgroup>';
+  function day(value) {
+    const match = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/.exec(value || '');
+    if (!match) return '';
+    const [, y, m, d] = match;
+    return `<time datetime="${y}-${m.padStart(2,'0')}-${d.padStart(2,'0')}">${y}年${+m}月${+d}日</time>`;
+  }
+  function slots(period, rows) {
+    const units = root.YouziLessonUnits;
+    const count = Math.max(1, Number(period.lessonCount) || 4);
+    const parts = Array.from({length:count}, () => []);
+    const valid = rows.filter(r => r.periodId === period.id &&
+      (r.correction || (r.deducted !== false && ['attended','present','checked_in','normal','absent'].includes(r.status))));
+    // Keep corrections in their original slots, even when the replacement was signed later.
+    const reserved = new Set();
+    for (const r of valid.filter(r => r.correction && r.slotNo)) {
+      let start = Number(r.slotNo)-1;
+      for (let n = units.units(r); n > 0 && start < count; n--, start++) {
+        if (!parts[start]) continue;
+        reserved.add(start);
+        parts[start].push({...r,slotUnits:Math.min(1,n)});
+      }
+    }
+    const rest = valid.filter(r => !(r.correction && r.slotNo));
+    const ordinary = units.slots({...period,lessonCount:count-reserved.size,
+      usedCount:Math.max(0,Number(period.usedCount||0) - valid.filter(r=>r.correction && r.slotNo && r.deducted!==false).reduce((sum,r)=>sum+units.units(r),0))},rest);
+    let cursor = 0;
+    return parts.map((fixed, index) => {
+      const entries = (fixed.length ? fixed : ordinary[cursor++] || []).filter(r => r.status !== 'correction_pending' && r.date);
+      const dates = entries.map(r => day(r.date)).join('<br>');
+      const labels = entries.map(r => {
+        const status = r.status === 'absent' ? '曠課' : r.late ? '補簽到' : '簽到';
+        const fraction = r.slotUnits < 1 ? ' ' + Math.round(r.slotUnits*units.unitMinutes(period))+'分' : '';
+        return status + fraction;
+      }).join('<br>');
+      return `<tr><th scope="row">${index+1}</th><td class="yc-day">${dates}</td><td class="yc-sig">${labels}</td></tr>`;
+    }).join('');
+  }
+  function periodNumber(p) { return Number(p.systemPeriodNo || p.periodNo) || 1; }
+  function term(period, rows, request) {
+    const num = periodNumber(period);
+    const due = Number(period.outstandingAmount);
+    const paid = due === 0 && Number(period.paidAmount)>0;
+    const dates = (period.transactions || []).filter(tx=>tx.type!=='refund' && tx.date && tx.active!==false && (!tx.status||tx.status==='confirmed')).map(tx=>tx.date).sort();
+    const date = paid ? day(dates.at(-1)) : '';
+    let mark = '';
+    if (paid) mark = '<img class="yc-img" alt="已收費" src="student-fee-mark.png">';
+    else if (due > 0) {
+      const label = Number(period.paidAmount)>0 ? '部分繳費' : '未繳費';
+      if (request?.status === 'pending_review') mark = '<span class="yc-pending">待確認</span>';
+      else if (request?.status === 'onsite_pending') mark = '待現場繳費';
+      else if (request && ['payment_due','needs_resubmission'].includes(request.status)) {
+        const action = request.status === 'needs_resubmission' ? '重新回報' : '馬上繳費';
+        mark = `<button class="yc-due yc-pay-now" type="button" data-pay-tuition="${escape(request.id)}" aria-label="第 ${num} 期，${label}，${action}"><span>${label}</span><b>${action}</b></button>`;
+      } else mark = `<span class="yc-due">${label}</span>`;
+    } else if (due === 0 && Number(period.expectedAmount)===0) mark = '免繳費';
+    return `<table class="yc-term" aria-label="第 ${num} 期上課紀錄">${columns}
+      <thead class="yc-paybox"><tr><th class="yc-id" rowspan="2">第 ${num} 期</th><th scope="col">收費日期</th><th scope="col">收費章</th></tr>
+      <tr class="yc-values"><td class="yc-paid">${date}</td><td class="yc-mark">${mark}</td></tr>
+      <tr class="yc-lessons"><th scope="col">堂次</th><th scope="col">上課日期</th><th scope="col">老師簽到</th></tr></thead>
+      <tbody>${slots(period, rows)}</tbody></table>`;
+  }
+  function render(host, {student, payload, requests, onSelect, preferredSubject, onAll}) {
+    const periods = (payload.periods || []).filter(p => !p.studentId || p.studentId === student.id);
+    const subjects = new Map();
+    for (const item of [...periods, ...requests]) {
+      if (!subjects.has(item.subjectId) || subjects.get(item.subjectId)==='課程') {
+        subjects.set(item.subjectId,item.subjectName || '課程');
+      }
+    }
+    const choices = Array.from(subjects, ([id,name]) => `<option value="${escape(id)}">${escape(name)}</option>`);
+    host.innerHTML = `<div class="pass-filter" ${choices.length<2?'hidden':''}><label for="passSubject">切換科目</label><select id="passSubject">${choices.join('')}</select></div>
+      <div class="yc-ledger"></div><div class="pass-actions"></div>`;
+    const select = host.querySelector('select');
+    if (subjects.has(preferredSubject)) select.value = preferredSubject;
+    function draw(){
+      const id = select.value;
+      onSelect(id);
+      const own = requests.filter(r=>r.studentId===student.id && r.subjectId===id);
+      const list = periods.filter(p => p.subjectId===id)
+        .sort((a,b) => periodNumber(a)-periodNumber(b) || String(a.startDate||'').localeCompare(String(b.startDate||'')));
+      const ledger = host.querySelector('.yc-ledger');
+      ledger.innerHTML = `<table class="yc-info" aria-label="學生資料">${columns}
+        <thead><tr><th scope="col">姓名</th><th scope="col">課程項目</th><th scope="col">備註</th></tr></thead>
+        <tbody><tr><td>${escape(student.name)}</td><td>${escape(subjects.get(id))}</td><td></td></tr></tbody></table>` +
+        list.map(p => term(p,payload.lessons||[],own.find(r=>r.targetPeriodId===p.id))).join('') +
+        (!list.length ? '<p class="pass-info">目前尚無上課證紀錄</p>' : '');
+      const next = own.filter(r=>!r.targetPeriodId && !list.some(p=>Number(p.periodNo)===Number(r.nextPeriodNo)));
+      const actions = host.querySelector('.pass-actions');
+      actions.innerHTML = next.map(r => {
+        const title = r.status==='pending_review' ? '待確認' : r.status==='onsite_pending' ? '待現場繳費' : '';
+        return title ? `<p class="pass-info">下一期學費 · ${title}</p>` :
+          `<button class="btn primary" type="button" data-pay-tuition="${escape(r.id)}">${r.status==='needs_resubmission'?'重新回報':'預繳下一期'}　${money(r.remainingAmount??r.expectedAmount)}</button>`;
+      }).join('') + (list.length ? '<details class="pass-records"><summary>繳費紀錄</summary><div></div></details>' : '');
+      const details = actions.querySelector('details');
+      if (details) details.addEventListener('toggle',async()=>{
+        if(!details.open) return;
+        const area = details.querySelector('div');
+        area.textContent='正在讀取繳費紀錄…';
+        try {
+          const all = await onAll();
+          if (!details.isConnected || !all) return;
+          const lines = all.periods.filter(p=>(!p.studentId || p.studentId===student.id) && p.subjectId===id);
+          area.innerHTML = lines.map(p => {
+            const txs=(p.transactions||[]).map(t=>`<div>${day(t.date)}　${t.type==='refund'?'退款':'收費'} ${money(t.amount)}</div>`).join('');
+            return `<section><strong>第 ${periodNumber(p)} 期 · ${escape(p.subjectName)}</strong>
+            <div>應繳 ${money(p.expectedAmount)}　已繳 ${money(p.paidAmount)}</div>
+            ${p.outstandingAmount>0?'尚欠 '+money(p.outstandingAmount):''}${txs}</section>`;
+          }).join('') || '目前沒有繳費紀錄。';
+        } catch(error) { area.textContent=error.message || '讀取失敗，請重新開啟。'; }
+      });
+    }
+    select.addEventListener('change',draw);
+    draw();
+  }
+  root.StudentClassPass = {render};
+})(window);

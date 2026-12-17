@@ -7551,8 +7551,25 @@ async function studentSubmitTuitionPayment(data) {
   const allowed = new Set(sessionBindings.map((row) => clean(row.studentId)).filter(Boolean));
   const ref = db.collection(TUITION_PAYMENT_REQUESTS).doc(requestId);
   const snapshot = await ref.get();
-  if (!snapshot.exists) throw new HttpsError('not-found', '找不到這筆下一期學費。');
-  const requestRow = Object.assign({ id: snapshot.id }, snapshot.data() || {});
+  const balance = /^balance-[a-f0-9]{64}$/.test(requestId);
+  let requestRow = snapshot.exists ? Object.assign({ id: snapshot.id }, snapshot.data()) : null;
+  if (balance) {
+    const studentId = clean(data.studentId);
+    if (!allowed.has(studentId) || paymentMethod !== 'bank_transfer') {
+      throw new HttpsError('permission-denied','沒有這筆學費的操作權限。');
+    }
+    // Rebuild the quote from the bound student's ledger. No client price or target is trusted.
+    const history = await courseLessonHistory({sessionToken:data.sessionToken,studentId,includeTuitionPayment:true,studentPass:true});
+    const quote = history.tuitionPayment?.requests.find(r=>r.id===requestId && r.studentId===studentId);
+    const period = quote && history.periods.find(p=>p.id===quote.targetPeriodId && p.studentId===studentId && p.subjectId===quote.subjectId);
+    if (!period || period.outstandingAmount<=0 || period.outstandingAmount!==quote.remainingAmount ||
+        Number(data.expectedAmount)!==quote.remainingAmount || (requestRow && requestRow.targetPeriodId!==period.id)) {
+      throw new HttpsError('failed-precondition','學費資料已變動，請重新開啟上課證確認。');
+    }
+    if (!snapshot.exists) requestRow = {...quote,teacherId:period.teacherId,active:true,trigger:'existing-period',
+      createdAt:FieldValue.serverTimestamp(),createdAtText:nowText()};
+  }
+  if (!requestRow || requestRow.active===false) throw new HttpsError('not-found', '找不到這筆學費。');
   if (!allowed.has(clean(requestRow.studentId))) {
     throw new HttpsError('permission-denied', '沒有這筆學費的操作權限。');
   }
@@ -7618,6 +7635,21 @@ async function studentSubmitTuitionPayment(data) {
   try {
     await db.runTransaction(async (tx) => {
       const current = await tx.get(ref);
+      if (balance) {
+        if (snapshot.exists !== current.exists || (current.exists && !snapshot.updateTime.isEqual(current.updateTime))) {
+          throw new HttpsError('failed-precondition','學費回報已更新，請重新開啟上課證。');
+        }
+        const others = await tx.get(db.collection(TUITION_PAYMENT_REQUESTS).where('studentId','==',requestRow.studentId));
+        if (others.docs.some(doc => {
+          const row = doc.data();
+          return doc.id!==requestId && row.active!==false && row.targetPeriodId===requestRow.targetPeriodId &&
+            ['pending_review','onsite_pending','payment_due','needs_resubmission'].includes(row.status);
+        })) throw new HttpsError('failed-precondition','此期已有繳費資料，請重新開啟上課證。');
+        if (!current.exists) {
+          tx.create(ref,{...requestRow,...update});
+          return;
+        }
+      }
       const currentStatus = clean(current.exists && current.data().status);
       if (!current.exists || !['payment_due', 'needs_resubmission'].includes(currentStatus)) {
         throw new HttpsError('failed-precondition', '這筆學費剛剛已經送出或完成，請重新整理。');
@@ -7635,7 +7667,7 @@ async function studentSubmitTuitionPayment(data) {
   }
   const methodText = paymentMethod === 'bank_transfer' ? '轉帳繳費' : '現場繳費';
   const adminBody = [
-    '學生下一期學費已送出，請進入後台確認。',
+    '學生學費已送出，請進入後台確認。',
     '',
     `學生：${clean(requestRow.studentName) || clean(requestRow.studentId)}`,
     `課程：${clean(requestRow.subjectName) || '未提供'}`,
@@ -8259,6 +8291,11 @@ async function courseLessonHistory(data) {
     if (learning.has(studentId)) await ensureTuitionPaymentRequests({ periods: numberedHistoryPeriods, students, subjects, teachers, studentIds: [studentId] });
     tuitionPayment = { bank: TUITION_PAYMENT_BANK, requests: (learning.has(studentId) ? await tuitionPaymentRequestsForStudents([studentId]) : [])
       .filter(row => row.active !== false && clean(row.status) !== 'cancelled').map(publicTuitionPaymentRequest) };
+    if (data.studentPass === true && learning.has(studentId)) {
+      const student = students.find(s=>sourceId(s)===studentId);
+      tuitionPayment.requests = require('./studentPassBalances').passBalances(selected,tuitionPayment.requests,
+        {id:studentId,name:clean(student?.name)}).map(publicTuitionPaymentRequest);
+    }
   }
   return { ok: true, minDate: COURSE_HISTORY_MIN_DATE, fromDate, periods: selected, ...(tuitionPayment ? { tuitionPayment } : {}),
     subjects: [...new Map(periods.map(row => [row.subjectId, { id: row.subjectId, name: row.subjectName }])).values()],
@@ -14278,7 +14315,7 @@ function registerCoursePortal(exportsObject, helpers = {}) {
   exportsObject.coursePortalLessonHistory = callable(withPortalReads(courseLessonHistory), { timeoutSeconds: 180, memory: '1GiB', concurrency: 1 });
   exportsObject.coursePortalLessonHistoryTaiwan = callable(withPortalReads(courseLessonHistory), { region: 'asia-east1', timeoutSeconds: 180, memory: '1GiB', concurrency: 1 });
   exportsObject.coursePortalStudentContactBookImage = callable(studentContactBookImage, { timeoutSeconds: 180, memory: '1GiB' });
-  exportsObject.coursePortalStudentSubmitTuitionPayment = callable(studentSubmitTuitionPayment, {
+  exportsObject.coursePortalStudentSubmitTuitionPayment = callable(withPortalReads(studentSubmitTuitionPayment), {
     timeoutSeconds: 180,
     memory: '1GiB'
   });

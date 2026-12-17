@@ -368,6 +368,14 @@
       }
 
       function openLineSetup(role, token) {
+        if (role.id === 'student') {
+          lineSetupToken = '';
+          clearIntent();
+          setUrl({role:'student'});
+          showOnly(methodView);
+          showNotice('這個 LINE 尚未綁定學生。請開啟老師傳來的專屬邀請，或使用已綁定的 Email 登入。', false);
+          return;
+        }
         recoveredOtp = false;
         document.getElementById('resendOtp').textContent = '重新寄送';
         selectedRole = role;

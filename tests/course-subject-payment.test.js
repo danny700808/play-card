@@ -8,7 +8,7 @@ const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 
 test('payment selection excludes other subjects, children and completed requests', () => {
   const source = read('student-course-portal.html');
-  const code = source.slice(source.indexOf('    function activeTuitionPayments()'), source.indexOf('    function paymentDate('));
+  const code = source.slice(source.indexOf('    function activeTuitionPayments()'), source.indexOf('    function taipeiToday('));
   const context = vm.createContext({studentId:'child-a', selectedPaymentSubjectId:'guitar', data:{tuitionPayment:{requests:[
     {id:'g', studentId:'child-a', subjectId:'guitar', status:'payment_due'},
     {id:'p', studentId:'child-a', subjectId:'piano', status:'payment_due'},

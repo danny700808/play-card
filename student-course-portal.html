@@ -7,56 +7,20 @@
   <title>學生與家長入口｜柚子樂器</title>
   <link rel="stylesheet" href="course-portal.css?v=20260731-final-rules-v1">
   <link rel="stylesheet" href="portal-clean-ui-v1.css?v=20260730-student-phone-v1">
-<link rel="stylesheet" href="course-history-view.css?v=20260912-half-hour-v1">
-<link rel="stylesheet" href="student-parent-layout.css?v=20260910-compact-nav-v1">
+  <link rel="stylesheet" href="student-parent-layout.css?v=20260910-compact-nav-v1">
   <link rel="stylesheet" href="student-navigation.css?v=20260910-tab-colors-v1">
+  <link rel="stylesheet" href="student-class-pass.css?v=20261217-pass-1">
+  <link rel="stylesheet" href="student-pass-tabs.css?v=20261217-pass-1">
 </head>
 <body class="clean-portal-ui student-parent-app">
   <main class="portal-shell">
-    <header class="portal-head">
-      <div class="head-title"><span class="brand-mark">生</span><div><h1>學生入口</h1></div></div>
-
+    <header class="pass-top">
+      <img src="yuzu-logo-green.png" alt="柚子樂器">
+      <h1 id="passTitle">數位上課證</h1>
     </header>
 
-    <section class="card bind-box hidden" id="bindView" data-auth-view>
-      <div class="section-title auth-title">
-        <div><h2>學生／家長登入</h2></div>
-      </div>
-      <div class="auth-choice-list" data-auth-choice-list>
-        <article class="auth-choice auth-choice-line">
-          <div class="auth-choice-heading">
-            <span class="auth-choice-icon">LINE</span>
-            <div><h3>LINE 註冊／登入</h3></div>
-            <span class="auth-recommended">推薦</span>
-          </div>
-          <button class="btn primary auth-line-button" type="button" data-line-login>使用 LINE 註冊／登入</button>
-        </article>
-        <div class="auth-divider"><span>或</span></div>
-        <article class="auth-choice auth-choice-regular">
-          <div class="auth-choice-heading">
-            <span class="auth-choice-icon auth-choice-icon-plain">一般</span>
-            <div><h3>一般註冊／登入</h3></div>
-          </div>
-          <form class="stack auth-regular-form" data-regular-auth-form>
-            <div class="field"><label>學生姓名</label><input name="name" autocomplete="name" placeholder="請輸入學生姓名" required></div>
-            <div class="field"><label>登記電話</label><input name="phone" inputmode="tel" autocomplete="tel" placeholder="學生資料中的電話" required></div>
-            <div class="field"><label>Email</label><input name="email" type="email" autocomplete="email" placeholder="請輸入 Email" required></div>
-            <div class="field"><label>與學生的關係</label><select name="relationship"><option value="本人">本人</option><option value="父親">父親</option><option value="母親">母親</option><option value="其他監護人">其他監護人</option></select></div>
-            <button class="btn auth-regular-submit" type="submit">寄送四碼驗證碼</button>
-          </form>
-        </article>
-      </div>
-      <section class="auth-line-setup hidden" data-line-setup-panel>
-        <div class="section-title"><div><h3>完成 LINE 第一次綁定</h3></div></div>
-        <form class="stack" data-line-setup-form>
-          <div class="field"><label>學生姓名</label><input name="name" autocomplete="name" required></div>
-          <div class="field"><label>登記電話</label><input name="phone" inputmode="tel" autocomplete="tel" required></div>
-          <div class="field"><label>Email</label><input name="email" type="email" autocomplete="email" placeholder="請輸入 Email" required></div>
-          <div class="field"><label>與學生的關係</label><select name="relationship"><option value="本人">本人</option><option value="父親">父親</option><option value="母親">母親</option><option value="其他監護人">其他監護人</option></select></div>
-          <button class="btn primary" type="submit">寄送四碼驗證碼</button>
-        </form>
-      </section>
-      <div class="auth-otp-panel hidden" data-otp-panel></div>
+    <section class="card hidden" id="bindView" data-auth-view>
+      <a class="btn primary" href="course-portal.html?role=student">回學生／家長登入</a>
     </section>
 
     <section class="card portal-session-card" id="sessionLoading" aria-live="polite">
@@ -66,29 +30,27 @@
 
     <section class="card hidden" id="studentLoadError" role="alert"><h2>暫時無法讀取學生資料</h2><p id="studentLoadErrorMessage"></p><button class="btn primary" type="button" id="retryStudentLoad">重新讀取</button></section>
     <section class="hidden" id="appView" data-app-view>
-      <div id="studentSwitcher" class="student-identity-bar">
-        <div class="student-identity-main">
-          <div id="studentIdentityField"><span class="student-identity-label">學生</span><strong id="studentName">—</strong></div>
-          <div class="field" id="studentSelectField"><label>查看學生</label><select id="studentSelect"></select></div>
-        </div>
+      <div id="studentSwitcher" class="pass-switch">
+        <div id="studentIdentityField"><strong id="studentName"></strong></div>
+        <div class="field" id="studentSelectField"><label for="studentSelect">切換學生</label><select id="studentSelect"></select></div>
         <button class="btn soft" id="addStudentBinding" type="button">＋ 增加另一位學生</button>
       </div>
-      <section class="card hidden" id="inactiveStudentView">
-        <div class="section-title"><div><h2 id="inactiveStudentTitle">過去課表仍可查看</h2><p class="muted" id="inactiveStudentMessage"></p></div></div>
-        <div class="list" id="inactiveHistoryList"></div>
-        <a class="btn primary" href="room-booking.html?from=student">前往教室租用</a>
-      </section>
-      <nav class="tabs student-sensitive student-bottom-tabs">
-        <button class="btn active" type="button" data-tab="courses">課程與學費</button>
-        <button class="btn" type="button" data-tab="contact">課堂聯絡簿</button>
-        <a class="btn soft" href="room-booking.html?from=student">租用教室</a>
-        <button class="btn" type="button" data-tab="reminders">LINE 提醒</button><button class="btn danger" type="button" id="unbindSelf">解除綁定</button>
+      <nav class="tabs student-bottom-tabs" aria-label="學生與家長功能">
+        <button class="btn active" type="button" data-tab="courses"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v16H3z M3 9h18 M8 9v11 M12 13h5 M12 16h4"/></svg><span>課程與學費</span></button>
+        <button class="btn" type="button" data-tab="contact"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6C8 3 4 4 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14 M6 9l2 .4 M16 10l2-.4"/></svg><span>課堂聯絡簿</span></button>
+        <a class="btn soft" href="room-booking.html?from=student"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 21h18 M5 21V5l10-2v18 M15 7h4v14 M11 12v1"/></svg><span>租用教室</span></a>
+        <button class="btn" type="button" data-tab="reminders"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 17c2-2 2-4 2-7a6 6 0 0 1 12 0c0 3 0 5 2 7H4z M10 20q2 2 4 0 M12 4V2"/></svg><span>LINE 提醒</span></button><button class="btn danger" type="button" id="unbindSelf"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 14l4-4 M7 11l-2 2a4 4 0 0 0 6 6l2-2 M17 13l2-2a4 4 0 0 0-6-6l-2 2 M3 3l4 4 M17 17l4 4"/></svg><span>解除綁定</span></button>
       </nav>
 
-      <section class="card tab-panel student-sensitive" data-panel="courses">
-        <div class="section-title"><div><h2>課程與學費</h2><p class="muted">欠費全部顯示；已繳清先顯示最近兩期。歷史查詢自 2026/7/21 起。</p></div></div>
-        <div class="upcoming-course-list" id="upcomingCourseList"></div>
-        <div id="studentCourseHistory"></div><div class="list" id="periodList"></div>
+      <section class="tab-panel" data-panel="courses">
+        <div class="card hidden" id="inactiveStudentView"><h2>目前沒有進行中的課程</h2>
+          <p>老師安排新課程後，上課證會自動顯示。</p>
+        </div>
+        <div id="studentCourseHistory" aria-live="polite"></div>
+        <details id="nextLessons" class="pass-records" hidden>
+          <summary>接下來的課程</summary>
+          <div class="upcoming-course-list" id="upcomingCourseList"></div>
+        </details>
       </section>
       <section class="card tab-panel hidden student-sensitive" data-panel="contact">
         <div class="section-title"><div><h2>課堂聯絡簿</h2><p class="muted">老師上課後留下的內容與照片，僅供已綁定家長查看。</p></div></div>
@@ -108,7 +70,7 @@
     <section class="modal hidden" id="tuitionPaymentModal" role="dialog" aria-modal="false" aria-labelledby="tuitionPaymentModalTitle">
       <div class="card modal-panel tuition-payment-modal-panel">
         <div class="section-title">
-          <div><h2 id="tuitionPaymentModalTitle">下一期學費繳費</h2><p class="muted" id="tuitionPaymentModalSubtitle"></p></div>
+          <div><h2 id="tuitionPaymentModalTitle">繳交學費</h2><p class="muted" id="tuitionPaymentModalSubtitle"></p></div>
           <button class="btn soft" type="button" data-close-tuition-payment>關閉</button>
         </div>
         <div class="tuition-payment-summary" id="tuitionPaymentSummary"></div>
@@ -157,7 +119,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-functions-compat.js"></script>
 <script src="course-lesson-units.js?v=20261009-duration-v1"></script>
-  <script src="course-history-view.js?v=20261009-duration-v1"></script>
+  <script src="student-class-pass.js?v=20261217-pass-1"></script>
   <script src="course-portal-common.js?v=20261009-duration-v1"></script>
   <script>
   (function () {
@@ -172,8 +134,9 @@
     let contactPending = false;
     let activeTuitionPaymentId = '';
     let selectedPaymentSubjectId = '';
-    let displayedHistoryPeriodIds = new Set();
+    let pendingStudentId = '';
     let tuitionReceiptDataUrl = '';
+    let paymentVersion = 0;
     const bindView = document.getElementById('bindView');
     const appView = document.getElementById('appView');
 
@@ -181,61 +144,6 @@
       bindView.classList.toggle('hidden', active);
       appView.classList.toggle('hidden', !active);
       document.getElementById('sessionLoading').classList.add('hidden');
-    }
-
-    function paymentState(period) {
-      const paid = Number(period.paidAmount || 0);
-      const expected = Number(period.expectedAmount || 0);
-      if (expected <= 0 || paid >= expected) return '<span class="badge">已繳清</span>';
-      return `<span class="badge danger">未繳 ${P.money(expected - paid)}</span>`;
-    }
-
-    function attendanceStatusLabel(status) {
-      const labels = {
-        attended: '已上課',
-        checked_in: '已上課',
-        present: '已上課',
-        leave: '請假',
-        absent: '曠課',
-        cancelled: '已取消'
-      };
-      return labels[String(status || '').toLowerCase()] || status || '上課紀錄';
-    }
-
-    function attendanceHistoryRow(row) {
-      const time = row.startTime
-        ? ` ${P.escapeHtml(row.startTime)}${row.endTime ? `～${P.escapeHtml(row.endTime)}` : ''}`
-        : '';
-      return `
-        <article class="list-row">
-          <strong>${P.escapeHtml(row.date || '日期未提供')}${time}</strong>
-          <span>${P.escapeHtml(row.subjectName || '課程')}</span>
-          <span>${P.escapeHtml(row.teacherName || '')}</span>
-          <span class="badge">${P.escapeHtml(attendanceStatusLabel(row.status))}</span>
-          <span></span>
-        </article>`;
-    }
-
-    function lessonSlots(period, attendance, showPaymentDue) {
-      const helper=window.YouziLessonUnits;
-      const splitRows=helper?helper.periodRows(attendance,period.id):[];
-      if(helper&&splitRows.some(row=>helper.units(row)!==1)) return helper.slots(period,splitRows).map((parts,index)=>{
-        const used=parts.reduce((sum,row)=>sum+row.slotUnits,0);
-        return `<div class="lesson-slot${used?' used':''}"><strong>第 ${index+1} 格・60分鐘</strong>${parts.map(row=>`<span class="half-hour-entry">${P.escapeHtml(row.date)} ${P.escapeHtml(row.startTime||'')}<br>${row.slotUnits*60}分鐘・${P.escapeHtml(attendanceStatusLabel(row.status))}</span>`).join('')}${used<1?`<small>剩餘${(1-used)*60}分鐘</small>`:''}</div>`;
-      }).join('');
-      const rows = attendance.filter((row) => row.periodId && row.periodId === period.id)
-        .sort((left, right) =>
-          Number(left.late === true) - Number(right.late === true) ||
-          `${left.date}|${left.startTime}`.localeCompare(`${right.date}|${right.startTime}`)
-        );
-      const count = Math.max(Number(period.lessonCount || 0), rows.length);
-      return Array.from({ length: count }, (_, index) => {
-        const row = rows[index];
-        const finalUnpaid = showPaymentDue && index === count - 1;
-        const statusText = row && row.late === true ? '老師補簽到' : attendanceStatusLabel(row && row.status);
-        return row ? `<div class="lesson-slot used${finalUnpaid ? ' payment-due' : ''}"><strong>第 ${index + 1} 堂</strong><span>${P.escapeHtml(row.date)} ${P.escapeHtml(row.startTime || '')}</span><small>${finalUnpaid ? `已上課・未繳費${row.late ? '・老師補簽到' : ''}` : P.escapeHtml(statusText)}</small></div>`
-          : `<div class="lesson-slot"><strong>第 ${index + 1} 堂</strong><span>未使用</span></div>`;
-      }).join('');
     }
 
     function renderContactBook() {
@@ -248,56 +156,15 @@
         </article>`).join('') : '<p class="muted">目前還沒有課堂聯絡簿內容。</p>';
     }
 
-    function tuitionPaymentStatus(row) {
-      if (row.status === 'pending_review') return '<span class="badge warn">等待確認</span>';
-      if (row.status === 'onsite_pending') return '<span class="badge warn">等待現場繳費</span>';
-      if (row.status === 'needs_resubmission') return '<span class="badge danger">請重新送出</span>';
-      return '<span class="badge danger">尚未繳費</span>';
-    }
-
     function activeTuitionPayments() {
       const activeStatuses = new Set(['payment_due', 'pending_review', 'onsite_pending', 'needs_resubmission']);
       return (((data || {}).tuitionPayment || {}).requests || [])
-        .filter((row) => row.studentId === studentId && activeStatuses.has(row.status))
+        .filter((row) => row.studentId === studentId && row.active !== false && activeStatuses.has(row.status))
         .sort((left, right) => Number(left.nextPeriodNo || 0) - Number(right.nextPeriodNo || 0));
     }
 
     function tuitionPaymentMatchesSelection(row) {
       return Boolean(row && row.studentId === studentId && row.subjectId === selectedPaymentSubjectId);
-    }
-
-    function renderSubjectPayments(subjectId) {
-      selectedPaymentSubjectId = subjectId;
-      document.getElementById('periodList').innerHTML = activeTuitionPayments()
-        .filter(tuitionPaymentMatchesSelection).filter(request => !displayedHistoryPeriodIds.has(request.targetPeriodId)).map(request => {
-          const period = data.periods.find(row => row.id === request.targetPeriodId && row.studentId === studentId && row.subjectId === subjectId);
-          return `<article class="period-card payment-only-period"><div class="period-card-head"><div class="period-card-title"><strong>${P.escapeHtml(request.subjectName || '課程')} · 繳費辦理</strong><small>新系統第 ${newSystemPeriodNumber(request)} 期</small></div>${paymentBlock(period || {expectedAmount:request.expectedAmount, paidAmount:request.confirmedAmount}, request)}</div></article>`;
-        }).join('');
-    }
-
-    function paymentDate(period) {
-      const rows = Array.isArray(period.transactions) ? period.transactions : [];
-      const last = rows.slice().reverse().find((row) => row && (row.paidAtText || row.confirmedAtText || row.date || row.receivedAtText)) || {};
-      return last.paidAtText || last.confirmedAtText || last.date || last.receivedAtText || '';
-    }
-
-    function paymentBlock(period, request) {
-      const paid = Number(period.paidAmount || 0) >= Number(period.expectedAmount || 0) && Number(period.expectedAmount || 0) > 0;
-      const amountValue = Number((request && request.remainingAmount) || (request && request.expectedAmount) || period.expectedAmount || 0);
-      const amount = amountValue.toLocaleString('zh-TW');
-      if (paid) return `<div class="period-payment paid">
-        <div class="period-payment-amount"><span>本期學費</span><strong>${amount}</strong></div>
-        <div class="period-payment-state"><span class="badge">已繳費</span>${paymentDate(period) ? `<small>繳費日期：${P.escapeHtml(paymentDate(period))}</small>` : ''}</div>
-      </div>`;
-      if (!request) return `<div class="period-payment unpaid">
-        <div class="period-payment-amount"><span>本期學費</span><strong>${amount}</strong></div>
-        <div class="period-payment-state"><span class="badge danger">尚未繳費</span></div>
-      </div>`;
-      const canSubmit = ['payment_due', 'needs_resubmission'].includes(request.status);
-      return `<div class="period-payment unpaid">
-        <div class="period-payment-amount"><span>${Number(request.confirmedAmount || 0) > 0 ? '尚未繳清' : '本期學費'}</span><strong>${amount}</strong>${request.reviewNote ? `<small>${P.escapeHtml(request.reviewNote)}</small>` : ''}</div>
-        <div class="period-payment-state">${tuitionPaymentStatus(request)}${canSubmit ? `<button class="btn primary" type="button" data-pay-tuition="${P.escapeHtml(request.id)}">${request.status === 'needs_resubmission' ? '重新繳費' : '前往繳費'}</button>` : ''}</div>
-      </div>`;
     }
 
     function taipeiToday() {
@@ -346,10 +213,11 @@
     }
 
     function openTuitionPayment(id) {
+      paymentVersion++;
       activeTuitionPaymentId = id;
       tuitionReceiptDataUrl = '';
       const row = selectedTuitionPayment();
-      if (!row.id) return;
+      if (!row.id || !['payment_due','needs_resubmission'].includes(row.status) || row.active === false) return;
       if (!tuitionPaymentMatchesSelection(row)) {
         activeTuitionPaymentId = '';
         P.toast('請先選擇此筆繳費所屬的學生與科目。', 'error');
@@ -357,11 +225,11 @@
       }
       const bank = ((data || {}).tuitionPayment || {}).bank || {};
       document.getElementById('tuitionPaymentModalSubtitle').textContent =
-        `${row.subjectName || '課程'}`;
+        [data.students.find(s=>s.id===studentId)?.name, row.subjectName].filter(Boolean).join(' · ');
       document.getElementById('tuitionPaymentSummary').innerHTML = `
-        <span>期別</span><strong>新系統第 ${newSystemPeriodNumber(row)} 期</strong>
+        <span>期別</span><strong>第 ${newSystemPeriodNumber(row)} 期</strong>
         <span>堂數</span><strong>${Number(row.lessonCount || 4)} 堂</strong>
-        <span>應繳金額</span><strong>${Number(row.expectedAmount || 0).toLocaleString('zh-TW')} 元</strong>`;
+        <span>應繳金額</span><strong>${Number(row.remainingAmount ?? row.expectedAmount ?? 0).toLocaleString('zh-TW')} 元</strong>`;
       document.getElementById('tuitionBankName').textContent = bank.bankName || '台新國際商業銀行';
       document.getElementById('tuitionBankCode').textContent = bank.bankCode || '812';
       document.getElementById('tuitionBankBranch').textContent =
@@ -379,13 +247,17 @@
       toggleTuitionPaymentMethod();
       document.getElementById('tuitionPaymentModal').classList.remove('hidden');
       document.body.classList.add('student-payment-open');
+      document.querySelector('#tuitionPaymentModal .modal-panel').scrollTop = 0;
     }
 
     function closeTuitionPayment() {
+      paymentVersion++;
       document.getElementById('tuitionPaymentModal').classList.add('hidden');
       document.body.classList.remove('student-payment-open');
       activeTuitionPaymentId = '';
       tuitionReceiptDataUrl = '';
+      document.getElementById('tuitionReceiptPreview').removeAttribute('src');
+      document.getElementById('tuitionPaymentForm').reset();
     }
 
     function readFileAsDataUrl(file) {
@@ -420,69 +292,56 @@
       return result;
     }
 
-    function render() {
-      const student = data.students.find((row) => row.id === studentId) || data.students[0] || {};
-      studentId = student.id || '';
-      document.querySelectorAll('a[href^="room-booking.html?from=student"]').forEach(link => { link.href = `room-booking.html?from=student&studentId=${encodeURIComponent(studentId)}`; });
-      const learningActive = student.accessStatus === 'active';
-      const attendance = data.attendance.filter((row) => row.studentId === studentId);
-      document.getElementById('inactiveStudentView').classList.toggle('hidden', learningActive);
-      document.getElementById('inactiveStudentTitle').textContent =
-        '過去課表';
-      document.getElementById('inactiveStudentMessage').textContent = student.accessMessage ||
-        '過去課表會繼續保留；完成新排課後會自動恢復完整學生功能，不需要重新綁定 LINE。';
-      document.getElementById('inactiveHistoryList').innerHTML = attendance.length
-        ? attendance.slice().reverse().map(attendanceHistoryRow).join('')
-        : '<p class="muted">目前沒有可顯示的過去上課紀錄。</p>';
-      document.querySelectorAll('.student-sensitive').forEach((node) => {
-        node.style.display = learningActive ? '' : 'none';
-      });
-      if (!learningActive) {
-        document.getElementById('studentName').textContent = student.name || '—';
-        CourseHistoryView.mount(document.getElementById('inactiveHistoryList'), { studentId, name: '過去課程紀錄', token, call: P.call, showTeacher: true });
-        return;
-      }
-      const periods = data.periods.filter((row) => row.studentId === studentId)
-        .sort((a, b) => Number(a.systemPeriodNo || 0) - Number(b.systemPeriodNo || 0));
-      document.getElementById('studentName').textContent = student.name || '—';
-      const upcoming = (data.upcoming || []).filter((row) =>
-        (row.studentIds || []).includes(studentId)
-      );
-      const requests = activeTuitionPayments();
-      const scheduleRows = upcoming.slice().sort((a,b) => `${a.date}|${a.startTime}`.localeCompare(`${b.date}|${b.startTime}`)).slice(0, 2);
-      document.getElementById('upcomingCourseList').innerHTML = scheduleRows.length
-        ? scheduleRows.map((row, index) => {
-          const day = new Intl.DateTimeFormat('zh-TW', {weekday:'long', timeZone:'Asia/Taipei'}).format(new Date(row.date + 'T12:00:00+08:00'));
-          return `<div class="upcoming-course-row"><span>${index === 0 ? '下一次上課' : '下下次上課'}</span><strong>${P.escapeHtml(row.date)}（${P.escapeHtml(day)}）${P.escapeHtml(row.startTime)}～${P.escapeHtml(row.endTime)}</strong><span>${P.escapeHtml(row.subjectName || '課程')}｜${P.escapeHtml(row.teacherName || '老師')}</span></div>`;
-        }).join('') : '<p class="muted">目前尚未安排上課時段。</p>';
-      selectedPaymentSubjectId = '';
-      document.getElementById('periodList').innerHTML = '';
-      const historyStudentId = studentId;
-      displayedHistoryPeriodIds = new Set();
-      CourseHistoryView.mount(document.getElementById('studentCourseHistory'), {
-        studentId, name:'課程紀錄', token, call:P.call, includeTuitionPayment: true, showTeacher: true,
-        onDataLoaded: result => {
-          if (studentId !== historyStudentId) return;
-          data.periods = result.periods;
-          if (result.tuitionPayment) data.tuitionPayment = result.tuitionPayment;
-          result.subjects = [...new Map([...(result.subjects || []), ...activeTuitionPayments().map(row => ({id:row.subjectId, name:row.subjectName || '課程'}))].map(row => [row.id, row])).values()];
-        },
-        additionalSubjects:requests.map(row => ({id:row.subjectId, name:row.subjectName || '課程'})),
-        renderPaymentAction:period => {
-          const request = activeTuitionPayments().find(row => row.targetPeriodId === period.id && row.subjectId === period.subjectId);
-          if (!request || Number(period.outstandingAmount) <= 0) return '';
-          const canSubmit = ['payment_due', 'needs_resubmission'].includes(request.status);
-          return canSubmit ? `<button class="btn primary" type="button" data-pay-tuition="${P.escapeHtml(request.id)}">${request.status === 'needs_resubmission' ? '重新繳費' : '前往繳費'}</button>` : tuitionPaymentStatus(request);
-        },
-        onPeriodsRendered:rows => { if (studentId === historyStudentId) displayedHistoryPeriodIds = new Set(rows.map(row => row.id)); },
-        onSubjectChange:subject => { if (studentId === historyStudentId) renderSubjectPayments(subject); }
-      });
-      if (contactLoaded) renderContactBook();
-      else document.getElementById('contactBookList').textContent = '點選課堂聯絡簿後讀取近期內容。';
-      const binding = data.bindings.find((row) => row.studentId === studentId) || {};
+    function render(version) {
+      const student = data.students.find(row=>row.id===studentId);
+      if (!student) throw new Error('請重新選擇學生。');
+      document.getElementById('studentName').textContent = student.name;
+      const binding = data.bindings.find(row=>row.studentId===studentId) || {};
       document.querySelector('[name="reminderPayment"]').checked = binding.reminderPayment !== false;
       document.querySelector('[name="reminderContactBook"]').checked = binding.reminderContactBook !== false;
+      document.querySelectorAll('a[href^="room-booking.html?from=student"]').forEach(link => {
+        link.href = 'room-booking.html?from=student&studentId='+encodeURIComponent(studentId);
+      });
+      const active = student.accessStatus === 'active';
+      document.getElementById('inactiveStudentView').classList.toggle('hidden',active);
+      const schedule = (data.upcoming || []).filter(row=>row.studentIds?.includes(studentId)).slice(0,2);
+      document.getElementById('nextLessons').hidden = !active || !schedule.length;
+      if (!active) return;
+      document.getElementById('upcomingCourseList').innerHTML = schedule.map(row => {
+        const date = new Date(row.date+'T12:00:00+08:00');
+        const day = date.toLocaleDateString('zh-TW',{weekday:'long',timeZone:'Asia/Taipei'});
+        return `<div class="upcoming-course-row"><strong>${P.escapeHtml(row.date)}（${day}）${P.escapeHtml(row.startTime)}～${P.escapeHtml(row.endTime)}</strong><span>${P.escapeHtml(row.subjectName)} · ${P.escapeHtml(row.teacherName)}</span></div>`;
+      }).join('');
+      loadPass(student,version);
     }
+
+    async function loadPass(student,version) {
+      const host = document.getElementById('studentCourseHistory');
+      host.innerHTML='<p class="pass-info">正在讀取上課證…</p>';
+      const current = () => version===studentLoadVersion && student.id===studentId;
+      const query = {sessionToken:token,studentId:student.id};
+      try {
+        const payload = await P.call('coursePortalLessonHistory',{...query,includeTuitionPayment:true,studentPass:true});
+        if (!current()) return;
+        data.periods = payload.periods || [];
+        if (payload.tuitionPayment) data.tuitionPayment = payload.tuitionPayment;
+        window.StudentClassPass.render(host,{
+          student,payload,requests:activeTuitionPayments(),preferredSubject:selectedPaymentSubjectId,
+          onSelect: id => { selectedPaymentSubjectId = id; },
+          onAll: async () => {
+            const result = await P.call('coursePortalLessonHistory',{...query,fromDate:payload.minDate || '2026-07-21'});
+            return current() ? result : null;
+          }
+        });
+      } catch(error) {
+        if (!current()) return;
+        if (P.isSessionAuthError(error)) return P.invalidateSession('student',error);
+        host.innerHTML='<p class="pass-info"></p><button class="btn soft" type="button">重新讀取上課證</button>';
+        host.querySelector('p').textContent = error.message || '上課證暫時無法讀取。';
+        host.querySelector('button').onclick = () => loadPass(student,version);
+      }
+    }
+
 
     async function showBindingAccounts() {
       const host = document.getElementById('bindingAccounts');
@@ -507,25 +366,31 @@
 
     async function load(requested) {
       const version = ++studentLoadVersion;
+      pendingStudentId = requested || '';
+      closeTuitionPayment();
+      if (studentId !== requested) selectedPaymentSubjectId = '';
+      data = null;
+      studentId = '';
+      appView.classList.add('hidden');
+      for (const id of ['studentCourseHistory','contactBookList','upcomingCourseList','bindingAccounts','studentSelect']) document.getElementById(id).replaceChildren();
+      document.getElementById('studentName').textContent = '';
       contactVersion++; contactLoaded = false; contactPending = false; contactFromDate = '';
       document.getElementById('olderContactBook').hidden = true;
       document.getElementById('bindingAccounts').classList.add('hidden');
       document.getElementById('studentLoadError').classList.add('hidden');
-      if (appView.classList.contains('hidden')) {
-        document.getElementById('sessionLoading').classList.remove('hidden');
-        document.querySelector('#sessionLoading strong').textContent = '正在讀取學生資料';
-      }
+      document.getElementById('sessionLoading').classList.remove('hidden');
+      document.querySelector('#sessionLoading strong').textContent = '正在讀取學生資料';
       try {
         const result = await P.call('coursePortalStudentData', { sessionToken: token, studentId: requested || '', section: 'overview' });
         if (version !== studentLoadVersion) return;
         data = result;
-        if (!data.students.length) throw new Error('目前沒有可查看的學生資料。');
+        if (!data.students.length) return P.invalidateSession('student', new Error('請先登入。'));
         studentId = data.selectedStudentId || requested || studentId || data.students[0].id;
         document.getElementById('studentSelect').innerHTML = data.students.map((row) => `<option value="${P.escapeHtml(row.id)}">${P.escapeHtml(row.name)}</option>`).join('');
         document.getElementById('studentSelect').value = studentId;
         document.getElementById('studentSelectField').classList.toggle('hidden', data.students.length <= 1);
         document.getElementById('studentIdentityField').classList.toggle('hidden', data.students.length > 1);
-        render();
+        render(version);
         showBound(true);
         if (document.querySelector('[data-tab="contact"]').classList.contains('active')) loadContactBook();
       } catch (error) {
@@ -539,8 +404,7 @@
           params.delete('studentId');
           history.replaceState({}, '', `${location.pathname}${params.toString() ? `?${params}` : ''}`);
           studentId = '';
-          await load('');
-          return;
+          return load('');
         }
         document.getElementById('sessionLoading').classList.add('hidden');
         document.body.classList.remove('portal-session-resolving');
@@ -549,8 +413,8 @@
       }
     }
 
-    document.getElementById('retryStudentLoad').addEventListener('click', () => load(studentId));
-    P.installAuth({ role: 'student', authViewId: 'bindView' });
+    document.getElementById('retryStudentLoad').addEventListener('click', () => load(pendingStudentId));
+
     document.getElementById('studentSelect').addEventListener('change', (event) => {
       load(event.target.value);
     });
@@ -615,13 +479,19 @@
       }
     });
     document.getElementById('tuitionReceiptFile').addEventListener('change', async (event) => {
+      const version = ++paymentVersion;
+      tuitionReceiptDataUrl = '';
       const input = event.currentTarget;
       const preview = document.getElementById('tuitionReceiptPreview');
+      preview.classList.add('hidden');
       try {
-        tuitionReceiptDataUrl = await compressTuitionReceipt(input.files && input.files[0]);
+        const image = await compressTuitionReceipt(input.files && input.files[0]);
+        if (version !== paymentVersion) return;
+        tuitionReceiptDataUrl = image;
         preview.src = tuitionReceiptDataUrl;
         preview.classList.remove('hidden');
       } catch (error) {
+        if (version !== paymentVersion) return;
         tuitionReceiptDataUrl = '';
         input.value = '';
         preview.src = '';
@@ -634,6 +504,9 @@
       const form = event.currentTarget;
       const method = form.elements.paymentMethod.value;
       if (method !== 'bank_transfer') return;
+      const version = paymentVersion;
+      const selection = selectedTuitionPayment();
+      if (!tuitionPaymentMatchesSelection(selection) || !selection.id) return;
       if (method === 'bank_transfer' && !tuitionReceiptDataUrl) {
         P.toast('請先上傳匯款截圖。', 'error');
         return;
@@ -644,29 +517,33 @@
         const result = await P.call('coursePortalStudentSubmitTuitionPayment', {
           sessionToken: token,
           requestId: activeTuitionPaymentId,
+          studentId,
+          expectedAmount: selection.remainingAmount ?? selection.expectedAmount,
           paymentMethod: method,
           transferDate: form.elements.transferDate.value,
           transferLast5: form.elements.transferLast5.value,
           receiptDataUrl: method === 'bank_transfer' ? tuitionReceiptDataUrl : ''
         });
+        if (version !== paymentVersion) return;
         P.toast(result.message || '付款資料已送出。');
         const requestedStudentId = studentId;
         closeTuitionPayment();
         await load(requestedStudentId);
-      } catch (error) { P.toast(error.message, 'error'); }
+      } catch (error) { if (version === paymentVersion) P.toast(error.message, 'error'); }
       finally { P.loading(button, false); }
     });
     document.getElementById('addStudentBinding').addEventListener('click', () => {
-      document.getElementById('bindView').dataset.addStudent = 'true';
-      showBound(false);
-      const regularName = document.querySelector('[data-regular-auth-form] input[name="name"]');
-      if (regularName) regularName.focus();
+      alert('請使用老師提供的另一位學生專屬邀請連結，選擇相同的 LINE 或 Email 完成綁定。');
     });
+    const tabNames = {courses:'數位上課證',contact:'課堂聯絡簿',reminders:'提醒與帳號'};
     document.querySelectorAll('[data-tab]').forEach((button) => button.addEventListener('click', () => {
       closeTuitionPayment();
       document.querySelectorAll('[data-tab]').forEach((node) => node.classList.toggle('active', node === button));
       document.querySelectorAll('[data-panel]').forEach((node) => node.classList.toggle('hidden', node.dataset.panel !== button.dataset.tab));
+      document.getElementById('passTitle').textContent = tabNames[button.dataset.tab];
+      document.querySelectorAll('[data-tab]').forEach(node=>node.setAttribute('aria-current',node===button?'page':'false'));
       if (button.dataset.tab === 'contact' && !contactLoaded) loadContactBook();
+      window.scrollTo(0,0);
     }));
     document.getElementById('reminderForm').addEventListener('submit', async (event) => {
       event.preventDefault();
@@ -701,15 +578,22 @@
     }
     document.getElementById('unbindSelf').addEventListener('click', removeOwnBinding);
 
+    window.addEventListener('pagehide', () => appView.classList.add('hidden'));
+    window.addEventListener('pageshow', event => {
+      if (event.persisted && token) load(studentId);
+    });
+
     (async () => {
       try {
         const requestedTab = new URLSearchParams(location.search).get('tab');
+        document.querySelector('[data-tab=courses]').setAttribute('aria-current','page');
         if (['courses','contact','reminders'].includes(requestedTab)) document.querySelector(`[data-tab="${requestedTab}"]`).click();
         token = await P.exchangeAccess('student');
         if (token) {
           const params = new URLSearchParams(location.search);
           await load(params.get('studentId') || '');
-          if (params.get('action') === 'unbind') { history.replaceState(null, '', location.pathname + '?studentId=' + encodeURIComponent(studentId)); await removeOwnBinding(); }
+          if (!data || !studentId) return;
+          if (params.get('action') === 'unbind' && params.get('studentId') === studentId) { history.replaceState(null, '', location.pathname + '?studentId=' + encodeURIComponent(studentId)); await removeOwnBinding(); }
           if (params.get('return') === 'room-booking.html') {
             location.href = `room-booking.html?from=student&studentId=${encodeURIComponent(studentId)}`;
           }

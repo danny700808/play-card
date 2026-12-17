@@ -100,7 +100,7 @@ for (const file of pages) {
   });
 }
 
-['teacher-course-portal.html', 'student-course-portal.html', 'room-booking.html'].forEach((file) => {
+['teacher-course-portal.html', 'room-booking.html'].forEach((file) => {
   const html = fs.readFileSync(path.join(root, file), 'utf8').replace(/\r\n/g, '\n');
   const regularForm = html.slice(
     html.indexOf('data-regular-auth-form'),
@@ -165,18 +165,11 @@ assert(!portalLanding.includes('老師調課入口'), '老師調課不可誤拆�
 assert(!commonSource.includes('installTeacherApprovedLayout'), '共用程式仍會插入老師上方快捷鍵');
 assert(!commonSource.includes('teacherQuickHome'), '共用程式仍會插入重複的老師常用功能');
 assert(!commonSource.includes('global.matchMedia ='), '老師入口仍會覆寫瀏覽器滑動行為');
-const studentRegularForm = studentPortal.slice(
-  studentPortal.indexOf('data-regular-auth-form'),
-  studentPortal.indexOf('</form>', studentPortal.indexOf('data-regular-auth-form'))
-);
-const studentLineSetupForm = studentPortal.slice(
-  studentPortal.indexOf('data-line-setup-form'),
-  studentPortal.indexOf('</form>', studentPortal.indexOf('data-line-setup-form'))
-);
-assert(studentRegularForm.includes('name="email"'), '學生／家長一般註冊缺少 Email 欄位');
-assert(studentLineSetupForm.includes('name="email"'), '學生／家長 LINE 首次註冊缺少 Email 欄位');
-assert(studentRegularForm.includes('name="name"') && studentRegularForm.includes('name="phone"'), '學生／家長註冊缺少姓名或電話');
-assert(/name="email"[^>]*required/.test(studentRegularForm), '學生／家長一般註冊沒有把 Email 設為必填');
+const studentPass = fs.readFileSync(path.join(root,'student-class-pass.js'),'utf8');
+new vm.Script(studentPass);
+assert(studentPortal.includes('course-portal.html?role=student') && studentPortal.includes('id="sessionLoading"'));
+assert(!studentPortal.includes('name="phone"') && !studentPortal.includes('data-line-setup-form'));
+assert(portalLanding.includes('請開啟老師傳來的專屬邀請') && portalLanding.includes("pendingFlow = 'student-login'"));
 assert(teacherPortal.includes('id="studentEditModal"'), '老師端缺少學生姓名電話修改視窗');
 assert(teacherPortal.includes('id="studentStopModal"') && teacherPortal.includes('再次確認停課'), '老師端停課缺少二次確認');
 assert(teacherPortal.includes('min="2026-07"'), '老師薪資月份未限制為民國 115 年 7 月起');
@@ -201,12 +194,12 @@ assert(!adminPortal.includes('section.card:not(.binding-admin-card)'), '從客�
 assert(adminPortal.includes('id="bindingSearch"'), '登入帳號管理缺少搜尋');
 assert(adminPortal.includes('data-action="approve"'), '管理者缺少登入綁定核准');
 assert(adminPortal.includes('data-action="force_logout"'), '管理者缺少強制登出裝置');
-assert(studentPortal.includes('name="relationship"'), '學生／家長綁定缺少關係選擇');
+assert(studentPortal.includes("老師提供的另一位學生專屬邀請連結"));
 assert(studentPortal.includes('id="inactiveStudentView"'), '停課學生缺少受限功能畫面');
-assert(studentPortal.includes('id="inactiveHistoryList"'), '停課學生無法查看自己的過去課表');
-assert(studentLineSetupForm.includes('寄送四碼驗證碼'), '學生 LINE 首次註冊未要求 Email 四碼');
+assert(!studentPortal.includes('過去課表') && !studentPortal.includes('inactiveHistoryList') && studentPortal.includes('if (!active) return;'));
+assert(studentPortal.includes('studentPass:true'));
 assert(teacherPortal.includes('寄送四碼驗證碼'), '老師 LINE 首次註冊未要求 Email 四碼');
-assert(studentPortal.includes('renderSubjectPayments') && studentPortal.includes('paymentBlock(period ||') && studentPortal.includes('period-payment'), '學生入口沒有把繳費整合到期別卡');
+assert(studentPortal.includes('StudentClassPass.render') && studentPass.includes('data-pay-tuition') && studentPass.includes('馬上繳費'));
 assert(studentPortal.includes('id="tuitionPaymentModal"'), '學生入口缺少繳費方式視窗');
 assert(studentPortal.includes('name="paymentMethod" value="bank_transfer"'), '學生入口缺少轉帳繳費選項');
 assert(studentPortal.includes('name="paymentMethod" value="onsite"'), '學生入口缺少現場繳費選項');
@@ -215,17 +208,17 @@ assert(studentPortal.includes('28881010149129'), '學生入口缺少既有台新
 assert(studentPortal.includes('coursePortalStudentSubmitTuitionPayment'), '學生繳費資料未連接後端');
 assert(studentPortal.includes('data-tab="contact"'), '學生入口缺少課堂聯絡簿入口');
 assert(studentPortal.includes('課程與學費') && studentPortal.includes('租用教室') && studentPortal.includes('LINE 提醒'), '學生底部入口不完整');
-assert(studentPortal.includes('欠費全部顯示') && studentPortal.includes('歷史查詢自 2026/7/21 起'), '學生入口未清楚說明欠費與歷史查詢範圍');
-assert(fs.readFileSync(path.join(root, 'course-history-view.js'), 'utf8').replace(/\r\n/g, '\n').includes('lesson-slot-grid') && studentPortal.includes('未使用'), '學生期別卡缺少堂次小格與未使用標示');
+assert(studentPass.includes('繳費紀錄') && studentPortal.includes('payload.minDate'));
+assert(studentPass.includes('老師簽到') && studentPass.includes('補簽到') && !studentPass.includes('未使用'));
 assert(studentPortal.includes('studentSwitcher') && studentPortal.includes('data.students.length <= 1'), '只有一位學生時仍顯示不必要的學生切換');
-assert(studentPortal.includes('student-bottom-tabs') && studentPortal.includes('payment-due'), '學生入口缺少固定底部導航或末堂未繳提醒');
+assert(studentPortal.includes('student-bottom-tabs') && studentPortal.includes('student-pass-tabs.css') && studentPortal.includes('id="unbindSelf"'));
 assert(studentPortal.includes('coursePortalStudentContactBookImage'), '學生入口無法安全查看聯絡簿照片');
 assert(studentPortal.includes('newSystemPeriodNumber(row)'), '學生繳費視窗沒有換算新系統期數');
 assert(!studentPortal.includes('第 ${Number(row.nextPeriodNo || 0)} 期'), '學生繳費視窗仍直接顯示舊系統原始期數');
-assert(fs.readFileSync(path.join(root, 'course-history-view.js'), 'utf8').replace(/\r\n/g, '\n').includes('period.systemPeriodNo'), '學生期別卡未使用持久的新系統期數');
-assert(studentPortal.includes('row.id === request.targetPeriodId'), '學費申請沒有唯一綁定目標期別');
+assert(studentPass.includes('p.systemPeriodNo || p.periodNo'));
+assert(studentPass.includes('r.targetPeriodId===p.id') && studentPass.includes('r.studentId===student.id'));
 assert(studentPortal.includes('id="upcomingCourseList"'), '學生入口沒有顯示接下來的課程');
-assert(studentPortal.includes('period-payment-amount') && studentPortal.includes('period-payment-state'), '學生學費資訊沒有整理成卡片內的獨立圖框');
+assert(studentPass.includes('收費日期') && studentPass.includes('收費章') && studentPass.includes('yc-paybox'));
 assert(!studentPortal.includes('未指定老師') && !studentPortal.includes('尚未指定'), '學生老師聯絡區仍顯示多餘的未登記提示');
 assert(teacherSource.includes('data-quick-contact-book'), '老師課表缺少課堂聯絡簿操作');
 assert(teacherSource.includes('coursePortalTeacherSubmitContactBookPost'), '老師聯絡簿未連接後端');

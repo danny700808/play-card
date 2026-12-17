@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="teacher-rental-nav.css?v=20260908-clean-headings-v1">
   <link rel="stylesheet" href="student-navigation.css?v=20260910-tab-colors-v1">
 <script defer src="manager-mobile-nav.js?v=1"></script>
+  <link rel="stylesheet" href="student-pass-tabs.css?v=20261217-pass-1">
 </head>
 <body class="rental-booking-v2 clean-portal-ui">
   <main class="portal-shell">
@@ -162,7 +163,7 @@
     </section>
   </div>
 
-  <nav id="studentRentalNav" class="student-bottom-tabs hidden" aria-label="學生與家長功能"><a class="btn" data-student-tab="courses" href="student-course-portal.html">課程與學費</a><a class="btn" data-student-tab="contact" href="student-course-portal.html?tab=contact">課堂聯絡簿</a><a class="btn active" data-student-tab="rental" href="room-booking.html?from=student" aria-current="page">租用教室</a><a class="btn" data-student-tab="reminders" href="student-course-portal.html?tab=reminders">LINE 提醒</a><a class="btn danger" data-student-tab="unbind" href="student-course-portal.html?action=unbind">解除綁定</a></nav>
+  <nav id="studentRentalNav" class="student-bottom-tabs hidden" aria-label="學生與家長功能"><a class="btn" data-student-tab="courses" href="student-course-portal.html"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v16H3z M3 9h18 M8 9v11 M12 13h5 M12 16h4"/></svg><span>課程與學費</span></a><a class="btn" data-student-tab="contact" href="student-course-portal.html?tab=contact"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6C8 3 4 4 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14 M6 9l2 .4 M16 10l2-.4"/></svg><span>課堂聯絡簿</span></a><a class="btn active" data-student-tab="rental" href="room-booking.html?from=student" aria-current="page"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 21h18 M5 21V5l10-2v18 M15 7h4v14 M11 12v1"/></svg><span>租用教室</span></a><a class="btn" data-student-tab="reminders" href="student-course-portal.html?tab=reminders"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 17c2-2 2-4 2-7a6 6 0 0 1 12 0c0 3 0 5 2 7H4z M10 20q2 2 4 0 M12 4V2"/></svg><span>LINE 提醒</span></a><a class="btn danger" data-student-tab="unbind" href="student-course-portal.html?action=unbind"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 14l4-4 M7 11l-2 2a4 4 0 0 0 6 6l2-2 M17 13l2-2a4 4 0 0 0-6-6l-2 2 M3 3l4 4 M17 17l4 4"/></svg><span>解除綁定</span></a></nav>
   <nav id="teacherRentalNav" class="teacher-rental-nav hidden" aria-label="老師課務功能"><a href="teacher-course-portal.html">課表</a><a href="teacher-course-portal.html?tab=students">課程紀錄</a><a href="teacher-course-portal.html?tab=payroll">薪資</a><a href="room-booking.html?from=teacher" aria-current="page">租用</a><a href="teacher-course-portal.html?tab=other">其他</a></nav>
   <script src="config.js?v=20260919-taiwan-storage-v3"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>

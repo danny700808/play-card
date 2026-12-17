@@ -1,0 +1,6 @@
+.student-parent-app .student-bottom-tabs,.student-rental-mode .student-bottom-tabs{position:fixed;bottom:0;grid-template-columns:repeat(5,minmax(0,1fr));gap:2px;padding:6px max(4px,env(safe-area-inset-right)) calc(7px + env(safe-area-inset-bottom)) max(4px,env(safe-area-inset-left));box-shadow:0 -4px 20px #123a2610}
+:is(.student-parent-app,.student-rental-mode) .student-bottom-tabs .btn:is(.danger,:not(.danger)){display:flex;flex-direction:column;justify-content:center;gap:4px;min-height:56px;border:0;background:transparent;color:#4b665b;border-radius:10px;padding:4px 0;white-space:nowrap;font-size:clamp(11px,3.2vw,14px);line-height:1.35}
+:is(.student-parent-app,.student-rental-mode) .student-bottom-tabs .btn.danger{color:#94403e}
+:is(.student-parent-app,.student-rental-mode) .student-bottom-tabs .btn.active:not(.danger){background:#e0f1e7;color:#115639}
+.student-bottom-tabs svg{height:21px;width:21px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+@media(min-width:700px){:is(.student-parent-app,.student-rental-mode) .student-bottom-tabs{padding-inline:calc((100% - 620px)/2)}}
