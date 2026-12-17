@@ -1186,19 +1186,6 @@
     }
   }
 
-  function closeHistory() {
-    const panel=document.getElementById('teacherHistoryPanel');
-    const host=document.getElementById('teacherHistoryContent');
-    host.__courseHistoryMount=null;
-    host.replaceChildren();
-    panel.hidden=true;
-    document.getElementById('rosterList').hidden=false;
-  }
-  document.getElementById('backToRoster').addEventListener('click',()=>{
-    closeHistory();
-    document.getElementById('rosterList').scrollIntoView({block:'start'});
-  });
-
   function activateTab(tab) {
     activeTab = ['schedule','students','payroll'].includes(tab) ? tab : 'schedule';
     if (!document.getElementById('teacherHistoryPanel').hidden) closeHistory();
@@ -2552,6 +2539,19 @@
   });
   document.getElementById('closeBonusRequest').addEventListener('click',()=>document.getElementById('bonusRequestModal').classList.add('hidden'));
   document.getElementById('bonusRequestForm').addEventListener('submit',async(event)=>{event.preventDefault();const button=event.submitter;loading(button,true,'送出中…');try{const form=event.currentTarget;let photoData='';const file=document.getElementById('bonusPhoto').files[0];if(file){photoData=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result||''));reader.onerror=reject;reader.readAsDataURL(file);});}const result=await invoke('coursePortalTeacherBonusRequest',{sessionToken:token,studentId:form.elements.studentId.value,studentName:form.elements.studentName.value,description:form.elements.description.value,photoData});document.getElementById('bonusRequestModal').classList.add('hidden');form.reset();toast(result.message||'申請已送出。');}catch(error){toast(error.message,'error');}finally{loading(button,false);}});
+
+  function closeHistory() {
+    const panel=document.getElementById('teacherHistoryPanel');
+    const host=document.getElementById('teacherHistoryContent');
+    host.__courseHistoryMount=null;
+    host.replaceChildren();
+    panel.hidden=true;
+    document.getElementById('rosterList').hidden=false;
+  }
+  document.getElementById('backToRoster').addEventListener('click',()=>{
+    closeHistory();
+    document.getElementById('rosterList').scrollIntoView({block:'start'});
+  });
 
   document.getElementById('payrollMonth').min = PAYROLL_MIN_MONTH;
   document.getElementById('payrollMonth').value = payrollMonth;
