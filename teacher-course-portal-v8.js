@@ -951,7 +951,7 @@
     }
     const irregular = currentIrregularStudents(data.irregularCourses, todayKey());
     document.getElementById('rosterList').innerHTML = rows.map((student) => {
-      return `<article class="list-row teacher-roster-row">${rosterName(student, irregular)}<button class="btn teacher-roster-binding" type="button" data-student-action="${escapeHtml(student.id)}" aria-label="管理${escapeHtml(student.name)}的綁定權限"><span>綁定權限</span><span>查看帳號 ›</span></button><span class="teacher-roster-actions"><button class="btn primary" type="button" data-view-history="${escapeHtml(student.id)}">課程紀錄</button><button class="btn" type="button" data-edit-student="${escapeHtml(student.id)}">編輯資料</button><button class="btn" type="button" data-bonus-student="${escapeHtml(student.id)}" data-bonus-name="${escapeHtml(student.name)}" aria-label="教材／商品"><span>教材</span><span class="roster-slash">／</span><span>商品</span></button></span></article>`;
+      return `<article class="list-row teacher-roster-row">${rosterName(student, irregular)}<button class="btn teacher-roster-binding" type="button" data-student-action="${escapeHtml(student.id)}" aria-label="管理${escapeHtml(student.name)}的綁定權限"><span>綁定權限</span><span>查看帳號 ›</span></button><span class="teacher-roster-actions"><button class="btn primary" type="button" data-view-history="${escapeHtml(student.id)}">課程紀錄</button><button class="btn" type="button" data-edit-student="${escapeHtml(student.id)}">編輯資料</button><button class="btn" type="button" data-bonus-student="${escapeHtml(student.id)}" data-bonus-name="${escapeHtml(student.name)}" aria-label="教務申請"><span>教務</span><span>申請</span></button></span></article>`;
     }).join('');
     studentBindings()?.load();
   }
@@ -1195,7 +1195,7 @@
     if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
     if (activeTab === 'schedule') { renderWeek(); requestAnimationFrame(updateWeekViewport); }
     if (activeTab === 'students') { renderRoster(); renderIrregularCourses(); }
-    if (activeTab === 'payroll') load(false);
+    if (activeTab === 'payroll') load(true);
   }
 
   function openMore() {
@@ -2493,8 +2493,8 @@
     }
     const edit = event.target.closest('[data-edit-student]');
     if (edit) openStudentEdit(edit.dataset.editStudent);
-    const bonus=event.target.closest('[data-bonus-student]');
-    if(bonus){const form=document.getElementById('bonusRequestForm');form.elements.studentId.value=bonus.dataset.bonusStudent;form.elements.studentName.value=bonus.dataset.bonusName;document.getElementById('bonusStudentName').value=bonus.dataset.bonusName;document.getElementById('bonusRequestModal').classList.remove('hidden');}
+    const bonus = event.target.closest('[data-bonus-student]');
+    if (bonus) applications().open({id:bonus.dataset.bonusStudent, name:bonus.dataset.bonusName});
   });
   document.getElementById('closeStudentEdit').addEventListener('click', closeStudentEdit);
   document.getElementById('studentEditModal').addEventListener('click', (event) => {
@@ -2537,8 +2537,17 @@
         effectiveDate,subjectId
       },button,()=>{if(button.dataset.studentId===studentId&&button.dataset.effectiveDate===effectiveDate&&button.dataset.subjectId===subjectId)closeStudentStop();});
   });
-  document.getElementById('closeBonusRequest').addEventListener('click',()=>document.getElementById('bonusRequestModal').classList.add('hidden'));
-  document.getElementById('bonusRequestForm').addEventListener('submit',async(event)=>{event.preventDefault();const button=event.submitter;loading(button,true,'送出中…');try{const form=event.currentTarget;let photoData='';const file=document.getElementById('bonusPhoto').files[0];if(file){photoData=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result||''));reader.onerror=reject;reader.readAsDataURL(file);});}const result=await invoke('coursePortalTeacherBonusRequest',{sessionToken:token,studentId:form.elements.studentId.value,studentName:form.elements.studentName.value,description:form.elements.description.value,photoData});document.getElementById('bonusRequestModal').classList.add('hidden');form.reset();toast(result.message||'申請已送出。');}catch(error){toast(error.message,'error');}finally{loading(button,false);}});
+  let applicationPanel;
+  function applications() {
+    if (!applicationPanel) applicationPanel = global.TeacherApplications.teacher({invoke,session:()=>token});
+    return applicationPanel;
+  }
+  document.getElementById('eduPayrollHistory').addEventListener('click',()=>{
+    applications().open();
+    document.getElementById('bonusRequestModal').addEventListener('close',()=>{
+      if (activeTab === 'payroll') load(true);
+    },{once:true});
+  });
 
   function closeHistory() {
     const panel=document.getElementById('teacherHistoryPanel');

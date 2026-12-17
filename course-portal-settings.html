@@ -11,7 +11,7 @@
 </head>
 <body class="portal-settings-v2 clean-portal-ui">
   <main class="portal-shell">
-    <header class="portal-head"><div class="head-title"><span class="brand-mark">設</span><div><h1>租用與教室設定</h1></div></div></header>
+    <header class="portal-head"><div class="head-title"><span class="brand-mark">設</span><div><h1>租用與教室設定</h1></div></div><a class="btn" href="teacher-applications-admin.html">教務申請審核</a></header>
     <section class="card"><div class="toolbar"><div class="field" style="flex:1"><label>管理密碼</label><input id="pin" type="password"></div><button class="btn primary" id="loadSettings" type="button">讀取設定</button></div></section>
 
     <section class="card settings-section">
@@ -33,15 +33,11 @@
 
     <div class="settings-save-bar"><button class="btn primary" id="saveSettings" type="button">儲存全部設定</button></div>
 
-    <section class="card settings-section" style="margin-top:14px">
-      <div class="section-title"><h2>教材／商品獎金申請</h2><button class="btn" id="loadRequests" type="button">讀取申請</button></div>
-      <div id="requests"><p class="muted">尚未讀取。</p></div>
-    </section>
   </main>
   <script src="config.js?v=20260919-taiwan-storage-v3"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-functions-compat.js"></script>
   <script src="course-portal-common.js?v=20260919-taiwan-v2"></script>
-  <script src="course-portal-settings-v2.js?v=20260730-piano-equipment-v1"></script>
+  <script src="course-portal-settings-v2.js?v=20261217-applications"></script>
 </body>
 </html>

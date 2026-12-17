@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="robots" content="noindex,nofollow">
+  <title>教務申請審核｜柚子樂器</title>
+  <link rel="stylesheet" href="teacher-applications.css?v=20261217-1">
+</head>
+<body class="edu-admin">
+  <main class="edu-app">
+    <header class="edu-head">
+      <img src="yuzu-logo-green.png" alt="柚子樂器" width="108">
+      <a href="portal.html#course-teachers">返回老師薪資</a>
+    </header>
+    <div class="edu-head"><h1>教務申請審核</h1><button class="edu-link" type="button" id="eduRefresh">重新整理</button></div>
+    <div class="edu-switch" role="group" aria-label="篩選審核狀態">
+      <button type="button" data-status="pending" aria-pressed="true">待審核</button>
+      <button type="button" data-status="approved" aria-pressed="false">已核准</button>
+      <button type="button" data-status="rejected" aria-pressed="false">已退回</button>
+    </div>
+    <p id="eduResult" class="edu-notice" role="status">正在確認管理者權限…</p>
+    <div id="eduList"></div>
+    <button type="button" id="eduMore" class="edu-link" hidden>查看更早的申請</button>
+  </main>
+  <dialog class="edu-app" id="eduReview" aria-labelledby="eduTitle">
+    <div class="edu-head"><h2 id="eduTitle">審核申請</h2><button type="button" class="edu-close" aria-label="關閉審核" id="eduCancel">×</button></div>
+    <div id="eduSummary"></div>
+    <details id="eduProof">
+      <summary>查看商品照片</summary>
+      <p id="eduProofMessage" role="status"></p>
+      <img id="eduImage" hidden alt="商品編號照片">
+    </details>
+    <form id="eduDecision">
+      <fieldset id="eduReviewFields">
+        <label>核定金額（必填）
+          <span class="edu-price"><input name="amount" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="7" required placeholder="請輸入核定金額" autocomplete="off"><span>元</span></span>
+        </label>
+        <small id="eduImpact"></small>
+        <div class="edu-row">
+          <button type="button" class="edu-link" id="eduReturn">退回申請</button>
+          <button type="submit" class="edu-primary" id="eduApprove" disabled>確認核准</button>
+        </div>
+      </fieldset>
+    </form>
+    <form id="eduRejectForm" hidden>
+      <label>退回原因（選填）<input name="reason" maxlength="200" autocomplete="off" placeholder="例如商品編號不清楚"></label>
+      <div class="edu-row"><button type="button" class="edu-link" id="eduBack">返回</button><button type="submit" class="edu-primary" id="eduReject">確認退回</button></div>
+    </form>
+    <p id="eduReviewNotice" class="edu-notice" role="status"></p>
+  </dialog>
+  <script src="config.js?v=20260919-taiwan-storage-v3"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-functions-compat.js"></script>
+  <script src="manager-auth.js?v=20261024-session-stability-v1"></script>
+  <script src="course-portal-common.js?v=20260919-taiwan-v2"></script>
+  <script src="teacher-applications.js?v=20261217-1"></script>
+  <script>TeacherApplications.manager();</script>
+</body>
+</html>

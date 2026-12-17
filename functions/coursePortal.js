@@ -11483,30 +11483,6 @@ async function teacherAttendanceCancellationRequest(data) {
   };
 }
 
-async function teacherBonusRequest(data){
-  const session=await requireSession(data,['teacher']);
-  const studentId=clean(data.studentId),description=clean(data.description);
-  if(!studentId||!description)throw new HttpsError('invalid-argument','請選擇學生並填寫申請內容。');
-  const photoData=clean(data.photoData);
-  if(photoData.length>900000)throw new HttpsError('invalid-argument','照片太大，請重新拍攝或縮小後上傳。');
-  const id=db.collection('coursePortalTeacherBonusRequests').doc().id;
-  await db.collection('coursePortalTeacherBonusRequests').doc(id).set({id,teacherId:session.teacherId,studentId,studentName:clean(data.studentName),description,photoData,status:'pending',approvedAmount:0,createdAt:FieldValue.serverTimestamp(),createdAtText:nowText()});
-  return {ok:true,id,message:'申請已送出，待主管確認獎金金額。'};
-}
-
-async function adminBonusRequests(){
-  const [requests,teachers]=await Promise.all([db.collection('coursePortalTeacherBonusRequests').orderBy('createdAt','desc').limit(200).get(),mirrorRows('teachers')]);
-  const map=indexById(teachers);
-  return {ok:true,requests:requests.docs.map(doc=>{const row=jsonValue(doc.data())||{};return Object.assign({},row,{id:doc.id,teacherName:clean(map[clean(row.teacherId)]&&map[clean(row.teacherId)].name)});})};
-}
-async function adminApproveBonus(data){
-  const id=clean(data.id),amount=Math.max(0,Number(data.amount||0));
-  if(!id||!amount)throw new HttpsError('invalid-argument','請輸入核定獎金金額。');
-  const ref=db.collection('coursePortalTeacherBonusRequests').doc(id);
-  await db.runTransaction(async tx=>{const snap=await tx.get(ref);if(!snap.exists)throw new HttpsError('not-found','找不到申請。');const row=snap.data()||{};if(clean(row.status)==='approved')throw new HttpsError('already-exists','這筆申請已核定。');tx.set(ref,{status:'approved',approvedAmount:amount,approvedAt:FieldValue.serverTimestamp(),approvedAtText:nowText()},{merge:true});tx.set(db.collection('coursePortalTeacherAdjustments').doc('bonus-'+id),{id:'bonus-'+id,teacherId:clean(row.teacherId),studentId:clean(row.studentId),studentName:clean(row.studentName),month:new Intl.DateTimeFormat('en-CA',{timeZone:TAIPEI,year:'numeric',month:'2-digit'}).format(new Date()).slice(0,7),date:new Intl.DateTimeFormat('en-CA',{timeZone:TAIPEI,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()),type:'teacher_bonus',amount,note:clean(row.description),source:'teacher-bonus-request',createdAt:FieldValue.serverTimestamp(),createdAtText:nowText()});});
-  return {ok:true,message:'獎金已核定並寫入老師薪資。'};
-}
-
 function normalizeAdminTeacherAdjustment(data, teacher) {
   const teacherId = clean(data && data.teacherId);
   const requestId = clean(data && data.requestId);
@@ -14456,6 +14432,18 @@ function registerCoursePortal(exportsObject, helpers = {}) {
       request => timed(request && request.data || {}, request));
   };
 
+  const applications = require('./teacherApplications').createTeacherApplications({
+    db, FieldValue, requireSession, requireManager: helpers.requireManager, today: currentTaipeiDay, nowText,
+    teacherNames: async () => indexById(await mirrorRowsIncludingInactive('teachers')),
+    studentFor: async (teacherId, studentId) => {
+      const start = currentTaipeiDay();
+      const bundle = await scheduleBundle(start, addDays(start, 6), teacherId, {teacherHome:true});
+      if (!bundle.maps.teachers[teacherId]) return null;
+      return teacherFollowupSnapshot(bundle, teacherId).roster.find(row => row.id === studentId);
+    }
+  });
+  const teacherBonusRequest = applications.teacher;
+
   const closureOperations = createClassClosureOperations({db,assertScheduleWritable,
     loadSchedule:async(start,end)=>{
       const [bundle,mirrorAttendance,portalAttendance]=await Promise.all([
@@ -14616,8 +14604,8 @@ function registerCoursePortal(exportsObject, helpers = {}) {
   exportsObject.coursePortalAdminSaveTeacherAdjustment = callable(async (data,request)=>{assertAdminPin(request);return adminSaveTeacherAdjustment(data);},{secrets:[ADMIN_PIN]});
   exportsObject.coursePortalAdminRoomBookings = callable(async (data,request)=>{assertAdminPin(request);return adminRoomBookings();},{secrets:[ADMIN_PIN]});
   exportsObject.coursePortalAdminCancelRoomBooking = callable(async (data,request)=>{assertAdminPin(request);return adminCancelRoomBooking(data);},{secrets:[ADMIN_PIN]});
-  exportsObject.coursePortalAdminBonusRequests = callable(async (data,request)=>{assertAdminPin(request);return adminBonusRequests();},{secrets:[ADMIN_PIN]});
-  exportsObject.coursePortalAdminApproveBonus = callable(async (data,request)=>{assertAdminPin(request);return adminApproveBonus(data);},{secrets:[ADMIN_PIN]});
+  exportsObject.coursePortalAdminBonusRequests = callable(applications.inbox);
+  exportsObject.coursePortalAdminApproveBonus = callable(applications.review);
   exportsObject.coursePortalStudentBindingAccounts = callable(studentBindingAccounts);
   exportsObject.coursePortalStudentMessages = callable(require('./studentMessages').createStudentMessages({
     db,FieldValue,requireSession,bindingsFor:activeStudentBindingsForSession,

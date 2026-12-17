@@ -175,26 +175,6 @@
     }
   }
 
-  async function loadRequests() {
-    const pin = document.getElementById('pin').value.trim();
-    if (!pin) {
-      P.toast('請先輸入管理密碼。', 'error');
-      return;
-    }
-    const result = await P.call('coursePortalAdminBonusRequests', { adminPin: pin });
-    const rows = result.requests || [];
-    document.getElementById('requests').innerHTML = rows.map((row) => `
-      <article class="list-row bonus-admin-row">
-        <div><strong>${P.escapeHtml(row.teacherName || '老師')}／${P.escapeHtml(row.studentName || '學生')}</strong><span>${P.escapeHtml(row.createdAtText || '')}</span></div>
-        <div><span>${P.escapeHtml(row.description || '')}</span>${row.photoData ? `<img src="${row.photoData}" alt="申請照片">` : ''}</div>
-        <div>${row.status === 'approved'
-          ? `<span class="badge">已核定 ${P.money(row.approvedAmount)}</span>`
-          : `<input type="number" min="1" placeholder="獎金" data-amount="${row.id}" style="width:90px"><button class="btn primary" type="button" data-approve="${row.id}">核定</button>`}
-        </div>
-      </article>
-    `).join('') || '<p class="muted">沒有申請。</p>';
-  }
-
   document.getElementById('loadSettings').addEventListener('click', loadSettings);
   document.getElementById('saveSettings').addEventListener('click', saveSettings);
   document.getElementById('addUse').addEventListener('click', () => {
@@ -220,25 +200,5 @@
     const day = event.target.dataset.dayClosed;
     document.querySelector(`[data-day-start="${day}"]`).disabled = event.target.checked;
     document.querySelector(`[data-day-end="${day}"]`).disabled = event.target.checked;
-  });
-  document.getElementById('loadRequests').addEventListener('click', loadRequests);
-  document.getElementById('requests').addEventListener('click', async (event) => {
-    const button = event.target.closest('[data-approve]');
-    if (!button) return;
-    const input = document.querySelector(`[data-amount="${button.dataset.approve}"]`);
-    P.loading(button, true, '核定中…');
-    try {
-      await P.call('coursePortalAdminApproveBonus', {
-        adminPin: document.getElementById('pin').value.trim(),
-        id: button.dataset.approve,
-        amount: input.value
-      });
-      P.toast('已核定並寫入老師薪資。');
-      await loadRequests();
-    } catch (error) {
-      P.toast(error.message, 'error');
-    } finally {
-      P.loading(button, false);
-    }
   });
 })(window);

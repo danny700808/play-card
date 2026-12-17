@@ -13,7 +13,7 @@
 <link rel="stylesheet" href="course-history-view.css?v=20260912-half-hour-v1">
 <style>.teacher-reminder-form{grid-column:1/-1;display:grid;gap:14px}.teacher-reminder-form label{display:flex;align-items:center;gap:10px;min-height:56px;padding:10px;border:1px solid #d6e4dd;border-radius:12px;font-size:16px;line-height:1.6}.teacher-reminder-form input[type=checkbox]{flex:0 0 22px;width:22px;height:22px;margin:0;accent-color:#24735c}.teacher-reminder-form p{margin:0;line-height:1.6}</style>
 <style>.teacher-followup-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,110px));gap:8px;margin-bottom:10px}.teacher-course-app .teacher-followup-tabs .btn{width:100%;min-height:44px;margin:0;padding:8px 10px;background:#fff;color:var(--ink);border:1px solid var(--line);font-size:14px;font-weight:800;line-height:1.4}</style>
-  <link rel="preload" as="script" href="teacher-course-portal-v8.js?v=20261217-access">
+  <link rel="preload" as="script" href="teacher-course-portal-v8.js?v=20261217-applications">
   <style>.teacher-course-app #weekGrid{min-width:100%;width:auto}@media(max-width:760px){.teacher-course-app #weekGrid{width:max-content}}#scheduleDate{grid-column:1/-1;grid-row:1;min-width:0;justify-self:center;font:inherit}</style>
   <style>
     #bindingInbox:not([hidden]){display:grid;gap:8px;margin:8px 0 14px}
@@ -21,6 +21,7 @@
     .binding-review{border-radius:12px;border:1px solid #c8dcd3;background:#f3f8f6;display:grid;gap:6px;padding:12px;min-width:0}
     .binding-review p{white-space:pre-wrap;overflow-wrap:anywhere}
   </style>
+  <link rel="stylesheet" href="teacher-applications.css?v=20261217-1">
 </head>
 <body class="teacher-course-app clean-portal-ui">
   <main class="portal-shell">
@@ -116,7 +117,7 @@
       </section>
 
       <section class="card tab-panel hidden" data-panel="payroll">
-        <div class="section-title"><h2>薪資</h2></div>
+        <div class="section-title"><h2>薪資</h2><button class="btn" type="button" id="eduPayrollHistory">申請紀錄</button></div>
         <div class="toolbar teacher-payroll-toolbar"><div class="field"><label for="payrollMonth">月份</label><input id="payrollMonth" type="month" min="2026-07"></div><button class="btn primary" id="loadPayroll" type="button">查詢</button></div>
         <div class="list" id="payrollList"></div>
       </section>
@@ -163,7 +164,47 @@
     </section>
   </div>
 
-  <div class="modal hidden" id="bonusRequestModal"><section class="card modal-panel"><div class="section-title"><h2>教材／商品獎金申請</h2><button class="btn" id="closeBonusRequest" type="button">關閉</button></div><form class="stack" id="bonusRequestForm"><input type="hidden" name="studentId"><input type="hidden" name="studentName"><div class="field"><label>學生</label><input id="bonusStudentName" readonly></div><div class="field"><label>申請內容</label><textarea name="description" rows="4" placeholder="例如：協助學生購買鋼琴教材一本" required></textarea></div><div class="field"><label>照片（可直接拍照或從相簿選擇）</label><input id="bonusPhoto" type="file" accept="image/*" capture="environment"><small class="muted">照片只作為主管確認依據。</small></div><button class="btn primary" type="submit">送出申請</button></form></section></div>
+  <dialog id="bonusRequestModal" class="edu-app" aria-labelledby="eduTitle">
+    <div class="edu-head">
+      <h2 id="eduTitle">教務申請</h2>
+      <button class="edu-link" id="eduHistory" type="button">申請紀錄</button>
+      <button class="edu-close" type="button" aria-label="關閉教務申請" id="closeBonusRequest">×</button>
+    </div>
+    <form id="bonusRequestForm">
+      <fieldset id="eduFields">
+        <div class="edu-switch" role="group" aria-label="申請類型">
+          <button type="button" data-kind="reward" aria-pressed="true">獎勵</button>
+          <button type="button" data-kind="deduction" aria-pressed="false">扣款</button>
+        </div>
+        <div class="edu-person" id="eduPerson"><span>學生</span><b id="bonusStudentName"></b></div>
+        <label><span id="eduDescLabel">內容或備註</span>
+          <input name="description" maxlength="200" autocomplete="off" required placeholder="請簡述商品名稱，例如課本、移調夾">
+        </label>
+        <label><span id="eduAmountLabel">獎勵金額</span>
+          <span class="edu-price"><input name="amount" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="7" required placeholder="請輸入金額" autocomplete="off"><span>元</span></span>
+        </label>
+        <div id="eduReward">
+          <label class="edu-check"><input type="checkbox" name="deferAmount">由教室核定</label>
+          <small>若不確定獎勵金額，請勾選「由教室核定」。</small>
+          <label class="edu-photo">商品照片
+            <span class="edu-pick">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 6.5h4l2-3h6l2 3h4a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-12a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13" r="4"/></svg>
+              <span id="eduPhotoText">拍照或選擇照片</span>
+              <input id="bonusPhoto" name="photo" type="file" accept="image/*" required>
+            </span>
+          </label>
+          <small>請拍清楚所購商品的編號，以利審核。</small>
+        </div>
+        <p class="edu-notice" role="status" id="eduNotice"></p>
+        <button type="submit" class="edu-primary" id="eduSubmit">送出申請</button>
+      </fieldset>
+    </form>
+    <section id="eduPast" hidden>
+      <p class="edu-notice" role="status" id="eduResult"></p>
+      <div id="eduList"></div>
+      <button type="button" class="edu-link" id="eduMore" hidden>查看更早的申請</button>
+    </section>
+  </dialog>
 
   <div class="modal hidden" id="studentEditModal">
     <section class="card modal-panel">
@@ -202,8 +243,9 @@
   <script src="teacher-operation-state.js?v=20260915-teacher-speed-v1"></script>
   <script src="payroll-payout-view.js?v=20261101-weekend-note-v1"></script>
   <script src="class-closure-banner.js?v=20261024-v2"></script>
+  <script src="teacher-applications.js?v=20261217-1"></script>
   <script src="teacher-roster-bindings.js?v=20261217-access"></script>
-  <script src="teacher-course-portal-v8.js?v=20261217-access"></script>
+  <script src="teacher-course-portal-v8.js?v=20261217-applications"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script>
   <script src="teacher-personal-entry.js?v=20261031-mobile2"></script>
 

@@ -1,0 +1,74 @@
+.edu-admin{margin:0;background:#f4f7f3;color:#19352e;font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans TC",sans-serif}
+.edu-app,.edu-app *{box-sizing:border-box}
+.edu-app{color:#19352e;line-height:1.5;--edu-green:#155b47;--edu-line:#d5e2da}
+.edu-app [hidden]{display:none!important}
+body:has(dialog.edu-app[open]){overflow:hidden}
+dialog.edu-app{padding:18px 20px 20px;max-height:92vh;max-height:92dvh;border:0;border-radius:20px;background:white;width:min(440px,calc(100% - 24px));max-width:100%;box-shadow:0 20px 65px #092b2530;overscroll-behavior:contain;overflow-y:auto}
+dialog.edu-app::backdrop{background:rgba(12,33,25,.52)}
+.edu-app button,.edu-app input{font:inherit}
+.edu-app button{min-height:44px;border:0;cursor:pointer;border-radius:10px;font-weight:700;font-size:16px;line-height:1.4;padding:8px 12px;color:#19352e;background:transparent}
+.edu-app h1,.edu-app h2,.edu-app p{margin:0}
+.edu-app h1{font-size:25px}
+.edu-app h2{font-size:20px}
+.edu-app .edu-head,.edu-app .edu-row{display:flex;gap:10px;align-items:center;justify-content:space-between}
+.edu-app .edu-row{margin-top:16px}
+.edu-app .edu-head>:first-child{margin-right:auto}
+.edu-app button.edu-close{font-size:26px;color:#536f63;background:#f4f7f3;font-weight:450;line-height:1;width:42px;height:42px;min-height:42px}
+.edu-app button.edu-link,.edu-app a,.edu-app summary{color:var(--edu-green);font-size:15px;text-decoration:none;font-weight:700}
+.edu-app button.edu-link{padding:6px}
+.edu-app .edu-switch{display:flex;gap:4px;margin:12px 0 16px;background:#edf2ee;padding:4px;border-radius:13px}
+.edu-app .edu-switch button{flex:1;min-height:40px;color:#4b6156;padding:6px}
+.edu-app button.edu-primary,.edu-app .edu-switch [aria-pressed="true"]{background:var(--edu-green);color:white}
+.edu-app button.edu-primary{min-height:46px;width:100%}
+.edu-app .edu-row button{flex:1}
+.edu-app button:disabled{background:#e2e8e4;color:#69776f;cursor:default;opacity:1}
+.edu-app fieldset,.edu-app form{margin:0;padding:0;min-width:0;border:0}
+.edu-app .edu-person{display:flex;align-items:center;gap:20px;font-size:16px;background:#f4f7f4;color:#50675e;border-radius:9px;padding:10px 12px;overflow-wrap:anywhere}
+.edu-app .edu-person b{color:#19352e}
+.edu-app label{display:block;margin:14px 0 0;color:#19352e;font-size:15px;font-weight:700}
+.edu-app .edu-price{position:relative;display:block}
+.edu-app .edu-price span{position:absolute;top:50%;right:14px;color:#556c62;transform:translateY(-50%);font-weight:400}
+.edu-app input[type="text"],.edu-app input:not([type]){display:block;width:100%;min-width:0;font-size:16px;padding:10px 12px;min-height:46px;border:1px solid #cddcd2;border-radius:9px;color:#19352e;background:white;margin:5px 0 0;font-weight:400}
+.edu-app input[type="text"][name="amount"]{padding-right:44px}
+.edu-app input[type="text"]:disabled{background:#eef1ef;color:#6b776f;-webkit-text-fill-color:#6b776f;opacity:1}
+.edu-app label.edu-check{display:flex;align-items:center;gap:8px;min-height:40px;margin-top:5px;color:var(--edu-green);cursor:pointer}
+.edu-app .edu-check input[type=checkbox]{width:21px;min-height:0;height:21px;accent-color:var(--edu-green);margin:0}
+.edu-app small,.edu-app .edu-notice,.edu-app #eduProofMessage{display:block;color:#587065;font-size:14px;font-weight:400;line-height:1.5}
+.edu-app .edu-check+small{margin:0}
+.edu-app small{margin-top:5px}
+.edu-app .edu-pick{position:relative;display:flex;justify-content:center;align-items:center;gap:8px;cursor:pointer;overflow:hidden;border:1px dashed #6c9f90;border-radius:10px;background:#f4f9f6;color:var(--edu-green);padding:11px 8px;margin-top:6px}
+.edu-app .edu-pick:focus-within{outline:2px solid #26896c}
+.edu-app .edu-pick input[type=file]{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.edu-app #eduSubmit{margin-top:16px}
+.edu-app .edu-notice:not(:empty){margin:12px 0 0}
+.edu-app #eduNotice,.edu-app #eduReviewNotice{color:#9a451e}
+.edu-app .edu-record{border:1px solid var(--edu-line);border-radius:13px;padding:14px;background:white;overflow-wrap:anywhere;display:grid;gap:6px;font-size:16px}
+.edu-app .edu-badge{font-size:13px;font-weight:700;border-radius:7px;padding:4px 9px;background:#e7f5ec;color:#13624b;white-space:nowrap}
+.edu-app .edu-badge.pending{background:#fff1dc;color:#8d5017}
+.edu-app .edu-badge.rejected{background:#fff0ed;color:#984032}
+.edu-app .edu-desc{color:#455e53;white-space:pre-wrap}
+.edu-app .edu-wait{color:#97551c}
+.edu-app #eduList{display:grid;gap:12px;margin-top:14px}
+.edu-app #eduMore{width:100%;margin-top:12px}
+.edu-app .edu-dates small{margin:0;font-size:13px}
+.edu-admin main{max-width:880px;margin:auto;padding:20px 16px 50px}
+.edu-admin header{padding-bottom:16px;border-bottom:1px solid var(--edu-line);margin-bottom:18px}
+.edu-admin .edu-record button{margin-top:5px}
+.edu-admin #eduSummary{margin:14px 0 6px}
+.edu-admin #eduProof summary{cursor:pointer;padding:10px 0}
+.edu-admin #eduImage{display:block;max-width:100%;margin:auto;border-radius:10px}
+.edu-app #eduReject{background:#a14234}
+@media(min-width:670px){
+ .edu-admin #eduList{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .edu-admin #eduList .edu-record{grid-template-rows:auto 1fr auto}
+ .edu-admin #eduList .edu-record button{align-self:end}
+}
+@media(max-width:460px){
+ dialog.edu-app{padding:13px 15px 17px}
+ .edu-app input[name="description"]::placeholder{font-size:14px}
+ .edu-app .edu-head{gap:6px}
+ .edu-app h2{font-size:18px}
+ .edu-app .edu-switch{margin:10px 0 13px}
+ .edu-app .edu-switch button{font-size:15px}
+ .edu-app label{margin-top:11px}
+}

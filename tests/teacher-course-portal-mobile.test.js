@@ -88,7 +88,7 @@ assert(html.includes('teacher-daily-reminder.js?v=20260806-daily-reminder-v1'), 
 assert(html.includes('teacher-course-portal-v8.css?v=20261217-shared'), '老師首頁樣式 cache key 過期');
 assert(html.includes('teacher-roster-bindings.js?v=20261217-access'), '綁定按鈕需使用不含姓名的三種綁定邀請版本');
 assert(!/\.teacher-roster-actions\s*\{[^}]*grid-row:\s*2\b/.test(css), '我的學生操作按鈕不應另起第二排');
-assert(html.includes('teacher-course-portal-v8.js?v=20261217-access'), '老師首頁程式 cache key 過期');
+assert(html.includes('teacher-course-portal-v8.js?v=20261217-applications'), '老師首頁程式 cache key 過期');
 
 const lineLoginIndex = html.indexOf('data-line-login');
 const emailLoginIndex = html.indexOf('data-regular-auth-form');
