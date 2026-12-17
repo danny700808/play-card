@@ -1,0 +1,94 @@
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright'), assert=require('node:assert/strict');
+(async()=>{
+ const fs=require('fs'),path=require('path');
+ const browser=await chromium.launch({executablePath:process.env.EDGE_TEST_PATH,headless:true});
+ try{
+ const page=await browser.newPage({viewport:{width:390,height:780},isMobile:true,hasTouch:true});
+ const errors=[];page.setDefaultTimeout(8000);page.on('pageerror',e=>errors.push(e.message));
+ await page.route('**/*',r=>{
+   let host=new URL(r.request().url()).hostname;
+   if(host==='portal.test'&&r.request().method()==='GET'){
+     const file=path.join(process.cwd(),new URL(r.request().url()).pathname.slice(1));
+     if(fs.existsSync(file))return r.fulfill({path:file});
+   }
+   if(host==='www.gstatic.com')return r.fulfill({contentType:'application/javascript',body:'/* mock Firebase */'});
+   return r.abort();
+ });
+ await page.addInitScript(()=>{
+  for(const store of [localStorage,sessionStorage])store.setItem('youzi.coursePortal.authStateMigration.20260805.v1','done');
+  localStorage.setItem('youzi.coursePortal.teacher.session.v1','fixture');
+  window.firebase={apps:[{}],app:()=>({functions:region=>({httpsCallable:name=>async q=>{
+    if(name.startsWith('coursePortalLessonHistory')){
+      window.lastHistory=q;
+      const p={id:'current',studentId:'student',teacherId:'t',subjectId:'g',subjectName:'木吉他',periodNo:2,
+        lessonCount:4,usedCount:1,outstandingAmount:2800,expectedAmount:2800,paidAmount:0,paymentState:'pending_review'};
+      return {data:{subjects:[{id:'g',name:'木吉他'},{id:'p',name:'鋼琴'}],
+        periods:[{...p,id:'paid',periodNo:1,paidAmount:2800,outstandingAmount:0,paymentState:'',transactions:[{date:'2026-12-11'}]},p,
+          {...p,id:'other',subjectId:'p',subjectName:'鋼琴',paymentState:''}],
+        lessons:[{periodId:'current',date:'2026-12-17',status:'attended'}],
+        tuitionPayment:{requests:[{id:'must-ignore',studentId:'student',subjectId:'p',status:'payment_due',targetPeriodId:'other'}]}}};
+    }
+    if(q.studentBindings){
+      if(!q.action)return {data:{limit:3,counts:[{id:'student',pending:false,count:window.removed?2:3}]}};
+      if(q.action==='detail')return {data:{limit:3,count:window.removed?2:3,accounts:['LINE','Email','LINE＋Email'].slice(0,window.removed?2:3).map((method,i)=>({label:method+' · 王＊＊',relation:'家長',code:'BA120'+i,method,key:'id'+i})),invites:[],readOnly:false,requests:[]}};
+      if(q.action==='remove'){window.removed=q;return {data:{ok:true}};}
+      throw Error('unexpected write');
+    }
+    if(name.startsWith('coursePortalTeacherData')) return {data:{teacher:{id:'t',name:'示範老師'},roster:[{id:'student',name:'測試同學',subjectIds:['s']}],lessons:[],events:[],irregularCourses:[],stoppedCourses:[],subjects:[],rooms:[],weekStart:q.weekStart}};
+    return {data:{}};
+  }})})};
+ });
+ await page.goto('https://portal.test/teacher-course-portal.html?tab=students');
+ const binding=page.locator('[data-student-action]');
+ await binding.getByText('3/3',{exact:false}).waitFor();
+ const widths=[320,360,375,390,400,430,520,521,768,1200];
+ const shot=async name=>{if(process.env.SHOTS) await page.screenshot({path:path.join(process.env.SHOTS,name+'.png')})};
+ for(const width of widths){
+   await page.setViewportSize({width,height:760});
+   const overflow=await page.evaluate(()=>[...document.querySelectorAll('.teacher-roster-row,.teacher-roster-row .btn')].filter(n=>n.scrollWidth>n.clientWidth+1||n.getBoundingClientRect().right>innerWidth).map(n=>n.innerText));
+   if([320,390,400].includes(width))await shot('list-'+width);
+   assert.deepEqual(overflow,[],String(width));
+ }
+ await page.setViewportSize({width:360,height:740});
+ await binding.click();
+ await page.locator('.binding-row').first().waitFor();
+ assert.equal(await page.locator('.binding-row').count(),3);
+ await shot('access');
+ await page.locator('[data-binding="ask-remove"]').last().click();
+ await page.locator('[data-binding="remove"]').waitFor();
+ assert.match(await page.locator('.binding-sheet').innerText(),/BA1202/);
+ assert.equal(await page.evaluate(()=>window.removed),undefined);
+ await shot('remove');
+ await page.locator('[data-binding="remove"]').click();
+ await binding.getByText('2/3',{exact:false}).waitFor({state:'attached'});
+ assert.equal(await page.evaluate(()=>window.removed.key),'id2');
+ await page.reload();
+ await page.locator('[data-view-history]').click();
+ await page.locator('.yc-term').first().waitFor();
+ assert.equal(await page.locator('.yc-term').count(),2);
+ assert.match(await page.locator('.yc-term').last().innerText(),/簽到/);
+ assert.equal(await page.locator('.yc-sig').allTextContents().then(v=>v.filter(t=>t==='簽到').length),1);
+ assert.match(await page.locator('.yc-progress').last().innerText(),/1\/4/);
+ assert.equal(await page.locator('.yc-paid time').getAttribute('datetime'),'2026-12-11');
+ assert.match(await page.locator('.yc-pending').innerText(),/待確認/);
+ const query=await page.evaluate(()=>window.lastHistory);
+ assert.equal(query.studentPass,true);assert.equal(query.includeTuitionPayment,false);
+ assert.equal(await page.locator('[data-pay-tuition]').count(),0);
+ await shot('pass');
+ await page.locator('.pass-records summary').click();
+ await page.locator('.fee-history').first().waitFor();
+ assert.equal(await page.locator('.fee-history').count(),2);
+ await page.locator('[data-history-subject]').selectOption('p');
+ assert.match(await page.locator('.yc-mark').innerText(),/未繳費/);
+ assert.equal(await page.locator('[data-pay-tuition]').count(),0);
+ await page.locator('[data-history-toggle]').click();
+ await page.locator('[data-history-form] input').fill('2026-08-03');
+ await page.locator('[data-history-form] button').click();
+ await page.waitForFunction(()=>lastHistory.fromDate==='2026-08-03');
+ await page.locator('#backToRoster').click();
+ await binding.waitFor();
+ assert.equal(await page.locator('.yc-term').count(),0);
+ assert.deepEqual(errors,[]);
+ console.log('Teacher mobile: roster fits 10 widths, 3 distinct accounts, confirmation, shared read-only tuition and attendance, subject, date and return passed.');
+ }finally{await browser.close()}
+})().catch(e=>{console.error(e);process.exitCode=1})

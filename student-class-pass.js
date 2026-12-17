@@ -33,12 +33,13 @@
     return parts.map((fixed, index) => {
       const entries = (fixed.length ? fixed : ordinary[cursor++] || []).filter(r => r.status !== 'correction_pending' && r.date);
       const dates = entries.map(r => day(r.date)).join('<br>');
+      const correctionDue=(fixed||[]).some(r=>r.status==='correction_pending');
       const labels = entries.map(r => {
         const status = r.status === 'absent' ? '曠課' : r.late ? '補簽到' : '簽到';
         const fraction = r.slotUnits < 1 ? ' ' + Math.round(r.slotUnits*units.unitMinutes(period))+'分' : '';
         return status + fraction;
       }).join('<br>');
-      return `<tr><th scope="row">${index+1}</th><td class="yc-day">${dates}</td><td class="yc-sig">${labels}</td></tr>`;
+      return `<tr><th scope="row">${index+1}</th><td class="yc-day">${dates}</td><td class="yc-sig">${labels || (correctionDue?'待補登':'')}</td></tr>`;
     }).join('');
   }
   function periodNumber(p) { return Number(p.systemPeriodNo || p.periodNo) || 1; }
@@ -47,7 +48,7 @@
       (!tx.status||tx.status==='confirmed')).map(tx=>tx.date).sort();
     return day(dates.at(-1));
   }
-  function term(period, rows, request) {
+  function term(period, rows, request, readOnly) {
     const num = periodNumber(period);
     const due = Number(period.outstandingAmount);
     const paid = due === 0 && Number(period.paidAmount)>0;
@@ -58,18 +59,22 @@
       const label = Number(period.paidAmount)>0 ? '部分繳費' : '未繳費';
       if (request?.status === 'pending_review') mark = '<span class="yc-pending">待確認</span>';
       else if (request?.status === 'onsite_pending') mark = '待現場繳費';
-      else if (request && ['payment_due','needs_resubmission'].includes(request.status)) {
+      else if (!readOnly && request && ['payment_due','needs_resubmission'].includes(request.status)) {
         const action = request.status === 'needs_resubmission' ? '重新回報' : '馬上繳費';
         mark = `<button class="yc-due yc-pay-now" type="button" data-pay-tuition="${escape(request.id)}" aria-label="第 ${num} 期，${label}，${action}"><span>${label}</span><b>${action}</b></button>`;
       } else mark = `<span class="yc-due">${label}</span>`;
     } else if (due === 0 && Number(period.expectedAmount)===0) mark = '免繳費';
+    const count=Math.max(1,Number(period.lessonCount)||4);
+    const used=Math.round((Number(period.usedCount)||0)*100)/100;
     return `<table class="yc-term" aria-label="第 ${num} 期上課紀錄">${columns}
-      <thead class="yc-paybox"><tr><th class="yc-id" rowspan="2">第 ${num} 期</th><th scope="col">收費日期</th><th scope="col">收費章</th></tr>
+      <thead class="yc-paybox"><tr><th class="yc-id" rowspan="2">第 ${num} 期<small class="yc-progress">已用 ${used}/${count} 堂</small></th><th scope="col">收費日期</th><th scope="col">收費章</th></tr>
       <tr class="yc-values"><td class="yc-paid">${date}</td><td class="yc-mark">${mark}</td></tr>
       <tr class="yc-lessons"><th scope="col">堂次</th><th scope="col">上課日期</th><th scope="col">老師簽到</th></tr></thead>
       <tbody>${slots(period, rows)}</tbody></table>`;
   }
-  function render(host, {student, payload, requests, onSelect, preferredSubject, onAll}) {
+  function render(host, {student, payload, requests=[], onSelect=()=>{}, preferredSubject, onAll, readOnly=false}) {
+    if(readOnly) requests=(payload.periods||[]).filter(p=>(!p.studentId || p.studentId===student.id) && p.paymentState)
+      .map(p=>({studentId:student.id,subjectId:p.subjectId,targetPeriodId:p.id,status:p.paymentState}));
     const periods = (payload.periods || []).filter(p => !p.studentId || p.studentId === student.id);
     const subjects = new Map();
     for (const item of [...periods, ...requests]) {
@@ -92,9 +97,9 @@
       ledger.innerHTML = `<table class="yc-info" aria-label="學生資料">${columns}
         <thead><tr><th scope="col">姓名</th><th scope="col">課程項目</th><th scope="col">備註</th></tr></thead>
         <tbody><tr><td>${escape(student.name)}</td><td>${escape(subjects.get(id))}</td><td></td></tr></tbody></table>` +
-        list.map(p => term(p,payload.lessons||[],own.find(r=>r.targetPeriodId===p.id))).join('') +
+        list.map(p => term(p,payload.lessons||[],own.find(r=>r.targetPeriodId===p.id),readOnly)).join('') +
         (!list.length ? '<p class="pass-info">目前尚無上課證紀錄</p>' : '');
-      const next = own.filter(r=>!r.targetPeriodId && !list.some(p=>Number(p.periodNo)===Number(r.nextPeriodNo)));
+      const next = readOnly ? [] : own.filter(r=>!r.targetPeriodId && !list.some(p=>Number(p.periodNo)===Number(r.nextPeriodNo)));
       const actions = host.querySelector('.pass-actions');
       actions.innerHTML = next.map(r => {
         if (r.prepaySourceId) {
@@ -123,7 +128,7 @@
           area.innerHTML = lines.map(p => {
             const due=Number(p.outstandingAmount);
             const paid=Number(p.paidAmount)>0;
-            const pending=own.some(r=>r.targetPeriodId===p.id && r.status==='pending_review');
+            const pending=p.paymentState==='pending_review' || own.some(r=>r.targetPeriodId===p.id && r.status==='pending_review');
             const label=due===0 && Number(p.expectedAmount)===0?'免繳':
               due===0 && paid?'已繳清':pending?'待確認':paid?'未繳清':'未繳';
             const style=due===0?'':pending?'fee-wait':'fee-open';

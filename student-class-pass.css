@@ -70,3 +70,6 @@
 .student-parent-app #inactiveStudentView p{font-size:15px}
 .student-parent-app #contactBookList,.student-parent-app #olderContactBook,.student-parent-app #contactBookList *{font-size:15px}
 @media(max-width:350px){.student-parent-app .portal-shell{padding-inline:10px}.student-parent-app #studentSelectField label{display:none}}
+
+.yc-ledger .yc-id .yc-progress{display:block;color:#3a624f;font:600 clamp(11px,3.45cqi,14px)/1.35 "PingFang TC","Microsoft JhengHei",sans-serif;white-space:normal;letter-spacing:0;margin-top:4px;text-wrap:balance}
+.yc-ledger .yc-paybox .yc-id{white-space:normal;overflow-wrap:anywhere}

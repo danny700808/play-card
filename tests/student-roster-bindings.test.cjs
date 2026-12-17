@@ -86,7 +86,7 @@ test('revoke only this student, preserve history, require a new invitation to re
   const {data,call,commit,Timestamp}=fixture();
   await commit('a');await commit('b');
   data.set('coursePortalSessions/test',{lineUserId:'a',role:'student',status:'active',expiresAt:Timestamp.fromMillis(Date.now()+60000)});
-  const key=hash('a');
+  const key=(await call('detail')).accounts[0].key;
   await assert.rejects(call('remove',{key,confirmed:false}),/確認/);
   await assert.rejects(call('remove',{key:'other'}),/異動/);
   await call('remove',{key});
@@ -95,8 +95,24 @@ test('revoke only this student, preserve history, require a new invitation to re
   await assert.rejects(commit('a'),/停用/);
   const invite=await call('invite');
   await commit('a',invite.key);
+  await assert.rejects(call('remove',{key}),/異動/);
   assert.equal((await call('detail')).count,2);
   assert.ok([...data.keys()].some(k=>k.startsWith('coursePortalStudentBindingHistory/')));
+});
+
+test('three access rows distinguish LINE, Email and dual binding and protect the other two on removal',async()=>{
+  const {commit,call}=fixture();
+  await commit('a',null,'s',{lineDisplayName:'測試人',relationship:'母親'});
+  await commit('b',null,'s',{lineUserId:'',authAccountId:'b-id',email:'b@sample.tw',emailVerified:true});
+  await commit('c',null,'s',{authAccountId:'c-id',email:'c@sample.tw',emailVerified:true,relationship:'父親'});
+  const detail=await call('detail');
+  assert.equal(detail.count,3);
+  assert.deepEqual(detail.accounts.map(a=>a.method),['LINE','Email','LINE＋Email']);
+  assert.equal(new Set(detail.accounts.map(a=>a.code)).size,3);
+  assert.equal(detail.accounts[0].code,hash(JSON.stringify('a')).slice(0,6).toUpperCase());
+  assert.doesNotMatch(JSON.stringify(detail.accounts),/@sample|測試人/);
+  await call('remove',{key:detail.accounts[2].key});
+  assert.deepEqual((await call('detail')).accounts.map(a=>a.method),['LINE','Email']);
 });
 
 const {createStudentInvitation}=require('../functions/studentInvitation');

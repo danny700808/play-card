@@ -80,6 +80,22 @@ function masked(row) {
   const name = Array.from(clean(row.lineDisplayName || row.email));
   return (row.lineUserId ? row.emailVerified && row.email ? 'LINE＋Email' : 'LINE' : 'Email') + (name.length ? ' · '+name[0]+'＊＊' : '');
 }
+// The same document can be bound again after a new invitation. Confirm only the
+// exact set of bindings that the teacher saw, even if two tabs are open.
+function accessKey(group) {
+  return digest(JSON.stringify(group.map(doc=>{
+    const row=doc.data();
+    return JSON.stringify([doc.id,row.studentId,row.lineUserId,row.authAccountId,row.teacherInviteId,
+      row.boundAt,row.approvedAt,row.relationship,row.emailNormalized||row.email]);
+  }).sort()));
+}
+function accessSummary(group) {
+  const doc=group.find(d=>d.data().lineUserId && d.data().emailVerified && d.data().email) || group[0];
+  const row=doc.data();
+  const method=row.lineUserId ? row.emailVerified && row.email ? 'LINE＋Email' : 'LINE' : 'Email';
+  return {key:accessKey(group),label:masked(row),method,relation:clean(row.relationship)||'本人',
+    code:digest(JSON.stringify(doc.id)).slice(0,6).toUpperCase()};
+}
 async function rosterBindings({db,FieldValue,Timestamp,session,data,roster,groups,preview,review}) {
   const teacherId = session.teacherId;
   const action = clean(data.action) || 'list';
@@ -111,7 +127,7 @@ async function rosterBindings({db,FieldValue,Timestamp,session,data,roster,group
     const [docs,snap,requests] = await Promise.all([byStudents(db,ids),invites.get(),readOnly||!review?[]:review.pending(teacherId)]);
     const linked = accounts(docs);
     return {readOnly,limit:LIMIT,count:linked.length,requests:requests.filter(req=>req.studentId===studentId),
-      accounts:linked.map(group => {const doc=group[0];return {key:digest(doc.id),label:masked(doc.data()),relation:clean(doc.data().relationship)||'本人'};}),
+      accounts:linked.map(accessSummary),
       invites:activeInvites(snap).map(doc => ({key:doc.id,expires:doc.data().expiresAt.toMillis()}))};
   }
   const key = clean(data.key);
@@ -123,7 +139,7 @@ async function rosterBindings({db,FieldValue,Timestamp,session,data,roster,group
     const now = FieldValue.serverTimestamp();
     const revoke = doc => tx.update(doc.ref,{status:'revoked',revokedAt:now,revokedByTeacherId:teacherId});
     if (action === 'remove') {
-      const peers = linked.find(group => group.some(doc => digest(doc.id) === key));
+      const peers = linked.find(group => accessKey(group) === key);
       if (!peers) fail('綁定已異動，請重新查看。');
       const service=review || require('./studentBindingReview').createBindingReview({db,FieldValue});
       await service.revoke({tx,affected:peers,teacherId,studentId});

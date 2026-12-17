@@ -27,4 +27,12 @@ function passBalances(periods, requests, student) {
   }
   return result;
 }
-module.exports={passBalances};
+function teacherPaymentStates(periods, requests, studentId, teacherId) {
+  const own=periods.filter(p=>p.studentId===studentId && p.teacherId===teacherId && p.outstandingAmount>0);
+  const active=requests.filter(r=>r.studentId===studentId && (!r.teacherId || r.teacherId===teacherId) &&
+    r.active!==false && ['pending_review','onsite_pending'].includes(r.status));
+  return new Map(require('./tuitionCheckout').optionsFor(own,active,{id:studentId})
+    .filter(row=>row.targetPeriodId && ['pending_review','onsite_pending'].includes(row.status))
+    .map(row=>[row.targetPeriodId,row.status]));
+}
+module.exports={passBalances,teacherPaymentStates};

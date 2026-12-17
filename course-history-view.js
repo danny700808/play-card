@@ -36,6 +36,19 @@
     }
     function render() {
       const rows = payload.periods.filter(row => row.subjectId === subject);
+      if(options.teacherPass){
+        const active=payload;
+        const student={id:options.studentId,name:options.name};
+        global.StudentClassPass.render(cards,{
+          student,readOnly:true,payload:{...payload,periods:rows},preferredSubject:subject,
+          onAll:async()=>{
+            const all=await options.call('coursePortalLessonHistory',{sessionToken:options.token,
+              studentId:student.id,fromDate:active.minDate||'2026-07-21',studentPass:true,includeTuitionPayment:false});
+            return host.__courseHistoryMount===mountToken && payload===active ? all : null;
+          }
+        });
+        return;
+      }
       rows.sort((a,b) => String(b.startDate || '').localeCompare(String(a.startDate || '')) || Number(b.systemPeriodNo || b.periodNo) - Number(a.systemPeriodNo || a.periodNo));
       cards.innerHTML = rows.map(card).join('') || '<p>此科目目前沒有期別紀錄。</p>';
       if (typeof options.onPeriodsRendered === 'function') options.onPeriodsRendered(rows);
@@ -45,7 +58,7 @@
       const id = ++request;
       notice.textContent = '正在讀取課程紀錄…';
       try {
-        const result = await options.call('coursePortalLessonHistory', { sessionToken:options.token, studentId:options.studentId, fromDate:fromDate || '', includeTuitionPayment:options.includeTuitionPayment === true });
+        const result = await options.call('coursePortalLessonHistory', { sessionToken:options.token, studentId:options.studentId, fromDate:fromDate || '', ...(options.teacherPass?{studentPass:true,includeTuitionPayment:false}:{includeTuitionPayment:options.includeTuitionPayment === true}) });
         if (id !== request || !host.isConnected || host.__courseHistoryMount !== mountToken) return;
         payload = result;
         if (typeof options.onDataLoaded === 'function') options.onDataLoaded(result);
@@ -61,7 +74,7 @@
         notice.textContent = fromDate ? `從包含 ${fromDate} 的期別顯示到最新一期` : '';
         render();
       } catch(error) {
-        if (id === request) notice.textContent = error.message || '讀取失敗，請再試一次。';
+        if (id === request && host.__courseHistoryMount === mountToken) notice.textContent = error.message || '讀取失敗，請再試一次。';
       }
     }
     select.addEventListener('change', () => { subject = select.value; render(); });

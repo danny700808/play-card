@@ -215,7 +215,7 @@ body.teacher-course-app.teacher-more-open{overflow:hidden}
   font-weight:650;letter-spacing:0;line-height:1.45;margin-inline-start:-.4em;
 }
 .teacher-course-app .teacher-roster-row>.teacher-roster-binding{
-  grid-column:2;grid-row:1;gap:3px;min-width:7.5em;color:var(--green);border-color:#a9d0bf;
+  grid-column:2;grid-row:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-width:7.5em;color:var(--green);border-color:#a9d0bf;
   background:#edf8f2;font-variant-numeric:tabular-nums;
 }
 .teacher-course-app .teacher-roster-row>.teacher-roster-actions{
@@ -239,13 +239,36 @@ body.teacher-course-app.teacher-more-open{overflow:hidden}
   .teacher-course-app .teacher-roster-row .btn{
     font-size:clamp(11px,3.2vw,14px);border-radius:8px;
   }
-  .teacher-course-app .teacher-roster-row .teacher-binding-count{display:none}
+  .teacher-course-app .teacher-roster-row>.teacher-roster-binding{font-size:clamp(11px,3.15vw,14px)}
+}
+.teacher-course-app .teacher-roster-row .btn[data-bonus-student]{gap:0}
+@media(max-width:459px){
+  .teacher-course-app .teacher-roster-row .teacher-roster-actions .btn{box-sizing:border-box;display:flex;align-items:center;justify-content:center;width:clamp(39px,12.2vw,48px);min-height:46px;font-size:13px;padding:4px calc((clamp(39px,12.2vw,48px) - 32px)/2);white-space:normal;line-height:1.35}
+  .teacher-course-app .teacher-roster-row .btn[data-bonus-student]{flex-direction:column}
+  .teacher-roster-actions .roster-slash{display:none}
 }
 .teacher-course-app .teacher-roster-row>.teacher-roster-binding[data-bound="no"]{background:#fff9ea;color:#875315;border-color:#edd7a8}
 .teacher-quick-actions .binding-sheet{grid-column:1/-1;display:grid;gap:12px;min-width:0;overflow-wrap:anywhere}
 .binding-sheet p{margin:0;line-height:1.65;font-size:15px}
 .binding-sheet small{display:block;font-size:14px;color:#566962}
 .binding-sheet .binding-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:10px;border-bottom:1px solid var(--line)}
+.binding-sheet .binding-row button{flex:none;min-height:44px;padding-inline:12px}
+.binding-sheet .binding-row small{font-variant-numeric:tabular-nums;margin-top:3px}
+.teacher-course-app .teacher-roster-row .teacher-access-status{font-size:.96em;font-weight:650}
+.teacher-course-app .teacher-roster-row .teacher-roster-binding[data-pending=yes]{box-shadow:inset 0 0 0 2px #d1a04e}
+.teacher-course-app #teacherHistoryPanel{scroll-margin-top:75px}
+.teacher-course-app #rosterList[hidden],.teacher-course-app #teacherHistoryPanel[hidden],.teacher-course-app [data-panel="students"]:has(#teacherHistoryPanel:not([hidden])) #bindingInbox{display:none}
+.teacher-course-app .pass-heading{display:flex;align-items:center;justify-content:space-between;gap:4px;margin:8px 0 12px;color:#456456;font-weight:600;font-size:14px}
+.teacher-course-app #teacherHistoryContent .course-history:has(.yc-info)>h2{display:none}
+.teacher-course-app #teacherHistoryContent [data-history-cards]{margin-top:10px}
+.teacher-course-app #teacherHistoryContent{width:100%;max-width:630px;margin:auto;min-width:0}
+.teacher-course-app .pass-actions{display:grid;gap:10px;margin-top:12px}
+.teacher-course-app .pass-records{border:1px solid #d2e1d7;border-radius:10px;padding:0 12px}
+.teacher-course-app .pass-records summary{display:flex;align-items:center;justify-content:space-between;cursor:pointer;min-height:46px;font-size:16px;font-weight:650}
+.teacher-course-app .fee-history{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px}
+.teacher-course-app .fee-history small{grid-column:1/-1;font-size:14px}
+.teacher-course-app .fee-open{color:#983f34}
+.teacher-course-app .fee-wait{color:#7a5205}
 .binding-sheet .binding-pair{display:flex;gap:8px;margin-top:6px}
 .binding-sheet .binding-pair>button{flex:1}
 .binding-sheet :is(input,textarea){display:block;width:100%;max-width:100%;min-width:0;box-sizing:border-box;border:1px solid var(--line);background:#fff;color:var(--ink);font:inherit;font-size:16px;padding:10px;border-radius:10px;overflow-wrap:anywhere;resize:vertical}

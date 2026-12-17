@@ -951,7 +951,7 @@
     }
     const irregular = currentIrregularStudents(data.irregularCourses, todayKey());
     document.getElementById('rosterList').innerHTML = rows.map((student) => {
-      return `<article class="list-row teacher-roster-row">${rosterName(student, irregular)}<button class="btn teacher-roster-binding" type="button" data-student-action="${escapeHtml(student.id)}" aria-label="管理${escapeHtml(student.name)}的綁定">查看綁定 ›</button><span class="teacher-roster-actions"><button class="btn primary" type="button" data-view-history="${escapeHtml(student.id)}">課程紀錄</button><button class="btn" type="button" data-edit-student="${escapeHtml(student.id)}">編輯資料</button><button class="btn" type="button" data-bonus-student="${escapeHtml(student.id)}" data-bonus-name="${escapeHtml(student.name)}">教材／商品</button></span></article>`;
+      return `<article class="list-row teacher-roster-row">${rosterName(student, irregular)}<button class="btn teacher-roster-binding" type="button" data-student-action="${escapeHtml(student.id)}" aria-label="管理${escapeHtml(student.name)}的上課證查看權限"><span>上課證查看權限</span><span>查看帳號 ›</span></button><span class="teacher-roster-actions"><button class="btn primary" type="button" data-view-history="${escapeHtml(student.id)}">課程紀錄</button><button class="btn" type="button" data-edit-student="${escapeHtml(student.id)}">編輯資料</button><button class="btn" type="button" data-bonus-student="${escapeHtml(student.id)}" data-bonus-name="${escapeHtml(student.name)}" aria-label="教材／商品"><span>教材</span><span class="roster-slash">／</span><span>商品</span></button></span></article>`;
     }).join('');
     studentBindings()?.load();
   }
@@ -1186,12 +1186,22 @@
     }
   }
 
+  function closeHistory() {
+    const panel=document.getElementById('teacherHistoryPanel');
+    const host=document.getElementById('teacherHistoryContent');
+    host.__courseHistoryMount=null;
+    host.replaceChildren();
+    panel.hidden=true;
+    document.getElementById('rosterList').hidden=false;
+  }
+  document.getElementById('backToRoster').addEventListener('click',()=>{
+    closeHistory();
+    document.getElementById('rosterList').scrollIntoView({block:'start'});
+  });
+
   function activateTab(tab) {
     activeTab = ['schedule','students','payroll'].includes(tab) ? tab : 'schedule';
-    if (activeTab === 'students') {
-      document.getElementById('teacherHistoryPanel').hidden = true;
-      document.getElementById('rosterList').hidden = false;
-    }
+    if (!document.getElementById('teacherHistoryPanel').hidden) closeHistory();
     document.querySelectorAll('[data-tab]').forEach((node) => node.classList.toggle('active', node.dataset.tab === activeTab));
     document.querySelectorAll('[data-panel]').forEach((node) => node.classList.toggle('hidden', node.dataset.panel !== activeTab));
     const panel = document.querySelector(`[data-panel="${activeTab}"]`);
@@ -2483,7 +2493,8 @@
       if (!student) return;
       document.getElementById('rosterList').hidden = true;
       document.getElementById('teacherHistoryPanel').hidden = false;
-      global.CourseHistoryView.mount(document.getElementById('teacherHistoryContent'), {studentId:student.id, name:student.name, token, call:invoke});
+      global.CourseHistoryView.mount(document.getElementById('teacherHistoryContent'), {studentId:student.id, name:student.name, token, call:invoke,teacherPass:true});
+      document.getElementById('teacherHistoryPanel').scrollIntoView({block:'start'});
       return;
     }
     const button = event.target.closest('[data-student-action]');

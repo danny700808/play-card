@@ -45,3 +45,15 @@ test('only an authorized, current quote becomes a pending review, never paid',as
   assert.match(f.notices[0].body,/正在核對中/);assert.equal(f.notices[1].targetRole,'admin');
   const race=fixture(true);await assert.rejects(race.submit());assert.equal(race.writes.length,0);assert.equal(race.cleaned.length,1);
 });
+
+test('teachers see only pending flags for their own unpaid periods with no checkout fields',()=>{
+  const {teacherPaymentStates}=require('../functions/studentPassBalances');
+  const p={studentId:'stu',teacherId:'t',subjectId:'g',id:'current',outstandingAmount:1200,periodNo:1};
+  const rows=[p,{...p,id:'other',teacherId:'s'},{...p,id:'paid',outstandingAmount:0},{...p,id:'previous',periodNo:2}];
+  const req={studentId:'stu',teacherId:'t',subjectId:'g',status:'pending_review',reviewNote:'private'};
+  const batch={...req,checkoutVersion:1,items:rows.slice(0,3).map(p=>({periodId:p.id}))};
+  const onsite={...req,status:'onsite_pending',targetPeriodId:'previous'};
+  assert.deepEqual([...teacherPaymentStates(rows,[batch,onsite],'stu','t')],[['current','pending_review'],['previous','onsite_pending']]);
+  assert.equal(teacherPaymentStates(rows,[{...batch,active:false},{...onsite,studentId:'wrong'}],'stu','t').size,0);
+  assert.equal(teacherPaymentStates(rows,[{...batch,teacherId:'other'}],'stu','t').size,0);
+});

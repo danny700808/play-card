@@ -8519,7 +8519,7 @@ async function courseLessonHistory(data) {
       deducted: slot.status === 'filled' }));
   }
   const selected = selectHistoryPeriods(periods, fromDate);
-  if (session.role==='student' && data.studentPass===true) {
+  if (data.studentPass===true && (session.role==='student' || session.role==='teacher')) {
     // Keep current lessons visible even after paying several periods ahead.
     const paidNow = new Set(selected.filter(p=>p.paidAmount>0).flatMap(p=>p.transactions.map(t=>t.date)).filter(Boolean));
     for (const p of periods) {
@@ -8530,6 +8530,14 @@ async function courseLessonHistory(data) {
   for (const slot of corrections.filter(row => row.status === 'pending')) {
     const period = periods.find(row => row.id === slot.periodId);
     if (period && !selected.includes(period)) selected.push(period);
+  }
+  // The teacher can read the state of an existing transfer for their own periods.
+  // Never create bills or return bank details, submission fields or checkout actions.
+  if (session.role === 'teacher' && data.studentPass === true && selected.some(p => p.outstandingAmount > 0)) {
+    const states = require('./studentPassBalances').teacherPaymentStates(
+      selected, await tuitionPaymentRequestsForStudents([studentId]), studentId, session.teacherId
+    );
+    for (const p of selected) if (states.has(p.id)) p.paymentState = states.get(p.id);
   }
   let tuitionPayment;
   if (session.role === 'student' && data.includeTuitionPayment === true) {
