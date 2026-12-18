@@ -11,8 +11,8 @@ function harness({retry=false,fail=false}={}){
   if(retry)await attempt();const a=await attempt();if(fail)throw new Error('offline');a.pending.forEach(([r,d,merge])=>dbRows.set(r.path,merge?{...dbRows.get(r.path),...d}:d));commits++;return a.result;
  }};
  const normalize=raw=>({...raw,id:raw.__id});
- const ctx={state,COLLECTIONS,Map,Array,Date,Number,Math,FormData:class{constructor(form){this.form=form;}get(k){return this.form[k]??null;}},clean:v=>String(v??'').trim(),numberOrNull:v=>v==null||v===''?null:Number(v),uid:()=>String(++seq),sum:(a,f)=>a.reduce((n,r)=>n+f(r),0),consumeFifo:(raw,qty)=>({costTotal:raw.averageCost*qty,unknownCostQty:0,layers:[],inventoryValue:(raw.currentStock-qty)*raw.averageCost,averageCost:raw.averageCost,costIncomplete:false,breakdown:[]}),estimatePreorderCost:(raw,qty)=>({costTotal:raw.averageCost*qty,unknownCostQty:0,breakdown:[]}),normalizeCustomer:normalize,maxRedeemablePoints:c=>c?.pointBalance||0,membershipRuleForDate:()=>({redeemPoints:1,year:2026,rewardPercent:1}),pointDiscount:n=>n,calculatePreparedRewardPoints:()=>5,productRewardPercent:()=>1,serverTimestamp:()=>({serverTime:true}),userLabel:()=>'測試',VERSION:'test',writeAudit:()=>Promise.resolve(),toast:()=>{},closeDrawer:()=>{},render:()=>renders++,saveFastStateCache:()=>{},mergeCatalog:()=>{},normalizeInternal:raw=>({...raw,docId:raw.__id}),normalizeSale:normalize,normalizeInventory:normalize,normalizePointTransaction:normalize,normalizeReceivable:normalize,normalizeReceivablePayment:normalize};
- vm.createContext(ctx);vm.runInContext(['queueInventorySyncInTransaction','trackCheckoutTransaction','applyCheckoutChanges','saveCheckoutV4'].map(code).join('\n'),ctx);
+ const ctx={money:v=>String(v),state,COLLECTIONS,Map,Array,Date,Number,Math,FormData:class{constructor(form){this.form=form;}get(k){return this.form[k]??null;}},clean:v=>String(v??'').trim(),numberOrNull:v=>v==null||v===''?null:Number(v),uid:()=>String(++seq),sum:(a,f)=>a.reduce((n,r)=>n+f(r),0),consumeFifo:(raw,qty)=>({costTotal:raw.averageCost*qty,unknownCostQty:0,layers:[],inventoryValue:(raw.currentStock-qty)*raw.averageCost,averageCost:raw.averageCost,costIncomplete:false,breakdown:[]}),estimatePreorderCost:(raw,qty)=>({costTotal:raw.averageCost*qty,unknownCostQty:0,breakdown:[]}),normalizeCustomer:normalize,maxRedeemablePoints:c=>c?.pointBalance||0,membershipRuleForDate:()=>({redeemPoints:1,year:2026,rewardPercent:1}),pointDiscount:n=>n,calculatePreparedRewardPoints:()=>5,productRewardPercent:()=>1,serverTimestamp:()=>({serverTime:true}),userLabel:()=>'測試',VERSION:'test',writeAudit:()=>Promise.resolve(),toast:()=>{},closeDrawer:()=>{},render:()=>renders++,saveFastStateCache:()=>{},mergeCatalog:()=>{},normalizeInternal:raw=>({...raw,docId:raw.__id}),normalizeSale:normalize,normalizeInventory:normalize,normalizePointTransaction:normalize,normalizeReceivable:normalize,normalizeReceivablePayment:normalize};
+ vm.createContext(ctx);vm.runInContext(['checkoutAmounts','queueInventorySyncInTransaction','trackCheckoutTransaction','applyCheckoutChanges','saveCheckoutV4'].map(code).join('\n'),ctx);
  return {ctx,state,dbRows,stats:()=>({commits,reads,renders}),submit:form=>ctx.saveCheckoutV4({paymentStatus:'paid',paymentMethod:'現金',...form})};
 }
 test('cash checkout only reads purchased products, mirrors committed stock and sale, and clears cart',async()=>{
@@ -107,4 +107,62 @@ test('correcting the product on an accepted invoice restores the wrong SKU and c
  assert.equal(edited.posInvoice.action,'cancel');assert.equal(edited.posInvoice.number,'AB00000001');
  await assert.rejects(h.ctx.saveSaleEdit(form),/原單|回執/);
  assert.equal(h.dbRows.get('products/p1').currentStock,10);
+});
+
+function setupCollect(h){
+ Object.assign(h.ctx,{loadAll:async()=>{},money:v=>String(v),dateFrom:v=>new Date(v)});
+ vm.runInContext(code('saveReceivablePayment')+'\n'+code('savePreorderFulfillment'),h.ctx);
+ return amount=>h.ctx.saveReceivablePayment({dataset:{id:h.state.receivables[0].id},paidAt:'2026-12-19T13:30',amount,paymentMethod:'轉帳'});
+}
+test('one installment sale, first payment, partial collection and settlement remain linked during retries',async()=>{
+ const h=harness({retry:true}),collect=setupCollect(h);
+ await h.submit({customerId:'c1',orderType:'installment',paymentStatus:'partial',discount:'10',receivedAmount:'40',pointsToRedeem:20,earnPointsEnabled:'true'});
+ const sale=h.state.sales[0],ar=h.state.receivables[0],getAR=()=>h.dbRows.get('receivables/'+ar.id),getSale=()=>h.dbRows.get('sales/'+sale.id);
+ assert.equal(sale.saleType,'sale');assert.equal(sale.installment,true);assert.equal(ar.installment,true);
+ assert.equal(sale.fulfillmentStatus,'delivered');assert.equal(sale.paymentStatus,'partial');
+ assert.equal(ar.saleId,sale.id);assert.equal(ar.customerId,'c1');
+ assert.equal(sale.total,240);assert.equal(sale.receivedAmount,40);assert.equal(ar.outstandingAmount,200);
+ assert.equal(h.state.receivablePayments.length,1);assert.equal(h.state.receivablePayments[0].receivableId,ar.id);
+ assert.equal(h.state.receivablePayments[0].amount,40);assert.match(h.state.receivablePayments[0].note,/分期首款/);
+ assert.equal(h.dbRows.get('products/p1').currentStock,8);
+ await collect(50);assert.equal(getAR().outstandingAmount,150);assert.equal(getSale().receivedAmount,90);
+ await assert.rejects(collect(151),/超過/);await assert.rejects(collect(0.5),/整數/);
+ await collect(150);assert.equal(getAR().outstandingAmount,0);assert.equal(getAR().status,'paid');assert.equal(getSale().paymentStatus,'paid');
+ await assert.rejects(collect(1),/超過/);
+ assert.equal(getSale().total,240);assert.equal(getSale().soldAt,sale.soldAt);
+ assert.equal(h.dbRows.get('products/p1').currentStock,8);assert.equal(h.dbRows.get('customers/c1').pointBalance,100);
+ const rows=prefix=>Array.from(h.dbRows).filter(([k])=>k.startsWith(prefix+'/'));
+ assert.equal(rows('points').length,0);assert.equal(rows('sales').length,1);assert.equal(rows('inventory').length,2);
+ assert.equal(rows('receivables').length,1);assert.equal(rows('receivablePayments').length,3);
+ assert.equal(rows('receivablePayments').reduce((a,[,p])=>a+p.amount,0),240);
+});
+test('an explicit zero opens the full balance, a paid-in-full installment opens no debt',async()=>{
+ for(const receivedAmount of [0,250]){
+  const h=harness();await h.submit({customerId:'c1',orderType:'installment',receivedAmount});
+  assert.equal(h.state.receivables.length,receivedAmount?0:1);
+  assert.equal(h.state.sales[0].paymentStatus,receivedAmount?'paid':'unpaid');
+  if(!receivedAmount)assert.equal(h.state.receivables[0].outstandingAmount,250);
+  assert.equal(h.state.receivablePayments.length,receivedAmount?1:0);
+ }
+});
+test('invalid receipts, non-members and stale totals never write inventory or sales',async()=>{
+ for(const args of [{receivedAmount:''},{receivedAmount:-1},{receivedAmount:251},{receivedAmount:'a'},{receivedAmount:'20.5'},{customerId:''},{customerId:'missing'},{discount:251},{reviewTotal:290},{enabled:false},{customerType:'general'}]){
+  const h=harness();
+  h.state.checkoutOrderType='installment';
+  if('enabled' in args||'customerType' in args)Object.assign(h.dbRows.get('customers/c1'),args);
+  await assert.rejects(h.submit({customerId:'c1',orderType:'installment',receivedAmount:25,...args}));
+  assert.equal(h.stats().commits,0);assert.equal(h.state.cart.length,2);assert.equal(h.dbRows.get('products/p1').currentStock,10);
+ }
+});
+test('collecting a preorder never delivers it, handing it over cannot re-collect or deduct twice',async()=>{
+ const h=harness(),collect=setupCollect(h);
+ await h.submit({customerId:'c1',orderType:'preorder',receivedAmount:50});
+ const id=h.state.sales[0].id;
+ await collect(200);
+ assert.equal(h.dbRows.get('sales/'+id).fulfillmentStatus,'waiting_stock');
+ assert.equal(h.dbRows.get('products/p1').currentStock,10);
+ const deliver=()=>h.ctx.savePreorderFulfillment({dataset:{id},deliveredAt:new Date(Date.now()+60000).toISOString()});
+ await deliver();assert.equal(h.dbRows.get('sales/'+id).receivedAmount,250);
+ await assert.rejects(deliver(),/已完成交貨/);
+ assert.equal(h.dbRows.get('products/p1').currentStock,8);
 });

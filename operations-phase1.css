@@ -2764,3 +2764,29 @@ html,body.ops-body{max-width:100%;overflow-x:hidden}
 .ops-platform-media-cell .is-unknown{background:#f0f3f5;color:#526570}
 .ops-platform-media-line strong{font-size:8px;white-space:nowrap}
 .ops-platform-media-grid .ops-platform-media-heading b,.ops-platform-media-grid .ops-platform-media-heading i{font-size:8px}
+
+/* POS – keep the amount paid separate from the order discount. */
+.ops-inline-checkout .ops-payment-hint, #desktopCheckoutReviewForm .ops-payment-hint {
+  margin: 6px 0 12px; padding: 8px 11px; border-left: 3px solid #268674;
+  color: #22564e; background: #f0f8f5; font-size: 13px; line-height: 1.55;
+}
+.ops-inline-checkout .ops-preorder-selected-member {
+  display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:8px 0 10px;
+}
+.ops-inline-checkout .ops-preorder-selected-member b {overflow-wrap:anywhere}
+.ops-inline-checkout .ops-preorder-member-gate {margin:10px 0;line-height:1.55}
+.ops-inline-checkout .ops-deferred-balance {
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:stretch;
+  gap:10px; margin:10px 0 14px;
+}
+.ops-inline-checkout .ops-deferred-balance .ops-field {min-width:0; margin:0}
+.ops-inline-checkout .ops-deferred-balance input {min-width:0; width:100%; font-size:16px}
+.ops-inline-checkout .ops-balance-due {
+  display:flex; flex-direction:column; justify-content:center; align-items:flex-start;
+  padding:7px 10px; border-radius:8px; background:#e6f4ef; color:#155649;
+  font-size:13px; line-height:1.5; overflow-wrap:anywhere;
+}
+.ops-inline-checkout .ops-balance-due b {font-size:17px;font-variant-numeric:tabular-nums}
+.ops-inline-checkout .ops-deferred-balance:has(input:out-of-range) .ops-balance-due {background:#fff2ea;color:#993d14}
+.ops-inline-checkout .ops-choice-grid [data-name="orderType"] {line-height:1.4;white-space:normal}
+.ops-inline-checkout .ops-checkout-fields > .ops-field:only-child {grid-column:1/-1}
