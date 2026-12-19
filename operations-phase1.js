@@ -2701,7 +2701,7 @@ function renderOverviewV7(){
     function enqueue(card){
       const p=catalogById(card.dataset.id);if(!p)return;
       const cached=productMediaCache.get(p.docId);
-      if(cached&&Date.now()-cached.at<120000&&productDisplayImage(p)){applyProductMediaReceipt(p,cached.raw);return;}
+      if(cached&&Date.now()-cached.at<120000){applyProductMediaReceipt(p,cached.raw);return;}
       if(!p.mediaPresenceLoading)productMediaPending.set(p.docId,card);
       pumpVisibleProductMedia();
     }
