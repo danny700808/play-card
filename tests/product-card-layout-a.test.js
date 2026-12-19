@@ -21,9 +21,11 @@ test('A leaves missing images empty rather than inventing a cover',()=>{
 test('compact desktop catalogue uses five columns without changing mobile rules',()=>{
  const css=fs.readFileSync(require('node:path').join(__dirname,'../operations-catalog-layout-a.css'),'utf8');
  const desktop=css.slice(css.indexOf('@media(min-width:1024px)'));
+ assert.match(css,/--inventory-image-size:clamp\(108px,33vw,148px\)/);
+ assert.match(css,/ops-product-media-main img\{max-height:268px;object-fit:contain/);
  assert.ok(desktop.startsWith('@media(min-width:1024px)'));
  assert.match(desktop,/\.ops-products-grid\{grid-template-columns:repeat\(5,minmax\(0,1fr\)\)/);
- assert.match(desktop,/grid-template-rows:116px 1fr auto/);
+ assert.match(desktop,/grid-template-rows:148px 1fr auto/);
  assert.match(desktop,/white-space:normal;overflow:visible;text-overflow:clip/);
  for(const entry of ['portal.html','operations-hub.html']){
   const html=fs.readFileSync(require('node:path').join(__dirname,'../',entry),'utf8');
@@ -103,4 +105,10 @@ test('V3 internal white kit and visual verification instructions reach long and 
  const policy=require('../functions/listingExecutionPolicy').instructions.join('\n');
  const note=source.slice(source.indexOf('  function productListingVerificationInstructions('),source.indexOf('  function productListingBatchActivationPrompt('));
  for(const text of [policy,note])for(const term of ['純白底方圖','已確認隨附的配件','編輯頁主圖','細項圖片首張','不得報完成'])assert.ok(text.includes(term),term);
+});
+
+test('a broken product image has a visible error instead of a blank thumbnail',()=>{
+ const html=render({docId:'x',sku:'123',name:'試用',imageUrls:['https://example.com/main.jpg']});
+ assert.match(html,/nextElementSibling.hidden=false/);
+ assert.match(html,/hidden>圖片載入失敗/);
 });

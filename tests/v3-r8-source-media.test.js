@@ -128,7 +128,7 @@ test('交接後改勾選、改收圖貨號或排除成品，不能悄悄套用�
 });
 test('r8 policy 明訂白底、圖片完整及原頁續跑',()=>{
   const s=policy.instructions.join('\n');
-  assert.equal(policy.version,'youzi-v3-execution-2026-12-19-r10');
+  assert.equal(policy.version,'youzi-v3-execution-2026-12-19-r11');
   for(const term of ['同款兩張完整圖上下合併','乾淨白底','買家頁','同 SKU 另外三張','細項圖片','集中收圖','58.9秒','13%']) {
     assert.ok(s.includes(term)||term==='13%'&&s.includes('0.13'),term);
   }

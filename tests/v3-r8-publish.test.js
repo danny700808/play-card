@@ -150,3 +150,16 @@ test('media refresh retains the player and does not send price, stock or unrelat
   assert.equal(patch.product.body_html,video+data.bodyHtml);
   assert.throws(()=>h.easyStoreExistingProductBody(data,{}),/原影片/);
 });
+
+test('r11 requires live English and both languages on EasyStore, and individual white main checks for full jobs', () => {
+  const full = {...snapshot, executionRevision:'youzi-v3-execution-2026-12-19-r11',listingTargetScope:'all'};
+  const ok = {...evidence, englishTextVerified:true, languageSwitchVerified:true,whiteMainVerifiedSkus:[sku,other]};
+  const check = (ev, data=full) => h.buyerPageProblems(data,'easyStore',state,ev);
+  assert.deepEqual(check(ok),[]);
+  assert.ok(check({...ok,englishTextVerified:false}).includes('buyer-page-english-text-unverified'));
+  assert.ok(check({...ok,languageSwitchVerified:false}).includes('buyer-page-language-switch-unverified'));
+  assert.ok(check({...ok,whiteMainVerifiedSkus:[sku,sku]}).includes('internal-white-main-unverified'));
+  assert.deepEqual(check({...ok,whiteMainVerifiedSkus:undefined},{...full,listingTargetScope:'website'}),[]);
+  assert.deepEqual(check(evidence,{...full,executionRevision:full.executionRevision.replace('r11','r10')}),[]);
+  assert.deepEqual(h.buyerPageProblems(full,'momo',state,evidence),[]);
+});

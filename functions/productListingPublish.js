@@ -24,11 +24,13 @@ const LISTING_AUTOMATION_POLICY_VERSION = 41;
 const R8_EXECUTION_REVISION = 'youzi-v3-execution-2026-12-19-r8';
 const R9_EXECUTION_REVISION = 'youzi-v3-execution-2026-12-19-r9';
 const R10_EXECUTION_REVISION = 'youzi-v3-execution-2026-12-19-r10';
+const R11_EXECUTION_REVISION = 'youzi-v3-execution-2026-12-19-r11';
+const R10_POLICY_FINGERPRINT = '8a4807ee6bd329cade8eabd475308a00fff893c1a4288bc27cc1028ef006484b';
 const R9_POLICY_FINGERPRINT = '4ef52057b9c3277689b94b08bd1232286b67dc7412380fd02f4b1d8d089f912c';
 // Recorded against the actual r8 policy, before updating listingExecutionPolicy.
 const R8_POLICY_FINGERPRINT = 'b6a22a98739a1490418fcf3983731864ad300da6cc3986c74ec9d7987e576f7c';
 function usesR9(snapshot) {
-  return [R9_EXECUTION_REVISION, R10_EXECUTION_REVISION].includes(snapshot?.executionRevision);
+  return [R9_EXECUTION_REVISION, R10_EXECUTION_REVISION, R11_EXECUTION_REVISION].includes(snapshot?.executionRevision);
 }
 // Keep the exact previous immutable policy resumable without granting a blanket version exemption.
 const R7_POLICY_FINGERPRINT = 'f33b740a6e65dd1c9a9462d4b266c73d989b56ab5a7e90acba42ce59599209ca';
@@ -3425,7 +3427,7 @@ function buildListingSnapshot(productId, product, listingCase, variantParentProd
     listingChangeInstructions: clean(listingCase.listingChangeInstructions),
     listingMode,
     brandCreativeStyleAssignment,
-    ...(executionRevision === R10_EXECUTION_REVISION ? {
+    ...([R10_EXECUTION_REVISION, R11_EXECUTION_REVISION].includes(executionRevision) ? {
       commercialDirection: listingBrandCreative.directionForStyle(brandCreativeStyleAssignment.styleId),
       preserveNativeMarkings: true
     } : {}),
@@ -5542,6 +5544,16 @@ function buyerPageProblems(snapshot, platform, state, evidence = state?.buyerPag
     if (evidence.fixedNoticesVerified !== true) reasons.push('buyer-page-fixed-notices-unverified');
     if (evidence.warrantyFieldVerified !== true) reasons.push('buyer-page-warranty-field-unverified');
   }
+  if (platform === 'easyStore' && snapshot.executionRevision === R11_EXECUTION_REVISION) {
+    if (evidence.englishTextVerified !== true) reasons.push('buyer-page-english-text-unverified');
+    if (evidence.languageSwitchVerified !== true) reasons.push('buyer-page-language-switch-unverified');
+    if (normalizeListingTargetScope(snapshot.listingTargetScope) === 'all') {
+      const whiteSkus = Array.isArray(evidence.whiteMainVerifiedSkus) ? evidence.whiteMainVerifiedSkus.map(normalizeSku) : [];
+      if (whiteSkus.length !== expected.size || [...expected].some(sku => !whiteSkus.includes(sku))) {
+        reasons.push('internal-white-main-unverified');
+      }
+    }
+  }
   const videoStatus = clean(evidence.videoStatus);
   const expectedVideoStatus = snapshot.videoAction === 'preserve' ? 'preserved'
     : snapshot.productVideos?.length ? 'verified' : 'not-applicable';
@@ -5572,6 +5584,11 @@ async function recordBuyerPageEvidence(db, jobId, platform, verification, actor)
       jobId, listingId: clean(verification.listingId), url: safeHttpUrl(verification.url),
       skus: verification.skus.map(normalizeSku), galleryVerified: true, variantsVerified: true, descriptionVerified: true,
       ...(usesR9(snapshot) ? { fixedNoticesVerified: true, warrantyFieldVerified: true } : {}),
+      ...(platform === 'easyStore' && snapshot.executionRevision === R11_EXECUTION_REVISION ? {
+        englishTextVerified: true, languageSwitchVerified: true,
+        ...(normalizeListingTargetScope(snapshot.listingTargetScope) === 'all'
+          ? {whiteMainVerifiedSkus: verification.whiteMainVerifiedSkus.map(normalizeSku)} : {})
+      } : {}),
       videoStatus: clean(verification.videoStatus), checkedBy: actor, checkedAt: admin.firestore.FieldValue.serverTimestamp()
     };
     transaction.set(jobRef, { stages: { [platform]: { buyerPageEvidence: evidence } } }, { merge: true });
@@ -5991,6 +6008,8 @@ function activeV3JobReuseBlockers(candidate, productId, listingCase) {
     || clean(policy.workflowId) !== LISTING_WORKFLOW_ID
     || !sameOrderedStrings(policy.platformExecutionPlan && policy.platformExecutionPlan.order, PLATFORM_EXECUTION_ORDER)
     || (listingSnapshotFingerprint(policy) !== listingSnapshotFingerprint(listingAutomationPolicy(snapshot.executionRevision))
+      && !(snapshot.executionRevision === R10_EXECUTION_REVISION && frozen?.executionRevision === R10_EXECUTION_REVISION
+        && listingSnapshotFingerprint(policy) === R10_POLICY_FINGERPRINT)
       && !(snapshot.executionRevision === R9_EXECUTION_REVISION && frozen?.executionRevision === R9_EXECUTION_REVISION
         && listingSnapshotFingerprint(policy) === R9_POLICY_FINGERPRINT)
       && !(snapshot.executionRevision === R8_EXECUTION_REVISION && frozen?.executionRevision === R8_EXECUTION_REVISION
