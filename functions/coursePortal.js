@@ -5627,10 +5627,10 @@ async function teacherInactivityReview(data,session) {
 
 function passReviewActive(){
   const {campaign}=require('./passReview');
-  return campaign.enabled && currentTaipeiDay()>=campaign.start;
+  return !campaign.teacherPaused && campaign.enabled && currentTaipeiDay()>=campaign.start;
 }
 async function passInviteAllowed(teacherId,studentId,tx) {
-  if(!passReviewActive())return true;
+  if(!passReviewActive())return false;
   const passReviewModule=require('./passReview');
   const ref=db.collection(passReviewModule.CASES).doc(passReviewModule.keyOf(hash,teacherId,studentId));
   const snap=await (tx?tx.get(ref):ref.get());
@@ -5662,12 +5662,21 @@ function passReviewService(){
 async function teacherPortalData(data) {
   const session = await requireSession(data, ['teacher']);
   if (data.passReview === true) {
+    // Old pages can use a cached week. Answer their background check silently.
+    if (!passReviewActive()) {
+      if (data.action === 'list') return {enabled:false,readOnly:false,reminders:false,rows:[]};
+      throw new HttpsError('failed-precondition','此功能尚未開放。');
+    }
     // Only an authorized teacher in the live portal can submit a review.
-    const readOnly = Boolean(mobilePreviewContext.current()) || !passReviewActive();
+    const readOnly = Boolean(mobilePreviewContext.current());
     return passReviewService().teacher(data,session,readOnly);
   }
   if (data.inactivity === true) return teacherInactivityReview(data,session);
   if (data.studentBindings === true) {
+    if (!passReviewActive()) {
+      if (!data.action || data.action === 'list') return {readOnly:true,counts:[]};
+      throw new HttpsError('failed-precondition','此功能尚未開放。');
+    }
     // Rebuild scope on the server. An old week or a client-supplied ID cannot grant write access.
     const today = currentTaipeiDay();
     const start = !data.action || data.action === 'list' ? dateKey(data.weekStart) || today : today;
@@ -5786,8 +5795,8 @@ async function teacherPortalData(data) {
     ...followupState
   };
   if (require('./teacherInactivity').policy.prompts && !mobilePreviewContext.current()) result.inactivityEnabled=true;
-  result.passReviewEnabled=true;
-  result.passReviewReadOnly=Boolean(mobilePreviewContext.current()) || !passReviewActive();
+  result.passReviewEnabled=passReviewActive();
+  result.passReviewReadOnly=!result.passReviewEnabled || Boolean(mobilePreviewContext.current());
   if (includePayroll) {
     const approvedCancellations = cancellationRows.filter((row) => clean(row.status) === 'approved');
     result.payroll = mergeTeacherPayrollRows(
@@ -8671,6 +8680,9 @@ function tuitionHistoryPaymentDate(item) {
 
 async function courseLessonHistory(data) {
   const session = await requireSession(data, ['teacher', 'student']);
+  if (session.role === 'teacher' && !passReviewActive()) {
+    throw new HttpsError('failed-precondition','此功能尚未開放。');
+  }
   return loadPassHistory(data,session);
 }
 async function loadPassHistory(data,session,forReview=false) {

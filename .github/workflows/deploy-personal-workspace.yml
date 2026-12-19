@@ -27,6 +27,8 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      DEPLOY_PASS_ACCESS: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[teacher-pass-access]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -141,6 +143,9 @@ jobs:
           GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/youzi-internal-workspace.json
         run: |
           targets=functions:personalWorkspace,functions:coursePortalTeacherData,functions:coursePortalTeacherDataTaiwan,functions:coursePortalPassReviewAdmin
+          if [[ "$DEPLOY_PASS_ACCESS" == true ]]; then
+            targets="$targets,functions:coursePortalLessonHistory,functions:coursePortalLessonHistoryTaiwan"
+          fi
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             targets="$targets,functions:personDataAdminProfileChangeAction"
           fi
@@ -157,6 +162,10 @@ jobs:
             for (const region of ['asia-east1','us-central1']) {
               const services=['personalWorkspace','coursePortalTeacherData'];
               if(region==='asia-east1')services.push('coursePortalTeacherDataTaiwan','coursePortalPassReviewAdmin');
+              if(process.env.DEPLOY_PASS_ACCESS==='true'){
+                services.push('coursePortalLessonHistory');
+                if(region==='asia-east1')services.push('coursePortalLessonHistoryTaiwan');
+              }
               if(process.env.GITHUB_EVENT_NAME==='workflow_dispatch')services.push('personDataAdminProfileChangeAction');
               for (const name of services) {
                 const {data} = await client.request({url:`https://cloudfunctions.googleapis.com/v2/projects/youzi-c1b74/locations/${region}/functions/${name}`});

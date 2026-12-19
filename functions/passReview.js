@@ -2,7 +2,8 @@
 
 // Activation is server-only. The end date limits the daily prompt, not access
 // to unresolved requests, completed reviews or the invitation guard.
-const campaign = Object.freeze({enabled:true,start:'2026-12-19',end:'2027-01-18'});
+// Keep existing manager cases available. Teacher tools need an explicit release, regardless of date.
+const campaign = Object.freeze({enabled:true,teacherPaused:true,start:'2026-12-19',end:'2027-01-18'});
 const CASES='coursePortalPassReviews';
 const PHOTOS='coursePortalPassReviewPhotos';
 const LOG='coursePortalPassReviewEvents';
@@ -102,6 +103,10 @@ function createPassReview({db,hash,today,nowText,roster,bindings,history,prepare
   async function teacher(data,session,preview=false){
     if(session?.role!=='teacher'||!clean(session.teacherId))denied();
     const teacherId=session.teacherId,action=clean(data.action);
+    if(policy.teacherPaused){
+      if(action==='list')return {enabled:false,readOnly:false,reminders:false,rows:[]};
+      fail('此功能尚未開放。','failed-precondition');
+    }
     if(preview&&!['list','detail'].includes(action))fail('手機版檢視為唯讀，無法變更核對結果。','permission-denied');
     const asPreview=result=>({...result,enabled:true,readOnly:true,reminders:false,
       ...(result.row?{row:{...result.row,canInvite:false}}:{}),

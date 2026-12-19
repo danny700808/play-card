@@ -51,7 +51,7 @@ test('proof requests do not disappear when a period ages out during approval',as
  await assert.rejects(f.finish('s1',2),/照片/);
 });
 test('manager mobile preview stays read only after release and cannot send or bind',async()=>{
- const f=setup({policy:domain.campaign});
+ const f=setup();
  const read=d=>f.api.teacher(d,{role:'teacher',teacherId:'t1'},true);
  const data=await read({action:'list'});
  assert.equal(data.readOnly,true);assert.equal(data.enabled,true);assert.equal(data.reminders,false);
@@ -62,10 +62,21 @@ test('manager mobile preview stays read only after release and cannot send or bi
  for(const action of ['submit','finish','forgot'])await assert.rejects(read({...submit,action}),/唯讀/);
  assert.equal(f.tables.get(domain.CASES).size,0);
 });
-test('rollout is active, disabling still prevents writes and forged IDs cannot change records',async()=>{
- const f=setup({policy:{...domain.campaign,enabled:false}});
+test('paused teacher launch is silent, including preview and old clients, while keeping manager cases',async()=>{
+ const f=setup({policy:domain.campaign});
+ assert.equal(domain.campaign.teacherPaused,true);
+ for (const preview of [false,true]){
+  const call=d=>f.api.teacher(d,{role:'teacher',teacherId:'t1'},preview);
+  assert.deepEqual(await call({action:'list'}),{enabled:false,readOnly:false,reminders:false,rows:[]});
+  for(const action of ['detail','submit','finish','forgot'])await assert.rejects(call({...submit,action}),/尚未開放/);
+ }
+ assert.equal(f.tables.get(domain.CASES).size,0);
+ assert.ok(Array.isArray((await f.manager({action:'list'})).rows));
+});
+test('disabled campaign prevents writes and forged IDs cannot change records',async()=>{
+ const f=setup({policy:{...domain.campaign,teacherPaused:false,enabled:false}});
  assert.equal(domain.campaign.enabled,true);
- assert.equal((await setup({policy:domain.campaign}).teacher({action:'list'})).reminders,true);
+ assert.equal((await setup().teacher({action:'list'})).reminders,true);
  assert.deepEqual((await f.teacher({action:'list'})).rows,[]);
  await assert.rejects(f.teacher(submit),/尚未開放/);
  const w=setup();
