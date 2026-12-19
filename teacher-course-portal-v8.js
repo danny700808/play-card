@@ -303,7 +303,10 @@
 
   function mergeData(next) {
     data = Object.assign({}, data, next || {});
-    if (next?.week && Array.isArray(next.roster)) {
+    if (!teacherPassToolsEnabled) {
+      data.passReviewEnabled = false;
+      data.passReviewReadOnly = true;
+    } else if (next?.week && Array.isArray(next.roster)) {
       data.passReviewEnabled = next.passReviewEnabled === true;
       data.passReviewReadOnly = next.passReviewReadOnly === true;
     }
@@ -910,7 +913,7 @@
 
   let reviewPanel, reviewAccount, lastReviewRead = 0, reviewTimer, reviewListPending, reviewShown = '';
   function passReview() {
-    if (!token || data.passReviewEnabled !== true || !global.TeacherPassReview) return null;
+    if (!teacherPassToolsEnabled || !token || data.passReviewEnabled !== true || !global.TeacherPassReview) return null;
     if (!reviewPanel || reviewAccount !== token) {
       reviewPanel?.close();
       reviewAccount = token;
@@ -986,6 +989,7 @@
 
   let rosterBindings;
   function studentBindings() {
+    if (!teacherPassToolsEnabled) return null;
     if (!rosterBindings && typeof global.createRosterBindings === 'function') {
       rosterBindings = global.createRosterBindings({invoke,session:()=>token,week:()=>weekStart,
         roster:()=>data.roster,current:()=>quickContext,showQuick,escapeHtml,toast,
@@ -1025,6 +1029,9 @@
     return '<strong title="'+escapeHtml(name)+'">'+lines+note+'</strong>';
   }
 
+  // Keep the teacher rollout closed even with a pre-pause week in storage.
+  const teacherPassToolsEnabled = false;
+
   function renderRoster() {
     const query = clean(rosterQuery).toLocaleLowerCase('zh-Hant');
     const rows = data.roster.filter((student) => {
@@ -1043,7 +1050,7 @@
     }
     const irregular = currentIrregularStudents(data.irregularCourses, todayKey());
     document.getElementById('rosterList').innerHTML = rows.map((student) => {
-      return `<article class="list-row teacher-roster-row">${rosterName(student, irregular)}<button class="btn teacher-roster-binding" type="button" data-student-action="${escapeHtml(student.id)}" aria-label="管理${escapeHtml(student.name)}的綁定權限"><span>綁定權限</span><span>查看帳號 ›</span></button><span class="teacher-roster-actions"><button class="btn primary" type="button" data-view-history="${escapeHtml(student.id)}">課程紀錄</button><button class="btn" type="button" data-edit-student="${escapeHtml(student.id)}">編輯資料</button><button class="btn" type="button" data-bonus-student="${escapeHtml(student.id)}" data-bonus-name="${escapeHtml(student.name)}" aria-label="教務申請"><span>教務</span><span>申請</span></button></span></article>`;
+      return `<article class="list-row teacher-roster-row">${rosterName(student, irregular)}${teacherPassToolsEnabled ? `<button class="btn teacher-roster-binding" type="button" data-student-action="${escapeHtml(student.id)}" aria-label="管理${escapeHtml(student.name)}的綁定權限"><span>綁定權限</span><span>查看帳號 ›</span></button>` : ''}<span class="teacher-roster-actions">${teacherPassToolsEnabled ? `<button class="btn primary" type="button" data-view-history="${escapeHtml(student.id)}">課程紀錄</button>` : ''}<button class="btn" type="button" data-edit-student="${escapeHtml(student.id)}">編輯資料</button><button class="btn" type="button" data-bonus-student="${escapeHtml(student.id)}" data-bonus-name="${escapeHtml(student.name)}" aria-label="教務申請"><span>教務</span><span>申請</span></button></span></article>`;
     }).join('');
     studentBindings()?.load();
     if (data.passReviewEnabled) paintPassRoster();
@@ -2483,7 +2490,7 @@ let inactivityChecked='';
     if(context?.tracking&&event.target.closest('[data-tracking-back]'))return showTrackingList(context.tracking.rows);
     const decision=event.target.closest('[data-tracking-decision]');
     if(context?.tracking&&decision)return trackingDecision(context,decision);
-    if (context?.type === 'roster-bindings') return studentBindings().click(event,context);
+    if (context?.type === 'roster-bindings') return studentBindings()?.click(event,context);
     const durationConfirm = event.target.closest('[data-confirm-attendance-duration]');
     if (durationConfirm && context && context.type === 'attendance-duration') {
       const minutes = Number(document.querySelector('input[name="attendance-duration"]:checked')?.value);
@@ -2725,7 +2732,7 @@ let inactivityChecked='';
 
   document.getElementById('rosterList').addEventListener('click', (event) => {
     const historyButton = event.target.closest('[data-view-history]');
-    if (historyButton) {
+    if (historyButton && teacherPassToolsEnabled) {
       const student = rosterStudent(historyButton.dataset.viewHistory);
       if (!student) return;
       document.getElementById('rosterList').hidden = true;
@@ -2735,7 +2742,7 @@ let inactivityChecked='';
       return;
     }
     const button = event.target.closest('[data-student-action]');
-    if (button) {
+    if (button && teacherPassToolsEnabled) {
       const student = rosterStudent(button.dataset.studentAction);
       if (studentBindings()) studentBindings().open(student);
       else toast('綁定功能未載入，請重新整理。','error');

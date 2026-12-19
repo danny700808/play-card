@@ -31,7 +31,8 @@ test('mark only active irregular IDs once and keep two names above the status',(
 test('second name search keeps the original shared record and its actions',()=>{
   const rows=render('小妤');
   assert.equal(rows.length,1);
-  for (const attr of ['student-action','view-history','edit-student','bonus-student']) {
+  assert.doesNotMatch(rows[0], /data-(student-action|view-history|pass-review)|綁定權限|課程紀錄|核對課表/);
+  for (const attr of ['edit-student','bonus-student']) {
     assert.equal(rows[0].split('data-'+attr+'="c"').length,2);
   }
 });

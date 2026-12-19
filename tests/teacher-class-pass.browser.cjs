@@ -17,7 +17,9 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright'), assert=re
  await page.addInitScript(()=>{
   for(const store of [localStorage,sessionStorage])store.setItem('youzi.coursePortal.authStateMigration.20260805.v1','done');
   localStorage.setItem('youzi.coursePortal.teacher.session.v1','fixture');
+  window.passCalls=[];
   window.firebase={apps:[{}],app:()=>({functions:region=>({httpsCallable:name=>async q=>{
+    if(q.passReview||q.studentBindings||name.startsWith('coursePortalLessonHistory'))window.passCalls.push(name);
     if(name.startsWith('coursePortalLessonHistory')){
       window.lastHistory=q;
       const p={id:'current',studentId:'student',teacherId:'t',subjectId:'g',subjectName:'木吉他',periodNo:2,
@@ -52,6 +54,25 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright'), assert=re
   }})})};
  });
  await page.goto('https://portal.test/teacher-course-portal.html?tab=students');
+ await page.locator('.teacher-roster-row').first().waitFor();
+ if(!await page.evaluate(()=>Boolean(window.TeacherPassReview))){
+   for(const width of [320,390,768,1200]){
+     await page.setViewportSize({width,height:760});
+     assert.equal(await page.locator('[data-view-history],[data-student-action],[data-pass-review],[data-binding]').count(),0);
+     assert.equal(await page.locator('[data-edit-student]:visible,[data-bonus-student]:visible').count(),2);
+     assert.equal(await page.locator('#bindingInbox:visible,#teacherHistoryPanel:visible').count(),0);
+     assert.doesNotMatch(await page.locator('body').innerText(),/課程紀錄|核對課表|邀請家長|綁定權限/);
+   }
+   await page.locator('[data-tab=schedule]').first().click();
+   await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+   await page.waitForTimeout(750);
+   await page.locator('[data-tab=students]').first().click();
+   await page.waitForTimeout(500);
+   assert.deepEqual(await page.evaluate(()=>window.passCalls),[]);
+   assert.deepEqual(errors,[]);
+   console.log('Teacher rollout paused: no pass reminder, history or invite with stale enabled data.');
+   return;
+ }
  const binding=page.locator('[data-student-action]');
  await binding.getByText('3/3',{exact:false}).waitFor();
  const widths=[320,360,375,390,393,400,430,459,460,520,521,620,621,768,1200];
