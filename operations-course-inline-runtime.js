@@ -29,7 +29,8 @@
   function uid(prefix){return (prefix||'id')+'_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,8);}
   function pad(value){return String(value).padStart(2,'0');}
   function dateKey(value){var date=value instanceof Date?value:new Date(clean(value).slice(0,10)+'T12:00:00');if(!Number.isFinite(date.getTime()))return '';return date.getFullYear()+'-'+pad(date.getMonth()+1)+'-'+pad(date.getDate());}
-  function todayKey(){return dateKey(new Date());}
+  var taipeiDate=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'});
+  function todayKey(){return taipeiDate.format(new Date());}
   function shiftDate(key,days){var d=new Date(key+'T12:00:00');d.setDate(d.getDate()+Number(days||0));return dateKey(d);}
   function zhDate(key){var d=new Date(key+'T12:00:00');return d.getFullYear()+' 年 '+(d.getMonth()+1)+' 月 '+d.getDate()+' 日';}
   function weekdayName(key){return ['星期日','星期一','星期二','星期三','星期四','星期五','星期六'][new Date(key+'T12:00:00').getDay()];}
@@ -281,6 +282,33 @@
     catch(_){try{localStorage.removeItem(FORMAL_CACHE_KEY);}catch(__){}return false;}
   }
   function loadFormalCache(){var cached=readLocalState(FORMAL_CACHE_KEY);if(cached){cached.readOnly=true;cached.dataMode=cached.dataMode==='review'?'review':'migration';formalState=cached;}return cached;}
+  // Snapshots carry their own date for data normalization, never for a new visit.
+  var calendarDay='';
+  function selectCalendarToday(){
+    calendarDay=todayKey();
+    state.currentDate=calendarDay;
+    weekAnchor=calendarDay;
+    if(weekMode)setWeekMode(false);
+  }
+  function watchCalendarDay(){
+    var timer;
+    function wake(event){
+      window.clearTimeout(timer);
+      var today=todayKey();
+      var midnight=Date.parse(today+'T00:00:00+08:00')+86400000;
+      timer=window.setTimeout(wake,Math.max(100,midnight-Date.now()+50));
+      if(document.hidden||!document.body.isConnected||currentView!=='calendar')return;
+      // A same-day tab switch should not interrupt a deliberate date lookup.
+      if(today===calendarDay&&!(event&&event.persisted))return;
+      selectCalendarToday();
+      renderCalendar();
+    }
+    document.addEventListener('visibilitychange',wake);
+    window.addEventListener('focus',wake);
+    window.addEventListener('pageshow',wake);
+    wake();
+  }
+
   function loadInitialState(){
     var inlineState=window.__YOUZI_COURSE_INLINE_BOOTSTRAP_STATE__;
     if(inlineState&&inlineState.version===3){var prepared=normalizeState(clone(inlineState));prepared.readOnly=false;prepared.dataMode='sandbox';return prepared;}
@@ -338,6 +366,7 @@
   }
 
   function switchView(view, navigation){
+    if(view==='calendar'&&(navigation===true||currentView!=='calendar'))selectCalendarToday();
     var enteringPayroll=view==='teachers'&&(currentView!=='teachers'||navigation===true);
     if(view==='students'&&currentView!=='students'){$('studentSearch').value='';$('studentPaymentFilter').value='all';studentHistoryMode=false;}
     if(view!=='calendar'&&view!=='teachers'&&view!=='settings'&&(view!=='students'||studentHistoryMode)&&afterWorkspaceReady(function(){switchView(view);}))return;
@@ -684,10 +713,12 @@
     return range;
   }
   function renderCalendar(){
-    if(!calendarRangeReady(state.currentDate,state.currentDate,'scheduleGrid',renderCalendar))return;
+    var date=state.currentDate;
+    $('calendarDate').value=date;if($('calendarDateDisplay'))$('calendarDateDisplay').textContent=date.replace(/-/g,'/')+'\n'+weekdayName(date);$('dateTitle').textContent=zhDate(date);$('dateSubtitle').textContent=weekdayName(date)+(date===todayKey()?'・今天':'');
+    if(!calendarRangeReady(date,date,'scheduleGrid',renderCalendar))return;
     seedDesktopRoomOrder();
-    renderFollowupCounts();var date=state.currentDate,rooms=calendarRooms(),events=effectiveEventsForDate(date).filter(function(event){return !desktopCalendar()||!window.YouziCoursePreviewData.isIrregularPlaceholder(event,state.irregularCourses);}),conflicts=dayConflictIds(events),hours=calendarDisplayHours(scheduleHoursForDate(date),events);
-    $('calendarDate').value=date;if($('calendarDateDisplay'))$('calendarDateDisplay').textContent=date.replace(/-/g,'/')+'\n'+weekdayName(date);$('dateTitle').textContent=zhDate(date);$('dateSubtitle').textContent=weekdayName(date)+(date===todayKey()?'・今天':'');$('kpiLessons').textContent=events.filter(function(row){return row.type!=='rental';}).length;$('kpiAttended').textContent=events.filter(function(row){return normalizedStatus(row.status)==='attended';}).length;$('calendarHint').textContent='30 分鐘／格・'+rooms.length+' 間啟用教室'+(calendarPartial()?'・點課程查看明細':isReadOnly()?'・資料尚未載入':isSandbox()?'・操作自動儲存':'');
+    renderFollowupCounts();var rooms=calendarRooms(),events=effectiveEventsForDate(date).filter(function(event){return !desktopCalendar()||!window.YouziCoursePreviewData.isIrregularPlaceholder(event,state.irregularCourses);}),conflicts=dayConflictIds(events),hours=calendarDisplayHours(scheduleHoursForDate(date),events);
+    $('kpiLessons').textContent=events.filter(function(row){return row.type!=='rental';}).length;$('kpiAttended').textContent=events.filter(function(row){return normalizedStatus(row.status)==='attended';}).length;$('calendarHint').textContent='30 分鐘／格・'+rooms.length+' 間啟用教室'+(calendarPartial()?'・點課程查看明細':isReadOnly()?'・資料尚未載入':isSandbox()?'・操作自動儲存':'');
     if (isReadOnly() && state.dataMode === 'review') { var sourceStats = ((state.dataMeta || {}).sourceStatsByDate || {})[date] || {}; $('dataModeMeta').textContent = '原始學生紀錄 '+numberOf(sourceStats.studentRecords)+'・請假已定位 '+numberOf(sourceStats.leaveRecords)+'・固定課 '+numberOf(sourceStats.fixedRecords)+'・最後顯示 '+numberOf(sourceStats.visibleRecords)+(numberOf(sourceStats.unresolvedRecords) ? '・待人工核對 '+numberOf(sourceStats.unresolvedRecords) : ''); }
     var slots=[];if(!hours.closed){for(var min=hours.start;min<hours.end;min+=30)slots.push(min);}var start=hours.start,grid=$('scheduleGrid');grid.dataset.slotCount=slots.length;grid.style.gridTemplateColumns='var(--time-col, 90px) repeat('+rooms.length+',var(--room-col, minmax(200px,1fr)))';grid.style.gridTemplateRows='var(--room-head-height, 64px) repeat('+slots.length+',var(--slot))';
     var html='<div class="grid-corner" style="grid-column:1;grid-row:1">時間</div>';
@@ -2041,6 +2072,8 @@
     var stored=await storeSynchronizedDatabases(nextFormal,nextWorkspace);
     if(!stored)throw new Error('最新資料無法安全寫入本機，原資料未變更。');
     formalState=nextFormal;
+    // A navigation or midnight can occur during the IndexedDB write.
+    if(state&&state.currentDate)nextWorkspace.currentDate=state.currentDate;
     state=nextWorkspace;
     updateModeUI();refreshFormOptions();switchView(options.keepView===false?'calendar':currentView);
     return state;
@@ -2160,6 +2193,8 @@
   function calendarRangeReady(start,end,nodeId,render){
     var meta=state.dataMeta||{};
     if(!meta.partial||(start>=meta.rangeStart&&end<=meta.rangeEnd))return true;
+    // Keep the selected day within the requested week when loading a distant week.
+    if(nodeId==='weekScheduleDays'&&(state.currentDate<start||state.currentDate>end))state.currentDate=start;
     $(nodeId).textContent='正在讀取這個日期的課表…';
     loadPublishedWorkspace({calendarOnly:true,anchorDate:start}).then(function(ready){
       if(ready)render();else $(nodeId).textContent='課表讀取未完成，請重新整理後再試。';
@@ -2170,7 +2205,10 @@
     clearTimeout(workspaceSaveTimer);
     // A bounded calendar is never persisted over a complete ledger snapshot.
     var mobilePayroll=(mobileAdmin()||currentView==='teachers'||state.teacherPayouts)?{payouts:state.teacherPayouts,rows:state.teacherPayroll||[],adjustments:state.teacherAdjustments||[],months:state.dataMeta&&state.dataMeta.teacherPayrollMonths}:null;
+    // The response anchor may predate a click on Today, a date change or midnight.
+    var selectedDay=state.currentDate;
     state=normalizeState(preserveWorkspaceConfiguration(clone(loaded),state));
+    if(selectedDay)state.currentDate=selectedDay;
     if(mobilePayroll){state.teacherPayouts=mobilePayroll.payouts||{};state.teacherPayroll=mobilePayroll.rows;state.teacherAdjustments=mobilePayroll.adjustments;if(mobilePayroll.months)state.dataMeta.teacherPayrollMonths=mobilePayroll.months;}
     state.readOnly=true;state.dataMode='migration';state.clipboard=null;
     updateModeUI();refreshFormOptions();switchView(currentView==='students'?'students':currentView==='teachers'?'teachers':currentView==='settings'?'settings':'calendar');
@@ -2233,7 +2271,7 @@
     window.addEventListener('message',function(event){
       if(event.origin!==window.location.origin)return;
       var data=event.data||{};
-      if(data.type==='youzi-course-view'){if(data.view==='calendar'){state.currentDate=todayKey();weekAnchor=state.currentDate;if(weekMode)setWeekMode(false);}switchView(data.view,true);}
+      if(data.type==='youzi-course-view')switchView(data.view,true);
     });
   }
 
@@ -2246,7 +2284,10 @@
     try{localStorage.removeItem('youzi.courseScheduler.sandbox.v1');localStorage.removeItem('youzi.courseScheduler.sandboxUndo.v1');localStorage.removeItem('youzi.courseScheduler.lastMode.v1');}catch(_){}
     embeddedMode=window.__YOUZI_COURSE_INLINE_MODE__===true||urlOption('embed')==='1';document.body.classList.toggle('embedded-in-operations',embeddedMode);requestPersistentStorage();
     watchRoomOrder();
-    state=loadInitialState();payrollEntryOnly=['teachers','students','settings'].indexOf(requestedView())>=0;if(payrollEntryOnly){state.dataMeta=state.dataMeta||{};state.dataMeta.partial=true;state.dataMeta.rangeStart='';state.dataMeta.rangeEnd='';}if(!formalState&&state.readOnly&&state.dataMode!=='empty')formalState=clone(state);bindEvents();bindMobileCalendar();refreshFormOptions();updateModeUI();switchView(requestedView());
+    state=loadInitialState();
+    selectCalendarToday();
+    watchCalendarDay();
+    payrollEntryOnly=['teachers','students','settings'].indexOf(requestedView())>=0;if(payrollEntryOnly){state.dataMeta=state.dataMeta||{};state.dataMeta.partial=true;state.dataMeta.rangeStart='';state.dataMeta.rangeEnd='';}if(!formalState&&state.readOnly&&state.dataMode!=='empty')formalState=clone(state);bindEvents();bindMobileCalendar();refreshFormOptions();updateModeUI();switchView(requestedView());
     // Cloud loading includes bookings; do not race it with a partial rental snapshot.
     if(window.__YOUZI_COURSE_SCHEDULER_TEST__!==true&&!payrollEntryOnly)loadPublishedWorkspace({calendarOnly:true});
     if(window.__YOUZI_COURSE_SCHEDULER_TEST__===true)window.YouziCourseSchedulerTest={snapshot:function(){return clone(state);},eventsForDate:function(date){return clone(eventsForDate(date));},effectiveEventsForDate:function(date){return clone(effectiveEventsForDate(date));},storeFormalCache:function(source){return storeFormalCache(source);},readFormalDatabase:readFormalDatabase,storeFormalDatabase:storeFormalDatabase,readWorkspaceDatabase:readWorkspaceDatabase,storeWorkspaceDatabase:storeWorkspaceDatabase,restoreFormalDatabase:restoreFormalDatabase};
