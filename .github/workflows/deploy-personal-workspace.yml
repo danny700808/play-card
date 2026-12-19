@@ -99,7 +99,7 @@ jobs:
           node -e "if(require('./functions/passReview').campaign.enabled)throw Error('Stage readers before enabling submissions')"
           targets=(
             coursePortalLessonHistory coursePortalLessonHistoryTaiwan coursePortalStudentData coursePortalStudentDataTaiwan
-            coursePortalStudentSubmitTuitionPayment coursePortalAdminTuitionPaymentAction coursePortalStudentReminderDaily
+            coursePortalStudentSubmitTuitionPayment coursePortalAdminTuitionPaymentAction
             coursePortalAdminRecordTuitionTransaction coursePortalAdminRecordTuitionTransactionTaiwan
             coursePortalAdminSaveTuitionPeriods coursePortalAdminSaveTuitionPeriodsTaiwan
             coursePortalAdminEnsureTuitionReceipt coursePortalAdminEnsureTuitionReceiptTaiwan
@@ -113,6 +113,39 @@ jobs:
           for name in "${targets[@]}"; do
             grep -E "functions\[$name\(.*(Successful (update|create) operation|Skipped)" "$RUNNER_TEMP/pass-readers.log" >/dev/null || { echo "Missing deployment for $name" >&2; exit 1; }
           done
+      - name: Update only the source of existing reminder handlers without changing scheduler jobs or regions
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[pass-review-guards]')
+        working-directory: functions
+        env:
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/youzi-internal-workspace.json
+        run: |
+          node <<'NODE'
+          const {GoogleAuth}=require('google-auth-library');
+          (async()=>{
+            const client=await new GoogleAuth({scopes:['https://www.googleapis.com/auth/cloud-platform']}).getClient();
+            const base='https://cloudfunctions.googleapis.com/v2/';
+            for(const region of ['us-central1','asia-east1']){
+              const prefix='projects/youzi-c1b74/locations/'+region+'/functions/';
+              const name=prefix+'coursePortalStudentReminderDaily';
+              const current=await client.request({url:base+name,validateStatus:s=>s===200||s===404});
+              if(current.status===404)continue;
+              if(current.data.state!=='ACTIVE'||current.data.buildConfig.entryPoint!=='coursePortalStudentReminderDaily')throw Error('Unexpected reminder handler in '+region);
+              // Same regional source package and entry file as the newly verified pass reader.
+              const {data:reader}=await client.request({url:base+prefix+'coursePortalLessonHistory'});
+              const source=reader.buildConfig.source;
+              if(reader.state!=='ACTIVE'||!source?.storageSource?.object||!source.storageSource.bucket)throw Error('Source not ready in '+region);
+              const {data:op}=await client.request({url:base+name,method:'PATCH',params:{updateMask:'buildConfig.source'},
+                data:{name,buildConfig:{source}}});
+              let status=op;
+              for(let i=0;i<120&&!status.done;i++){
+                await new Promise(resolve=>setTimeout(resolve,5000));
+                status=(await client.request({url:base+op.name})).data;
+              }
+              if(!status.done||status.error||status.response?.state!=='ACTIVE')throw Error(status.error?.message||'Reminder source update not confirmed');
+              console.log('Verified existing reminder handler',region,status.response.updateTime);
+            }
+          })().catch(e=>{console.error(e.message);process.exitCode=1;});
+          NODE
       - name: Deploy teacher calendar and manager preview together
         if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[pass-review-guards]')
         env:
