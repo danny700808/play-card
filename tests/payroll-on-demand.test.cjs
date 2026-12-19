@@ -13,7 +13,9 @@ test('cached salary opens without requests; concurrent query shares work and exp
  const a=ctx.ensureTeacherPayrollMonth('2026-09'),b=ctx.ensureTeacherPayrollMonth('2026-09');assert.equal(calls,1);release();await Promise.all([a,b]);await ctx.ensureTeacherPayrollMonth('2026-09');assert.equal(calls,1);assert.equal(ctx.state.teachers[0].id,'t');await ctx.refreshTeacherPayrollMonth('2026-09');assert.equal(calls,2);
 });
 test('payroll first entry defers calendar until calendar is selected',()=>{
- const calls=[],ctx={currentView:'teachers',payrollEntryOnly:true,studentHistoryMode:false,$:()=>({textContent:''}),$$:()=>[],renderTeachers:()=>calls.push('teachers'),renderCalendar:()=>calls.push('calendar'),loadPublishedWorkspace:()=>calls.push('fetch-calendar'),window:{scrollTo:()=>{}},embeddedMode:false};vm.createContext(ctx);vm.runInContext(fn('switchView'),ctx);ctx.switchView('teachers');assert.deepEqual(calls,['teachers']);ctx.switchView('calendar');ctx.switchView('calendar');assert.deepEqual(calls,['teachers','calendar','fetch-calendar','calendar']);
+ const calls=[],ctx={currentView:'teachers',payrollEntryOnly:true,studentHistoryMode:false,$:()=>({textContent:''}),$$:()=>[],renderTeachers:()=>calls.push('teachers'),renderCalendar:()=>calls.push('calendar'),loadPublishedWorkspace:()=>calls.push('fetch-calendar'),window:{scrollTo:()=>{}},embeddedMode:false};
+ Object.assign(ctx,{state:{},calendarDay:'',weekAnchor:'',weekMode:false,todayKey:()=> '2026-10-08'});
+ vm.createContext(ctx);vm.runInContext(fn('selectCalendarToday')+'\n'+fn('switchView'),ctx);ctx.switchView('teachers');assert.deepEqual(calls,['teachers']);ctx.switchView('calendar');ctx.switchView('calendar');assert.deepEqual(calls,['teachers','calendar','fetch-calendar','calendar']);
 });
 
 test('entering teacher payroll selects and queries this month',()=>{

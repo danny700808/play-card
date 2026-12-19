@@ -99,7 +99,7 @@
         periodId:clean(row.periodId||row.tuitionPeriodId||row.studentPayment),
         payoutLabel:clean(row.payoutLabel),expectedPayDate:clean(row.expectedPayDate),payoutBatchMonth:clean(row.payoutBatchMonth),attendanceSignedAt:clean(row.attendanceSignedAt),
         payrollPeriodError:clean(row.payrollPeriodError),planName:clean(row.planName||row.feePlanName||row.chargeName),planSnapshot:clone(row.planSnapshot||{}),
-        payrollCalculation:clone(row.payrollCalculation||{}),specialLesson:row.specialLesson===true,
+        payrollCalculation:clone(row.payrollCalculation||{}),specialLesson:row.specialLesson===true,soloLesson:row.soloLesson?clone(row.soloLesson):null,
         date:dateKey(row.date||row.occurredAt),occurredAt:clean(row.occurredAt),startTime:clean(row.startTime),endTime:clean(row.endTime),durationMinutes:Number(row.durationMinutes)||0,lessonUnits:Number(row.lessonUnits)||1,
         lessonPrice:numberOf(row.lessonPrice),splitType:clean(row.splitType),splitValue:numberOf(row.splitValue),
         allotRate:numberOf(row.allotRate),hourlyFee:numberOf(row.hourlyFee),
@@ -133,7 +133,7 @@
 
   function normalizeStudents(payload){
     return array(payload.students).map(function(row,index){
-      return {id:safeId('student',row.id,index),name:clean(row.name)||'未命名學生',phone:clean(row.phone),line:row.line===true?true:row.line===false?false:null,note:clean(row.note),active:row.active!==false};
+      return {id:safeId('student',row.id,index),name:clean(row.name)||'未命名學生',memberIds:array(row.memberIds).map(clean),memberNames:array(row.memberNames).map(clean),phone:clean(row.phone),line:row.line===true?true:row.line===false?false:null,note:clean(row.note),active:row.active!==false};
     });
   }
 
@@ -155,7 +155,11 @@
     }
     return source.map(function(row,index){
       var id=safeId('period',row.id,index),snapshot=planSnapshot(row,feeById),lessons=numberOf(row.lessonCount)||numberOf(snapshot.lessonCount)||4;
-      return {id:id,sourcePaymentId:clean(row.sourcePaymentId||row.paymentId||row.id),studentId:clean(row.studentId),subjectId:clean(row.subjectId),teacherId:clean(row.teacherId),planId:clean(row.planId),periodNo:numberOf(row.periodNo)||index+1,lessonUnitMinutes:Number(row.lessonUnitMinutes)||undefined,startDate:dateKey(row.startDate||row.created),expiryDate:dateKey(row.expiryDate),lessonCount:lessons,usedCount:numberOf(row.usedCount),voidedLessonCount:numberOf(row.voidedLessonCount),lessonAdjustments:clone(array(row.lessonAdjustments)),expectedAmount:numberOf(row.expectedAmount!=null&&row.expectedAmount!==''?row.expectedAmount:row.amount!=null?row.amount:snapshot.amount),discount:numberOf(row.discount),status:clean(row.status)||'active',note:clean(row.note),transactions:normalizeTransactions(row.transactions,id),passPayment:row.passPayment?{status:clean(row.passPayment.status),amount:numberOf(row.passPayment.amount),paidDate:dateKey(row.passPayment.paidDate)}:null,planSnapshot:snapshot};
+      return {id:id,sourcePaymentId:clean(row.sourcePaymentId||row.paymentId||row.id),studentId:clean(row.studentId),subjectId:clean(row.subjectId),teacherId:clean(row.teacherId),planId:clean(row.planId),periodNo:numberOf(row.periodNo)||index+1,lessonUnitMinutes:Number(row.lessonUnitMinutes)||undefined,startDate:dateKey(row.startDate||row.created),expiryDate:dateKey(row.expiryDate),lessonCount:lessons,usedCount:numberOf(row.usedCount),voidedLessonCount:numberOf(row.voidedLessonCount),lessonAdjustments:clone(array(row.lessonAdjustments)),expectedAmount:numberOf(row.expectedAmount!=null&&row.expectedAmount!==''?row.expectedAmount:row.amount!=null?row.amount:snapshot.amount),discount:numberOf(row.discount),discountType:clean(row.discountType),
+        soloBaseExpectedAmount:row.soloBaseExpectedAmount==null?null:numberOf(row.soloBaseExpectedAmount),
+        soloBaseDiscount:numberOf(row.soloBaseDiscount),soloBaseDiscountType:clean(row.soloBaseDiscountType),
+        soloLessons:clone(array(row.soloLessons)),soloCredit:numberOf(row.soloCredit),soloCreditApplied:numberOf(row.soloCreditApplied),soloCreditForwarded:row.soloCreditForwarded===true,
+        status:clean(row.status)||'active',note:clean(row.note),transactions:normalizeTransactions(row.transactions,id),passPayment:row.passPayment?{status:clean(row.passPayment.status),amount:numberOf(row.passPayment.amount),paidDate:dateKey(row.passPayment.paidDate)}:null,planSnapshot:snapshot};
     });
   }
 
@@ -194,7 +198,7 @@
 
   function courseEvent(course,date,status,resolvePeriod){
     var action=clean(course.portalAction),special=course.specialLesson===true||action==='teacher_gift'||clean(course.type)==='teacher_gift',type=portalVisualType(course);
-    return {id:safeId('course',course.id,0)+'@'+date,sourceId:clean(course.sourceId||course.id),portalChangeId:clean(course.portalChangeId),sourceCourseId:clean(course.fixedCourseId||course.id),seriesId:clean(course.seriesId||course.fixedCourseId||course.id),date:date,roomId:clean(course.roomId),start:clean(course.start||course.startTime),duration:Math.max(30,numberOf(course.duration||course.durationMinutes)||60),type:type,portalAction:action,specialLesson:special,specialLessonPrice:numberOf(course.specialLessonPrice),specialTeacherPay:numberOf(course.specialTeacherPay),teacherPayAdjustment:numberOf(course.teacherPayAdjustment),teacherPayAdjustmentReason:clean(course.teacherPayAdjustmentReason),frequency:numberOf(course.frequencyWeeks)>=2?'biweekly':type==='fixed'?'weekly':'once',studentIds:unique(course.studentIds),studentNames:studentNamesFor(course),teacherId:clean(course.teacherId),subjectId:clean(course.subjectId),subjectName:clean(course.subjectName),resourceIds:sharedResourceIdsFor(course),tuitionPeriodId:clean(course.tuitionPeriodId)||resolvePeriod(course),renterStudentId:clean(course.renterStudentId),clientName:clean(course.clientName),clientPhone:clean(course.clientPhone),rentalFee:numberOf(course.rentalFee),rentalPaymentStatus:clean(course.rentalPaymentStatus),trialName:clean(course.trialName),trialPhone:clean(course.trialPhone),trialFee:numberOf(course.trialFee),status:clean(status)||'scheduled',note:clean(course.note),readOnly:true,source:clean(course.source)||'injiaoyun-migration'};
+    return {id:safeId('course',course.id,0)+'@'+date,sourceId:clean(course.sourceId||course.id),portalChangeId:clean(course.portalChangeId),sourceCourseId:clean(course.fixedCourseId||course.id),seriesId:clean(course.seriesId||course.fixedCourseId||course.id),date:date,roomId:clean(course.roomId),start:clean(course.start||course.startTime),duration:Math.max(30,numberOf(course.duration||course.durationMinutes)||60),type:type,portalAction:action,soloMembers:clone(array(course.soloMembers)),soloLesson:status==='attended'&&course.date===date&&course.soloLesson?clone(course.soloLesson):null,specialLesson:special,specialLessonPrice:numberOf(course.specialLessonPrice),specialTeacherPay:numberOf(course.specialTeacherPay),teacherPayAdjustment:numberOf(course.teacherPayAdjustment),teacherPayAdjustmentReason:clean(course.teacherPayAdjustmentReason),frequency:numberOf(course.frequencyWeeks)>=2?'biweekly':type==='fixed'?'weekly':'once',studentIds:unique(course.studentIds),studentNames:studentNamesFor(course),teacherId:clean(course.teacherId),subjectId:clean(course.subjectId),subjectName:clean(course.subjectName),resourceIds:sharedResourceIdsFor(course),tuitionPeriodId:clean(course.tuitionPeriodId)||resolvePeriod(course),renterStudentId:clean(course.renterStudentId),clientName:clean(course.clientName),clientPhone:clean(course.clientPhone),rentalFee:numberOf(course.rentalFee),rentalPaymentStatus:clean(course.rentalPaymentStatus),trialName:clean(course.trialName),trialPhone:clean(course.trialPhone),trialFee:numberOf(course.trialFee),status:clean(status)||'scheduled',note:clean(course.note),readOnly:true,source:clean(course.source)||'injiaoyun-migration'};
   }
 
   // 請假要保留成半透明藍色固定課；只有真正取消／停課才不顯示。
@@ -298,7 +302,7 @@
     var eventBySourceDate=new Map();events.forEach(function(event){eventBySourceDate.set(clean(event.sourceCourseId)+'|'+event.date,event);});
     var rows=array(payload.attendance).map(function(row,index){
       var event=eventBySourceDate.get(clean(row.sourceCourseId)+'|'+dateKey(row.date)),periodId=clean(row.periodId||row.tuitionPeriodId),status=clean(row.status)||'attended';
-      return {id:safeId('attendance',row.id,index),eventId:clean(row.eventId)||(event&&event.id)||'',studentId:clean(row.studentId)||(event&&event.studentIds[0])||'',periodId:periodId,status:status,date:dateKey(row.date)||(event&&event.date)||'',late:row.late===true,attendanceRecordedAt:row.late===true?clean(row.attendanceRecordedAt||row.attendanceRecordedAtText).replace(/\//g,'-'):'',lessonNo:numberOf(row.lessonNo),lessonUnits:Number(row.lessonUnits)||1,periodAllocations:row.periodAllocations||[],startTime:clean(row.startTime),durationMinutes:Number(row.durationMinutes)||60,teacherId:clean(row.teacherId)||(event&&event.teacherId)||'',deducted:row.deducted===true&&Boolean(periodId),reasonId:clean(row.reasonId),reconciliationStatus:clean(row.reconciliationStatus)||(periodId?'linked-explicit-payment':'unmatched-no-explicit-payment')};
+      return {id:safeId('attendance',row.id,index),eventId:clean(row.eventId)||(event&&event.id)||'',studentId:clean(row.studentId)||(event&&event.studentIds[0])||'',periodId:periodId,soloLesson:row.soloLesson?clone(row.soloLesson):null,status:status,date:dateKey(row.date)||(event&&event.date)||'',late:row.late===true,attendanceRecordedAt:row.late===true?clean(row.attendanceRecordedAt||row.attendanceRecordedAtText).replace(/\//g,'-'):'',lessonNo:numberOf(row.lessonNo),lessonUnits:Number(row.lessonUnits)||1,periodAllocations:row.periodAllocations||[],startTime:clean(row.startTime),durationMinutes:Number(row.durationMinutes)||60,teacherId:clean(row.teacherId)||(event&&event.teacherId)||'',deducted:row.deducted===true&&Boolean(periodId),reasonId:clean(row.reasonId),reconciliationStatus:clean(row.reconciliationStatus)||(periodId?'linked-explicit-payment':'unmatched-no-explicit-payment')};
     });
     // 課表事件不是簽到證據；沒有原始簽到資料時保持空白，不自行產生扣堂紀錄。
     return rows;
@@ -582,9 +586,87 @@
     if(Array.isArray(payload.stoppedCourseReceivables))state.stoppedCourseReceivables=payload.stoppedCourseReceivables;
   }
 
+  function soloAttendanceMembers(event,student){
+    if(!event||event.specialLesson||!['fixed','single'].includes(event.type)||array(event.studentIds).length!==1)return [];
+    var ids=array(student&&student.memberIds),names=array(student&&student.memberNames);
+    var members=ids.length===2&&names.length===2?ids.map(function(id,i){return {id:clean(id),name:clean(names[i])};}):array(event.soloMembers);
+    if(members.length!==2||members.some(function(m){return !m||!clean(m.id)||!clean(m.name);})||members[0].id===members[1].id)return [];
+    return members;
+  }
+
+  // The full and embedded calendars share a single form. A selection does not alter the class roster.
+  function mountSoloAttendance(body,event,student,canEdit,submit){
+    var standard=body.querySelector('.event-command-row [data-attendance="attended"]');
+    if(!standard)return;
+    var members=soloAttendanceMembers(event,student),doc=body.ownerDocument;
+    if(event.status==='attended'&&event.soloLesson){
+      var note=doc.createElement('p');
+      note.className='solo-lesson-note';
+      note.textContent='本堂單人上課 · '+event.soloLesson.memberName+' · NT$'+numberOf(event.soloLesson.amount).toLocaleString('zh-TW');
+      standard.parentNode.after(note);
+    }
+    if(!canEdit||(!members.length&&!event.soloLesson))return;
+    if(event.status==='attended'){
+      standard.hidden=true;
+      return;
+    }
+    if(event.status!=='scheduled'||!members.length)return;
+    var button=doc.createElement('button'),form=doc.createElement('form'),row=standard.parentNode;
+    button.type='button';
+    button.setAttribute('data-solo-control','');
+    button.setAttribute('aria-expanded','false');
+    button.setAttribute('aria-controls','soloLessonForm');
+    button.textContent='本堂單人簽到';
+    standard.textContent='✓ 兩人簽到';
+    standard.after(button);
+    form.id='soloLessonForm';
+    form.className='solo-lesson-form';
+    form.hidden=true;
+    form.innerHTML='<fieldset><legend>今天誰上課？</legend></fieldset>'+
+      '<label>本堂應收學費（元）<input type="number" name="amount" inputmode="numeric" step="1" min="1" max="999999" required placeholder="請輸入金額" data-solo-control></label>'+
+      '<div class="solo-lesson-actions"><button class="btn outline" type="button" data-solo-control>取消</button><button class="btn primary" type="submit" data-solo-control>確認單人簽到</button></div>'+
+      '<small>共用計 1 堂，下次恢復雙人上課。</small>';
+    members.forEach(function(member){
+      var label=doc.createElement('label'),radio=doc.createElement('input');
+      radio.type='radio';radio.value=member.id;radio.name='memberId';radio.required=true;
+      radio.setAttribute('data-solo-control','');
+      label.append(radio,member.name);form.querySelector('fieldset').appendChild(label);
+    });
+    row.after(form);
+    function toggle(show){
+      form.hidden=!show;
+      row.classList.toggle('choosing-solo',show);
+      button.setAttribute('aria-expanded',String(show));
+      if(show)form.querySelector('input[type=radio]').focus();
+      else{form.reset();button.focus();}
+    }
+    button.onclick=function(){toggle(form.hidden);};
+    form.querySelector('button[type=button]').onclick=function(){toggle(false);};
+    form.onsubmit=function(e){
+      e.preventDefault();
+      var selected=members.find(function(member){return member.id===form.elements.memberId.value;});
+      var amount=Number(form.elements.amount.value);
+      if(form.hidden||!selected||!Number.isSafeInteger(amount)||amount<=0||amount>999999)return;
+      if(!global.confirm(event.date+' '+event.start+'　僅 '+selected.name+' 上課，本堂收 NT$'+amount.toLocaleString('zh-TW')+'。確定簽到？'))return;
+      submit({memberId:selected.id,amount:amount});
+    };
+  }
+
   async function setAttendance(options){
+    var preview;
+    if(options&&options.soloLesson){
+      var solo=options.soloLesson;
+      if(options.status!=='attended'||!clean(solo.memberId)||!Number.isSafeInteger(solo.amount)||solo.amount<=0||solo.amount>999999)throw new Error('請選擇上課學生並輸入正整數學費。');
+      // An older server can preview attendance without handling a solo price. Never send the write in that case.
+      preview=await courseAdminMutation('coursePortalAdminSetAttendance',Object.assign({},options,{attendancePreview:true}),options.manualSyncPin);
+      if(!preview||preview.ok!==true||preview.attendancePreview!==true||!preview.soloLesson||preview.soloLesson.memberId!==solo.memberId||preview.soloLesson.amount!==solo.amount){
+        throw new Error('無法核對單人簽到的學生及金額，請重新整理課表。');
+      }
+      options=Object.assign({},options,{attendancePreview:false});
+    }
     var result=await courseAdminMutation('coursePortalAdminSetAttendance',options||{},options&&options.manualSyncPin);
     if(!result||result.ok!==true)throw new Error('簽到尚未保存到雲端。');
+    if(preview&&!result.soloLesson)result.soloLesson=preview.soloLesson;
     return result;
   }
 
@@ -730,4 +812,5 @@
     return call(AUTO_LOAD_FUNCTION_NAME,{scope:'stopped-tuition-reminder',stopId:stopId,action:version?'send':'preview',version:version||'',confirm:Boolean(version)});
   }
   global.YouziCoursePreviewData={stoppedReminder:stoppedReminder,loadSettingsCatalog:loadSettingsCatalog,loadTeacherStudentNames:loadTeacherStudentNames,loadStudentDirectory:loadStudentDirectory,loadScheduleCatalog:loadScheduleCatalog,studentCourseFollowups:studentCourseFollowups,payrollTransfer:payrollTransfer,loadRecentStudents:loadRecentStudents,timeOperationClient:timeOperationClient,refreshWorkspaceSlice:refreshWorkspaceSlice,applyWorkspaceSlice:applyWorkspaceSlice,createAttendanceUpdater:createAttendanceUpdater,refreshAttendance:refreshAttendance,applyAttendanceSnapshot:applyAttendanceSnapshot,loadCalendarFollowupState:loadCalendarFollowupState,stoppedCourseReceivables:stoppedCourseReceivables,activeIrregularCourses:activeIrregularCourses,isIrregularPlaceholder:isIrregularPlaceholder,loadIrregularCourses:loadIrregularCourses,load:load,loadPublished:loadPublished,loadTeacherPayrollMonth:loadTeacherPayrollMonth,sync:sync,voidLessonSlot:voidLessonSlot,saveLessonSettings:saveLessonSettings,saveLeaveReason:saveLeaveReason,saveSchedule:saveSchedule,setAttendance:setAttendance,recordTuitionTransaction:recordTuitionTransaction,saveTuitionPeriods:saveTuitionPeriods,saveStudent:saveStudent,saveRoomSettings:saveRoomSettings,saveTeacherSubjects:saveTeacherSubjects,saveSubjectCatalog:saveSubjectCatalog,saveFeePlan:saveFeePlan,mapSubjectSuggestion:mapSubjectSuggestion,saveTeacherAdjustment:saveTeacherAdjustment,loadPortalRentals:loadPortalRentals,cancelPortalRental:cancelPortalRental,ensureTuitionReceipt:ensureTuitionReceipt,buildState:buildState};
+  global.YouziCoursePreviewData.mountSoloAttendance=mountSoloAttendance;
 })(window);

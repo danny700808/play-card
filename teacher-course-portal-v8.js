@@ -672,9 +672,10 @@
 
   function lessonCard(event, conflict) {
     const studentNames = event.studentNames || [];
-    const names = studentNames.join('、') || '未指定學生';
-    const groupLabel = studentNames.length > 2 ? '團體課' : (studentNames.length === 2 ? '雙人課' : '');
     const status = clean(event.status).toLowerCase();
+    const solo = ['attended', 'checked_in', 'present'].includes(status) && event.soloLesson;
+    const names = clean(solo?.memberName) || studentNames.join('、') || '未指定學生';
+    const groupLabel = solo ? '本堂單人' : (studentNames.length > 2 ? '團體課' : (studentNames.length === 2 ? '雙人課' : ''));
     const stateLabel = teacherOperations.busy(operationKey(event)) ? '處理中…' : status === 'leave'
       ? '請假'
       : (status === 'absent'
@@ -714,6 +715,7 @@
       status === 'cancelled' ? 'cancelled' : '',
       status === 'pending_conflict' ? 'pending-conflict' : '',
       groupLabel ? 'group-lesson' : '',
+      solo ? 'solo-lesson' : '',
       conflict ? 'conflict-lesson' : ''
     ].filter(Boolean).join(' ');
     return `<button class="${classes}" type="button" data-event="${escapeHtml(event.id)}"><span class="lesson-time">${escapeHtml(event.startTime)}～${escapeHtml(event.endTime)}${event.lessonPlanLabel?.includes('免費試上') ? `<span class="intro-trial-label">${escapeHtml(event.lessonPlanLabel)}</span>` : ''}${groupLabel ? `<em>${groupLabel}</em>` : ''}</span><strong class="lesson-student-subject"><span>${escapeHtml(names)}${event.subjectName ? `・${escapeHtml(event.subjectName)}` : ''}</span></strong><small class="lesson-room-status" title="${escapeHtml(details)}"><span class="lesson-room-name">${escapeHtml(shortRoom)}</span>${stateLabel ? `<span class="lesson-state">${shortRoom ? '・' : ''}${escapeHtml(stateLabel)}</span>` : ''}</small></button>`;
@@ -1112,7 +1114,10 @@
       kind: 'lesson',
       date: valueOf(row, ['date','courseDate','lessonDate'], payrollMonth),
       name: valueOf(row, ['studentName','subjectName'], '課堂'),
-      timeLabel: row.durationMinutes ? `${row.startTime || ''}–${row.endTime || ''}・${row.durationMinutes}分鐘` : '',
+      timeLabel: [
+        row.soloLesson ? `僅${row.soloLesson.memberName}上課` : '',
+        row.durationMinutes ? `${row.startTime || ''}–${row.endTime || ''}・${row.durationMinutes}分鐘` : ''
+      ].filter(Boolean).join('｜'),
       subject: valueOf(row, ['subjectName','courseName']),
       collected: valueOf(row, ['lessonPrice','tuitionAmount','courseAmount','feeAmount'], null),
       rate: payrollShareLabel(row),
@@ -1490,6 +1495,17 @@ let inactivityChecked='';
     return `<button type="button" disabled data-quick-unavailable>${escapeHtml(label)}</button>`;
   }
 
+  function supportsSoloAttendance(row) {
+    const members = row.soloMembers;
+    return Array.isArray(members) && members.length === 2 &&
+      members.every(member => member && clean(member.id) && clean(member.name)) &&
+      clean(members[0].id) !== clean(members[1].id) &&
+      !row.soloLesson && row.own !== false && !row.halfHourPlan &&
+      Number(row.attendanceUnitMinutes) !== 30 && Number(row.lessonUnitMinutes) !== 30 &&
+      !['trial', 'trial_lesson'].includes(clean(row.type).toLowerCase()) &&
+      !/試上|免費/.test(clean(row.lessonPlanLabel));
+  }
+
   function openQuickForLesson(row) {
     const eventType = clean(row && row.type).toLowerCase();
     const portalAction = clean(row && row.portalAction).toLowerCase();
@@ -1526,6 +1542,7 @@ let inactivityChecked='';
     const giftLesson = row.specialLesson === true ||
       clean(row.portalAction) === 'teacher_gift' ||
       clean(row.type) === 'teacher_gift';
+    const canSolo = (canNormalAttendance || canLateAttendance) && !giftLesson && !cancellationPending && supportsSoloAttendance(row);
     const canContactBook = attended || started;
     const waitingForFuture = row.date > today && status === 'scheduled';
     const attendanceAction = attended
@@ -1564,12 +1581,21 @@ let inactivityChecked='';
     const absentAction = canAbsent
       ? '<button type="button" data-quick-state="absent">標示曠課</button>'
       : unavailableQuickAction('標示曠課');
+    const attendanceRow = canSolo
+      ? quickActionRow(
+        canLateAttendance ? '<button type="button" data-quick-late>雙人補簽到</button>' : '<button type="button" data-quick-attendance>雙人簽到</button>',
+        `<button type="button" data-quick-solo>${canLateAttendance ? '本堂單人補簽到' : '本堂單人簽到'}</button>`
+      )
+      : quickActionRow(attendanceAction, attended ? cancelAttendanceAction : leaveAction);
+    const solo = attended && row.soloLesson;
     showQuick(
       (row.studentNames || []).join('、') || '這堂課',
       `${dayLabel(row.date)} ${row.startTime}～${row.endTime}`,
       `
       ${row.lessonPlanLabel ? `<div class="teacher-quick-status">${escapeHtml(row.lessonPlanLabel)}</div>` : ''}
-      ${quickActionRow(attendanceAction, attended ? cancelAttendanceAction : leaveAction)}
+      ${solo ? `<div class="teacher-solo-status">僅${escapeHtml(solo.memberName)}上課・${money(solo.amount)}</div>` : ''}
+      ${attendanceRow}
+      ${canSolo && canLeave ? `<div class="teacher-solo-leave">${leaveAction}</div>` : ''}
       ${cancellationPending ? '<div class="notice">取消簽到已送出，正在等待主管確認；目前紀錄仍維持已簽到。</div>' : ''}
       ${quickActionRow(singleMoveAction, permanentMoveAction)}
       ${quickActionRow(extraLessonAction, giftLessonAction)}
@@ -1577,7 +1603,7 @@ let inactivityChecked='';
       <button type="button" data-set-irregular>設為不定時</button>
       <button type="button" data-quick-stop>停課</button>
     `,
-      { type: 'lesson', row }
+      { type: 'lesson', row, canSolo, late: canLateAttendance }
     );
   }
 
@@ -1736,7 +1762,9 @@ let inactivityChecked='';
   }
   function completeLessonOperation(job,result,status){
     job.saved=true;dataRequestVersion++;invalidateCourseCache([job.row.date]);
-    if(status) data.events=data.events.map(row=>operationKey(row)!==job.key?row:{...row,status,attendanceDurationMinutes:status==='attended'?Number(result.attendanceDurationMinutes||row.attendanceDurationMinutes||0):0,attendanceLessonUnits:status==='attended'?Number(result.attendanceLessonUnits||row.attendanceLessonUnits||0):0,attendanceUnitMinutes:Number(result.attendanceUnitMinutes||row.attendanceUnitMinutes||60),attendanceCancellationStatus:result.status==='pending'?'pending':''});
+    if(status) data.events=data.events.map(row=>operationKey(row)!==job.key?row:{...row,status,
+      soloLesson:status==='attended' ? (result.soloLesson || row.soloLesson || null) : null,
+      attendanceDurationMinutes:status==='attended'?Number(result.attendanceDurationMinutes||row.attendanceDurationMinutes||0):0,attendanceLessonUnits:status==='attended'?Number(result.attendanceLessonUnits||row.attendanceLessonUnits||0):0,attendanceUnitMinutes:Number(result.attendanceUnitMinutes||row.attendanceUnitMinutes||60),attendanceCancellationStatus:result.status==='pending'?'pending':''});
     if(status==='cancelled')data.events=data.events.filter(row=>operationKey(row)!==job.key);
     if(quickContext&&quickContext.row&&operationKey(quickContext.row)===job.key)closeQuick();
     renderWeek();toast(result.message||'已儲存。');showDataFreshness('已儲存，正在更新相關課程。');
@@ -1776,6 +1804,59 @@ let inactivityChecked='';
     try{const result=await invoke('coursePortalTeacherLessonState',{sessionToken:token,state,sourceEventId:row.sourceId||row.id,sourceCourseId:row.fixedCourseId||row.sourceId||row.id,sourceDate:row.date,portalChangeId:row.portalChangeId,note:clean(note)});completeLessonOperation(job,result,state==='cancel_change'?'cancelled':state);}
     catch(error){failLessonOperation(job,error);}finally{finishLessonOperation(job);}
   }
+  const SOLO_LATE_FEE = 50;
+  function openSoloAttendance(row, late) {
+    showQuick(late ? '本堂單人補簽到' : '本堂單人簽到', `${dayLabel(row.date)} ${row.startTime}～${row.endTime}`, `
+      <form class="teacher-solo-form" novalidate>
+        <fieldset>
+          <legend>今天只有誰上課？</legend>
+          <div class="teacher-solo-members">
+            ${row.soloMembers.map(member => `
+              <label><input type="radio" name="memberId" required value="${escapeHtml(member.id)}"><span>${escapeHtml(member.name)}</span></label>
+            `).join('')}
+          </div>
+        </fieldset>
+        <label class="teacher-solo-price">今天這堂課收多少錢？
+          <span>NT$<input type="text" inputmode="numeric" autocomplete="off" name="amount" required placeholder="輸入本堂學費">元</span>
+        </label>
+        ${late ? `<div class="notice">補簽到會收取行政處理費 NT$${SOLO_LATE_FEE}。</div>` : ''}
+        <div role="alert"></div>
+        <button type="submit" class="primary">確認簽到</button>
+      </form>`, {type:'solo-attendance', row, late});
+    document.querySelector('.teacher-solo-form').addEventListener('submit', confirmSoloAttendance);
+  }
+
+  async function confirmSoloAttendance(event) {
+    event.preventDefault();
+    if (quickContext?.type !== 'solo-attendance') return;
+    const {row, late} = quickContext;
+    if (teacherOperations.busy(operationKey(row))) return;
+    const form = event.currentTarget;
+    const message = form.querySelector('[role="alert"]');
+    const memberId = form.elements.memberId.value;
+    const amount = clean(form.elements.amount.value);
+    if (!memberId || !row.soloMembers.some(member => member.id === memberId)) {
+      message.textContent = '請選擇今天上課的學生。';
+      form.querySelector('input[type="radio"]').focus();
+      return;
+    }
+    if (!/^[1-9][0-9]{0,5}$/.test(amount)) {
+      message.textContent = '請輸入 1 到 999,999 元的整數。';
+      form.elements.amount.focus();
+      return;
+    }
+    message.textContent = '';
+    const inputs = form.querySelectorAll('input');
+    inputs.forEach(input => { input.disabled = true; });
+    try {
+      await submitAttendance(row, form.querySelector('button'), late, {
+        ...attendancePreviewPayload(row, late), soloLesson: {memberId, amount:Number(amount)}
+      });
+    } finally {
+      inputs.forEach(input => { input.disabled = false; });
+    }
+  }
+
   function showAttendanceDuration(row, preview, payload, late) {
     const selected = preview.defaultDurationMinutes;
     showQuick('今天實際上了多久？', (row.studentNames || []).join('、') + '｜' + dayLabel(row.date),
@@ -1787,14 +1868,18 @@ let inactivityChecked='';
       '<button type="button" data-cancel-flow>取消</button><button type="button" class="primary" data-confirm-attendance-duration>確認簽到</button>',
       {type:'attendance-duration', row, payload, late});
   }
+  function attendancePreviewPayload(row, late) {
+    return {sessionToken:token, late:late === true, attendancePreview:true, returnCorrectionChoice:true, sourceEventId:row.sourceId||row.id, sourceCourseId:row.fixedCourseId||row.sourceId||row.id, sourceDate:row.date, portalChangeId:row.portalChangeId};
+  }
   async function submitAttendance(row, button, late, submission) {
     if (!row || teacherOperations.busy(operationKey(row))) return;
     const job = beginLessonOperation(row, button, submission ? '簽到中…' : '讀取中…'); if (!job) return;
     const method = 'coursePortalTeacherAttendanceV2';
-    let payload = submission || {sessionToken:token, late:late === true, attendancePreview:true, returnCorrectionChoice:true, sourceEventId:row.sourceId||row.id, sourceCourseId:row.fixedCourseId||row.sourceId||row.id, sourceDate:row.date, portalChangeId:row.portalChangeId};
+    let payload = submission || attendancePreviewPayload(row, late);
     try {
       let result = await invoke(method, payload);
       if (result.requiresCorrectionChoice) {
+        if (quickContext !== job.context) return;
         const correctionIds = {};
         for (const slot of result.corrections || []) {
           if (correctionIds[slot.studentId]) continue;
@@ -1803,7 +1888,17 @@ let inactivityChecked='';
         payload = {...payload, correctionIds, correctionChoiceConfirmed:true};
         result = await invoke(method, payload);
       }
-      if (result.attendancePreview) {
+      if (payload.soloLesson) {
+        if (quickContext !== job.context) return;
+        // The form already confirmed this total. Never fall back to an ordinary sign-in on an old server.
+        if (!result.attendancePreview || result.halfHourPlan ||
+            result.soloLesson?.memberId !== payload.soloLesson.memberId ||
+            result.soloLesson?.amount !== payload.soloLesson.amount ||
+            Number(result.lateFee || 0) !== (late ? SOLO_LATE_FEE : 0)) {
+          throw new Error('無法核對本堂單人簽到資料，請重新讀取課表後再試。');
+        }
+        result = await invoke(method, {...payload, attendancePreview:false});
+      } else if (result.attendancePreview) {
         if (quickContext !== job.context) return;
         if (result.halfHourPlan) { showAttendanceDuration(row, result, payload, late); return; }
         if (!confirm(late ? (result.lateFee ? '補簽到會收取行政處理費 NT$' + result.lateFee + '。確定要補簽到嗎？' : '確定補簽這堂贈送課程？本次不收行政處理費。') : '確定完成這堂課的簽到？當天晚上12點前可直接取消並重新簽到。')) return;
@@ -2384,6 +2479,10 @@ let inactivityChecked='';
   });
   document.getElementById('teacherQuickActions').addEventListener('click', async (event) => {
     const context = quickContext;
+    if (context?.type === 'lesson' && context.canSolo && event.target.closest('[data-quick-solo]')) {
+      openSoloAttendance(context.row, context.late);
+      return;
+    }
     const track=event.target.closest('[data-tracking-index]');
     if(track&&context?.type==='tracking-list')return showTrackingCourse(context.rows,Number(track.dataset.trackingIndex));
     if(context?.tracking&&event.target.closest('[data-tracking-back]'))return showTrackingList(context.tracking.rows);

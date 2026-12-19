@@ -118,3 +118,42 @@ test('reject changed group, bad amount, wrong person, pending payments without p
   assert.equal(memory.rows.get(pp+'p').expectedAmount,3600);
   assert.equal(entries(ar).length,0);assert.equal(entries(pr).length,0);
 });
+
+test('three ordinary check-ins, one solo, then a new full-price four-lesson period',async()=>{
+  const {period,event}=setup();period.usedCount=0;
+  const dates=['2026-11-28','2026-12-05','2026-12-12','2026-12-19','2026-12-26'];
+  for(const [i,date] of dates.entries()){
+    api.use({...event,date});
+    await api.run(i===3?data:{},false);
+  }
+  const periods=entries(pp), records=entries(ar), pay=entries(pr);
+  assert.deepEqual(pay.map(p=>p.lessonPrice),[900,900,900,700,900]);
+  assert.deepEqual(pay.map(p=>p.teacherAmount),[540,540,540,420,540]);
+  const [p1,p2]=api.read(periods,[],records);
+  assert.equal(p1.expectedAmount,3400);assert.equal(p1.usedCount,4);
+  assert.equal(p2.expectedAmount,3600);assert.equal(p2.usedCount,1);
+  assert.equal(p2.soloLessons,undefined);
+  assert.equal(records.filter(r=>r.soloLesson).length,1);
+  assert.equal(entries('coursePortalAttendanceCorrections/').length,0);
+});
+test('teacher and manager clicking concurrently cannot make a second record',async()=>{
+  setup();
+  const results=await Promise.allSettled([api.run(data,false),api.manager({...data,status:'attended',teacherId:'t'})]);
+  assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
+  assert.equal(checkAmount(3400).soloLessons.length,1);
+  assert.equal(entries(ar).length,1);assert.equal(entries(pr).length,1);
+});
+test('two exceptions in one period and reversal after a larger payment keep cash separate',async()=>{
+  const {period,event}=setup(0);period.usedCount=2;
+  api.use({...event,date:'2026-12-12'});
+  await api.run({soloLesson:{memberId:'a',amount:1100}},false);
+  checkAmount(3800).paidAmount=3800;
+  api.use(event);
+  await api.manager({...data,status:'attended',teacherId:'t'});
+  const p=checkAmount(3600);assert.equal(p.soloLessons.length,2);assert.equal(p.soloCredit,200);
+  await api.manager({status:'scheduled',teacherId:'t'});
+  assert.equal(checkAmount(3800).soloCredit,0);
+  api.use({...event,date:'2026-12-12'});
+  await api.manager({status:'scheduled',teacherId:'t'});
+  assert.equal(checkAmount(3600).soloCredit,200);
+});

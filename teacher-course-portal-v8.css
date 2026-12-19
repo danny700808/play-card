@@ -51,6 +51,30 @@ body.teacher-course-app.teacher-more-open{overflow:hidden}
 .teacher-quick-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .teacher-quick-actions .teacher-quick-row{grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .teacher-quick-actions .teacher-quick-row>*{min-width:0}
+.teacher-quick-actions button[data-quick-solo]{background:#ecf8f2;color:#185941;border-color:#96c6b0}
+.teacher-course-app .lesson.solo-lesson .lesson-time em{font-size:11px;font-weight:800;background:#e5f4ff;color:#104e83;padding:2px 4px;line-height:1.1}
+@media(max-width:365px){.teacher-course-app .lesson.solo-lesson .lesson-time{font-size:8px}.teacher-course-app .lesson.solo-lesson .lesson-time em{padding:2px;margin-left:2px}}
+.teacher-solo-status,.teacher-solo-leave,.teacher-solo-form{grid-column:1/-1;min-width:0}
+.teacher-solo-status{border-radius:12px;background:#e7f5ee;color:#155641;font-size:15px;font-weight:800;padding:10px;text-align:center;overflow-wrap:anywhere}
+.teacher-solo-leave button{width:100%}
+.teacher-solo-form{display:grid;grid-template-columns:minmax(0,1fr);gap:18px;margin:4px 0 0;font-size:16px;line-height:1.5}
+.teacher-solo-form fieldset{min-width:0;margin:0;padding:0;border:0}
+.teacher-solo-form legend,.teacher-solo-price{font-weight:800;padding:0;color:var(--ink)}
+.teacher-solo-members{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:8px}
+.teacher-solo-members label{position:relative;min-width:0;cursor:pointer}
+.teacher-solo-members input{position:absolute;inset:0;opacity:0;width:100%;height:100%;margin:0;cursor:pointer}
+.teacher-solo-members span{display:flex;align-items:center;justify-content:center;gap:8px;min-height:52px;height:100%;box-sizing:border-box;padding:8px;border:2px solid #d5e3dc;border-radius:12px;overflow-wrap:anywhere;font-weight:700}
+.teacher-solo-members span::before{content:'';flex:0 0 16px;height:16px;box-sizing:border-box;border:2px solid #92a99e;border-radius:50%;background:#fff}
+.teacher-solo-members input:checked+span{border-color:#21684f;background:#e6f6ed;color:#13513d}
+.teacher-solo-members input:checked+span::before{border-color:#21684f;background:#21684f;box-shadow:inset 0 0 0 3px #fff}
+.teacher-solo-members input:focus-visible+span{outline:3px solid #dca941;outline-offset:2px}
+.teacher-solo-price span{display:flex;align-items:center;gap:10px;margin-top:8px;padding:0 14px;border:2px solid #d5e3dc;border-radius:12px;background:#fff;color:#47685c}
+.teacher-solo-price span:focus-within{border-color:#21684f}
+.teacher-solo-price input{flex:1;min-width:0;min-height:48px;padding:0;margin:0;border:0;font-size:20px;font-weight:700;color:#153a31;text-align:right;box-shadow:none;outline:0}
+.teacher-solo-price input::placeholder{font-size:16px;font-weight:400}
+.teacher-solo-form [role=alert]{font-size:14px;color:#a13933}
+.teacher-solo-form [role=alert]:empty{display:none}
+.teacher-quick-actions .teacher-solo-form button.primary{min-height:50px;background:#155b47;border-color:#155b47;color:#fff;font-size:16px}
 .teacher-quick-placeholder{visibility:hidden;min-height:46px}
 .teacher-quick-actions button,.teacher-quick-actions a{display:flex;align-items:center;justify-content:center;min-height:46px;padding:8px;border:1px solid var(--line);border-radius:12px;background:#f8fbf9;color:var(--ink);font-size:13px;font-weight:850;text-align:center;text-decoration:none}
 .teacher-quick-actions button.primary{border-color:var(--green);background:var(--green-soft);color:var(--green)}

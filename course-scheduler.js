@@ -108,6 +108,15 @@
   function periodPaid(period){var actual=sum((period.transactions||[]).map(function(row){return row.type==='refund'?-numberOf(row.amount):numberOf(row.amount);}));return period.passPayment&&period.passPayment.status==='approved'?Math.max(actual,numberOf(period.passPayment.amount)):actual;}
   function periodNetExpectedAmount(period){var expected=Math.max(0,numberOf(period&&period.expectedAmount)),discount=Math.max(0,numberOf(period&&period.discount)),discountType=clean(period&&(period.discountType||period.planSnapshot&&period.planSnapshot.discountType)).toLowerCase();if(['ratio','amount'].indexOf(discountType)<0)discountType=discount>0&&discount<=1?'ratio':'amount';var discountAmount=discountType==='ratio'?expected*Math.min(1,discount):discount;return Math.max(0,expected-discountAmount);}
   function periodBalance(period){return Math.max(0,periodNetExpectedAmount(period)-periodRefunded(period)-periodPaid(period));}
+  function regularTuitionPeriod(period){
+    return period&&period.soloBaseExpectedAmount!=null?Object.assign({},period,{
+      expectedAmount:period.soloBaseExpectedAmount,discount:period.soloBaseDiscount,discountType:period.soloBaseDiscountType
+    }):period;
+  }
+  function lessonFeeForPeriod(period,row){
+    if(row&&row.soloLesson)return numberOf(row.soloLesson.amount);
+    return period.id&&numberOf(period.lessonCount)>0?periodNetExpectedAmount(regularTuitionPeriod(period))/numberOf(period.lessonCount):0;
+  }
   function periodRemaining(period){return Math.max(0,numberOf(period.lessonCount)-numberOf(period.voidedLessonCount)-numberOf(period.usedCount));}
   function activeRooms(){return state.rooms.filter(function(row){return row.active!==false;}).sort(bySort);}
   function activeSubjects(){return state.subjects.filter(function(row){return row.active!==false;}).sort(bySort);}
@@ -537,8 +546,8 @@
     return groups;
   }
   function weekEventCard(event,date,conflict){
-    var studentCount=(event.studentIds||[]).length,groupLabel=studentCount>2?'團體課':studentCount===2?'雙人課':'',end=minToTime(timeToMin(event.start)+numberOf(event.duration)),status=normalizedStatus(event.status),statusClass=status==='scheduled'?'':status;
-    return '<button type="button" class="week-event '+esc(event.type)+' '+esc(statusClass)+(event.specialLesson?' special':'')+(conflict?' week-conflict-event':'')+'" data-week-event-id="'+esc(event.id)+'" data-week-event-date="'+date+'"><time>'+esc(event.start)+'–'+esc(end)+'</time><b>'+esc(eventDisplayName(event))+'</b><span>'+(groupLabel?'<em>'+groupLabel+'</em>':'')+(event.specialLesson?'贈送／特殊加課・':'')+esc(event.type==='rental'?'教室租用・'+money(event.rentalFee):subjectById(event.subjectId).name||typeName(event.type))+'・'+esc(roomById(event.roomId).name||'未設定教室')+'</span></button>';
+    var studentCount=(event.studentIds||[]).length,solo=normalizedStatus(event.status)==='attended'&&event.soloLesson,groupLabel=solo?'本堂單人':studentCount>2?'團體課':studentCount===2?'雙人課':'',end=minToTime(timeToMin(event.start)+numberOf(event.duration)),status=normalizedStatus(event.status),statusClass=status==='scheduled'?'':status;
+    return '<button type="button" class="week-event '+esc(event.type)+' '+esc(statusClass)+(solo?' solo-attended':'')+(event.specialLesson?' special':'')+(conflict?' week-conflict-event':'')+'" data-week-event-id="'+esc(event.id)+'" data-week-event-date="'+date+'"><time>'+esc(event.start)+'–'+esc(end)+'</time><b>'+esc(solo?solo.memberName:eventDisplayName(event))+'</b><span>'+(groupLabel?'<em>'+groupLabel+'</em>':'')+(event.specialLesson?'贈送／特殊加課・':'')+esc(event.type==='rental'?'教室租用・'+money(event.rentalFee):subjectById(event.subjectId).name||typeName(event.type))+'・'+esc(roomById(event.roomId).name||'未設定教室')+'</span></button>';
   }
   function renderWeekSchedule(){
     if(!weekMode)return;var start=weekStartKey(weekAnchor||state.currentDate),end=shiftDate(start,6),selected=$('weekTeacher').value,teachers=state.teachers.filter(function(row){return row.active!==false;}).sort(teacherSort);
@@ -581,8 +590,8 @@
     events.forEach(function(event){
       var ri=rooms.findIndex(function(room){return room.id===event.roomId;}),si=Math.floor((timeToMin(event.start)-start)/30);
       if(ri<0||si<0||si>=slots.length)return;
-      var span=Math.max(1,Math.ceil(numberOf(event.duration)/30)),normalized=normalizedStatus(event.status),status=normalized==='scheduled'?'':normalized,badge=statusBadge(normalized),studentCount=(event.studentIds||[]).length,groupLabel=studentCount>2?'團體課':studentCount===2?'雙人課':'';
-      html+='<button type="button" class="event '+esc(event.type)+' '+esc(status)+(event.specialLesson?' special':'')+(groupLabel?' group-lesson':'')+(conflicts[event.id]?' conflict':'')+'" data-event-id="'+esc(event.id)+'" style="grid-column:'+(ri+2)+';grid-row:'+(si+2)+'/span '+span+'"><span class="event-top"><span>'+esc(event.start)+'–'+esc(minToTime(timeToMin(event.start)+numberOf(event.duration)))+'</span><b>'+badge+'</b></span><span class="event-main">'+esc(eventDisplayName(event))+'</span><span class="event-sub">'+(groupLabel?'<em>'+groupLabel+'</em>':'')+(event.specialLesson?'贈送加課・':'')+esc(event.type==='rental'?'教室租用・'+money(event.rentalFee):subjectById(event.subjectId).name||typeName(event.type))+(teacherById(event.teacherId).name?'・'+esc(teacherById(event.teacherId).name):'')+'</span></button>';
+      var span=Math.max(1,Math.ceil(numberOf(event.duration)/30)),normalized=normalizedStatus(event.status),status=normalized==='scheduled'?'':normalized,badge=statusBadge(normalized),studentCount=(event.studentIds||[]).length,solo=normalizedStatus(event.status)==='attended'&&event.soloLesson,groupLabel=solo?'本堂單人':studentCount>2?'團體課':studentCount===2?'雙人課':'';
+      html+='<button type="button" class="event '+esc(event.type)+' '+esc(status)+(solo?' solo-attended':'')+(event.specialLesson?' special':'')+(groupLabel?' group-lesson':'')+(conflicts[event.id]?' conflict':'')+'" data-event-id="'+esc(event.id)+'" style="grid-column:'+(ri+2)+';grid-row:'+(si+2)+'/span '+span+'"><span class="event-top"><span>'+esc(event.start)+'–'+esc(minToTime(timeToMin(event.start)+numberOf(event.duration)))+'</span><b>'+badge+'</b></span><span class="event-main">'+esc(solo?solo.memberName:eventDisplayName(event))+'</span><span class="event-sub">'+(groupLabel?'<em>'+groupLabel+'</em>':'')+(event.specialLesson?'贈送加課・':'')+esc(event.type==='rental'?'教室租用・'+money(event.rentalFee):subjectById(event.subjectId).name||typeName(event.type))+(teacherById(event.teacherId).name?'・'+esc(teacherById(event.teacherId).name):'')+'</span></button>';
     });
     if(!events.length)html+='<div class="empty-day"><b>這一天尚未排課</b><span>'+(isReadOnly()?'已移轉資料沒有這一天的課程':'點任一空白格即可新增')+'</span></div>';grid.innerHTML=html;
     $('clipboardBar').classList.toggle('hidden',!state.clipboard);if(state.clipboard){var source=findEvent(state.clipboard.eventId)||state.clipboard.event;$('clipboardText').textContent=(state.clipboard.mode==='rental-room'?'調動教室（日期與時間不變）':state.clipboard.mode==='cut'?'調課':'增加課程')+'：'+eventDisplayName(source||{})+'，請點新的空白格或已請假的課程格。';}
@@ -746,6 +755,7 @@
     while(numberOf(current.usedCount)>=Math.max(0,numberOf(current.lessonCount)-numberOf(current.voidedLessonCount))){
       var next=state.tuitionPeriods.filter(function(period){return period.studentId===studentId&&period.subjectId===current.subjectId&&numberOf(period.periodNo)>numberOf(current.periodNo);}).sort(function(a,b){return numberOf(a.periodNo)-numberOf(b.periodNo);})[0];
       if(!next){
+        current=regularTuitionPeriod(current);
         next={id:uid('period'),studentId:studentId,subjectId:current.subjectId||event.subjectId,teacherId:current.teacherId||event.teacherId,planId:current.planId,periodNo:nextPeriodNumber(studentId),startDate:event.date,expiryDate:'',lessonCount:numberOf(current.lessonCount)||4,expectedAmount:numberOf(current.expectedAmount),discount:numberOf(current.discount),discountType:clean(current.discountType||current.planSnapshot&&current.planSnapshot.discountType),usedCount:0,voidedLessonCount:0,status:'active',note:'系統於超過上一期堂數時自動延續',transactions:[],lessonAdjustments:[],planSnapshot:clone(current.planSnapshot||feeById(current.planId)||{})};
         state.tuitionPeriods.push(next);created=true;
       }
@@ -767,7 +777,7 @@
     if(retry)node.querySelector('button').onclick=function(){attendanceNotice('簽到已儲存，資料更新中…');attendanceUpdater.retry();};
   }
   function attendancePendingUI(job,busy){
-    if($('eventModal').dataset.eventId===job.event.id){$$('[data-attendance]',$('eventModalBody')).forEach(function(button){button.disabled=busy;button.setAttribute('aria-busy',String(busy));});}
+    if($('eventModal').dataset.eventId===job.event.id){$$('[data-attendance],[data-solo-control]',$('eventModalBody')).forEach(function(button){button.disabled=busy;button.setAttribute('aria-busy',String(busy));});}
     $$('button[data-event-id]').filter(function(node){return node.dataset.eventId===job.event.id;}).forEach(function(node){var badge=node.querySelector('.event-top b');if(badge)badge.textContent=busy?'處理中…':statusBadge((findEvent(job.event.id)||job.event).status);node.setAttribute('aria-busy',String(busy));});
   }
   function getAttendanceUpdater(){
@@ -775,8 +785,8 @@
     attendanceUpdater=window.YouziCoursePreviewData.createAttendanceUpdater({
       write:async function(job){var started=Date.now();try{try{return await window.YouziCoursePreviewData.setAttendance(job.payload);}catch(error){if(clean(error&&error.code).indexOf('aborted')>=0)return await window.YouziCoursePreviewData.setAttendance(job.payload);throw error;}}finally{console.info('[attendance timing]',{stage:'save',ms:Date.now()-started});}},
       onPending:attendancePendingUI,
-      onSaved:function(job){
-        var current=findEvent(job.event.id);if(current){current=materializeEvent(current);current.status=job.status;current.reasonId=job.reasonId;}
+      onSaved:function(job,result){
+        var current=findEvent(job.event.id);if(current){current=materializeEvent(current);current.status=job.status;current.reasonId=job.reasonId;current.soloLesson=job.status==='attended'&&result&&result.soloLesson||null;}
         if($('eventModal').dataset.eventId===job.event.id)closeModal('eventModal');
         renderCalendar();scheduleWorkspaceSave();attendanceNotice('簽到狀態已儲存，堂數與薪資更新中…');
         toast(job.status==='scheduled'?'取消簽到已儲存':'已更新為「'+statusName(job.status)+'」','可以繼續操作其他課程。');
@@ -792,11 +802,12 @@
       onRefreshError:function(){attendanceNotice('簽到已儲存，堂數與薪資尚未更新。',true);}
     });return attendanceUpdater;
   }
-  function setAttendance(eventId,status,reasonId){
+  function setAttendance(eventId,status,reasonId,soloLesson){
     if(!writable('更新簽到'))return;
     var event=findEvent(eventId);if(!event)return;
     if(event.type==='rental'){persistLessonSettings(event,{kind:'rentalStatus',status:status});return;}
     var job={key:attendanceKey(event),event:clone(event),status:status,reasonId:reasonId||'',payload:{manualSyncPin:storedMigrationPin(),teacherId:event.teacherId,status:status,reasonId:reasonId||'',sourceDate:event.date,sourceEventId:event.sourceId||event.id,sourceCourseId:'',portalChangeId:event.portalChangeId||''}};
+    if(soloLesson)job.payload.soloLesson=soloLesson;
     if(getAttendanceUpdater().isPending(job.key))return;
     toast(status==='scheduled'?'正在取消簽到…':'正在更新簽到…','');
     getAttendanceUpdater().submit(job);
@@ -811,7 +822,7 @@
     if(!isSandbox()||!event||event.type==='rental')return;if(!Array.isArray(state.teacherPayroll))state.teacherPayroll=[];
     state.teacherPayroll=state.teacherPayroll.filter(function(row){return !(row.source==='sandbox'&&row.eventId===event.id);});
     if(status!=='attended')return;
-    var period=periodById(event.tuitionPeriodId),plan=(period.planSnapshot&&Object.keys(period.planSnapshot).length?period.planSnapshot:feeById(period.planId))||{},lessonPrice=event.specialLesson?numberOf(event.specialLessonPrice):period.id&&numberOf(period.lessonCount)>0?periodNetExpectedAmount(period)/numberOf(period.lessonCount):0,teacherAmount=0;
+    var period=periodById(event.tuitionPeriodId),plan=(period.planSnapshot&&Object.keys(period.planSnapshot).length?period.planSnapshot:feeById(period.planId))||{},lessonPrice=event.specialLesson?numberOf(event.specialLessonPrice):lessonFeeForPeriod(period,event),teacherAmount=0;
     if(event.specialLesson)teacherAmount=numberOf(event.specialTeacherPay);
     else if(plan.splitType==='ratio')teacherAmount=lessonPrice*teacherShareRatio(plan.splitValue);
     else if(plan.splitType==='fixed')teacherAmount=numberOf(plan.splitValue);
@@ -839,11 +850,14 @@
     else if(event.type==='rental')html+='<div class="status-actions rental-actions"><button data-attendance="attended" '+(isReadOnly()?'disabled':'')+'>租用簽到完成</button><button data-attendance="scheduled" '+(isReadOnly()?'disabled':'')+'>取消簽到</button>'+(!isReadOnly()?'<button data-event-action="rental-room">調動教室</button><button data-event-action="edit">修改租用金額</button>':'')+(event.source==='course-portal'&&event.portalBookingId&&event.canAdminCancel!==false&&event.active!==false?'<button class="danger" data-portal-rental-cancel="'+esc(event.portalBookingId)+'">強制取消租用</button>':!isReadOnly()&&event.active!==false?'<button class="danger" data-event-action="cancel-rental">強制取消租用</button>':'')+'</div>';
     if(student.id)html+='<section class="event-tuition-section"><div class="student-record-heading"><div><h3>學生學費紀錄</h3><p>不必再進第二層；每一期與四堂簽到直接顯示在這裡。</p></div></div>'+tuitionTableHtml(student.id,{eventId:event.id,currentPeriodId:event.tuitionPeriodId,fallbackTeacherId:event.teacherId})+'</section>';
     $('eventModalBody').innerHTML=html;
+    if(window.YouziCoursePreviewData&&window.YouziCoursePreviewData.mountSoloAttendance){
+      window.YouziCoursePreviewData.mountSoloAttendance($('eventModalBody'),event,student,!isReadOnly(),function(solo){setAttendance(event.id,'attended','',solo);});
+    }
     $('eventModalFoot').innerHTML=(isSandbox()?'<div><b>本堂 '+esc(event.date)+' '+esc(event.start)+'</b> <button type="button" class="btn small outline" data-event-action="edit">編輯本堂</button> <button type="button" class="btn small danger" data-event-action="delete">刪除本堂</button></div>':'')+'<div class="formal-view-note">'+(isReadOnly()?'資料尚未載入。':'點「第幾期／課程方案」會直接編輯本期期別。')+'</div>';$('eventModal').dataset.eventId=event.id;openModal('eventModal');if(attendanceUpdater&&attendanceUpdater.isPending(attendanceKey(event)))attendancePendingUI({event:event},true);
   }
   function detailLine(label,value){return '<div class="detail-line"><span>'+esc(label)+'</span><b>'+esc(value)+'</b></div>';}
   function teacherPayBase(event){
-    var period=periodById(event.tuitionPeriodId),plan=(period.planSnapshot&&Object.keys(period.planSnapshot).length?period.planSnapshot:feeById(period.planId))||{},lessonPrice=period.id&&numberOf(period.lessonCount)>0?periodNetExpectedAmount(period)/numberOf(period.lessonCount):0,amount=0;
+    var period=periodById(event.tuitionPeriodId),plan=(period.planSnapshot&&Object.keys(period.planSnapshot).length?period.planSnapshot:feeById(period.planId))||{},lessonPrice=lessonFeeForPeriod(period,event),amount=0;
     if(plan.splitType==='ratio')amount=lessonPrice*teacherShareRatio(plan.splitValue);else if(plan.splitType==='fixed')amount=numberOf(plan.splitValue);return Math.max(0,Math.round(amount));
   }
   function renderTeacherPayOverridePreview(){
@@ -955,12 +969,12 @@
     if(window.YouziLessonUnits){
       var ledger=window.YouziLessonUnits,records=ledger.periodRows(state.attendance.filter(function(row){return ['attended','absent'].indexOf(normalizedStatus(row.status))>=0;}),period.id);
       if((unitMinutes===30||records.some(function(row){return ledger.units(row)!==1;}))){
-        var grid=ledger.slots(period,records);return '<div class="lesson-slots">'+grid.map(function(parts,index){var used=parts.reduce(function(sum,row){return sum+row.slotUnits;},0),adjustment=(period.lessonAdjustments||[]).find(function(row){return numberOf(row.slotNo)===index+1;});if(adjustment)return '<div class="lesson-slot '+(adjustment.type==='refund'?'refunded':'voided')+'"><small>第 '+(index+1)+' 堂</small><b>'+esc(adjustment.date||'—')+'</b><em>'+(adjustment.type==='refund'?'已退費':'已作廢')+'</em></div>';return '<div class="lesson-slot'+(used?' completed':' pending')+'"><small>第 '+(index+1)+' 格・'+unitMinutes+'分鐘</small>'+parts.map(function(row){return '<span class="half-hour-entry">'+esc(row.date)+' '+esc(row.startTime||'')+'<br>'+row.slotUnits*unitMinutes+'分鐘・'+(normalizedStatus(row.status)==='absent'?'曠課扣課':'已簽到')+'</span>';}).join('')+(used<1?'<em>剩餘'+(1-used)*unitMinutes+'分鐘</em>':'')+'</div>';}).join('')+'</div>';
+        var grid=ledger.slots(period,records);return '<div class="lesson-slots">'+grid.map(function(parts,index){var used=parts.reduce(function(sum,row){return sum+row.slotUnits;},0),adjustment=(period.lessonAdjustments||[]).find(function(row){return numberOf(row.slotNo)===index+1;});if(adjustment)return '<div class="lesson-slot '+(adjustment.type==='refund'?'refunded':'voided')+'"><small>第 '+(index+1)+' 堂</small><b>'+esc(adjustment.date||'—')+'</b><em>'+(adjustment.type==='refund'?'已退費':'已作廢')+'</em></div>';return '<div class="lesson-slot'+(used?' completed':' pending')+'"><small>第 '+(index+1)+' 格・'+unitMinutes+'分鐘</small>'+parts.map(function(row){return '<span class="half-hour-entry">'+esc(row.date)+' '+esc(row.startTime||'')+'<br>'+row.slotUnits*unitMinutes+'分鐘・'+(normalizedStatus(row.status)==='absent'?'曠課扣課':'已簽到')+(row.soloLesson?'<br>單人・'+esc(row.soloLesson.memberName)+' '+money(row.soloLesson.amount):'')+'</span>';}).join('')+(used<1?'<em>剩餘'+(1-used)*unitMinutes+'分鐘</em>':'')+'</div>';}).join('')+'</div>';
       }
     }
 
     var attended=state.attendance.filter(function(row){return row.periodId===period.id&&normalizedStatus(row.status)==='attended';}).sort(function(a,b){return clean(a.date).localeCompare(clean(b.date))||numberOf(a.lessonNo)-numberOf(b.lessonNo);}),adjustments=period.lessonAdjustments||[],count=Math.max(1,numberOf(period.lessonCount)||4),html='<div class="lesson-slots">';
-    for(var index=0;index<count;index++){var slotNo=index+1,adjustment=adjustments.find(function(row){return numberOf(row.slotNo)===slotNo;}),row=attendanceAtSlot(period.id,slotNo),date=row&&clean(row.date).replace(/-/g,'/'),kind=adjustment?(adjustment.type==='refund'?' refunded':' voided'):row?' completed':' pending',label=adjustment?(adjustment.type==='refund'?'已退費':'已作廢'):row?'已上課':'尚未上課';html+='<button type="button" class="lesson-slot'+kind+'" data-lesson-period="'+esc(period.id)+'" data-lesson-slot="'+slotNo+'" '+(isSandbox()?'':'disabled')+'><small>第 '+slotNo+' 堂</small><b>'+(adjustment?esc(clean(adjustment.date).replace(/-/g,'/')||'—'):row?esc(date):'—')+'</b><em>'+label+'</em></button>';}
+    for(var index=0;index<count;index++){var slotNo=index+1,adjustment=adjustments.find(function(row){return numberOf(row.slotNo)===slotNo;}),row=attendanceAtSlot(period.id,slotNo),date=row&&clean(row.date).replace(/-/g,'/'),kind=adjustment?(adjustment.type==='refund'?' refunded':' voided'):row?' completed':' pending',label=adjustment?(adjustment.type==='refund'?'已退費':'已作廢'):row&&row.soloLesson?'單人・'+esc(row.soloLesson.memberName)+'<br>'+money(row.soloLesson.amount):row?'已上課':'尚未上課';if(!adjustment&&row&&row.soloLesson)kind+=' solo';html+='<button type="button" class="lesson-slot'+kind+'" data-lesson-period="'+esc(period.id)+'" data-lesson-slot="'+slotNo+'" '+(isSandbox()?'':'disabled')+'><small>第 '+slotNo+' 堂</small><b>'+(adjustment?esc(clean(adjustment.date).replace(/-/g,'/')||'—'):row?esc(date):'—')+'</b><em>'+label+'</em></button>';}
     return html+'</div>';
   }
   function tuitionTableHtml(studentId,options){
@@ -972,6 +986,11 @@
         payment=pending?'<span class="payment-summary">上課證補登待確認</span>':payment;
         transactionHtml='<span class="payment-line"><time>'+esc(stamp.paidDate)+'</time><b>'+money(stamp.amount)+'</b><small>'+(pending?'待教室查核，請勿重複收費':'依原收費章補登')+'</small></span>';
         actions='';
+      }
+      if(period.soloBaseExpectedAmount!=null){
+        payment='<span class="solo-payment">本期應收 '+money(periodNetExpectedAmount(period))+
+          (period.soloCreditApplied?' · 已折抵 '+money(period.soloCreditApplied):'')+
+          (period.soloCredit?' · 多繳 '+money(period.soloCredit):'')+'</span>'+payment;
       }
       return '<tr class="tuition-period-row'+(period.id===latest.id?' latest':'')+'"><td><button type="button" class="period-course-button" '+(isSandbox()&&!period.passPayment?'data-period-edit="'+esc(period.id)+'"':'disabled')+'><b>第 '+esc(period.periodNo)+' 期・'+esc(subjectById(period.subjectId).name||'未設定科目')+'</b><small>'+esc(planName)+'</small></button>'+actions+'</td><td><div class="payment-status-cell">'+payment+transactionHtml+'</div></td><td>'+(period.passPayment?'<span class="tuition-readonly">上課證核對</span>':isSandbox()?'<button type="button" class="btn small secondary" data-period-pay="'+esc(period.id)+'">收費／退款</button>':'<span class="tuition-readonly">尚未載入</span>')+'</td><td>'+periodLessonSlots(period)+'</td></tr>';
     }).join('')||'<tr><td colspan="4" class="student-empty">尚未建立學費期別。</td></tr>';
@@ -1041,15 +1060,30 @@
     var select=$('tuitionStudent');if(!studentId)return;
     if(!Array.from(select.options).some(function(option){return option.value===studentId;})){var option=document.createElement('option');option.value=studentId;option.textContent=studentById(studentId).name||'本期學生';select.appendChild(option);}select.value=studentId;
   }
+  function pendingSoloCredit(studentId,subjectId){
+    var previous=state.tuitionPeriods.filter(function(period){
+      return period.studentId===studentId&&period.subjectId===subjectId&&period.soloCredit>0&&!period.soloCreditForwarded&&
+        period.active!==false&&!['cancelled','canceled','void','voided','refunded','取消','作廢','退款'].includes(period.status);
+    }).sort(function(a,b){return numberOf(b.periodNo)-numberOf(a.periodNo);})[0];
+    return numberOf(previous&&previous.soloCredit);
+  }
   function renderTuitionReduction(){
     var expected=Math.max(0,numberOf($('tuitionAmount').value)),discount=Math.max(0,numberOf($('tuitionDiscount').value)),summary=$('tuitionReductionSummary');
     $('tuitionDiscount').max=String(expected);
     if(summary)summary.textContent='每期原價 '+money(expected)+' − 減免 '+money(discount)+' ＝ 減免後應收 '+money(Math.max(0,expected-discount));
+    if(summary&&!$('tuitionId').value){
+      var credit=pendingSoloCredit($('tuitionStudent').value,$('tuitionSubject').value);
+      if(credit){
+        var net=Math.max(0,expected-discount);
+        summary.textContent='每期 '+money(net)+' − 前期單人課折抵 '+money(credit)+' ＝ 首期應收 '+money(Math.max(0,net-credit))+
+          (tuitionPurchaseCount()>1?'，共 '+tuitionPurchaseCount()+' 期應收 '+money(Math.max(0,tuitionPurchaseCount()*net-credit)):'');
+      }
+    }
   }
   function openTuition(studentId,id){
     if(!writable('新增或編輯學費'))return;refreshFormOptions();$('tuitionForm').reset();delete $('tuitionForm').dataset.operationId;$('tuitionId').value=id||'';$('tuitionPurchasePeriods').value='1';$('tuitionPurchasePeriods').disabled=!!id;selectTuitionStudent(studentId||currentStudentId||'');$('tuitionPaymentDate').value=todayKey();$('tuitionForm').dataset.directCollection=window.matchMedia('(min-width:861px)').matches?'true':'false';$('tuitionCollectNow').checked=$('tuitionForm').dataset.directCollection==='true';$('tuitionPaymentMethod').value='現金';var row=periodById(id);
     if(row.id){$('tuitionModalTitle').textContent='編輯學費期別';$('tuitionModalSubtitle').textContent='只修改第 '+row.periodNo+' 期的課程、金額與老師；既有收退款紀錄不會改變。';selectTuitionStudent(row.studentId);$('tuitionSubject').value=row.subjectId;$('tuitionPeriodNo').value=row.periodNo;$('tuitionLessonCount').value=row.lessonCount;$('tuitionAmount').value=row.expectedAmount;$('tuitionDiscount').value=tuitionReductionAmount(row);$('tuitionStartDate').value=row.startDate;$('tuitionExpiryDate').value=row.expiryDate;$('tuitionNote').value=row.note||'';}
-    else{var previous=latestPeriod($('tuitionStudent').value),studentPeriods=state.tuitionPeriods.filter(function(p){return p.studentId===$('tuitionStudent').value;});$('tuitionModalTitle').textContent=previous.id?'增加下一期':'新增第 1 期';$('tuitionModalSubtitle').textContent=previous.id?'沿用上一期方案與固定老師；可在建立時同時登記本次收費。':'建立第一期，並可同時登記本次收費。';if(previous.id){$('tuitionSubject').value=previous.subjectId;row=clone(previous);var oldPlan=feeById(previous.planId);if(!oldPlan.id){var snapshot=clone(previous.planSnapshot||{}),matching=state.feePlans.find(function(p){return p.subjectId===previous.subjectId&&numberOf(p.amount)===numberOf(previous.expectedAmount)&&numberOf(p.lessonCount)===numberOf(previous.lessonCount)&&p.splitType===snapshot.splitType&&numberOf(p.splitValue)===numberOf(snapshot.splitValue);});if(!matching){matching=Object.assign({},snapshot,{id:previous.planId||'continued_'+previous.id,subjectId:previous.subjectId,name:snapshot.name||'沿用上一期',amount:previous.expectedAmount,lessonCount:previous.lessonCount,active:true,listed:true});state.feePlans.push(matching);}row.planId=matching.id;}}$('tuitionPeriodNo').value=studentPeriods.reduce(function(max,p){return Math.max(max,numberOf(p.periodNo));},0)+1;$('tuitionStartDate').value=todayKey();$('tuitionDiscount').value=previous.id?tuitionReductionAmount(previous):0;}
+    else{var previous=latestPeriod($('tuitionStudent').value),studentPeriods=state.tuitionPeriods.filter(function(p){return p.studentId===$('tuitionStudent').value;});$('tuitionModalTitle').textContent=previous.id?'增加下一期':'新增第 1 期';$('tuitionModalSubtitle').textContent=previous.id?'沿用上一期方案與固定老師；可在建立時同時登記本次收費。':'建立第一期，並可同時登記本次收費。';if(previous.id){previous=regularTuitionPeriod(previous);$('tuitionSubject').value=previous.subjectId;row=clone(previous);var oldPlan=feeById(previous.planId);if(!oldPlan.id){var snapshot=clone(previous.planSnapshot||{}),matching=state.feePlans.find(function(p){return p.subjectId===previous.subjectId&&numberOf(p.amount)===numberOf(previous.expectedAmount)&&numberOf(p.lessonCount)===numberOf(previous.lessonCount)&&p.splitType===snapshot.splitType&&numberOf(p.splitValue)===numberOf(snapshot.splitValue);});if(!matching){matching=Object.assign({},snapshot,{id:previous.planId||'continued_'+previous.id,subjectId:previous.subjectId,name:snapshot.name||'沿用上一期',amount:previous.expectedAmount,lessonCount:previous.lessonCount,active:true,listed:true});state.feePlans.push(matching);}row.planId=matching.id;}}$('tuitionPeriodNo').value=studentPeriods.reduce(function(max,p){return Math.max(max,numberOf(p.periodNo));},0)+1;$('tuitionStartDate').value=todayKey();$('tuitionDiscount').value=previous.id?tuitionReductionAmount(previous):0;}
     if(row&&row.id&&!feeById(row.planId).id){state.feePlans.push(Object.assign({},row.planSnapshot||{},{id:row.planId,subjectId:row.subjectId,name:(row.planSnapshot||{}).name||'本期原方案',amount:row.expectedAmount,lessonCount:row.lessonCount,active:false}));}updateTuitionCollectionFields();updateTuitionForm(row);if(row&&row.id){$('tuitionLessonCount').value=row.lessonCount;$('tuitionAmount').value=row.expectedAmount;}$('tuitionStudent').disabled=!!id;updateTuitionPurchaseSummary(true);openModal('tuitionModal');
   }
   function updateTuitionForm(existing){
@@ -1064,12 +1098,15 @@
     event.preventDefault();if(!writable('儲存學費期別'))return;var id=$('tuitionId').value,plan=feeById($('tuitionPlan').value),existing=id?periodById(id):{},studentId=id?existing.studentId:$('tuitionStudent').value,count=tuitionPurchaseCount(),nextPeriodNo=state.tuitionPeriods.filter(function(period){return period.studentId===studentId;}).reduce(function(max,period){return Math.max(max,numberOf(period.periodNo));},0)+1,paymentTotal=numberOf($('tuitionPaymentAmount').value),collectNow=!id&&$('tuitionCollectNow').checked&&paymentTotal>0,perExpected=numberOf($('tuitionAmount').value),perDiscount=numberOf($('tuitionDiscount').value),perNet=Math.max(0,perExpected-perDiscount);
     if(!studentId||!$('tuitionSubject').value||!plan.id){toast('資料未完成','請選擇學生、科目與收費方案。','error');return;}
     if(perDiscount<0||perDiscount>perExpected){toast('減免金額不正確','減免金額不可小於零或超過本期原價。','error');return;}
+    var firstCredit=id?0:pendingSoloCredit(studentId,$('tuitionSubject').value);
+    if(firstCredit&&perNet<=firstCredit){toast('請核對前期折抵','首期學費須大於折抵金額 '+money(firstCredit)+'。','error');return;}
     if(!$('tuitionForm').dataset.operationId)$('tuitionForm').dataset.operationId=uid('tuition');var operationId=$('tuitionForm').dataset.operationId;
     runUiOperation(id?'正在儲存本期期別…':'正在建立 '+count+' 個期別…',$('tuitionSubmitBtn'),async function(){var created=[],remaining=paymentTotal;
-      for(var index=0;index<count;index++){var editing=id&&index===0,base=editing?existing:{},allocation=0;if(collectNow&&remaining>0){allocation=index===count-1?remaining:Math.min(perNet,remaining);remaining=Math.max(0,remaining-allocation);}var transactions=editing?(base.transactions||[]):[];if(allocation>0)transactions.push({id:operationId+'_pay_'+index,type:'payment',date:$('tuitionPaymentDate').value||todayKey(),amount:allocation,method:$('tuitionPaymentMethod').value,note:'新增 '+count+' 期時同時收費'});var row={id:editing?base.id:operationId+'_period_'+index,studentId:studentId,subjectId:$('tuitionSubject').value,teacherId:$('tuitionTeacher').value,planId:plan.id,periodNo:editing?numberOf(base.periodNo):nextPeriodNo+index,startDate:$('tuitionStartDate').value||todayKey(),expiryDate:$('tuitionExpiryDate').value||'',lessonCount:numberOf($('tuitionLessonCount').value)||plan.lessonCount,expectedAmount:perExpected,discount:perDiscount,discountType:'amount',usedCount:editing?base.usedCount:0,status:'active',note:$('tuitionNote').value.trim(),transactions:transactions,lessonAdjustments:editing?(base.lessonAdjustments||[]):[],planSnapshot:clone(plan)};created.push(row);}
+      for(var index=0;index<count;index++){var editing=id&&index===0,base=editing?existing:{},allocation=0;if(collectNow&&remaining>0){allocation=index===count-1?remaining:Math.min(perNet-(index===0?firstCredit:0),remaining);remaining=Math.max(0,remaining-allocation);}var transactions=editing?(base.transactions||[]):[];if(allocation>0)transactions.push({id:operationId+'_pay_'+index,type:'payment',date:$('tuitionPaymentDate').value||todayKey(),amount:allocation,method:$('tuitionPaymentMethod').value,note:'新增 '+count+' 期時同時收費'});var row={id:editing?base.id:operationId+'_period_'+index,studentId:studentId,subjectId:$('tuitionSubject').value,teacherId:$('tuitionTeacher').value,planId:plan.id,periodNo:editing?numberOf(base.periodNo):nextPeriodNo+index,startDate:$('tuitionStartDate').value||todayKey(),expiryDate:$('tuitionExpiryDate').value||'',lessonCount:numberOf($('tuitionLessonCount').value)||plan.lessonCount,expectedAmount:perExpected,discount:perDiscount,discountType:'amount',usedCount:editing?base.usedCount:0,status:'active',note:$('tuitionNote').value.trim(),transactions:transactions,lessonAdjustments:editing?(base.lessonAdjustments||[]):[],planSnapshot:clone(plan)};created.push(row);}
       if(!window.YouziCoursePreviewData||!window.YouziCoursePreviewData.saveTuitionPeriods)throw new Error('學費保存元件尚未載入，請重新整理。');
       await window.YouziCoursePreviewData.saveTuitionPeriods({operationId:operationId,edit:!!id,periods:created,manualSyncPin:storedMigrationPin()});
-      created.forEach(function(row){var prior=periodById(row.id);if(prior.id)Object.assign(prior,row);else state.tuitionPeriods.push(row);});
+      if(firstCredit||existing.soloBaseExpectedAmount!=null)await refreshSavedWorkspace({studentIds:[studentId]});
+      else created.forEach(function(row){var prior=periodById(row.id);if(prior.id)Object.assign(prior,row);else state.tuitionPeriods.push(row);});
       if(id){var payrollMonth=teacherListMonthKey();if(teacherPayrollMonthRefreshes[payrollMonth])await teacherPayrollMonthRefreshes[payrollMonth];await refreshTeacherPayrollMonth(payrollMonth);}
       save(studentById(studentId).name+'・'+(id?'編輯第 '+existing.periodNo+' 期':'建立第 '+nextPeriodNo+'～'+(nextPeriodNo+count-1)+' 期')+(collectNow?'・收費 '+money(paymentTotal):''));var returnDraft=scheduleDraftAfterTuition;scheduleDraftAfterTuition=null;closeModal('tuitionModal');if(returnDraft){var first=created[0];returnDraft.subjectId=first.subjectId;returnDraft.teacherId=first.teacherId||returnDraft.teacherId;returnDraft.tuitionPeriodId=first.id;openSchedule({draft:returnDraft});}if($('studentModal').classList.contains('open')&&currentStudentId===studentId){studentTab='tuition';renderStudentModal();}if(currentView==='students')renderStudents();toast(id?'學費期別已更新':'學費期別已建立',id?'本期資料已更新；原有收退款紀錄保持不變。':'已新增 '+count+' 期'+(collectNow?'，並分配收費總額 '+money(paymentTotal):'；目前均顯示未繳費')+'。');
     });
@@ -1089,7 +1126,7 @@
     rows=rows.filter(function(row){return row.periodId===periodId;}).sort(function(a,b){return clean(a.date).localeCompare(clean(b.date));});return rows[numberOf(slotNo)-1]||null;
   }
   function addLessonAdjustment(period,slotNo,type,date,amount){if(!Array.isArray(period.lessonAdjustments))period.lessonAdjustments=[];if(period.lessonAdjustments.some(function(row){return numberOf(row.slotNo)===numberOf(slotNo);}))return false;period.lessonAdjustments.push({id:uid('lesson_adjustment'),slotNo:numberOf(slotNo),type:type,date:date||todayKey(),amount:numberOf(amount)});period.voidedLessonCount=numberOf(period.voidedLessonCount)+1;return true;}
-  function openLessonAction(periodId,slotNo){if(!writable('處理單堂課程'))return;var period=periodById(periodId),adjustment=(period.lessonAdjustments||[]).find(function(row){return numberOf(row.slotNo)===numberOf(slotNo);}),attendance=attendanceAtSlot(periodId,slotNo);$('lessonActionPeriodId').value=periodId;$('lessonActionSlotNo').value=slotNo;$('lessonActionTitle').textContent='第 '+slotNo+' 堂課程處理';$('lessonActionBody').innerHTML='<div class="lesson-action-summary">'+detailLine('期別','第 '+period.periodNo+' 期')+detailLine('課程',subjectById(period.subjectId).name||'未設定')+detailLine('日期',attendance&&attendance.date||'尚未上課')+detailLine('目前狀態',adjustment?(adjustment.type==='refund'?'已退費':'已作廢'):attendance?statusName(attendance.status):'尚未上課')+detailLine('單堂金額',money(periodNetExpectedAmount(period)/Math.max(1,numberOf(period.lessonCount))) )+'</div>';$('lessonActionFoot').classList.toggle('hidden',!!adjustment);openModal('lessonActionModal');}
+  function openLessonAction(periodId,slotNo){if(!writable('處理單堂課程'))return;var period=periodById(periodId),adjustment=(period.lessonAdjustments||[]).find(function(row){return numberOf(row.slotNo)===numberOf(slotNo);}),attendance=attendanceAtSlot(periodId,slotNo);$('lessonActionPeriodId').value=periodId;$('lessonActionSlotNo').value=slotNo;$('lessonActionTitle').textContent='第 '+slotNo+' 堂課程處理';$('lessonActionBody').innerHTML='<div class="lesson-action-summary">'+detailLine('期別','第 '+period.periodNo+' 期')+detailLine('課程',subjectById(period.subjectId).name||'未設定')+detailLine('日期',attendance&&attendance.date||'尚未上課')+detailLine('目前狀態',adjustment?(adjustment.type==='refund'?'已退費':'已作廢'):attendance?statusName(attendance.status):'尚未上課')+detailLine('單堂金額',money(lessonFeeForPeriod(period,attendance)) )+'</div>';$('lessonActionFoot').classList.toggle('hidden',!!adjustment);openModal('lessonActionModal');}
   function voidLessonSlot(periodId,slotNo){
     runUiOperation('正在保存雲端堂數作廢…',null,async function(){
       await window.YouziCoursePreviewData.voidLessonSlot({manualSyncPin:storedMigrationPin(),periodId:periodId,slotNo:numberOf(slotNo)});
@@ -1107,7 +1144,7 @@
     $('transactionModalTitle').textContent='修正既有退款的課堂（不新增退款）';$('transactionMethod').innerHTML='<option>'+esc(row.method||'未註明')+'</option>';['transactionType','transactionDate','transactionMethod'].forEach(function(id){$(id).disabled=true;});$('transactionNote').value=row.note||'';$('transactionHelp').textContent='這筆退款已登錄，只修正退還的課堂；原退款金額、日期與方式保持不變。';$('transactionAmountHelp').textContent='既有退款金額，不會再次退款。';
   }
   function renderRefundLessonOptions(){
-    var refund=$('transactionType').value==='refund',period=periodById($('transactionPeriodId').value),slots=availableRefundSlots(period),lessonPrice=Math.round(periodNetExpectedAmount(period)/Math.max(1,numberOf(period.lessonCount)));
+    var refund=$('transactionType').value==='refund',period=periodById($('transactionPeriodId').value),slots=availableRefundSlots(period),lessonPrice=period.soloBaseExpectedAmount!=null?Math.round(lessonFeeForPeriod(period)):Math.round(periodNetExpectedAmount(period)/Math.max(1,numberOf(period.lessonCount)));
     $('refundLessonField').classList.toggle('hidden',!refund);
     $('transactionAmountLabel').textContent=refund?'本次退費金額':'本次收費金額';$('transactionAmountHelp').textContent=refund?'系統依堂數帶入建議金額，可修改為實際退費金額；修改金額不會改變退款堂數。':'';
     if(!refund)return;
@@ -1121,7 +1158,7 @@
     return availableRefundSlots(periodById($('transactionPeriodId').value)).slice(0,Math.max(0,numberOf($('transactionRefundCount').value)));
   }
   function syncRefundSelection(){
-    var period=periodById($('transactionPeriodId').value),lessonPrice=Math.round(periodNetExpectedAmount(period)/Math.max(1,numberOf(period.lessonCount))),slots=selectedRefundSlots();
+    var period=periodById($('transactionPeriodId').value),lessonPrice=period.soloBaseExpectedAmount!=null?Math.round(lessonFeeForPeriod(period)):Math.round(periodNetExpectedAmount(period)/Math.max(1,numberOf(period.lessonCount))),slots=selectedRefundSlots();
     $('refundSlotChoices').textContent=slots.length?'本次退第 '+slots.join('、')+' 堂；儲存後會顯示「已退費」，不再提供簽到。':'本期已沒有可退款的堂數。';
     $('transactionAmount').value=$('transactionForm').dataset.linkRefundAmount||lessonPrice*slots.length;
   }
@@ -1212,7 +1249,7 @@
     var teacher=teacherById(currentTeacherId),month=normalizedMonthKey($('teacherPayrollMonth').value)||teacherListMonthKey(),rows=(state.teacherPayroll||[]).filter(function(row){return row.teacherId===currentTeacherId&&clean(row.date).slice(0,7)===month;}).sort(function(a,b){return clean(a.occurredAt||a.date).localeCompare(clean(b.occurredAt||b.date));}),adjustments=(state.teacherAdjustments||[]).filter(function(row){return row.teacherId===currentTeacherId&&clean(row.date).slice(0,7)===month;}).sort(function(a,b){return clean(b.date).localeCompare(clean(a.date))||clean(b.id).localeCompare(clean(a.id));}),base=sum(rows.map(function(row){return row.teacherAmount;})),signedAdjustments=adjustments.map(signedTeacherAdjustment),reward=sum(signedAdjustments.filter(function(amount){return amount>0;})),deduction=-sum(signedAdjustments.filter(function(amount){return amount<0;})),finalAmount=base+reward-deduction;
     $('teacherPayrollMonth').value=month;$('teacherPayrollTitle').textContent=teacher.name+'・上課拆帳與薪資';$('teacherPayrollSubtitle').textContent=teacherMonthLabel(month)+'｜課堂拆帳與獎勵／扣薪完整歷史';
     var summary='<div class="metrics-grid">'+metric('實際簽到堂數',rows.length,'同日多堂逐堂計算')+metric('課堂拆帳',money(base),'逐堂套用老師或方案分成')+metric('獎勵／扣薪',money(reward-deduction),'獎勵 '+money(reward)+'・扣薪 '+money(deduction))+metric('所選月份薪資合計',money(finalAmount),'課堂拆帳＋獎勵－扣薪')+'</div>';
-    var previousDate='',table='<div class="table-wrap"><table class="payroll-detail-table"><thead><tr><th>日期</th><th>學生</th><th>授課／收費方案</th><th>本堂學費</th><th>拆帳方式</th><th>老師實領</th></tr></thead><tbody>'+rows.map(function(row){var dayStart=previousDate&&previousDate!==row.date,studentId=row.studentId||(state.students.find(function(student){return student.name===row.studentName;})||{}).id||'',student=studentId?'<button type="button" class="student-link" data-payroll-student="'+esc(studentId)+'">'+esc(row.studentName||studentById(studentId).name||'未命名學生')+'</button>':esc(row.studentName||'未命名學生'),collected=Object.prototype.hasOwnProperty.call(row,'collectedAmount')?numberOf(row.collectedAmount):numberOf(row.lessonPrice),payAdjustment=numberOf(row.teacherPayAdjustment),payDetail=payAdjustment?'<small class="payroll-special-adjustment">原拆帳 '+money(numberOf(row.baseTeacherAmount))+(payAdjustment>0?' ＋ ':' － ')+money(Math.abs(payAdjustment))+'<br>'+esc(row.teacherPayAdjustmentReason||'本堂特殊調整')+'</small>':'';previousDate=row.date;return '<tr class="'+(dayStart?'payroll-day-start':'')+'"><td>'+esc(row.date)+'</td><td>'+student+'</td><td>'+esc(payrollPlanText(row))+(row.payrollPeriodError?'<small>方案重算待確認：'+esc(row.payrollPeriodError)+'</small>':'')+'</td><td>'+money(row.lessonPrice)+'</td><td>'+esc(splitText(row))+'</td><td><b>'+money(row.teacherAmount)+'</b>'+payDetail+'</td></tr>';}).join('')+'</tbody></table></div>';
+    var previousDate='',table='<div class="table-wrap"><table class="payroll-detail-table"><thead><tr><th>日期</th><th>學生</th><th>授課／收費方案</th><th>本堂學費</th><th>拆帳方式</th><th>老師實領</th></tr></thead><tbody>'+rows.map(function(row){var dayStart=previousDate&&previousDate!==row.date,studentId=row.studentId||(state.students.find(function(student){return student.name===row.studentName;})||{}).id||'',student=studentId?'<button type="button" class="student-link" data-payroll-student="'+esc(studentId)+'">'+esc(row.studentName||studentById(studentId).name||'未命名學生')+'</button>':esc(row.studentName||'未命名學生'),collected=Object.prototype.hasOwnProperty.call(row,'collectedAmount')?numberOf(row.collectedAmount):numberOf(row.lessonPrice),payAdjustment=numberOf(row.teacherPayAdjustment),payDetail=payAdjustment?'<small class="payroll-special-adjustment">原拆帳 '+money(numberOf(row.baseTeacherAmount))+(payAdjustment>0?' ＋ ':' － ')+money(Math.abs(payAdjustment))+'<br>'+esc(row.teacherPayAdjustmentReason||'本堂特殊調整')+'</small>':'';previousDate=row.date;return '<tr class="'+(dayStart?'payroll-day-start':'')+'"><td>'+esc(row.date)+'</td><td>'+student+(row.soloLesson?'<small class="payroll-special-adjustment">單人上課・'+esc(row.soloLesson.memberName)+'</small>':'')+'</td><td>'+esc(payrollPlanText(row))+(row.payrollPeriodError?'<small>方案重算待確認：'+esc(row.payrollPeriodError)+'</small>':'')+'</td><td>'+money(row.lessonPrice)+'</td><td>'+esc(splitText(row))+'</td><td><b>'+money(row.teacherAmount)+'</b>'+payDetail+'</td></tr>';}).join('')+'</tbody></table></div>';
     var adjustmentTable='<section class="settings-card teacher-adjustment-history"><h3>獎勵／扣薪紀錄</h3><p>選擇上方月份即可查看過去資料；每筆原因與金額都會保留。</p>'+(adjustments.length?'<div class="table-wrap"><table class="payroll-detail-table"><thead><tr><th>日期</th><th>類型</th><th>原因</th><th>金額</th></tr></thead><tbody>'+adjustments.map(function(row){var signed=signedTeacherAdjustment(row);return '<tr><td>'+esc(row.date)+'</td><td><span class="tag '+(signed<0?'red':'green')+'">'+esc(teacherAdjustmentLabel(row))+'</span></td><td>'+esc(row.note||'未填原因')+'</td><td><b>'+(signed<0?'－':'＋')+money(Math.abs(signed))+'</b></td></tr>';}).join('')+'</tbody></table></div>':'<div class="empty-state"><h3>這個月份沒有獎勵或扣薪</h3><p>新增後會在這裡保留明細。</p></div>')+'</section>';
     $('teacherPayrollBody').innerHTML=summary+(rows.length?table:'<div class="empty-state"><h3>這個月份沒有實際簽到課程</h3><p>只有排課、沒有老師簽到，或已註銷的課程不會列入課堂薪資。</p></div>')+adjustmentTable;
   }

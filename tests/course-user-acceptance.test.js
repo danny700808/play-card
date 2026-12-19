@@ -19,7 +19,7 @@ function fixture(file) {
     studentById: id => state.students.find(row => row.id === id) || {}, normalizedStatus: value => value
   };
   vm.createContext(context);
-  for (const name of ['money', 'eventStudentNames', 'nextPeriodNumber', 'ensureAttendancePeriod', 'syncSandboxPayroll', 'splitText']) {
+  for (const name of ['money', 'eventStudentNames', 'nextPeriodNumber', 'ensureAttendancePeriod', 'regularTuitionPeriod', 'lessonFeeForPeriod', 'syncSandboxPayroll', 'splitText']) {
     const start = code.indexOf('  function '+name+'(');
     assert(start >= 0, name);
     const next = code.slice(start+3).search(/\n  (?:async )?function /);
@@ -28,6 +28,16 @@ function fixture(file) {
   return { context, state, period };
 }
 for (const file of ['operations-course-inline-runtime.js', 'course-scheduler.js']) {
+  test(file+': solo attendance uses the signed price and regular lessons keep their original price', () => {
+    const { context, state, period } = fixture(file);
+    Object.assign(period,{expectedAmount:3400,soloBaseExpectedAmount:3600,soloBaseDiscount:0,soloBaseDiscountType:'amount'});
+    const event = { id:'last',studentIds:['group1'],tuitionPeriodId:'p1',date:'2026-12-19',teacherId:'teacher1',subjectId:'guitar',start:'16:00' };
+    context.syncSandboxPayroll({...event,soloLesson:{memberName:'學生甲',amount:700}},'attended');
+    context.syncSandboxPayroll({...event,id:'first'},'attended');
+    assert.deepEqual(state.teacherPayroll.map(row=>row.teacherAmount),[420,540]);
+    assert.equal(context.regularTuitionPeriod(period).expectedAmount,3600);
+    assert.equal(context.ensureAttendancePeriod(event,'group1').period.expectedAmount,3600);
+  });
   test(file+': unpaid attendance creates one next period and retains group price/split', () => {
     const { context, state } = fixture(file);
     const event = { id: 'event5', studentIds: ['group1'], tuitionPeriodId: 'p1', date: '2026-09-07', teacherId: 'teacher1', subjectId: 'guitar', start: '16:30' };

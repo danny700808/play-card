@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="portal-clean-ui-v1.css?v=20260730-student-phone-v1">
   <link rel="stylesheet" href="student-parent-layout.css?v=20260910-compact-nav-v1">
   <link rel="stylesheet" href="student-navigation.css?v=20261217-messages-1">
-  <link rel="stylesheet" href="student-class-pass.css?v=20261217-shared">
+  <link rel="stylesheet" href="student-class-pass.css?v=20261219-solo-2">
   <link rel="stylesheet" href="student-pass-tabs.css?v=20261217-messages-1">
   <link rel="stylesheet" href="student-payment.css?v=20261217-3">
   <link rel="stylesheet" href="student-messages.css?v=20261217-1">
@@ -127,6 +127,7 @@
               <button type="button" id="moreAdvance" aria-label="增加預繳一期">＋</button>
             </div>
           </div>
+          <div id="soloPaymentDetails" aria-live="polite" hidden></div>
           <div id="tuitionPaymentSummary" aria-live="polite"></div>
           <div class="pay-methods" role="group" aria-labelledby="paymentMethodsLabel">
             <strong id="paymentMethodsLabel">請選擇繳款方式</strong>
@@ -177,7 +178,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-functions-compat.js"></script>
 <script src="course-lesson-units.js?v=20261009-duration-v1"></script>
-  <script src="student-class-pass.js?v=20261217-shared"></script>
+  <script src="student-class-pass.js?v=20261219-solo-2"></script>
   <script src="course-portal-common.js?v=20261009-duration-v1"></script>
   <script src="student-messages.js?v=20261219-stop"></script>
   <script>
@@ -307,7 +308,16 @@
       payEl('advanceCount').textContent=reason||advanceCount+' 期';
       payEl('paySelectAll').textContent=picked.length===dues.length?'取消全選':'全選';
       const extra=advanceCount*Number(advance?.expectedAmount||0);
-      const amount=picked.reduce((sum,r)=>sum+Number(r.remainingAmount??r.expectedAmount),extra);
+      // A prepayment credit belongs to the first renewal only. Existing balances are already net.
+      const credit=advanceCount ? Math.min(extra,Number(advance.soloCreditApplied||0)) : 0;
+      const amount=picked.reduce((sum,r)=>sum+Number(r.remainingAmount??r.expectedAmount),extra-credit);
+      const breakdown=payEl('soloPaymentDetails');
+      breakdown.innerHTML=picked.map(r=>{
+        const period=data.periods.find(p=>p.id===r.targetPeriodId && p.subjectId===r.subjectId && (!p.studentId || p.studentId===studentId));
+        if (!period) return '';
+        return window.StudentClassPass.soloDetails(period,r);
+      }).join('') + (credit>0 ? '<div class="yc-solo-details">已折抵前期 '+credit.toLocaleString('zh-TW')+' 元</div>' : '');
+      breakdown.hidden=!breakdown.innerHTML;
       paymentCart.picked=picked;
       paymentCart.amount=amount;
       const n=picked.length+advanceCount;
@@ -440,7 +450,8 @@
       lessonList.innerHTML = schedule.map(row => {
         const date = new Date(row.date+'T12:00:00+08:00');
         const day = date.toLocaleDateString('zh-TW',{weekday:'long',timeZone:'Asia/Taipei'});
-        return `<div class="upcoming-course-row"><strong>${P.escapeHtml(row.date)}（${day}）${P.escapeHtml(row.startTime)}～${P.escapeHtml(row.endTime)}</strong><span>${P.escapeHtml(row.subjectName)} · ${P.escapeHtml(row.teacherName)}</span></div>`;
+        const solo=row.soloLesson ? `<span class="yc-solo-note">${window.StudentClassPass.soloLabel(row.soloLesson)}</span>` : '';
+        return `<div class="upcoming-course-row"><strong>${P.escapeHtml(row.date)}（${day}）${P.escapeHtml(row.startTime)}～${P.escapeHtml(row.endTime)}</strong><span>${P.escapeHtml(row.subjectName)} · ${P.escapeHtml(row.teacherName)}</span>${solo}</div>`;
       }).join('') || '<p class="lesson-empty">目前沒有排定的課程。</p>';
     }
 

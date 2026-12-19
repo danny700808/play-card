@@ -10,7 +10,26 @@
     const [, y, m, d] = match;
     return `<time datetime="${y}-${m.padStart(2,'0')}-${d.padStart(2,'0')}">${y}年${+m}月${+d}日</time>`;
   }
-  function slots(period, rows) {
+  const yuan = value => Number(value).toLocaleString('zh-TW') + ' 元';
+  const soloLabel = lesson => `僅${escape(lesson.memberName)}上課`;
+  function soloDetails(period, request, numberedLessons) {
+    const lessons = numberedLessons?.length ? numberedLessons : period.soloLessons || [];
+    const credit = Number(period?.soloCredit || 0);
+    const applied = Number(period?.soloCreditApplied || request?.soloCreditApplied || 0);
+    if (!lessons.length && !credit && !applied) return '';
+    const lines = lessons.map(lesson => {
+      const date = /^\d{4}[-/](\d{1,2})[-/](\d{1,2})/.exec(lesson.date);
+      const when = numberedLessons && lesson.no ? `第 ${Number(lesson.no)} 堂` : date ? `${+date[1]} 月 ${+date[2]} 日` : '';
+      return `${when}單人上課，學費 ${yuan(lesson.amount)}${numberedLessons?'。':''}`;
+    });
+    if (applied > 0) lines.push(`已折抵前期 ${yuan(applied)}`);
+    if (numberedLessons) lines.push(`<strong>本期合計 ${yuan(period.expectedAmount)}</strong>`);
+    const paid = Number(period.paidAmount || 0), due = Number(period.outstandingAmount || 0);
+    if (credit > 0) lines.push(`多繳 ${yuan(credit)}${period.soloCreditForwarded?'，已轉至下期折抵':'，可折抵下期'}`);
+    else if (paid > 0 && due > 0) lines.push(`尚需補繳 ${yuan(due)}`);
+    return `<div class="yc-solo-details">${lines.map(line=>`<div>${line}</div>`).join('')}</div>`;
+  }
+  function slots(period, rows, numberedLessons) {
     const units = root.YouziLessonUnits;
     const count = Math.max(1, Number(period.lessonCount) || 4);
     const parts = Array.from({length:count}, () => []);
@@ -32,14 +51,19 @@
     let cursor = 0;
     return parts.map((fixed, index) => {
       const entries = (fixed.length ? fixed : ordinary[cursor++] || []).filter(r => r.status !== 'correction_pending' && r.date);
-      const dates = entries.map(r => day(r.date)).join('<br>');
+      const solo = entries.some(r => r.soloLesson);
+      const dates = entries.map(r => {
+        if (!r.soloLesson) return day(r.date);
+        numberedLessons.push({no:index+1, amount:r.soloLesson.amount});
+        return `${day(r.date)}<span class="yc-solo-note">${soloLabel(r.soloLesson)}</span>`;
+      }).join('<br>');
       const correctionDue=(fixed||[]).some(r=>r.status==='correction_pending');
       const labels = entries.map(r => {
         const status = r.status === 'absent' ? '曠課' : r.late ? '補簽到' : '簽到';
         const fraction = r.slotUnits < 1 ? ' ' + Math.round(r.slotUnits*units.unitMinutes(period))+'分' : '';
         return status + fraction;
       }).join('<br>');
-      return `<tr><th scope="row">${index+1}</th><td class="yc-day">${dates}</td><td class="yc-sig">${labels || (correctionDue?'待補登':'')}</td></tr>`;
+      return `<tr${solo?' class="yc-solo"':''}><th scope="row">${index+1}</th><td class="yc-day">${dates}</td><td class="yc-sig">${labels || (correctionDue?'待補登':'')}</td></tr>`;
     }).join('');
   }
   function periodNumber(p) { return Number(p.systemPeriodNo || p.periodNo) || 1; }
@@ -66,11 +90,14 @@
     } else if (due === 0 && Number(period.expectedAmount)===0) mark = '免繳費';
     const count=Math.max(1,Number(period.lessonCount)||4);
     const used=Math.round((Number(period.usedCount)||0)*100)/100;
+    const numberedLessons=[];
+    const body=slots(period,rows,numberedLessons);
+    const details=soloDetails(period,request,numberedLessons);
     return `<table class="yc-term" data-period-id="${escape(period.id)}" aria-label="第 ${num} 期上課紀錄">${columns}
       <thead class="yc-paybox"><tr><th class="yc-id" rowspan="2">第 ${num} 期<small class="yc-progress">已用 ${used}/${count} 堂</small></th><th scope="col">收費日期</th><th scope="col">收費章</th></tr>
       <tr class="yc-values"><td class="yc-paid">${date}</td><td class="yc-mark">${mark}</td></tr>
       <tr class="yc-lessons"><th scope="col">堂次</th><th scope="col">上課日期</th><th scope="col">老師簽到</th></tr></thead>
-      <tbody>${slots(period, rows)}</tbody></table>`;
+      <tbody>${body}</tbody>${details?`<tfoot><tr><td colspan="3">${details}</td></tr></tfoot>`:''}</table>`;
   }
   function render(host, {student, payload, requests=[], onSelect=()=>{}, preferredSubject, onAll, readOnly=false}) {
     if(readOnly) requests=(payload.periods||[]).filter(p=>(!p.studentId || p.studentId===student.id) && p.paymentState)
@@ -110,7 +137,9 @@
             const reason=openBalance.some(item=>['pending_review','onsite_pending'].includes(item.status))?'待前筆入帳':'其他科目未繳';
             return '<button type="button" class="btn soft" disabled style="opacity:.5;cursor:not-allowed">預繳學費（'+reason+'）</button>';
           }
-          return '<button type="button" class="btn soft" data-pay-tuition="'+escape(r.id)+'">'+(r.status==='needs_resubmission'?'重新回報預繳':'預繳學費')+'</button>';
+          const credit = r.soloCreditApplied>0 && r.status!=='needs_resubmission';
+          return '<button type="button" class="btn soft'+(credit?' yc-solo-prepay':'')+'" data-pay-tuition="'+escape(r.id)+'">'+
+            (r.status==='needs_resubmission'?'重新回報預繳':credit?'預繳下期（折抵後 '+money(r.remainingAmount??r.expectedAmount-r.soloCreditApplied)+'）':'預繳學費')+'</button>';
         }
         const title = r.status==='pending_review' ? '待確認' : r.status==='onsite_pending' ? '待現場繳費' : '';
         return title ? `<p class="pass-info">下一期學費 · ${title}</p>` :
@@ -133,7 +162,8 @@
               due===0 && paid?'已繳清':pending?'待確認':paid?'未繳清':'未繳';
             const style=due===0?'':pending?'fee-wait':'fee-open';
             return `<section class="fee-history"><strong>第 ${periodNumber(p)} 期　學費 ${money(p.expectedAmount)}</strong>
-              <b class="${style}">${label}</b><small>${paid && due>0?'最近繳費日期':'繳費日期'}　${paid?paymentDay(p)||'—':'—'}</small></section>`;
+              <b class="${style}">${label}</b><small>${paid && due>0?'最近繳費日期':'繳費日期'}　${paid?paymentDay(p)||'—':'—'}</small>
+              ${soloDetails(p,own.find(r=>r.targetPeriodId===p.id))}</section>`;
           }).join('') || '目前沒有繳費紀錄。';
         } catch(error) { area.textContent=error.message || '讀取失敗，請重新開啟。'; }
       });
@@ -141,5 +171,5 @@
     select.addEventListener('change',draw);
     draw();
   }
-  root.StudentClassPass = {render};
+  root.StudentClassPass = {render,soloLabel,soloDetails};
 })(window);

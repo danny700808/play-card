@@ -73,3 +73,10 @@
 
 .yc-ledger .yc-id .yc-progress{display:block;color:#3a624f;font:600 clamp(11px,3.45cqi,14px)/1.35 "PingFang TC","Microsoft JhengHei",sans-serif;white-space:normal;letter-spacing:0;margin-top:4px;text-wrap:balance}
 .yc-ledger .yc-paybox .yc-id{white-space:normal;overflow-wrap:anywhere}
+.yc-ledger .yc-term .yc-solo>*{background:#eaf4f1;padding-block:5px}
+.yc-ledger .yc-solo-note{display:block;margin-top:2px;color:#095b48;font:650 14px/1.35 "PingFang TC","Microsoft JhengHei",sans-serif;letter-spacing:0;overflow-wrap:anywhere}
+.student-parent-app .pass-actions button.yc-solo-prepay{font-size:15px;min-height:44px}
+.yc-solo-details{grid-column:1/-1;padding:7px 10px;text-align:left;color:#345747;background:#f5faf7;font-size:14px;line-height:1.55;overflow-wrap:anywhere;text-wrap:pretty}
+.yc-solo-details strong{display:block;color:#164d39;font-size:16px}
+.yc-ledger .yc-term tfoot td{padding:0}
+.student-parent-app .upcoming-course-row .yc-solo-note{color:#095b48;font-weight:600;overflow-wrap:anywhere}

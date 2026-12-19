@@ -63,6 +63,26 @@ a{color:inherit;text-decoration:none}
 .event-compact-summary small{display:block;color:var(--muted);font-size:11px}
 .event-compact-summary b{display:block;margin-top:2px;font-size:14px;overflow-wrap:anywhere}
 .event-note{margin:9px 0 0;padding:8px 10px;border-radius:9px;background:#f4f7f5;color:var(--muted);font-size:13px}
+.event-command-row [data-solo-control]{background:#fff5df;color:#77400e;border-color:#d5a958}
+.event-command-row button[hidden],.solo-lesson-form[hidden]{display:none}
+.status-actions.event-command-row.choosing-solo{display:none}
+.solo-lesson-note,.solo-lesson-form{margin:0 0 12px;padding:12px 14px;background:#fff9ed;border:1px solid #e5c58a;border-radius:12px;color:#704015;font-size:14px}
+.solo-lesson-note{font-weight:700;line-height:1.55}
+.solo-lesson-form{display:flex;align-items:end;flex-wrap:wrap;gap:12px 22px}
+.solo-lesson-form fieldset{border:0;margin:0;padding:0;display:flex;gap:8px;flex-wrap:wrap;min-width:0}
+.solo-lesson-form legend,.solo-lesson-form>label{font-size:13px;font-weight:700;padding:0}
+.solo-lesson-form legend{margin-bottom:5px}
+.solo-lesson-form fieldset label{display:flex;align-items:center;gap:7px;min-height:40px;padding:8px 13px;border-radius:9px;border:1px solid #d5c6aa;background:white;cursor:pointer}
+.solo-lesson-form fieldset label:has(:checked){background:#e5f3eb;border-color:#287b5e;color:#19523c}
+.solo-lesson-form input[type=radio]{width:17px;height:17px;margin:0;accent-color:#1b7251}
+.solo-lesson-form input[type=number]{display:block;margin-top:5px;width:166px;min-height:40px;font-size:16px;padding:8px 12px;border:1px solid #d5c6aa;border-radius:9px}
+.solo-lesson-form small{width:100%;font-size:13px}
+.solo-lesson-actions{display:flex;gap:8px;flex-wrap:wrap}
+.solo-lesson-actions button{min-height:40px}
+.solo-payment{display:block;font-weight:800;color:#77400e}
+#calendarPage .solo-attended .event-sub em,#calendarPage .week-event.solo-attended em{display:inline-block;background:#fff1cc;color:#683b0c;font-size:1.12em;line-height:1.2;padding:0 .3em;margin-right:.35em;border-radius:4px;font-weight:800;font-style:normal}
+#calendarPage .solo-attended .event-top b{font-weight:900}
+@media(min-width:861px){#calendarPage .solo-attended:not([aria-busy=true]) .event-top b::after{content:" 已簽到"}}
 .event-pay-override{margin-top:10px;padding:11px 12px;border:1px solid var(--line);border-radius:11px;background:#f7faf8;display:flex;align-items:center;justify-content:space-between;gap:12px}.event-pay-override.configured{border-color:#d8b06c;background:#fff8e9}.event-pay-override small,.event-pay-override b,.event-pay-override span{display:block}.event-pay-override small,.event-pay-override span{color:var(--muted);font-size:12px}.event-pay-override b{margin:2px 0}
 .payroll-special-adjustment{display:block;margin-top:3px;color:#986015;font-size:11px;line-height:1.35}
 .event-quick-actions{display:flex;gap:8px;margin-top:10px}.event-quick-actions .btn{min-width:130px}
@@ -181,6 +201,8 @@ a{color:inherit;text-decoration:none}
 .lesson-slot b{font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .lesson-slot em{color:var(--muted);font-size:10px;font-style:normal}
 .lesson-slot.completed{border-color:#78aa97;background:#edf7f2}.lesson-slot.completed em{color:var(--green-dark);font-weight:900}
+.lesson-slot.completed.solo{background:#fff6e6;border-color:#d5a958}
+.lesson-slot.completed.solo em{color:#77400e;overflow-wrap:anywhere;white-space:normal}
 .lesson-slot.pending{border-style:dashed;background:#fafcfa}
 .lesson-slot.refunded{border-color:#cf7770;background:#fff0ef}.lesson-slot.refunded em{color:#a83e37;font-weight:900}
 .lesson-slot.voided{border-color:#aaa;background:#f1f1f1}.lesson-slot.voided em{color:#666;font-weight:900}
