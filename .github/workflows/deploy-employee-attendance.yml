@@ -109,7 +109,8 @@ jobs:
           node <<'NODE'
           const {GoogleAuth}=require('google-auth-library');
           (async()=>{const client=await new GoogleAuth({scopes:['https://www.googleapis.com/auth/cloud-platform']}).getClient();
-          for(const [region,names] of [['asia-east1',['employeeSelfService','employeeAttendanceReminders']],['us-central1',process.env.SHIFT_HOURS==='true'?['employeeSelfService','refreshConfirmedShiftHours']:['employeeSelfService','sendNotificationQueueOnCreate','flushNotificationQueue']]])for(const name of names){
+          const shifts=process.env.SHIFT_HOURS==='true';
+          for(const [region,names] of [['asia-east1',['employeeSelfService','employeeAttendanceReminders',...(shifts?['refreshConfirmedShiftHours']:[])]],['us-central1',shifts?['employeeSelfService']:['employeeSelfService','sendNotificationQueueOnCreate','flushNotificationQueue']]])for(const name of names){
             const {data}=await client.request({url:`https://cloudfunctions.googleapis.com/v2/projects/youzi-c1b74/locations/${region}/functions/${name}`});if(data.state!=='ACTIVE')throw Error(name+' not active');console.log(name,region,data.state,data.updateTime);
           }})().catch(e=>{console.error(e.message);process.exitCode=1;});
           NODE
