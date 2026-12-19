@@ -49,13 +49,14 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright'), assert=re
       if(q.action==='detail')return {data:{...read,row,history:{lessons:[],periods:[]}}};
       throw Error('unexpected review write');
     }
-    if(name.startsWith('coursePortalTeacherData')) return {data:{teacher:{id:'t',name:'示範老師'},passReviewEnabled:true,passReviewReadOnly:true,roster:[{id:'student',name:'測試生',subjectIds:['s']}],lessons:[],events:[],irregularCourses:[{studentIds:['student']}],stoppedCourses:[],subjects:[],rooms:[],weekStart:q.weekStart}};
+    if(name.startsWith('coursePortalTeacherData')) return {data:{teacher:{id:'t',name:'示範老師'},passReviewEnabled:true,passReviewReadOnly:!!window.TeacherPassReview,roster:[{id:'student',name:'測試生',subjectIds:['s']}],lessons:[],events:[],irregularCourses:[{studentIds:['student']}],stoppedCourses:[],subjects:[],rooms:[],weekStart:q.weekStart}};
     return {data:{}};
   }})})};
  });
  await page.goto('https://portal.test/teacher-course-portal.html?tab=students');
  await page.locator('.teacher-roster-row').first().waitFor();
  if(!await page.evaluate(()=>Boolean(window.TeacherPassReview))){
+   assert.equal(await page.evaluate(()=>Boolean(window.CourseHistoryView||window.StudentClassPass||window.createRosterBindings)),false);
    for(const width of [320,390,768,1200]){
      await page.setViewportSize({width,height:760});
      assert.equal(await page.locator('[data-view-history],[data-student-action],[data-pass-review],[data-binding]').count(),0);

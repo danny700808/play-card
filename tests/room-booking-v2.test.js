@@ -13,6 +13,7 @@ const backend = fs.readFileSync(path.join(root, 'functions/coursePortal.js'), 'u
 
 new vm.Script(client, { filename: 'room-booking-v2.js' });
 
+assert(html.includes('href="teacher-course-portal.html?tab=students">我的學生</a>'), '老師租用導覽應連回我的學生名單');
 assert(html.includes('id="rentalHeaderTitle"'), '租用頁缺少歡迎姓名標題');
 assert(html.includes('id="confirmRenter"'), '確認預約缺少租用人姓名');
 assert(html.includes('id="bookingStudent"'), '學生帳號缺少本次租用學生選擇');
