@@ -36,14 +36,20 @@ function createPassReview({db,hash,today,nowText,roster,bindings,history,prepare
       requests:(state.requests||[]).filter(r=>r.status!=='dismissed').map(({reviewerId,...r})=>r)};
   }
   async function list(teacherId='') {
-    const [people,snap]=await Promise.all([roster(teacherId),
-      (teacherId?cases.where('teacherId','==',teacherId):cases).get()]);
+    const records=teacherId?cases.where('teacherId','==',teacherId):cases;
+    const [people,snap]=await Promise.all([roster(teacherId),records.get()]);
     const map=new Map(snap.docs.map(d=>[d.id,d.data()]));
     const live=new Map(people.map(p=>[key(p.teacherId,p.studentId),p]));
     // A student can leave a teacher's roster while a manager is reviewing a stamp.
     if(!teacherId)for(const [id,s] of map)if(!live.has(id)&&s.requests?.length)live.set(id,s.person);
     const bound=await bindings([...new Set([...live.values()].map(p=>p.studentId))]);
-    return {...header(),rows:[...live].map(([id,p])=>view(p,map.get(id),bound.has(p.studentId)))};
+    return {...header(),rows:[...live].map(([id,p])=>{
+      const row=view(p,map.get(id),bound.has(p.studentId));
+      // The fast teacher roster needs statuses only. Fetch amounts, dates and
+      // review messages only on opening the selected student's class pass.
+      if(teacherId)row.requests=[];
+      return row;
+    })};
   }
   async function detail(person,state,id=''){
     const {teacherId,studentId}=person;
