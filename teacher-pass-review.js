@@ -70,10 +70,42 @@
     let rows = new Map(), listVersion = 0, sequence = 0, busy = false;
     let context, day, queue, owner, preview = false;
     const locked = () => preview || readOnly() || account() === 'readonly-preview';
+    // Only warm one likely selection. Scope it to this tab, teacher and revision.
+    // No student history or photos are written to browser storage.
+    let upcoming=null, warmTimer;
+    const reusable=id=>upcoming && upcoming.id===id && upcoming.owner===account() &&
+      upcoming.expires>Date.now() && upcoming.version===rows.get(id)?.version;
+    function warm(id) {
+      if(!id || !account() || document.hidden || reusable(id))return;
+      const slot={id,owner:account(),version:rows.get(id)?.version,expires:Date.now()+18000};
+      upcoming=slot;
+      slot.read=Promise.resolve().then(()=>api({action:'detail',studentId:id})).catch(()=>null);
+      global.setTimeout(()=>{if(upcoming===slot)upcoming=null;},18000);
+    }
+    function intend(btn,id){
+      global.clearTimeout(warmTimer);
+      warmTimer=global.setTimeout(()=>{
+        if(btn.isConnected&&!modal.open&&!busy)warm(id);
+      },200);
+    }
+    async function readPass(studentId){
+      global.clearTimeout(warmTimer);
+      const slot=reusable(studentId)?upcoming:null;
+      upcoming=null;
+      if(slot){
+        const cached=await slot.read;
+        if(slot.owner!==account())throw Error('請重新登入。');
+        if(cached && cached.row?.studentId===studentId && cached.today===(day||today()) &&
+          (cached.row.version??0)>=(rows.get(studentId)?.version??0))return cached;
+      }
+      return api({action:'detail',studentId});
+    }
 
     function close() {
       if (busy) return;
       sequence++;
+      global.clearTimeout(warmTimer);
+      upcoming=null;
       if (modal.open) modal.close();
       modal.replaceChildren();
       context = queue = null;
@@ -99,7 +131,8 @@
     }
     function paint(list) {
       if (Array.isArray(list)) rows = new Map(list.map(row => [row.studentId, row]));
-      document.querySelectorAll('#rosterList [data-student-action]').forEach(binding => {
+      const roster=document.querySelectorAll('#rosterList [data-student-action]');
+      roster.forEach(binding => {
         const id = binding.dataset.studentAction, row = rows.get(id);
         let btn = binding.parentElement.querySelector('[data-pass-review]');
         if (!btn) {
@@ -111,6 +144,9 @@
         }
         const student = {id, name:row?.studentName || binding.parentElement.querySelector('strong')?.textContent || ''};
         btn.onclick = () => open(student);
+        btn.onpointerenter = e => {if(e.pointerType==='mouse')intend(btn,id);};
+        btn.onpointerleave = () => global.clearTimeout(warmTimer);
+        if(roster.length===1 && document.getElementById('rosterSearch')?.value.trim() && !modal.open)intend(btn,id);
         btn.dataset.status = row?.status || '';
         btn.innerHTML = '<span>核對課表</span><small>' + esc(label(row)) + ' ›</small>';
         btn.setAttribute('aria-label', student.name + '，核對課表，' + label(row));
@@ -190,7 +226,7 @@
       context = {student,unpaid:new Set()};
       show(student.name, '核對課表', '<p role="status">正在查詢上課與繳費紀錄…</p>', true);
       try {
-        const detail = await api({action:'detail', studentId:student.id});
+        const detail = await readPass(student.id);
         if (seq !== sequence || owner !== account()) return;
         if (detail.row?.studentId !== student.id || !Array.isArray(detail.history?.periods)) throw Error('上課證資料不完整，請重新讀取。');
         day = detail.today || today();
@@ -371,6 +407,7 @@
             (response.row.bound ? '已完成綁定，之後不再提醒。' : '現在可以產生專屬連結，私訊邀請家長。') :
             '核對已記錄。教室核准全部補登後，會自動完成核對。';
           const next = nextRow(row.studentId);
+          if(next&&!locked()) warm(next.studentId);
           show(forgot ? '已記錄未帶證' : done ? '核對完成' : '等待教室審核', row.studentName,
             '<p>' + esc(text) + '</p>' + (done && !response.row.bound && response.row.canInvite ?
             button('invite','邀請家長綁定','pr-primary') : '') +

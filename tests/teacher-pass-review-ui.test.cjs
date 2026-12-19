@@ -22,7 +22,7 @@ function fixture(init = row, periods = [period]) {
   state.api = async data => {
     state.calls.push(data);
     if (data.action === 'list') return {enabled:true,today:day,rows:[state.current]};
-    if (data.action === 'detail') return {row:state.current,today:day,history};
+    if (data.action === 'detail') return {row:data.studentId==='next'?{...row,studentId:'next',studentName:'李同學'}:state.current,today:day,history};
     const current = {...state.current, version:state.current.version+1};
     if (data.action === 'submit') Object.assign(current,{status:'pending',requests:[stamp]});
     if (data.action === 'forgot') Object.assign(current,{status:'forgot',forgotDate:day});
@@ -176,9 +176,12 @@ test('one click confirms paid periods, excludes payments in progress and opens t
   assert.equal(f.find('[data-pr=unpaid]'),null);
   assert.equal(f.find('[data-pr=finish]').disabled,false);
   f.click('finish');await tick();
-  assert.deepEqual(Array.from(f.state.calls.at(-1).unpaidPeriodIds),[]);
+  assert.deepEqual(Array.from(f.state.calls.find(x=>x.action==='finish').unpaidPeriodIds),[]);
   assert.match(f.find('[data-pr=next]').textContent,/李同學/);
   f.click('next');await tick();assert.equal(f.state.calls.at(-1).studentId,'next');
+  assert.equal(f.state.calls.filter(x=>x.action==='detail'&&x.studentId==='next').length,1);
+  assert.match(f.find('#pr-title').textContent,/李同學/);
+  f.win.close();
 });
 
 test('locked access keeps revocation and removal approvals, hides invitations and additions', async()=>{

@@ -20,6 +20,7 @@ backend.paths = Module._nodeModulePaths(path.dirname(filename));
 backend._compile(source+`
   module.exports={init(fake){db=fake;currentTaipeiDay=()=> '2026-12-19';readCourseGroups=async()=>[];},
     preparePassPayment,studentPaymentLedger,tuitionBasePaidAmount,tuitionOutstandingAmount,hash,
+    passReviewChanges,assignNewSystemPeriodNumbers,
     adminRecordTuitionTransaction,checkoutLedger,mergePortalTuitionRows,buildTuitionPaymentCandidates,
     periods:TUITION_PERIODS,teacherAttendance:ATTENDANCE_RECORDS,mirror:MIRROR.tuitionPeriods,
     payments:TUITION_TRANSACTIONS,receipts:TUITION_RECEIPTS,requests:TUITION_PAYMENT_REQUESTS};
@@ -33,6 +34,21 @@ const unpaid = {id:'late',studentId:'s',subjectId:'piano',teacherId:'t',expected
   startDate:'2026-09-18',active:true,transactions:[]};
 const invoice = {id:'bill',studentId:'s',subjectId:'piano',teacherId:'t',targetPeriodId:'late',
   status:'payment_due',expectedAmount:2800,active:true,nextPeriodNo:2};
+test('quick review reads only selected schedule changes and computes missing term numbers without writing',async()=>{
+  const fields=[];
+  const db={collection:name=>({where:(field,op,id)=>({get:async()=>{
+    assert.equal(id,'s');
+    if(name!=='coursePortalScheduleChanges')return {docs:[]};
+    fields.push(field);
+    return {docs:['2026-12-08','2026-10-03'].map(date=>({id:date,data:()=>({event:{date,studentIds:['s']}})}))};
+  }})}),batch(){throw Error('preview must not write');}};
+  api.init(db);
+  const changes=await api.passReviewChanges('s','2026-12-01','2026-12-19');
+  assert.deepEqual(changes.map(d=>d.id),['2026-12-08']);
+  assert.deepEqual(fields,['event.studentId','event.studentIds','event.students','event.student_ids']);
+  const result=await api.assignNewSystemPeriodNumbers([unpaid],{readOnly:true});
+  assert.equal(result[0].systemPeriodNo,1);
+});
 function fixture(mirror=false) {
   const records = new Map();
   const get = (name,id)=>records.get(name+'/'+id);

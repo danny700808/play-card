@@ -5638,7 +5638,7 @@ function passReviewService(){
     db,hash,today:currentTaipeiDay,nowText,roster:passReviewRoster,preparePayment:preparePassPayment,
     fail:(message,code='invalid-argument')=>{throw new HttpsError(code,message);},
     bindings:async ids=>require('./studentRosterBindings').boundStudentIds(db,ids,await readCourseGroups()),
-    history:(teacherId,studentId)=>loadPassHistory({studentId,studentPass:true,fromDate:COURSE_HISTORY_MIN_DATE},{role:'teacher',teacherId}),
+    history:(teacherId,studentId)=>loadPassHistory({studentId,studentPass:true,fromDate:COURSE_HISTORY_MIN_DATE},{role:'teacher',teacherId},true),
     validatePhoto:async dataUrl=>{
       try {
         const info=await sharp(Buffer.from(dataUrl.split(',')[1],'base64'),{limitInputPixels:16000000}).metadata();
@@ -7280,7 +7280,7 @@ function tuitionCourseKey(row) {
   return `period:${sourceId(row)}`;
 }
 
-async function assignNewSystemPeriodNumbers(periods) {
+async function assignNewSystemPeriodNumbers(periods, {readOnly=false}={}) {
   const rows = (periods || []).map((row) => Object.assign({}, row));
   if (!rows.length) return rows;
   const studentIds = [...new Set(rows.map(row => clean(row.studentId)).filter(Boolean))];
@@ -7358,7 +7358,7 @@ async function assignNewSystemPeriodNumbers(periods) {
       writes.push(assignment);
     });
   });
-  for (let offset = 0; offset < writes.length; offset += 400) {
+  for (let offset = 0; !readOnly && offset < writes.length; offset += 400) {
     const batch = db.batch();
     writes.slice(offset, offset + 400).forEach((row) => {
       batch.set(db.collection(TUITION_SYSTEM_PERIODS).doc(row.id), Object.assign({}, row, {
@@ -8547,9 +8547,29 @@ async function studentTemporaryCourses(studentId) {
   return projectCourseGroups('temporaryCourses', [...rows.values()], groups);
 }
 
-async function historyEventsForStudent(studentId, startDate, endDate) {
+async function passReviewChanges(studentId,startDate,endDate) {
+  // Avoid replaying the entire school's schedule-change history for one pass.
+  // Preserve group aliases and all four student-id fields used by eventStudentIds.
+  const group=(await readCourseGroups()).find(g=>g.id===studentId);
+  const ids=[...new Set([studentId,...(group?.memberIds||[])])];
+  const changes=db.collection('coursePortalScheduleChanges');
+  try {
+    const snaps=await Promise.all(ids.flatMap(id=>['studentId','studentIds','students','student_ids']
+      .map(field=>changes.where('event.'+field,field==='studentId'?'==':'array-contains',id).get())));
+    return [...new Map(snaps.flatMap(s=>s.docs).map(d=>[d.id,d])).values()].filter(doc=>{
+      const r=doc.data();
+      const date=eventDate(r.event||{})||dateKey(r.sourceDate);
+      return date>=startDate&&date<=endDate&&
+        (r.action!=='permanent_move'||dateKey(r.cutoverDate||r.sourceDate||r.effectiveDate||r.event?.date)<=endDate);
+    });
+  } catch(error) {
+    if(![9,'9','failed-precondition'].includes(error.code))throw error;
+    return scheduleChangeDocsByDateRange(startDate,endDate);
+  }
+}
+async function historyEventsForStudent(studentId, startDate, endDate, forReview=false) {
   const [events, changeDocs, groups] = await Promise.all([
-    historyStudentEvents(studentId,startDate,endDate),scheduleChangeDocsByDateRange(startDate,endDate),readCourseGroups()
+    historyStudentEvents(studentId,startDate,endDate),forReview?passReviewChanges(studentId,startDate,endDate):scheduleChangeDocsByDateRange(startDate,endDate),readCourseGroups()
   ]);
   const changes = changeDocs.map(doc => ({...jsonValue(doc.data()),id:doc.id})).filter(row => row.active !== false && row.event);
   const changedEvents = projectCourseGroups('events',changes.map(row => ({...row.event,
@@ -8592,7 +8612,7 @@ async function courseLessonHistory(data) {
   const session = await requireSession(data, ['teacher', 'student']);
   return loadPassHistory(data,session);
 }
-async function loadPassHistory(data,session) {
+async function loadPassHistory(data,session,forReview=false) {
   const studentId = canonicalStudentId(clean(data.studentId), await readCourseGroups());
   if (!studentId) throw new HttpsError('invalid-argument', '請選擇學生。');
   const ownedPeriods = await mirrorRowsByField('tuitionPeriods', 'studentId', studentId);
@@ -8613,17 +8633,20 @@ async function loadPassHistory(data,session) {
   const candidates = selectHistoryPeriods(ownedPeriods.map(row => ({ ...row, outstandingAmount: tuitionOutstandingAmount(row) })), fromDate);
   const earliest = candidates.map(row => dateKey(row.startDate || row.beginDate)).filter(Boolean).sort()[0];
   const eventFrom = !earliest || candidates.some(row => !dateKey(row.startDate || row.beginDate)) || earliest < COURSE_HISTORY_MIN_DATE ? COURSE_HISTORY_MIN_DATE : earliest;
-  const [rawPeriods, mirrorAttendance, portalAttendance, subjects, teachers, bundle, historyFixedCourses, historyTemporaryCourses] = await Promise.all([
+  const [rawPeriods, mirrorAttendance, portalAttendance, subjects, teachers, bundle, historyFixedCourses, historyTemporaryCourses,correctionSnapshot,reviewPayments] = await Promise.all([
     Promise.resolve(ownedPeriods),
     historyAttendanceForPeriods(ownedPeriods, studentId, fromDate),
     portalAttendanceForStudents([studentId]), mirrorRows('subjects'), mirrorRows('teachers'),
-    historyEventsForStudent(studentId, eventFrom, today),
-    mirrorRows('fixedCourses'), studentTemporaryCourses(studentId)
+    historyEventsForStudent(studentId, eventFrom, today,forReview),
+    mirrorRows('fixedCourses'), studentTemporaryCourses(studentId),
+    db.collection('coursePortalAttendanceCorrections').where('studentId', '==', studentId).get(),
+    forReview&&ownedPeriods.some(p=>tuitionOutstandingAmount(p)>0)?tuitionPaymentRequestsForStudents([studentId]):null
   ]);
   const courses = [...historyFixedCourses, ...historyTemporaryCourses, ...bundle.fixedCourses, ...bundle.temporaryCourses];
   const allAttendance = mergePortalAttendanceRows(mirrorAttendance, portalAttendance);
   const historyRelatedRows = [...courses, ...bundle.resourceEvents, ...allAttendance].filter(item => eventStudentIds(item).includes(studentId));
-  const numberedHistoryPeriods = await assignNewSystemPeriodNumbers(applyPortalAttendanceToPeriods(rawPeriods, mirrorAttendance, portalAttendance));
+  const numberedHistoryPeriods = await assignNewSystemPeriodNumbers(applyPortalAttendanceToPeriods(rawPeriods, mirrorAttendance, portalAttendance),
+    {readOnly:forReview||!!mobilePreviewContext.current()});
   const periods = numberedHistoryPeriods.map(row => {
     const id = sourceId(row);
     const periodAliases = new Set([id, clean(row.sourcePaymentId), id.replace(/^period_/, '')].filter(Boolean));
@@ -8667,7 +8690,6 @@ async function loadPassHistory(data,session) {
     const periodId = clean(event.tuitionPeriodId) || (matching[0] || {}).id || '';
     lessons.push({ id: event.id, periodId, date: event.date, startTime: event.startTime, teacherId: event.teacherId, subjectId: event.subjectId, status, deducted: status === 'absent' });
   }
-  const correctionSnapshot = await db.collection('coursePortalAttendanceCorrections').where('studentId', '==', studentId).get();
   const corrections = correctionSnapshot.docs.map(doc => ({ ...doc.data(), id: doc.id }));
   for (const slot of corrections) {
     for (let i = lessons.length - 1; i >= 0; i--) if (lessons[i].id === slot.originalAttendanceId || lessons[i].id === slot.replacementAttendanceId) lessons.splice(i, 1);
@@ -8694,7 +8716,7 @@ async function loadPassHistory(data,session) {
   // Never create bills or return bank details, submission fields or checkout actions.
   if (session.role === 'teacher' && data.studentPass === true && selected.some(p => p.outstandingAmount > 0)) {
     const states = require('./studentPassBalances').teacherPaymentStates(
-      selected, await tuitionPaymentRequestsForStudents([studentId]), studentId, session.teacherId
+      selected, reviewPayments||await tuitionPaymentRequestsForStudents([studentId]), studentId, session.teacherId
     );
     for (const p of selected) if (states.has(p.id)) p.paymentState = states.get(p.id);
   }
