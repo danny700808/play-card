@@ -11,6 +11,44 @@
     '<button type="button" class="pr-btn ' + style + '" data-pr="' + action + '">' + esc(text) + '</button>';
   const asStudent = row => ({id: row.studentId || row.id, name: row.studentName || row.name});
   const currentDay = () => new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Taipei'}).format(new Date());
+  const displayDate = date => String(date || '').replaceAll('-','/');
+  function lessonText(lesson) {
+    const kind = ({leave:'請假',absent:'曠課',cancelled:'取消',correction_pending:'待補登'})[lesson.status] ||
+      (lesson.late ? '補簽到' : ['attended','present','checked_in','normal'].includes(lesson.status) ? '已簽到' : '未簽到');
+    return [lesson.startTime,kind,lesson.deducted===false?'不扣堂':''].filter(Boolean).join(' ');
+  }
+  function wireDateLookup(root,history,lines) {
+    const input=root.querySelector('input'),result=root.querySelector('[role=status]');
+    const showMatches=()=>{
+      const value=input.value;
+      result.replaceChildren();
+      for(const line of lines)line.el.classList.remove('pr-hit');
+      if(!value)return;
+      if(value<input.min||value>input.max){
+        result.textContent='請選擇核對期間內的日期。';
+        return;
+      }
+      const add=(text,el)=>{
+        const item=document.createElement(el?'button':'p');
+        if(el){
+          el.classList.add('pr-hit');
+          item.type='button';
+          item.onclick=()=>el.scrollIntoView({block:'center'});
+        }
+        item.textContent=text+(el?' ↓':'');
+        result.append(item);
+      };
+      for(const {p,el} of lines){
+        const events=history.lessons.filter(l=>l.periodId===p.id&&l.date===value).map(lessonText);
+        if(p.transactions?.some(t=>t.date===value&&t.type!=='refund'))events.push('已繳費');
+        if(events.length)add(periodLabel(p)+'　'+events.join('、'),el);
+      }
+      for(const lesson of history.otherLessons||[])if(lesson.date===value)add(lessonText(lesson)+'（未連結期別）');
+      if(!result.childElementCount)result.textContent='當天查無上課或繳費紀錄。請再比對實體證，舊資料可能不完整。';
+    };
+    input.onchange=showMatches;
+    input.oninput=showMatches;
+  }
 
   function task(row, day) {
     if (row.status === 'done') return row.canInvite && !row.bound ? 'invite' : '';
@@ -229,7 +267,7 @@
       try {
         const detail = await readPass(student.id);
         if (seq !== sequence || owner !== account()) return;
-        if (detail.row?.studentId !== student.id || !Array.isArray(detail.history?.periods)) throw Error('上課證資料不完整，請重新讀取。');
+        if (detail.row?.studentId !== student.id || !Array.isArray(detail.history?.periods) || !Array.isArray(detail.history.lessons)) throw Error('上課證資料不完整，請重新讀取。');
         day = detail.today || today();
         if (detail.readOnly === true) preview = true;
         context.row = detail.row;
@@ -278,28 +316,40 @@
           button('apply',action,'pr-outline') + '</div>' : '';
         const html = '<article class="pr-period" data-pr-index="' + index + '">' +
           '<div><b>' + esc(periodLabel(p)) + '</b><strong class="' + (photo || due ? 'pr-due' : '') + '">' + esc(state) + '</strong></div>' +
-          '<div><small>' + esc(year) + ' 年 · ' + esc(money(p.expectedAmount)) + '</small><small>已用 ' +
+          '<div><small>' + esc(year) + ' 年 · ' + esc(money(p.expectedAmount)) + '</small><small>全期已用 ' +
           esc(p.usedCount || 0) + '／' + esc(p.lessonCount || 4) + ' 堂</small></div>' +
-          '<p>' + esc(dates || (p.usedCount ? '日期請核對實體證' : '尚無簽到')) + '</p>' +
-          (p.partialHistory ? '<small>部分日期請查閱實體證。</small>' : '') +
+          '<p>' + esc(dates || '近半年查無簽到日期') + '</p>' +
+          (p.spansBoundary ? '<small>本期跨越核對起日，只列近半年的日期。</small>' :
+            p.partialHistory ? '<small>舊紀錄可能不完整，請比對實體證。</small>' : '') +
           (req?.reason && (photo || question) ? '<p class="pr-due">教室回覆　' + esc(req.reason) + '</p>' : '') +
           actions + '</article>';
         return {p,req,due,photo,html};
       });
+      const from=history.reviewFrom, through=history.reviewThrough;
+      const periodRange=from&&through?esc(displayDate(from)+' 至 '+displayDate(through)):'';
+      const lookup=periodRange ? '<section class="pr-lookup"><b>近半年　'+periodRange+'</b>'+
+        '<label>查日期<input type="date" aria-label="查詢上課或繳費日期" min="'+esc(from)+'" max="'+esc(through)+'"></label>'+
+        '<div role="status" aria-live="polite"></div>'+
+        (history.standardFrom&&from<history.standardFrom?'<small>'+esc(displayDate(history.standardFrom))+' 前的舊資料可能不完整。</small>':'')+
+        '</section>' : '';
+      const more=(history.otherLessons||[]).map(l=>displayDate(l.date)+' '+lessonText(l));
       const intro = done ? (row.bound ? '核對與綁定都已完成。' : '已完成課表核對。') :
-        '請依簽到紀錄補寫實體證。若已蓋章，請申請補登。';
+        '實體證漏寫日期，請依簽到紀錄補寫。已蓋收費章但線上未繳，請申請補登。';
       const confirmable = !done && (!row.checked || returned.length || missing);
-      const submit = confirmable && periods.length ? '<div class="pr-checks"><small data-pr-remaining></small>' +
-        button('finish',waiting.length ? '確認其餘紀錄，等候審核' : '日期、堂數及學費都正確，確認核對','pr-primary') + '</div>' : '';
+      const finishText=waiting.length?'確認其餘紀錄，等候審核':periods.length?'近半年核對無誤，確認送出':'以目前線上課表為準，完成核對';
+      const submit = confirmable && (periods.length||periodRange) ? '<div class="pr-checks"><small data-pr-remaining></small>' +
+        button('finish',finishText,'pr-primary') + '</div>' : '';
       show(student.name + ' · 核對課表', locked() ? '唯讀預覽 · ' + label(row) : label(row),
         (notice ? '<p role="status" class="pr-success">' + esc(notice) + '</p>' : '') +
-        (locked() ? '<small>僅供檢視，不會儲存或傳送邀請。</small>' : '') +
+        (locked() ? '<small>主管預覽僅供檢視，請由授課老師登入後送出。</small>' : '') +
+        lookup +
         '<p>' + esc(intro) + '</p>' +
+        (more.length?'<p class="pr-info">未連結期別的簽到紀錄<br>'+more.map(esc).join('<br>')+'</p>':'')+
         '<div class="pr-tools">' + button('jump','未繳 0 期','pr-outline') +
           (!done && !row.checked && !requests.length && !locked() ? button('forgot','今天未帶上課證','pr-link') : '') + '</div>' +
         (periods.length ? '<div class="pr-periods">' + lines.map(l=>l.html).join('') + '</div>' +
           '<details class="pr-full"><summary>查看完整上課證</summary><div class="pr-pass"></div></details>' :
-          '<p class="pr-warn">目前查無上課證期別，請洽教室確認。</p>') +
+          '<p class="pr-warn">近半年查無上課證期別。請確認目前線上課表，無誤即可完成核對。</p>') +
         (missing ? '<p class="pr-warn">請補上教室指定的照片，再完成核對。</p>' : '') +
         (waiting.length ? '<p class="pr-info">' + waiting.length + ' 筆學費補登審核中。' +
           (row.checked ? '全部核准後自動完成核對。' : '請確認其餘紀錄，全部核准後才開放邀請。') + '</p>' : '') +
@@ -319,8 +369,10 @@
         jump.textContent = '未繳 ' + lines.filter(l=>l.due && !unpaid.has(l.p.id)).length + ' 期' + (missing ? ' · 待補照片' : '') + ' ↓';
         if (finish) {
           finish.disabled = locked() || !!count;
-          find('[data-pr-remaining]').textContent = count ? '請先處理 ' + count + ' 筆待確認紀錄' :
-            returned.length ? '確認後，已選「確實未繳」的退回申請將結束。' : '';
+          finish.textContent = count ? '還有 '+count+' 筆待處理' : finishText;
+          find('[data-pr-remaining]').textContent = count ? '請先確認未繳期別或補齊照片。' :
+            returned.length ? '送出後，已選「確實未繳」的退回申請將結束。' :
+              (periods.length?'請核對日期、堂數與學費。':'')+'半年前的差異由教室吸收，以線上課表為準。';
         }
       };
       jump.onclick = () => pending()[0]?.el.scrollIntoView({block:'center'});
@@ -345,10 +397,13 @@
           };
         }
       });
+      if(lookup)wireDateLookup(find('.pr-lookup'),history,lines);
       update();
       if (finish) finish.onclick = () => {
         if (pending().length || locked()) return;
         write({action:'finish',datesChecked:true,feesChecked:true,
+          ...(periodRange?{reviewFrom:from,reviewThrough:through}:{}),
+          ...(!periods.length?{useOnlineRecord:true}:{}),
           unpaidPeriodIds:lines.filter(l=>l.due&&unpaid.has(l.p.id)).map(l=>l.p.id),
           ...(returned.length ? {dismissReturned:true} : {})});
       };
@@ -371,7 +426,7 @@
       const form = find('form');
       if (locked()) {
         form.querySelectorAll('input,textarea,button[type="submit"]').forEach(el => el.disabled = true);
-        find('.pr-summary').insertAdjacentHTML('afterend','<p class="pr-info">目前為唯讀試用，無法送出補登申請。</p>');
+        find('.pr-summary').insertAdjacentHTML('afterend','<p class="pr-info">主管預覽僅供檢視，請由授課老師登入後送出。</p>');
       }
       form.onsubmit = event => {
         event.preventDefault();

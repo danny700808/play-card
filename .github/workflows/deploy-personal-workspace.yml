@@ -5,7 +5,6 @@ on:
   push:
     branches: [main]
     paths:
-      - .github/workflows/deploy-personal-workspace.yml
       - functions/coursePortal.js
       - functions/mobilePreviewContext.js
       - functions/teacherManagerPreview.js
@@ -88,67 +87,7 @@ jobs:
           NODE
       - name: Install pinned Firebase CLI
         run: npm install --global firebase-tools@15.24.0
-      # Install the readers and duplicate-payment guards with submissions still
-      # disabled. Never invoke the notification job or a financial operation.
-      - name: Prepare historical payment readers and guards before teacher release
-        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[pass-review-guards]')
-        env:
-          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/youzi-internal-workspace.json
-        run: |
-          set -euo pipefail
-          node -e "if(require('./functions/passReview').campaign.enabled)throw Error('Stage readers before enabling submissions')"
-          targets=(
-            coursePortalLessonHistory coursePortalLessonHistoryTaiwan coursePortalStudentData coursePortalStudentDataTaiwan
-            coursePortalStudentSubmitTuitionPayment coursePortalAdminTuitionPaymentAction
-            coursePortalAdminRecordTuitionTransaction coursePortalAdminRecordTuitionTransactionTaiwan
-            coursePortalAdminSaveTuitionPeriods coursePortalAdminSaveTuitionPeriodsTaiwan
-            coursePortalAdminEnsureTuitionReceipt coursePortalAdminEnsureTuitionReceiptTaiwan
-            loadInjiaoyunEducationMirrorAuto loadInjiaoyunEducationMirrorAutoTaiwan
-            coursePortalTeacherStopStudent coursePortalTeacherStopStudentTaiwan
-            coursePortalAdminSaveLessonSettings coursePortalAdminSaveLessonSettingsTaiwan
-            coursePortalAdminData coursePortalAdminWorkspaceSliceTaiwan
-          )
-          only=$(printf 'functions:%s,' "${targets[@]}")
-          firebase deploy --project youzi-c1b74 --non-interactive --only "${only%,}" 2>&1 | tee "$RUNNER_TEMP/pass-readers.log"
-          for name in "${targets[@]}"; do
-            grep -E "functions\[$name\(.*(Successful (update|create) operation|Skipped)" "$RUNNER_TEMP/pass-readers.log" >/dev/null || { echo "Missing deployment for $name" >&2; exit 1; }
-          done
-      - name: Update existing reminder code and runtime without changing scheduler jobs or regions
-        if: github.event_name == 'push' && (contains(github.event.head_commit.message, '[pass-review-guards]') || contains(github.event.head_commit.message, '[pass-review-reminder]'))
-        working-directory: functions
-        env:
-          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/youzi-internal-workspace.json
-        run: |
-          node <<'NODE'
-          const {GoogleAuth}=require('google-auth-library');
-          (async()=>{
-            const client=await new GoogleAuth({scopes:['https://www.googleapis.com/auth/cloud-platform']}).getClient();
-            const base='https://cloudfunctions.googleapis.com/v2/';
-            for(const region of ['us-central1','asia-east1']){
-              const prefix='projects/youzi-c1b74/locations/'+region+'/functions/';
-              const name=prefix+'coursePortalStudentReminderDaily';
-              const current=await client.request({url:base+name,validateStatus:s=>s===200||s===404});
-              if(current.status===404)continue;
-              if(current.data.state!=='ACTIVE'||current.data.buildConfig.entryPoint!=='coursePortalStudentReminderDaily')throw Error('Unexpected reminder handler in '+region);
-              // Same regional source package and entry file as the newly verified pass reader.
-              const {data:reader}=await client.request({url:base+prefix+'coursePortalLessonHistory'});
-              const source=reader.buildConfig.source;
-              if(reader.state!=='ACTIVE'||!source?.storageSource?.object||!source.storageSource.bucket)throw Error('Source not ready in '+region);
-              if(reader.buildConfig.runtime!=='nodejs22')throw Error('Unexpected runtime in '+region);
-              const {data:op}=await client.request({url:base+name,method:'PATCH',params:{updateMask:'buildConfig.source,buildConfig.runtime'},
-                data:{name,buildConfig:{source,runtime:reader.buildConfig.runtime}}});
-              let status=op;
-              for(let i=0;i<120&&!status.done;i++){
-                await new Promise(resolve=>setTimeout(resolve,5000));
-                status=(await client.request({url:base+op.name})).data;
-              }
-              if(!status.done||status.error||status.response?.state!=='ACTIVE')throw Error(status.error?.message||'Reminder source update not confirmed');
-              console.log('Verified existing reminder handler',region,status.response.updateTime);
-            }
-          })().catch(e=>{console.error(e.message);process.exitCode=1;});
-          NODE
       - name: Deploy teacher calendar and manager preview together
-        if: github.event_name != 'push' || (!contains(github.event.head_commit.message, '[pass-review-guards]') && !contains(github.event.head_commit.message, '[pass-review-reminder]'))
         env:
           GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/youzi-internal-workspace.json
         run: |

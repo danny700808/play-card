@@ -100,6 +100,38 @@ dialog.pr-dialog.pr-compact {width:min(438px,calc(100vw - 24px))}
   margin:0 calc(-1 * var(--pr-pad)) calc(-1 * var(--pr-pad));padding:9px var(--pr-pad);background:white;
 }
 .pr-dialog .pr-checks small {text-align:center}
+.pr-dialog .pr-checks [data-pr=finish] {
+  min-height:52px;line-height:1.4;font-size:17px;font-weight:800;white-space:normal;
+}
+.pr-dialog .pr-checks [data-pr=finish]:enabled,.pr-dialog .pr-request button[type=submit]:enabled {
+  background:#006847;color:white;border-color:#005539;box-shadow:0 3px 0 #004932;
+}
+.pr-dialog .pr-checks [data-pr=finish]:enabled::before {content:"✓";font:bold 20px/1 sans-serif}
+.pr-dialog .pr-checks [data-pr=finish]:disabled {
+  color:#4a5954;background:#e5ebe8;border-color:#cbd5cf;box-shadow:none;cursor:not-allowed;
+}
+.pr-dialog .pr-checks [data-pr=finish]:enabled:active {transform:translateY(2px);box-shadow:none}
+.pr-dialog .pr-lookup {
+  display:grid;gap:8px;grid-template-columns:minmax(0,1fr);padding:10px 12px;
+  border:1px solid #bbd9cb;border-radius:12px;background:#f1f9f5;font-size:14px;
+}
+.pr-dialog .pr-lookup b {color:#0b563e;font-weight:750;font-variant-numeric:tabular-nums}
+.pr-dialog .pr-lookup label {display:flex;align-items:center;gap:10px;margin:0;color:var(--pr-type);font-weight:700}
+.pr-dialog .pr-lookup input {
+  min-width:0;width:0;flex:1;box-sizing:border-box;min-height:42px;padding:6px 8px;
+  border:1px solid #80af9b;border-radius:8px;background:white;color:#104a35;font-size:16px;
+}
+.pr-dialog .pr-lookup [role=status]:empty {display:none}
+.pr-dialog .pr-lookup [role=status]>button {
+  display:block;width:100%;min-height:42px;padding:8px;text-align:left;white-space:normal;
+  background:white;border:1px solid #b3d0c3;border-radius:8px;color:#10543e;font-weight:700;
+}
+.pr-dialog .pr-lookup [role=status] p {font-size:14px;color:#80400f}
+.pr-dialog .pr-periods .pr-hit {background:#fff5d6;box-shadow:inset 4px 0 #ba7100}
+.pr-dialog .pr-period {scroll-margin-block:90px 125px}
+.pr-dialog .pr-decisions [data-pr=apply] {color:#13583e;border-color:#75a78d;background:#e7f6ec}
+.pr-dialog .pr-decisions [data-pr=unpaid][aria-pressed=false] {color:#884314;background:#fff8eb;border-color:#d6ad74}
+.pr-dialog .pr-decisions [data-pr=unpaid][aria-pressed=true] {background:#8a410f;color:white}
 .pr-dialog .pr-tools,.pr-dialog .pr-decisions {display:flex;gap:7px;flex-wrap:wrap}
 .pr-dialog .pr-tools:empty,.pr-dialog .pr-tools:has(>button[hidden]:only-child),.pr-dialog .pr-btn[hidden] {display:none}
 .pr-dialog .pr-tools button,.pr-dialog .pr-decisions button {flex:1 0 auto;font-size:14px;padding:8px;min-height:42px}

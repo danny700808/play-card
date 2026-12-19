@@ -34,6 +34,36 @@ const unpaid = {id:'late',studentId:'s',subjectId:'piano',teacherId:'t',expected
   startDate:'2026-09-18',active:true,transactions:[]};
 const invoice = {id:'bill',studentId:'s',subjectId:'piano',teacherId:'t',targetPeriodId:'late',
   status:'payment_due',expectedAmount:2800,active:true,nextPeriodNo:2};
+test('only the gated review can load the pre-migration month, including attendance by legacy payment ID',async()=>{
+  const mod=new Module(filename,module);
+  mod.filename=filename;mod.paths=backend.paths;
+  mod._compile(source+`
+    module.exports=async function exercise({term,docs,log,review}){
+      db={collection:name=>({where:(field,op,v)=>({get:async()=>{
+        if(name===MIRROR.attendance){log.push([field,op,v]);return {docs}}
+        return {docs:[]}
+      }})})};
+      currentTaipeiDay=()=> '2026-12-19';
+      readCourseGroups=async()=>[];
+      mirrorRowsByField=async()=>[term];mirrorRows=async()=>[];
+      assignNewSystemPeriodNumbers=async rows=>rows;
+      portalAttendanceForStudents=async()=>[];studentTemporaryCourses=async()=>[];
+      historyEventsForStudent=async(s,from,to)=>{log.push([s,from,to]);return {fixedCourses:[],temporaryCourses:[],resourceEvents:[]}};
+      return loadPassHistory({studentId:'s',fromDate:'2026-06-19',studentPass:true},{role:'teacher',teacherId:'t'},review);
+    }
+  `,filename);
+  const term={...unpaid,id:'legacy',startDate:'2026-05-01',sourcePaymentId:'old',paidAmount:2800,transactions:[{amount:2800,date:'2026-05-01'}]};
+  const log=[],docs=['2026-06-18','2026-06-19','2026-07-04'].map((date,i)=>({id:'attendance'+i,data:()=>({
+    sourceActive:i!==2,source:{studentId:'s',teacherId:'t',subjectId:'piano',sourcePaymentId:'old',date,status:'attended'}})}));
+  await assert.rejects(mod.exports({term,docs,log,review:false}),/未承接/);
+  const payload=await mod.exports({term,docs,log,review:true});
+  const domain=require('../functions/passReview');
+  const history=domain.scopeHistory(payload,term,{},domain.reviewWindow('2026-12-19'));
+  assert.deepEqual(log,[['source.studentId','==','s'],['s','2026-06-19','2026-12-19']]);
+  assert.deepEqual(history.lessons.map(l=>[l.periodId,l.date]),[['legacy','2026-06-19']]);
+  assert.equal(history.periods[0].spansBoundary,true);
+  assert.equal(history.otherLessons.length,0);
+});
 test('quick review reads only selected schedule changes and computes missing term numbers without writing',async()=>{
   const fields=[];
   const db={collection:name=>({where:(field,op,id)=>({get:async()=>{
@@ -181,7 +211,7 @@ test('same original receipt can be linked, conflicting receipts cannot be silent
 });
 test('real review service, proof resubmission and final approval unlock a checked pass atomically',async()=>{
   const {db,ledger}=fixture();
-  const history=async()=>({periods:(await ledger()).map(p=>({...p,expectedAmount:2800,
+  const history=async()=>({lessons:[],periods:(await ledger()).map(p=>({...p,expectedAmount:2800,
     outstandingAmount:api.tuitionOutstandingAmount(p),paidAmount:api.tuitionBasePaidAmount(p),
     ...(p.passPayment?.status==='pending'?{paymentState:'pending_review',passPaymentPending:true}:{})}))});
   const service=createPassReview({db,policy:{enabled:true,start:'2026-12-19',end:'2027-01-18'},

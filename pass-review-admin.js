@@ -218,8 +218,11 @@
         if (row?.teacherId!==r.teacherId || row?.studentId!==r.studentId || (req && !request)) {
           throw Error('這筆資料已有異動，請關閉並重新整理。');
         }
+        const range = row.checked && row.reviewFrom && row.reviewThrough ?
+          `<div class="pra-range"><b>核對期間　${date(row.reviewFrom)} – ${date(row.reviewThrough)}</b>
+            <small>半年以前以線上紀錄為準，差異由教室吸收。未繳學費仍保留原狀態。</small></div>` : '';
         const title = `<div class="pra-pair"><div><strong>${esc(row.studentName)}</strong>
-          <span>${esc(row.teacherName)}</span></div>${request?badge(request.status,'fees'):badge(row.status,'students')}</div>`;
+          <span>${esc(row.teacherName)}</span></div>${request?badge(request.status,'fees'):badge(row.status,'students')}</div>${range}`;
         if (!request) {
           detail.innerHTML = title + `<p>${binding(row)}</p>
             <section class="pra-related">${(row.requests||[]).map((q,i)=>`<button type="button" data-request="${i}">

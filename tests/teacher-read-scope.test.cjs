@@ -34,10 +34,17 @@ test('teacher homepage opts into scoped profiles and returns only own lessons',a
  c.passReviewService=()=>({teacher:(data,session,readOnly)=>delegated.push([session.teacherId,data.action,readOnly])});
  for (const action of ['list','detail','finish']) await c.teacherPortalData({passReview:true,action,readOnly:false});
  assert.deepEqual(delegated,[['t','list',true],['t','detail',true],['t','finish',true]]);
+ c.currentTaipeiDay=()=> '2026-12-19';
+ const live=await c.teacherPortalData({weekStart:'2026-12-19',scheduleDays:1});
+ assert.equal(live.passReviewReadOnly,false);
+ await c.teacherPortalData({passReview:true,action:'finish'});
+ assert.deepEqual(delegated.at(-1),['t','finish',false]);
  c.mobilePreviewContext.current=()=>({role:'teacher'});
  const preview=await c.teacherPortalData({weekStart:'2026-09-07',scheduleDays:1});
  assert.equal(preview.passReviewReadOnly,true);
  assert.equal(preview.passReviewEnabled,true);
+ await c.teacherPortalData({passReview:true,action:'finish'});
+ assert.deepEqual(delegated.at(-1),['t','finish',true]);
  c.mobilePreviewContext.current=()=>null;
  assert.equal(result.week.end,'2026-09-07');
  const five=await c.teacherPortalData({weekStart:"2026-09-07",scheduleDays:5});
