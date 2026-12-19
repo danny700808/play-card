@@ -30,10 +30,19 @@ test('idle or nearly expired sliding sessions refresh; fixed expiry remains fixe
 test('all monthly payroll sources receive the authorized teacher filter; manager queries remain complete',async()=>{
   const calls=[],refreshed=[],read=async(...args)=>{calls.push(args);return [];};
   const context={clean,refreshPayrollPeriodLinks:async rows=>{refreshed.push(rows);return rows;},teacherPayrollMonthBounds:()=>({month:'2026-09',startDate:'2026-09-01',endDate:'2026-09-30'}),mirrorRowsByDateRange:read,portalRowsByDateRange:read,ATTENDANCE_PAYROLL:'payroll',ATTENDANCE_CANCELLATIONS:'cancellations',enrichTeacherPayrollRows:r=>r,mergeTeacherPayrollRows:(a,b)=>a.concat(b),mergeTeacherAdjustmentRows:(a,b)=>a.concat(b),eventDate:r=>r.date};
+  const queries=[];
+  const db={collection:name=>{const fields=[];return {where(...args){fields.push(args);return this;},async get(){queries.push({name,fields});return {docs:[]};}};}};
+  Object.assign(context,require('../functions/payrollSchedule'),require('../functions/payrollAdjustmentDetails'),{db});
   vm.runInNewContext(extract('teacherPayrollMonthData'),context);
-  await context.teacherPayrollMonthData('2026-09','teacher-a');assert.equal(calls.length,6);assert.equal(refreshed.length,1);
+  await context.teacherPayrollMonthData('2026-09','teacher-a');assert.equal(calls.length,6);// Current teaching month and older lessons in this month's payout are refreshed separately.
+  assert.equal(refreshed.length,2);
+  const scoped = queries.filter(q=>q.name!=='coursePayrollPaidBatches');
+  assert.equal(scoped.length,3);
+  assert(scoped.every(q=>q.fields.some(([field,op,id])=>field==='teacherId' && op==='==' && id==='teacher-a')));
+  queries.length=0;
   assert(calls.every((args,i)=>(i<3?args[3].teacherId:args[3])==='teacher-a'));
   calls.length=0;await context.teacherPayrollMonthData('2026-09');assert(calls.every((args,i)=>(i<3?args[3].teacherId:args[3])===''));
+  assert(queries.every(q=>!q.fields.some(([field])=>field==='teacherId')));
 });
 test('date query index fallback retains the teacher constraint and transient errors do not scan collections',async()=>{
   for(const mirror of [true,false])for(const code of [9,'unavailable']){

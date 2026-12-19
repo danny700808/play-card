@@ -12134,8 +12134,8 @@ async function adminSaveTuitionPeriods(data) {
       }
       else if (peers.some(peer => clean(peer.studentId) === item.row.studentId && Number(peer.periodNo) === item.row.periodNo)) throw new HttpsError('aborted', '其他裝置已建立這一期，請重新載入後再操作。');
       if (data.edit!==true) {
-        const previous=peers.filter(p=>p.studentId===item.row.studentId && tuitionCourseKey(p)===item.row.subjectId &&
-          p.soloCredit && !p.soloCreditForwarded && tuitionPeriodUsableIdentity(p) && tuitionPeriodNumber(p)<item.row.periodNo)
+        const previous=peers.filter(p=>p.soloCredit && !p.soloCreditForwarded && p.studentId===item.row.studentId &&
+          tuitionCourseKey(p)===item.row.subjectId && tuitionPeriodUsableIdentity(p) && tuitionPeriodNumber(p)<item.row.periodNo)
           .sort((a,b)=>tuitionPeriodNumber(b)-tuitionPeriodNumber(a))[0];
         if (previous) {
           const patch=soloPeriodPrice(item.row,[],previous.soloCredit);

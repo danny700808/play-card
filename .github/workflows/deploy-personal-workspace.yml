@@ -55,6 +55,10 @@ jobs:
           node --check functions/personalWorkspace.js
           node --test tests/personal-workspace-backend.test.cjs tests/personal-payroll-preview.test.cjs tests/teacher-read-scope.test.cjs tests/teacher-manager-preview.test.cjs tests/teacher-free-plan-label.test.cjs tests/personal-preview-frame.test.cjs tests/teacher-course-portal-mobile.test.js
           node --test tests/pass-review.test.cjs tests/pass-historical-payment.test.cjs tests/student-roster-bindings.test.cjs tests/teacher-pass-review-ui.test.cjs
+      - name: Verify shared lesson, payment and payroll changes
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[pair-attendance]')
+        run: |
+          node --test tests/solo-attendance-commit.test.cjs tests/payroll-period-link.test.cjs tests/tuition-checkout.test.cjs tests/course-manager-attendance.test.js tests/attendance-free-plan-commit.test.cjs
       - name: Verify additional personnel and form services for the manual rollout
         if: github.event_name == 'workflow_dispatch'
         run: |
@@ -87,7 +91,52 @@ jobs:
           NODE
       - name: Install pinned Firebase CLI
         run: npm install --global firebase-tools@15.24.0
+      - name: Deploy shared attendance and tuition services together
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[pair-attendance]')
+        env:
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/youzi-internal-workspace.json
+        run: |
+          set -eo pipefail
+          targets=(
+            coursePortalTeacherData
+            coursePortalTeacherDataTaiwan
+            coursePortalPassReviewAdmin
+            coursePortalLessonHistory
+            coursePortalLessonHistoryTaiwan
+            coursePortalStudentData
+            coursePortalStudentDataTaiwan
+            coursePortalStudentSubmitTuitionPayment
+            coursePortalAdminTuitionPaymentAction
+            coursePortalTeacherAttendanceV2
+            coursePortalTeacherAttendanceV2Taiwan
+            coursePortalTeacherAttendance
+            coursePortalTeacherAttendanceTaiwan
+            coursePortalTeacherLateAttendance
+            coursePortalTeacherLateAttendanceTaiwan
+            coursePortalTeacherAttendanceCancellationRequest
+            coursePortalTeacherAttendanceCancellationRequestTaiwan
+            coursePortalTeacherLessonState
+            coursePortalTeacherLessonStateTaiwan
+            coursePortalAdminAttendanceCancellationAction
+            coursePortalAdminSetAttendance
+            coursePortalAdminSetAttendanceTaiwan
+            coursePortalAdminSaveTuitionPeriods
+            coursePortalAdminSaveTuitionPeriodsTaiwan
+            coursePortalAdminRecordTuitionTransaction
+            coursePortalAdminRecordTuitionTransactionTaiwan
+            coursePortalAdminWorkspaceSliceTaiwan
+            loadInjiaoyunEducationMirror
+            loadInjiaoyunEducationMirrorAuto
+            loadInjiaoyunEducationMirrorAutoTaiwan
+            coursePortalAdminData
+          )
+          only=$(printf 'functions:%s,' "${targets[@]}")
+          firebase deploy --project youzi-c1b74 --non-interactive --only "${only%,}" 2>&1 | tee "$RUNNER_TEMP/pair-attendance.log"
+          for target in "${targets[@]}"; do
+            grep -E "functions\[$target\(.*(Successful (update|create) operation|Skipped)" "$RUNNER_TEMP/pair-attendance.log" >/dev/null || { echo "Deployment not confirmed for $target" >&2; exit 1; }
+          done
       - name: Deploy teacher calendar and manager preview together
+        if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[pair-attendance]')
         env:
           GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/youzi-internal-workspace.json
         run: |
