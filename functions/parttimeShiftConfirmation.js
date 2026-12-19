@@ -80,7 +80,7 @@ function createShiftConfirmation({db, FieldValue, attendance, now=()=>new Date()
       if(mode==='refresh' && !local.exists) return;
       if(date>localDateKey(at)) fail('尚未到這天的班次。');
       const stamp=FieldValue.serverTimestamp();
-      const rate=Number(old.hourlyRate || user.hourlyRate || user.parttimeHourlyRate || user.hourRate || user['時薪']) || 0;
+      const rate=Number(old.hourlyRate || require('./hourlyRateChanges').rateForWorkDate(user,date)) || 0;
       const multiplier=old.payMultiplier===2 || state.doublePay || input.doublePay===true ? 2 : 1;
       const scheduled=shifts.filter(s=>!s.separate).reduce((sum,s)=>sum+minutes(s.end)-minutes(s.start),0)/60;
       const writePay=(hours,gross,extra)=>tx.set(ref.pay,{

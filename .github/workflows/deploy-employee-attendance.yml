@@ -3,6 +3,10 @@ name: Deploy Employee Attendance
 on:
   workflow_dispatch:
     inputs:
+      hourly_rates_only:
+        description: Deploy effective hourly rates for attendance and approved hours
+        type: boolean
+        default: false
       shift_hours_only:
         description: Deploy clock confirmation and approved-hours reconciliation
         type: boolean
@@ -79,20 +83,27 @@ jobs:
           NODE
       - name: Install pinned Firebase CLI
         run: npm install --global firebase-tools@15.24.0
+      - name: Deploy scheduled hourly rates
+        if: inputs.hourly_rates_only
+        env:
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/youzi-internal-workspace.json
+        run: |
+          node --test tests/hourly-rate-changes.test.cjs
+          firebase deploy --project youzi-c1b74 --non-interactive --only functions:employeeSelfService,functions:employeeAttendanceReminders,functions:refreshConfirmedShiftHours
       - name: Deploy shift confirmations
-        if: inputs.shift_hours_only
+        if: inputs.shift_hours_only && !inputs.hourly_rates_only
         env:
           GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/youzi-internal-workspace.json
         run: firebase deploy --project youzi-c1b74 --non-interactive --force --only functions:employeeSelfService,functions:refreshConfirmedShiftHours
       - name: Deploy attendance services and delivery guards
-        if: ${{ !inputs.shift_hours_only }}
+        if: ${{ !inputs.shift_hours_only && !inputs.hourly_rates_only }}
         env:
           GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/youzi-internal-workspace.json
         run: firebase deploy --project youzi-c1b74 --non-interactive --force --only functions:employeeSelfService,functions:employeeAttendanceReminders,functions:sendNotificationQueueOnCreate,functions:flushNotificationQueue
       - name: Verify deployed services
         working-directory: functions
         env:
-          SHIFT_HOURS: ${{ inputs.shift_hours_only }}
+          SHIFT_HOURS: ${{ inputs.shift_hours_only || inputs.hourly_rates_only }}
           GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/youzi-internal-workspace.json
         run: |
           node <<'NODE'

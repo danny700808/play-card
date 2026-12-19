@@ -70,7 +70,14 @@ function createEmployeeAttendance({db,FieldValue,now=()=>new Date()}){
     });
     return {ok:true,recordId,clockTime,lateMinutes:late,earlyLeaveMinutes:early,message:action+'成功'+(late?'，遲到 '+late+' 分鐘':early?'，早退 '+early+' 分鐘':''),usedSchedule:s};
   }
-  async function run({dryRun=false,at=now()}={}){
+  async function run(options={}){
+    const {dryRun=false,at=now()}=options;
+    // Use the existing Taipei clock job, independently of LINE reminder settings.
+    // Never apply changes during a preview or a replay of an earlier date.
+    if(!dryRun && !options.at && at.getUTCMinutes()%15===0){
+      try {await require('./hourlyRateChanges').activateDue(db,FieldValue,localDateKey(at));}
+      catch(error){console.error('scheduled-hourly-rate',error.code||'retry');}
+    }
     const config=await db.collection('systemSettings').doc('employeeAttendanceReminders').get();
     if(!config.exists||config.data().enabled!==true)return {ok:true,enabled:false,planned:0,queued:0};
     const employees=(await db.collection('employees').get()).docs.map(d=>({__id:d.id,...d.data()})).filter(r=>active(r)&&!isManager(r,'employees'));
