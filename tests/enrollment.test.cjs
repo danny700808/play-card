@@ -68,6 +68,107 @@ test('verified callback plus browser proof creates one receipt; concurrent retri
  // Retrying the same draft with a second successful OAuth callback must still dedupe.
  const s2=await h.start(i,{submissionKey:s.submissionKey}),c2=await h.callback(s2),r2=await h.publicApi({action:'redeem',ticket:c2.ticket,verifier:s2.verifier});assert.equal(r2.receiptId,result[0].receiptId);assert.equal(h.count('records'),1);
 });
+const resumeArgs=s=>({action:'resume',verifier:s.verifier,submissionKey:s.submissionKey});
+const wrongCode=code=>code==='00000000'?'00000001':'00000000';
+test('return metadata identifies only the matching tab proof and never submits by itself',async()=>{
+ const h=harness(),s=await h.start({token:''}),lookup=resumeArgs(s);
+ assert.deepEqual(await h.publicApi(lookup),{pending:true});
+ const {ticket}=await h.callback(s),query={action:'returnInfo',ticket};
+ const before=structuredClone(h.rows),info=await h.publicApi(query);
+ assert.match(info.code,/^\d{8}$/);
+ assert.deepEqual(info,{returnKey:hash('enrollment-return-v1|'+hash(s.verifier)),expiresAt:h.now()+600000,code:info.code,used:false});
+ assert.deepEqual(await h.publicApi(query),info);
+ assert.deepEqual(await h.publicApi(lookup),{pending:true});
+ assert.deepEqual(h.rows,before);
+ for(const invalid of [undefined,'',true,[ticket],'!'.repeat(43),random()])await assert.rejects(h.publicApi({...query,ticket:invalid}));
+ const r=await h.publicApi({...lookup,code:info.code});
+ assert.equal(r.name,h.form.name);
+ assert.deepEqual(await h.publicApi(query),{...info,used:true});
+ assert.deepEqual(await h.publicApi(lookup),r);
+ assert.deepEqual(await h.publicApi({...lookup,code:info.code}),r);
+ assert.deepEqual(await h.publicApi({action:'redeem',ticket,verifier:s.verifier}),r);
+ assert.equal(h.count('records'),1);
+ assert.equal(h.count('notificationQueue'),1);
+ for(const secret of [ticket,s.verifier,info.code])assert.ok(!JSON.stringify([...h.rows]).includes(JSON.stringify(secret)));
+});
+test('cross-tab recovery requires the original verifier and submission key as well as a valid code',async()=>{
+ const h=harness(),a=await h.start({token:''}),b=await h.start({token:''});
+ const first=await h.callback(a),second=await h.callback(b);
+ const info=await h.publicApi({action:'returnInfo',ticket:first.ticket});
+ assert.notEqual(info.returnKey,(await h.publicApi({action:'returnInfo',ticket:second.ticket})).returnKey);
+ const input={...resumeArgs(a),code:info.code};
+ for(const patch of [{verifier:b.verifier},{submissionKey:b.submissionKey},{verifier:[a.verifier]},{submissionKey:''},{verifier:random()},{code:null},{code:12345678},{code:'1234567'},{code:'12345678 '},{code:wrongCode(info.code)}]){
+  await assert.rejects(h.publicApi({...input,...patch}));
+ }
+ assert.equal(h.count('records'),0);
+ assert.equal(h.count('notificationQueue'),0);
+ const r=await h.publicApi(input);
+ await assert.rejects(h.publicApi({...resumeArgs(a),submissionKey:b.submissionKey}));
+ assert.deepEqual(await h.publicApi(resumeArgs(b)),{pending:true});
+ assert.equal(h.rows.get(C.grants+'/'+hash(first.ticket)).receiptId,r.receiptId);
+ assert.equal(h.rows.get(C.grants+'/'+hash(second.ticket)).status,'verified');
+});
+test('concurrent code and ticket retries commit one submission, one invite use and one notice',async()=>{
+ const h=harness(),i=await h.invitation(),s=await h.start(i),{ticket}=await h.callback(s);
+ const {code}=await h.publicApi({action:'returnInfo',ticket});
+ const byCode={...resumeArgs(s),code},byTicket={action:'redeem',ticket,verifier:s.verifier};
+ const results=await Promise.all([byCode,byTicket,byCode,byTicket].map(data=>h.publicApi(data)));
+ const unique=new Set(results.map(r=>r.receiptId));
+ assert.equal(unique.size,1);
+ assert.equal(h.rows.get(C.invites+'/'+i.id).usedCount,1);
+ assert.equal(h.count('records'),1);
+ assert.equal(h.count('notificationQueue'),1);
+});
+test('wrong codes are limited transactionally per challenge and never block a full ticket',async()=>{
+ const h=harness(),s=await h.start({token:''}),{ticket}=await h.callback(s);
+ const {code}=await h.publicApi({action:'returnInfo',ticket}),lookup=resumeArgs(s);
+ const attempts=await Promise.allSettled(Array.from({length:8},()=>h.publicApi({...lookup,code:wrongCode(code)})));
+ assert.ok(attempts.every(attempt=>attempt.status==='rejected'));
+ assert.equal(attempts.filter(attempt=>attempt.reason.code==='resource-exhausted').length,4);
+ await assert.rejects(h.publicApi({...lookup,code}),/5 次/);
+ assert.deepEqual(await h.publicApi(lookup),{pending:true});
+ assert.equal(h.count('records'),0);
+ assert.equal(h.count('notificationQueue'),0);
+ const r=await h.publicApi({action:'redeem',ticket,verifier:s.verifier});
+ assert.deepEqual(await h.publicApi(lookup),r);
+ const next=await h.start({token:''}),cb=await h.callback(next);
+ const nextInfo=await h.publicApi({action:'returnInfo',ticket:cb.ticket});
+ for(let n=0;n<4;n++)await assert.rejects(h.publicApi({...resumeArgs(next),code:wrongCode(nextInfo.code)}),/不符/);
+ assert.ok((await h.publicApi({...resumeArgs(next),code:nextInfo.code})).receiptId);
+});
+test('return metadata and recovery expire together for both verified and used grants',async()=>{
+ for(const used of [false,true]){
+  const h=harness(),s=await h.start({token:''}),{ticket}=await h.callback(s),query={action:'returnInfo',ticket};
+  const {code}=await h.publicApi(query);
+  if(used)await h.publicApi({action:'redeem',ticket,verifier:s.verifier});
+  h.advance(600000);
+  for(const request of [query,resumeArgs(s),{...resumeArgs(s),code}])await assert.rejects(h.publicApi(request),/失效/);
+  assert.equal(h.count('records'),Number(used));
+  assert.equal(h.count('notificationQueue'),Number(used));
+ }
+});
+test('a code cannot bypass cancellation, invite revocation, a changed catalog or an ambiguous proof',async()=>{
+ for(const mode of ['cancel','revoke','catalog','ambiguous','invalid-status']){
+  const h=harness(),i=await h.invitation(),s=await h.start(i);
+  if(mode==='cancel'){
+   await h.callback(s,{query:{error:'access_denied'}});
+   await assert.rejects(h.publicApi({...resumeArgs(s),code:'12345678'}));
+   assert.deepEqual(await h.publicApi(resumeArgs(s)),{pending:true});
+  }else{
+   const {ticket}=await h.callback(s),{code}=await h.publicApi({action:'returnInfo',ticket});
+   if(mode==='revoke')await h.manager({action:'revokeInvite',id:i.id});
+   if(mode==='catalog')h.courses[0].options[0].price='3200';
+   if(mode==='ambiguous')await h.callback(await h.start(i,{challenge:hash(s.verifier),submissionKey:s.submissionKey}));
+   if(mode==='invalid-status'){
+    h.rows.get(C.grants+'/'+hash(ticket)).status='cancelled';
+    await assert.rejects(h.publicApi({action:'returnInfo',ticket}));
+   }
+   await assert.rejects(h.publicApi({...resumeArgs(s),code}));
+  }
+  assert.equal(h.count('records'),0);
+  assert.equal(h.count('notificationQueue'),0);
+ }
+});
 test('revoked invite and changed authoritative catalog cannot be redeemed',async()=>{
  for(const mode of ['revoke','catalog']){const h=harness(),i=await h.invitation(),s=await h.start(i),c=await h.callback(s);if(mode==='revoke')await h.manager({action:'revokeInvite',id:i.id});else h.courses[0].options[0].price='3200';await assert.rejects(h.publicApi({action:'redeem',ticket:c.ticket,verifier:s.verifier}));assert.equal(h.count('records'),0);}
 });
@@ -176,6 +277,7 @@ test('old pending/verified forms may omit the preference; unchecked retries dedu
 test('trial preference rollout status is safe to check without writing any data',async()=>{
  const h=harness(),status=await h.publicApi({action:'status'});
  assert.equal(status.supportsFreeTrialPreference,true);
+ assert.equal(status.supportsEnrollmentReturn,true);
  assert.equal(status.consentVersion,CONSENT_VERSION);
  assert.equal(h.rows.size,0);
 });

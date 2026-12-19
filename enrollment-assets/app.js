@@ -80,11 +80,13 @@ function updateSummary(){
  $('bottomBar').hidden=state.step!==2;
 }
 function go(step){
+ if(resuming||submitBusy)return;
  if(step>1&&!state.course)return;
  if(step>=3&&!validateTime())return;
  if(step>=3&&!state.contact)return;
  document.activeElement?.blur();
  state.step=step;
+ $('resumePanel').reset();$('resumeMessage').textContent='';showResume(readContext());
  document.body.dataset.stage=step===3?'line':'';
  for(let n=1;n<=4;n++)$('step'+n).hidden=n!==step;
  document.querySelector('.progress').hidden=step===4;
@@ -218,7 +220,7 @@ function renderReview(){
  $('review').className='review';$('review').innerHTML=`${note?`<p class="price-note">${esc(note)}</p>`:''}<dl>${rows.map(([k,v])=>`<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>`;
 }
 $('editDetails').onclick=()=>{go(2);if(!$('contactFields').hidden){$('detailsHeading').focus({preventScroll:true});$('contactFields').scrollIntoView({behavior:'smooth',block:'start'});}};
-function syncConsent(){$('lineButton').disabled=submitBusy||!$('consent').checked;$('consentHint').textContent=submitBusy?'正在連接 LINE，請稍候…':$('consent').checked?'下一步在 LINE 確認授權。':'請先勾選同意。';}
+function syncConsent(){$('lineButton').disabled=submitBusy||resuming||!$('consent').checked;$('consentHint').textContent=submitBusy?'正在連接 LINE，請稍候…':$('consent').checked?'下一步在 LINE 確認授權。':'請先勾選同意。';}
 $('consent').onchange=syncConsent;
 $('privacyButton').onclick=()=>showDialog('privacyDialog');
 const random=()=>btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=/g,'');
@@ -231,24 +233,185 @@ async function request(action,data={}){
  catch(e){if(e.name==='AbortError'||e instanceof TypeError)throw new Error('連線暫時中斷，請確認網路後重試。');throw e;}
  finally{clearTimeout(timer);}
 }
+// Only the random, short-lived browser proof is shared between tabs. Never share the draft or LINE ticket.
+const PROOF_PREFIX='youzi.enrollment.proof.v1.',INCOMING=CONTEXT+'.return';
+const proofKey=challenge=>digest('enrollment-return-v1|'+challenge);
+const isToken=value=>typeof value==='string'&&/^[\w-]{43}$/.test(value);
+let volatileReturn=null,leaving=false,resuming=false,refreshAgain=false,returnTimer,navTimer;
+function forgetProof(key){
+ if(!key)return;
+ try{localStorage.removeItem(PROOF_PREFIX+key);}catch{}
+}
+function sharedProof(key){
+ try{
+  const proof=JSON.parse(localStorage.getItem(PROOF_PREFIX+key)||'null');
+  if(proof?.expiresAt>Date.now()&&isToken(proof.verifier))return proof.verifier;
+  forgetProof(key);
+ }catch{}
+ return null;
+}
+function shareProof(p){
+ try{
+  localStorage.setItem(PROOF_PREFIX+p.returnKey,JSON.stringify({verifier:p.verifier,expiresAt:p.proofUntil}));
+  setTimeout(()=>forgetProof(p.returnKey),Math.max(0,p.proofUntil-Date.now()));
+ }catch{} // Storage may be partitioned. The original tab and the manual handoff still work.
+}
+function purgeOldProofs(){
+ try{
+  for(let n=localStorage.length-1;n>=0;n--){
+   const name=localStorage.key(n);
+   if(name?.startsWith(PROOF_PREFIX))sharedProof(name.slice(PROOF_PREFIX.length));
+  }
+ }catch{}
+}
+function cacheReturn(ticket){
+ volatileReturn=ticket?{ticket,expiresAt:Date.now()+600000}:null;
+ try{
+  if(volatileReturn)sessionStorage.setItem(INCOMING,JSON.stringify(volatileReturn));
+  else sessionStorage.removeItem(INCOMING);
+ }catch{}
+}
+function pendingReturn(){
+ let value=volatileReturn;
+ try{value=value||JSON.parse(sessionStorage.getItem(INCOMING)||'null');}catch{}
+ if(value?.expiresAt>Date.now()&&isToken(value.ticket))return value.ticket;
+ cacheReturn(null);return null;
+}
+function unlockNavigation(){
+ leaving=false;clearTimeout(navTimer);submitBusy=false;syncConsent();
+}
+function formKey(value){
+ const normalized={...value,preferFreeTrial:value.preferFreeTrial===true,willingToDiscussPaidTrial:value.willingToDiscussPaidTrial===true};
+ return JSON.stringify(Object.keys(normalized).filter(k=>normalized[k]!==undefined).sort().map(k=>[k,normalized[k]]));
+}
+function currentForm(){
+  const preferFreeTrial=freeTrialRequested();
+  return {courseId:state.course.id,optionId:state.plan.id,date:state.times[0].slice(0,10),time:state.times[0].slice(11),times:state.times,...state.contact,preferFreeTrial,...(preferFreeTrial?{willingToDiscussPaidTrial:paidTrialRequested()}:{})};
+}
+function sameDraft(p){
+ return !!(p?.form&&state.step===3&&state.contact&&formKey(p.form)===formKey(currentForm()));
+}
+function showResume(p){
+ $('resumePanel').hidden=!(sameDraft(p)&&p.verifier&&p.submissionKey&&p.proofUntil>Date.now());
+}
+function finishReceipt(result,proof){
+ if(!result.receiptId)throw new Error('尚未取得收件確認，請重新查詢。');
+ const existing=readContext();
+ // A callback can open in a tab that already has another, independent draft.
+ if(!existing?.form||existing.verifier===proof.verifier){
+  const receipt={verifier:proof.verifier,expiresAt:Math.min(proof.expiresAt,Date.now()+540000)};
+  if(proof.ticket)receipt.ticket=proof.ticket;
+  else {receipt.submitted=true;receipt.submissionKey=proof.submissionKey;}
+  try{saveContext(receipt);}catch{try{sessionStorage.removeItem(CONTEXT);}catch{}}
+ }
+ cacheReturn(null);forgetProof(proof.returnKey);
+ unlockNavigation();$('resumePanel').reset();$('resumePanel').hidden=true;
+ $('review').textContent='';$('returnCode').textContent='';showCompletion(result);
+}
+async function receiveTicket(ticket,p){
+ access('正在完成報名','正在確認 LINE 授權與報名資料，請稍候。');
+ const info=await request('returnInfo',{ticket});
+ const ownKey=p?.verifier?(p.returnKey||await proofKey(await digest(p.verifier))):null;
+ const verifier=ownKey===info.returnKey?p.verifier:sharedProof(info.returnKey);
+ if(verifier&&await proofKey(await digest(verifier))===info.returnKey){
+  let result;
+  try{result=await request('redeem',{ticket,verifier});}
+  catch(e){
+   if(!info.used)throw e;
+   access('報名已送出','教室已收件，暫時無法顯示明細。請稍後重新查詢，不用再報名。');
+   $('retryAccess').hidden=false;$('retryAccess').textContent='重新查詢明細';return true;
+  }
+  finishReceipt(result,{ticket,verifier,returnKey:info.returnKey,expiresAt:info.expiresAt});
+  return true;
+ }
+ if(info.used){
+  cacheReturn(null);
+  access('報名已送出','這份報名已收件，不用重填。請回到原本的報名分頁查看明細。');
+  return true;
+ }
+ access('LINE 已驗證，請回原分頁完成報名','這個瀏覽器找不到原表單。請切回剛才填表的分頁，在「接續碼」欄輸入下方 8 位數字，再按「接續送出」。');
+ $('returnPanel').hidden=false;$('returnCode').textContent=info.code;
+ const time=new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',hourCycle:'h23',hour:'2-digit',minute:'2-digit',second:'2-digit'}).format(new Date(info.expiresAt));
+ $('returnExpiry').textContent='請於台灣時間 '+time+' 前完成，逾時可在原分頁重新連接 LINE。';
+ $('retryAccess').hidden=false;$('retryAccess').textContent='查詢送出結果';
+ returnTimer=setTimeout(()=>{
+  cacheReturn(null);access('接續碼已過期','請回原本填表的分頁查看送出結果。如尚未送出，可在原分頁重新連接 LINE。');
+ },Math.max(0,info.expiresAt-Date.now()));
+ return false;
+}
+async function checkOriginal(code){
+ const p=readContext();
+ if(!sameDraft(p)||!p.verifier||!p.submissionKey||!$('accessPanel').hidden)return;
+ if(code&&p.proofUntil<=Date.now()){$('resumeMessage').textContent='接續時間已過，請重新連接 LINE。';return;}
+ if(resuming){refreshAgain=true;return;}
+ if(submitBusy&&!leaving)return;
+ if(leaving)unlockNavigation();
+ showResume(p);resuming=true;$('resumeSubmit').disabled=true;$('lineButton').disabled=true;
+ try{
+  const result=await request('resume',{verifier:p.verifier,submissionKey:p.submissionKey,...(code?{code}:{})});
+  if(readContext()?.verifier!==p.verifier||!sameDraft(p))return;
+  if(result.receiptId)finishReceipt(result,p);
+  else if(code)$('resumeMessage').textContent='尚未取得收件確認，請確認 LINE 授權後再試。';
+ }catch(e){
+  if(state.step===3){$(code?'resumeMessage':'submitError').textContent=e.message;}
+ }finally{
+  resuming=false;$('resumeSubmit').disabled=false;syncConsent();
+  if(refreshAgain){refreshAgain=false;void checkOriginal();}
+ }
+}
+$('resumePanel').onsubmit=event=>{
+ event.preventDefault();
+ const code=$('resumeCode').value.trim();
+ if(!/^\d{8}$/.test(code)){$('resumeMessage').textContent='請輸入 8 位數字接續碼。';return;}
+ $('resumeMessage').textContent='';void checkOriginal(code);
+};
+// iOS may navigate only the fragment of an already open document.
+function processReturnFragment(){
+ const params=new URLSearchParams(location.hash.slice(1));
+ if(!params.has('enrollmentTicket')&&!params.has('enrollmentError'))return false;
+ window.catalogReady=boot();return true;
+}
+window.addEventListener('hashchange',processReturnFragment);
+function onReturn(){
+ if(processReturnFragment())return;
+ if(leaving)unlockNavigation();
+ if(state.step!==3||document.hidden||!$('accessPanel').hidden)return;
+ const p=readContext();
+ if(p?.ticket||p?.submitted||pendingReturn()){window.catalogReady=boot();return;}
+ void checkOriginal();
+}
+window.addEventListener('pageshow',e=>{if(e.persisted||leaving)onReturn();});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)onReturn();});
+window.addEventListener('storage',e=>{
+ if(e.newValue===null&&e.key===PROOF_PREFIX+readContext()?.returnKey&&!document.hidden)onReturn();
+});
+purgeOldProofs();
 async function prepareLine(){
- if(submitBusy||!$('consent').checked||!state.contact)return null;
+ if(submitBusy||resuming||!$('consent').checked||!state.contact)return null;
  if(!validateTime()){go(2);return null;}
  submitBusy=true;syncConsent();$('submitError').textContent='';
  try{
-  const preferFreeTrial=freeTrialRequested();
-  const form={courseId:state.course.id,optionId:state.plan.id,date:state.times[0].slice(0,10),time:state.times[0].slice(11),times:state.times,...state.contact,preferFreeTrial,...(preferFreeTrial?{willingToDiscussPaidTrial:paidTrialRequested()}:{})};
-  const key=value=>{const normalized={...value,preferFreeTrial:value.preferFreeTrial===true,willingToDiscussPaidTrial:value.willingToDiscussPaidTrial===true};return JSON.stringify(Object.keys(normalized).filter(k=>normalized[k]!==undefined).sort().map(k=>[k,normalized[k]]));};
-  const previous=readContext(),same=previous?.form&&key(previous.form)===key(form);
+  const form=currentForm(),previous=readContext(),same=sameDraft(previous);
   const pending={verifier:random(),submissionKey:same?previous.submissionKey:random(),form,expiresAt:Date.now()+30*60000};
-  saveContext(pending);
-  const result=await request('start',{form,consent:true,consentVersion:CONSENT_VERSION,challenge:await digest(pending.verifier),submissionKey:pending.submissionKey,returnUrl:location.origin+location.pathname});
+  const challenge=await digest(pending.verifier);
+  pending.returnKey=await proofKey(challenge);
+  if(!same||!previous.verifier){forgetProof(previous?.returnKey);saveContext({...pending,verifier:null,returnKey:null});}
+  const result=await request('start',{form,consent:true,consentVersion:CONSENT_VERSION,challenge,submissionKey:pending.submissionKey,returnUrl:location.origin+location.pathname});
   const target=new URL(result.authorizationUrl);if(target.origin!=='https://access.line.me'||target.pathname!=='/oauth2/v2.1/authorize')throw new Error('LINE 連結無效，請重新嘗試。');
+  pending.proofUntil=Date.now()+20*60000;
+  saveContext(pending);shareProof(pending);forgetProof(previous?.returnKey);
+  $('resumePanel').reset();$('resumeMessage').textContent='';
   return target.href;
  }catch(e){$('submitError').textContent=e.message;return null;}
  finally{submitBusy=false;syncConsent();}
 }
-$('lineButton').onclick=async()=>{const url=await prepareLine();if(url){submitBusy=true;syncConsent();location.assign(url);}};
+$('lineButton').onclick=async()=>{
+ const url=await prepareLine();if(!url)return;
+ submitBusy=true;leaving=true;syncConsent();
+ // A browser may keep this document alive while opening LINE outside it.
+ navTimer=setTimeout(()=>{if(leaving&&!document.hidden)onReturn();},8000);
+ try{location.assign(url);}catch{unlockNavigation();$('submitError').textContent='無法開啟 LINE，請重新嘗試。';}
+};
 function showCompletion(r){
  state.step=4;state.contact=null;document.body.dataset.stage='';$('detailsForm').reset();resetTrialPreferences();$('accessPanel').hidden=true;
  for(let n=1;n<=4;n++)$('step'+n).hidden=n!==4;
@@ -267,6 +430,8 @@ function showCompletion(r){
 function resetForm(){Object.assign(state,{step:1,category:'全部',search:'',course:null,plan:null,date:'',times:[],contact:null});$('detailsForm').reset();resetTrialPreferences();$('search').value='';$('dateYear').innerHTML='';$('dateMonth').innerHTML='';$('dateDay').innerHTML='';$('dateError').textContent='';$('timeError').textContent='';$('submitError').textContent='';resetConsent();}
 $('restart').onclick=async()=>{saveContext({expiresAt:Date.now()+30*60000});resetForm();await boot();};
 function access(heading,message,retry=false){
+ $('returnPanel').hidden=true;$('returnCode').textContent='';$('retryAccess').textContent='重新嘗試';
+ $('returnToForm').textContent='返回表單重新確認';
  for(let n=1;n<=4;n++)$('step'+n).hidden=true;
  document.querySelector('.progress').hidden=true;$('bottomBar').hidden=true;$('accessPanel').hidden=false;
  $('accessHeading').textContent=heading;$('accessMessage').textContent=message;$('retryAccess').hidden=!retry;$('returnToForm').hidden=!retry;
@@ -281,28 +446,55 @@ function restoreForm(p){
  state.times=state.times.filter(key=>{const [date,time]=key.split(' ');return slotsFor(date).includes(time);});renderCatalog();go(state.times.length&&(plan.id!=='duo'||f.secondPhone)?3:2);return true;
 }
 async function boot(){
+ unlockNavigation();clearTimeout(returnTimer);$('resumePanel').hidden=true;
  access('正在載入報名表','請稍候…');
  const fragment=new URLSearchParams(location.hash.slice(1)),pending=readContext();
- const ticket=fragment.get('enrollmentTicket')||pending?.ticket,error=fragment.get('enrollmentError');
+ const error=fragment.get('enrollmentError'),incoming=fragment.get('enrollmentTicket');
+ if(error)cacheReturn(null);
+ else if(incoming)cacheReturn(incoming);
+ if(location.hash)history.replaceState(null,'',location.pathname+location.search);
+ const ticket=error?null:(incoming||pendingReturn()||pending?.ticket);
  try{
-  if(ticket&&pending?.verifier){
-   saveContext({...pending,ticket});history.replaceState(null,'',location.pathname+location.search);
-   access('正在完成報名','LINE 授權已返回，正在確認送出結果…');
-   const result=await request('redeem',{ticket,verifier:pending.verifier});
-   saveContext({ticket,verifier:pending.verifier,expiresAt:Math.min(pending.expiresAt,Date.now()+9*60000)});showCompletion(result);return true;
+  if(ticket)return await receiveTicket(ticket,pending);
+  if(!error&&pending?.submitted){
+   const result=await request('resume',{verifier:pending.verifier,submissionKey:pending.submissionKey});
+   finishReceipt(result,pending);return true;
   }
-  if(ticket){history.replaceState(null,'',location.pathname+location.search);throw new Error('請回到原本填寫報名表的瀏覽器完成，或返回表單重新填寫。');}
+  if(error&&pending?.form){
+   forgetProof(pending.returnKey);delete pending.verifier;delete pending.returnKey;delete pending.proofUntil;
+   saveContext(pending);
+  }
+  if(!error&&pending?.form&&pending.verifier&&pending.submissionKey){
+   try{
+    const result=await request('resume',{verifier:pending.verifier,submissionKey:pending.submissionKey});
+    if(result.receiptId){finishReceipt(result,pending);return true;}
+   }catch(e){$('submitError').textContent=e.message;}
+  }
   const status=await request('status');freeTrialCourses.clear();
   for(const course of Array.isArray(status.freeTrialEligibleCourses)?status.freeTrialEligibleCourses:[]){if(Number.isInteger(course?.courseId)&&typeof course.subjectId==='string')freeTrialCourses.set(course.courseId,course);}
-  if(location.hash)history.replaceState(null,'',location.pathname+location.search);
   $('accessPanel').hidden=true;go(1);
   const loaded=await loadCatalog();if(!loaded)return false;
-  if(pending?.form){restoreForm(pending);$('submitError').textContent=error==='cancelled'?'已取消 LINE 授權，報名尚未送出。你可以修改資料或重新綁定。':error?'LINE 授權已逾時，請重新勾選同意並綁定。':'';}
+  if(pending?.form){
+   restoreForm(pending);showResume(pending);
+   if(error)$('submitError').textContent=error==='cancelled'?'已取消 LINE 授權，報名尚未送出。你可以修改資料或重新綁定。':'LINE 授權已逾時，請重新勾選同意並綁定。';
+  }else if(error){
+   access('LINE 授權未完成','請回到原本填表的分頁，重新勾選同意並連接 LINE。');
+   $('returnToForm').hidden=false;$('returnToForm').textContent='開啟報名表';
+  }
   return true;
- }catch(e){access('尚未完成報名',e.message,true);return false;}
+ }catch(e){
+  access(ticket||pending?.submitted?'暫時無法確認報名結果':'無法載入報名表',e.message,true);
+  if(ticket||pending?.submitted)$('retryAccess').textContent='重新查詢';
+  return false;
+ }
 }
 $('retryAccess').onclick=()=>{window.catalogReady=boot();};
-$('returnToForm').onclick=()=>{const p=readContext();if(p){delete p.ticket;delete p.verifier;saveContext(p);}history.replaceState(null,'',location.pathname+location.search);window.catalogReady=boot();};
+$('returnToForm').onclick=()=>{
+ const p=readContext();cacheReturn(null);
+ if(p?.form){delete p.ticket;saveContext(p);}
+ else{try{sessionStorage.removeItem(CONTEXT);}catch{}}
+ history.replaceState(null,'',location.pathname+location.search);window.catalogReady=boot();
+};
 async function loadCatalog(){
   catalogLoaded=false;renderCatalog();$('nextButton').disabled=true;
   const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),15000);
@@ -312,7 +504,7 @@ async function loadCatalog(){
     const rows=data.courses.filter(c=>c.subjectId&&c.name&&Array.isArray(c.options)&&c.options.length);
     if(!rows.length)throw new Error('empty catalog');
     courses.splice(0,courses.length,...rows.map(c=>({...c,image:new URL(c.image,assetBase).href})));catalogLoaded=true;renderCatalog();updateSummary();return true;
-  }catch(error){$('courseCount').textContent='暫時無法載入課程';$('courseGrid').innerHTML='<div class="empty-results"><p>課程清單暫時無法讀取，請重新載入後選課。</p><button type="button" class="secondary" id="retryCatalog">重新載入</button></div>';$('retryCatalog').onclick=loadCatalog;return false;}
+  }catch(error){$('courseCount').textContent='暫時無法載入課程';$('courseGrid').innerHTML='<div class="empty-results"><p>課程清單暫時無法讀取，請重新載入後選課。</p><button type="button" class="secondary" id="retryCatalog">重新載入</button></div>';$('retryCatalog').onclick=()=>{window.catalogReady=boot();};return false;}
   finally{clearTimeout(timeout);}
 }
 renderCatalog();updateSummary();

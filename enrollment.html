@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#244b3c"><meta name="robots" content="noindex,nofollow">
 <title>柚子樂器｜課程報名</title><meta name="description" content="選擇課程、希望上課的時間，填寫資料並確認報名。">
-<link rel="icon" href="enrollment-assets/assets/logo.png"><link rel="stylesheet" href="enrollment-assets/style.css?v=20261216-align-cards">
+<link rel="icon" href="enrollment-assets/assets/logo.png"><link rel="stylesheet" href="enrollment-assets/style.css?v=20261219-line-return-1">
 <style>
 .site-header .brand { min-height:44px; color:inherit; }
 .brand .home-hint { font-size:13px; font-weight:500; color:#37654f; text-decoration:underline; text-underline-offset:3px; }
@@ -13,7 +13,10 @@
 <body>
 <header class="site-header"><a class="brand" href="https://www.mingtinghuang.com/"><img src="enrollment-assets/assets/logo.png" alt="" width="42" height="48"><span>柚子樂器</span><span class="home-hint">回到首頁</span></a><h1>課程報名</h1></header>
 <main>
-<section id="accessPanel" class="panel narrow access-panel"><h2 id="accessHeading">正在載入報名表</h2><p id="accessMessage" role="status">請稍候…</p><button type="button" class="secondary" id="retryAccess" hidden>重新嘗試</button><button type="button" class="text-button" id="returnToForm" hidden>返回表單重新確認</button></section>
+<section id="accessPanel" class="panel narrow access-panel"><h2 id="accessHeading">正在載入報名表</h2><p id="accessMessage" role="status">請稍候…</p><div id="returnPanel" class="resume-box" hidden>
+<strong id="returnCode" aria-label="報名接續碼"></strong>
+<p id="returnExpiry"></p><p>請勿把接續碼傳給任何人。教室不會向你索取接續碼。</p></div>
+<button type="button" class="secondary" id="retryAccess" hidden>重新嘗試</button><button type="button" class="text-button" id="returnToForm" hidden>返回表單重新確認</button></section>
 <nav class="progress" aria-label="報名步驟" hidden>
 <button type="button" data-step="1" aria-current="step"><span>1</span>選課程</button><i></i>
 <button type="button" data-step="2" disabled><span>2</span>時間與資料</button><i></i>
@@ -65,6 +68,12 @@
 <h2 id="confirmHeading" tabindex="-1">同意並綁定 LINE</h2>
 <div id="lineSummary" class="line-summary"></div>
 <p class="line-explanation">為了讓教室能透過 LINE 聯絡你，請加入「柚子樂器」官方好友。你選的是希望時段，我們會先和你討論，雙方確認後才會正式排課。</p>
+<form id="resumePanel" class="resume-box" hidden>
+<label for="resumeCode">在其他瀏覽器看到接續碼了嗎？</label>
+<p>輸入 LINE 授權後網頁顯示的 8 位數字，即可送出這份報名。</p>
+<div class="resume-row"><input type="text" id="resumeCode" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="8 位接續碼" required pattern="[0-9]{8}"><button class="primary" type="submit" id="resumeSubmit">接續送出</button></div>
+<p role="status" id="resumeMessage"></p>
+</form>
 <section class="line-consent" aria-label="LINE 綁定同意">
 <label class="consent-check"><input type="checkbox" id="consent"><span>我同意將本次報名資料與我的 LINE 帳號綁定，供柚子樂器聯絡與安排課程。</span></label>
 <button type="button" class="line-button" id="lineButton" disabled>同意並前往 LINE <span aria-hidden="true">↗</span></button>
@@ -86,6 +95,6 @@
 <button type="button" class="primary full" id="chooseCourse">下一步：選時間 <span aria-hidden="true">→</span></button></div>
 </dialog>
 <dialog id="dateLimitDialog" class="info-dialog" aria-labelledby="dateLimitTitle"><h2 id="dateLimitTitle">這個日期還太遠囉</h2><p id="dateLimitMessage"></p><button type="button" class="primary full" data-close="dateLimitDialog">重新選擇日期</button></dialog>
-<dialog id="privacyDialog" class="info-dialog" aria-labelledby="privacyTitle"><button type="button" class="close-dialog icon-button" data-close="privacyDialog" aria-label="關閉資料使用說明">×</button><h2 id="privacyTitle">資料使用說明</h2><p>姓名、行動電話、Email、課程、希望上課的時間、免費試上及付費試上偏好與其他需求，以及授權取得的 LINE 帳號識別資料，會提供柚子樂器處理報名、聯絡與排課。</p><p>勾選同意後，系統會暫存這份資料並帶你前往 LINE。成功授權並返回此頁後，才會正式送至教室後台；取消授權時，報名尚未完成。</p><p>授權期間，這個瀏覽器分頁會暫存填寫內容，方便取消後返回修改。完成後清除暫存內容；需要修改已送出的資料時，請聯絡教室。</p><button type="button" class="primary full" data-close="privacyDialog">我知道了</button></dialog>
-<script src="enrollment-assets/app.js?v=20261121-trial-label"></script>
+<dialog id="privacyDialog" class="info-dialog" aria-labelledby="privacyTitle"><button type="button" class="close-dialog icon-button" data-close="privacyDialog" aria-label="關閉資料使用說明">×</button><h2 id="privacyTitle">資料使用說明</h2><p>姓名、行動電話、Email、課程、希望上課的時間、免費試上及付費試上偏好與其他需求，以及授權取得的 LINE 帳號識別資料，會提供柚子樂器處理報名、聯絡與排課。</p><p>勾選同意後，系統會暫存這份資料並帶你前往 LINE。成功授權並返回此頁後，才會正式送至教室後台；取消授權時，報名尚未完成。</p><p>這個分頁會暫存填寫內容，方便取消後返回修改。同一瀏覽器會短暫保留隨機驗證碼，讓 LINE 在新分頁開啟時也能完成報名。完成後清除暫存內容；需要修改已送出的資料時，請聯絡教室。</p><button type="button" class="primary full" data-close="privacyDialog">我知道了</button></dialog>
+<script src="enrollment-assets/app.js?v=20261219-line-return-1"></script>
 </body></html>

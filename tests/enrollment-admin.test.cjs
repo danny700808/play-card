@@ -56,7 +56,7 @@ test('room recommendation respects subject, teacher changes, drafts and manual o
 
 test('native form loads all course image assets from its own asset directory and private data collections are not client allowlisted',()=>{
  const html=fs.readFileSync('enrollment.html','utf8'),js=fs.readFileSync('enrollment-assets/app.js','utf8');
- assert.match(html,/src="enrollment-assets\/app.js\?v=20261121-trial-label"/);assert.match(js,/document.currentScript/);assert(!html.includes('lineDialog'));assert.match(html,/id="accessPanel"/);
+ assert.match(html,/src="enrollment-assets\/app.js\?v=20261219-line-return-1"/);assert.match(js,/document.currentScript/);assert(!html.includes('lineDialog'));assert.match(html,/id="accessPanel"/);
  for(let n=1;n<=23;n++)assert(fs.existsSync('enrollment-assets/assets/course-'+String(n).padStart(2,'0')+'.jpg'));
  const rules=fs.readFileSync('firestore.rules','utf8');assert(!/onlineEnrollment/.test(rules));assert.match(rules,/match \/\{document=\*\*\} \{\s+allow read, write: if false;/);
  const routes=require('../internal-workspace-routes');assert.deepEqual(routes.pageContext('/enrollment-admin.html','','').map(n=>n.id),['root','enrollment','online-enrollment']);
@@ -68,7 +68,12 @@ test('completion distinguishes verified LINE identity from formal enrollment for
   const dom=new JSDOM(fs.readFileSync('enrollment.html','utf8'),{url:'https://danny700808.github.io/play-card/enrollment.html#enrollmentTicket='+ 'g'.repeat(43),runScripts:'outside-only'}),w=dom.window,d=w.document;
   w.scrollTo=()=>{};w.HTMLElement.prototype.scrollIntoView=()=>{};
   w.sessionStorage.setItem('youzi.enrollment.pending.v1',JSON.stringify({verifier:'v'.repeat(43),expiresAt:Date.now()+600000}));
-  w.fetch=async(url,options)=>{assert.equal(JSON.parse(options.body).action,'redeem');return {ok:true,json:async()=>({ok:true,receiptId:'enr-test',courseName:'鋼琴',optionName:'單人班',price:2800,lessons:4,date:'2026-11-26',time:'13:30',name:'測試',lineFriendFlag:friend,preferFreeTrial:friend,...(friend?{willingToDiscussPaidTrial:true}:{})})};};
+  const {webcrypto,createHash}=require('node:crypto'),hash=v=>createHash('sha256').update(v).digest('hex');
+  w.TextEncoder=TextEncoder;Object.defineProperty(w.crypto,'subtle',{value:webcrypto.subtle});
+  w.fetch=async(url,options)=>{
+   const {action,ticket}=JSON.parse(options.body);assert.equal(ticket,'g'.repeat(43));
+   if(action==='returnInfo')return {ok:true,json:async()=>({ok:true,returnKey:hash('enrollment-return-v1|'+hash('v'.repeat(43))),expiresAt:Date.now()+600000,code:'12345678',used:false})};
+   assert.equal(action,'redeem');return {ok:true,json:async()=>({ok:true,receiptId:'enr-test',courseName:'鋼琴',optionName:'單人班',price:2800,lessons:4,date:'2026-11-26',time:'13:30',name:'測試',lineFriendFlag:friend,preferFreeTrial:friend,...(friend?{willingToDiscussPaidTrial:true}:{})})};};
   w.eval(fs.readFileSync('enrollment-assets/app.js','utf8'));assert.equal(await w.catalogReady,true);
   assert.doesNotMatch(d.getElementById('step4').textContent,/報名編號|enr-test/);assert.equal(d.getElementById('step4').hidden,false);assert.match(d.querySelector('.success-badge').textContent,/LINE 身分已確認/);assert(!d.querySelector('.success-badge').textContent.includes('已綁定'));
   assert.match(d.getElementById('successMessage').textContent,/課程尚未排定/);if(!friend)assert.match(d.getElementById('successMessage').textContent,/加入官方 LINE/);
@@ -204,4 +209,43 @@ test('ignore and restore remove and return the draft in the pending inbox',async
  $('restoreRecord').click();await settle();
  $('statusFilter').value='pending';$('statusFilter').dispatchEvent(new w.Event('change'));await settle();
  assert($('records').querySelector('[data-open]'));assert(!calls.some(c=>['message','confirmSchedule'].includes(c.action)));w.close();
+});
+
+test('a LINE return to a new tab matches only its own proof, survives an interrupted response and removes the proof',async()=>{
+ const {webcrypto,createHash}=require('node:crypto'),hash=v=>createHash('sha256').update(v).digest('hex');
+ const verifier='p'.repeat(43),ticket='q'.repeat(43),returnKey=hash('enrollment-return-v1|'+hash(verifier));
+ const prefix='youzi.enrollment.proof.v1.',url='https://danny700808.github.io/play-card/enrollment.html#enrollmentTicket='+ticket;
+ for(const mode of ['same-browser','isolated','already-used']){
+  const w=new JSDOM(fs.readFileSync('enrollment.html','utf8'),{url,runScripts:'outside-only'}).window;
+  try{
+   const d=w.document,expiresAt=Date.now()+590000,actions=[];
+   w.scrollTo=()=>{};w.TextEncoder=TextEncoder;Object.defineProperty(w.crypto,'subtle',{value:webcrypto.subtle});
+   w.localStorage.setItem(prefix+'other',JSON.stringify({verifier:'z'.repeat(43),expiresAt}));
+   if(mode==='same-browser')w.localStorage.setItem(prefix+returnKey,JSON.stringify({verifier,expiresAt}));
+   let offline=true;
+   w.fetch=async(url,options)=>{
+    const args=JSON.parse(options.body);actions.push(args.action);
+    assert.equal(args.ticket,ticket);
+    if(args.action==='returnInfo')return {ok:true,json:async()=>({ok:true,returnKey,expiresAt,code:'03710582',used:mode==='already-used'})};
+    assert.equal(args.action,'redeem');assert.equal(args.verifier,verifier);
+    if(offline){offline=false;throw Error('network error');}
+    return {ok:true,json:async()=>({ok:true,receiptId:'enr-fixture',courseName:'鋼琴',name:'範例',optionName:'單人班',date:'2026-12-29',time:'14:00',lessons:4,price:2800,lineFriendFlag:true})};
+   };
+   w.eval(fs.readFileSync('enrollment-assets/app.js','utf8'));await w.catalogReady;
+   assert.equal(w.location.hash,'');
+   if(mode==='same-browser'){
+    assert.equal(d.getElementById('retryAccess').hidden,false);
+    d.getElementById('retryAccess').click();assert(await w.catalogReady);
+    assert.equal(d.getElementById('step4').hidden,false);
+    assert.deepEqual(actions,['returnInfo','redeem','returnInfo','redeem']);
+    assert.equal(w.localStorage.getItem(prefix+returnKey),null);
+   }else{
+    assert.deepEqual(actions,['returnInfo']);
+    assert.equal(d.getElementById('returnCode').textContent,mode==='isolated'?'03710582':'');
+    if(mode==='already-used')assert.equal(d.getElementById('accessHeading').textContent,'報名已送出');
+    assert.equal(d.getElementById('step4').hidden,true);
+   }
+   assert(w.localStorage.getItem(prefix+'other'));
+  }finally{w.close();}
+ }
 });

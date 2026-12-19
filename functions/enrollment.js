@@ -25,6 +25,9 @@ const formKey=v=>JSON.stringify(Object.keys(v).sort().map(k=>[k,v[k]]));
 // Only for submission deduplication: an old form with no preference is equivalent to unchecked.
 const submissionFormKey=v=>formKey({...v,preferFreeTrial:v.preferFreeTrial??false,willingToDiscussPaidTrial:v.willingToDiscussPaidTrial??false});
 const token=v=>/^[\w-]{43}$/.test(clean(v)),id=v=>/^[a-zA-Z0-9_-]{1,130}$/.test(clean(v));
+const returnToken=v=>typeof v==='string'&&v.length===43&&token(v);
+// The opaque grant document ID is the hash of a random ticket. Never persist the ticket or the short code.
+const returnCode=grantId=>String(parseInt(hash('enrollment-code-v1|'+grantId).slice(0,12),16)%100000000).padStart(8,'0');
 const fail=(message,code='failed-precondition')=>{throw new HttpsError(code,message);};
 const dayKey=t=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(t));
 function dateValid(date,time,now){
@@ -116,10 +119,54 @@ function createEnrollmentService({db,catalog,scheduler,now=Date.now,stamp=()=>Da
   }
  }
  function receipt(r,key){return {receiptId:key,courseName:r.form.courseName,optionName:r.form.optionName,price:r.form.price,lessons:r.form.lessons,date:r.form.date,time:r.form.time,...(r.form.times?{times:r.form.times}:{}),...(typeof r.form.preferFreeTrial==='boolean'?{preferFreeTrial:r.form.preferFreeTrial}:{}),...(typeof r.form.willingToDiscussPaidTrial==='boolean'?{willingToDiscussPaidTrial:r.form.willingToDiscussPaidTrial}:{}),name:r.form.name,secondName:r.form.secondName,lineDisplayName:r.line.lineDisplayName,lineFriendFlag:r.line.lineFriendFlag,officialLineUrl:OFFICIAL_LINE};}
+ function assertReturnGrant(grant){
+  if(!grant||!['verified','used'].includes(grant.status)||!(grant.expiresAt>now()))fail('LINE 授權已失效，請回到原報名表重新綁定 LINE。');
+ }
+ async function returnInfo(d){
+  if(!returnToken(d.ticket))fail('LINE 返回連結無效，請重新綁定 LINE。','invalid-argument');
+  const grantId=hash(d.ticket),grant=await row('grants',grantId);
+  assertReturnGrant(grant);
+  return {returnKey:hash('enrollment-return-v1|'+grant.challenge),expiresAt:grant.expiresAt,code:returnCode(grantId),used:grant.status==='used'};
+ }
+ async function verifyReturnCode(challenge,grantId,code){
+  const ref=col('limits').doc(hash('enrollment-code-attempts-v1|'+challenge));
+  const result=await db.runTransaction(async tx=>{
+   const previous=(await tx.get(ref)).data();
+   const count=previous?.until>now()?previous.count:0;
+   if(count>=5)return 'blocked';
+   if(crypto.timingSafeEqual(Buffer.from(code),Buffer.from(returnCode(grantId))))return 'valid';
+   const until=count?previous.until:now()+3600000;
+   tx.set(ref,{count:count+1,until,expiresAt:now()+86400000});
+   return count===4?'blocked':'invalid';
+  });
+  // Reject only after the failed-attempt counter has committed.
+  if(result==='blocked')fail('接續碼輸入錯誤已達 5 次，請重新綁定 LINE。','resource-exhausted');
+  if(result!=='valid')fail('接續碼不符，請確認 LINE 返回頁面上的 8 位數字。');
+ }
+ async function resume(d){
+  if(!returnToken(d.verifier)||!returnToken(d.submissionKey))fail('請回到原本填寫報名表的分頁。','invalid-argument');
+  const hasCode=d.code!==undefined;
+  if(hasCode&&(typeof d.code!=='string'||!/^\d{8}$/.test(d.code)))fail('請輸入 8 位數字接續碼。','invalid-argument');
+  const challenge=hash(d.verifier);
+  // One independent verifier per authorization. Fail closed if the proof is ambiguous.
+  const {docs}=await col('grants').where('challenge','==',challenge).limit(2).get();
+  if(!docs.length&&!hasCode)return {pending:true};
+  const grant=docs[0]?.data();
+  if(docs.length!==1||grant.challenge!==challenge||grant.submissionKey!==d.submissionKey)fail('找不到對應的 LINE 授權，請確認使用原本填表的分頁。');
+  assertReturnGrant(grant);
+  if(!hasCode){
+   // Refreshing the original tab can only retrieve an already committed receipt.
+   if(grant.status!=='used')return {pending:true};
+  }else await verifyReturnCode(challenge,docs[0].id,d.code);
+  return redeemGrant(docs[0].ref,grant,challenge);
+ }
  async function redeem(d){
   if(!token(d.ticket)||!token(d.verifier))fail('請回原本填寫的瀏覽器完成 LINE 綁定。');
   const ref=col('grants').doc(hash(d.ticket)),t=(await ref.get()).data();
-  if(!t||t.challenge!==hash(d.verifier)||t.expiresAt<=now())fail('請回原本填寫的瀏覽器，或重新綁定 LINE。');
+  return redeemGrant(ref,t,hash(d.verifier));
+ }
+ async function redeemGrant(ref,t,challenge){
+  if(!t||t.challenge!==challenge||t.expiresAt<=now())fail('請回原本填寫的瀏覽器，或重新綁定 LINE。');
   if(t.status==='used'){const r=await row('records',t.receiptId);if(r)return receipt(r,t.receiptId);fail('找不到報名資料。');}
   if(t.status!=='verified')fail('LINE 驗證尚未完成。');
   const f=await form(t.form,true);
@@ -127,7 +174,7 @@ function createEnrollmentService({db,catalog,scheduler,now=Date.now,stamp=()=>Da
   const key='enr-'+hash((t.inviteId||'direct')+'|'+t.submissionKey).slice(0,32),recordRef=col('records').doc(key);
   return db.runTransaction(async tx=>{
    const g=(await tx.get(ref)).data(),ir=t.inviteId?col('invites').doc(t.inviteId):null,i=ir?(await tx.get(ir)).data():null,existing=(await tx.get(recordRef)).data();
-   if(!g||g.challenge!==hash(d.verifier)||g.expiresAt<=now())fail('LINE 驗證已失效。');
+   if(!g||g.challenge!==challenge||g.submissionKey!==t.submissionKey||g.expiresAt<=now())fail('LINE 驗證已失效。');
    if(g.status==='used'&&existing)return receipt(existing,key);
    if(g.status!=='verified'||(ir&&!activeInvite(i)))fail('LINE 驗證或報名連結已失效，請重新操作。');
    if(existing&&(existing.line.lineUserId!==g.profile.lineUserId||submissionFormKey(existing.form)!==submissionFormKey(g.form)))fail('這份報名已經送出，請重新開始另一份報名。');
@@ -142,9 +189,11 @@ function createEnrollmentService({db,catalog,scheduler,now=Date.now,stamp=()=>Da
   });
  }
  async function publicApi(d,req){
-  if(d.action==='status')return {consentVersion:CONSENT_VERSION,officialLineUrl:OFFICIAL_LINE,supportsFreeTrialPreference:true,freeTrialEligibleCourses:FREE_TRIAL_COURSES};
+  if(d.action==='status')return {consentVersion:CONSENT_VERSION,officialLineUrl:OFFICIAL_LINE,supportsFreeTrialPreference:true,supportsEnrollmentReturn:true,freeTrialEligibleCourses:FREE_TRIAL_COURSES};
   if(d.action==='inviteStatus'){const i=await invite(d.invite);return {label:i.row.label||'課程報名',consentVersion:CONSENT_VERSION,officialLineUrl:OFFICIAL_LINE};}
   if(d.action==='start')return start(d,req);
+  if(d.action==='returnInfo')return returnInfo(d);
+  if(d.action==='resume')return resume(d);
   if(d.action==='redeem')return redeem(d);
   fail('不支援的操作。','invalid-argument');
  }
