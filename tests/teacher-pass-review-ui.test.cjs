@@ -140,6 +140,22 @@ test('a returned stamp requires an explicit teacher decision and a partial payme
   await g.review.open(row);assert.equal(g.find('[data-pr=apply]'),null);
 });
 
+test('regular teacher trial puts a read-only pass immediately between the name and binding',async()=>{
+  const f=fixture();
+  const read=f.state.api;
+  f.state.api=async payload=>({...await read(payload),readOnly:true,reminders:false});
+  await f.review.refresh();
+  const button=f.find('[data-pass-review]');
+  assert.equal(button.previousElementSibling.tagName,'STRONG');
+  assert.equal(button.nextElementSibling.dataset.studentAction,'s');
+  assert.match(button.textContent,/核對課表唯讀試用/);
+  assert.equal(f.review.remind([row]),false);
+  button.click();await tick();
+  assert.ok(f.find('[data-pr=finish]').disabled);
+  assert.equal(f.find('[data-pr=invite]'),null);
+  assert.deepEqual(f.state.calls.map(r=>r.action),['list','detail']);
+});
+
 test('the manager phone preview can open the real pass and fee form with only list and detail reads', async()=>{
   const f=fixture();
   f.state.account='readonly-preview';

@@ -147,9 +147,10 @@
         btn.onpointerenter = e => {if(e.pointerType==='mouse')intend(btn,id);};
         btn.onpointerleave = () => global.clearTimeout(warmTimer);
         if(roster.length===1 && document.getElementById('rosterSearch')?.value.trim() && !modal.open)intend(btn,id);
+        const caption = locked() ? '唯讀試用' : label(row);
         btn.dataset.status = row?.status || '';
-        btn.innerHTML = '<span>核對課表</span><small>' + esc(label(row)) + ' ›</small>';
-        btn.setAttribute('aria-label', student.name + '，核對課表，' + label(row));
+        btn.innerHTML = '<span>核對課表</span><small>' + esc(caption) + ' ›</small>';
+        btn.setAttribute('aria-label', student.name + '，核對課表，' + caption);
         binding.dataset.reviewLocked = row?.canInvite === false ? 'yes' : 'no';
       });
     }
@@ -370,7 +371,7 @@
       const form = find('form');
       if (locked()) {
         form.querySelectorAll('input,textarea,button[type="submit"]').forEach(el => el.disabled = true);
-        find('.pr-summary').insertAdjacentHTML('afterend','<p class="pr-info">唯讀預覽，請由授課老師登入後送出。</p>');
+        find('.pr-summary').insertAdjacentHTML('afterend','<p class="pr-info">目前為唯讀試用，無法送出補登申請。</p>');
       }
       form.onsubmit = event => {
         event.preventDefault();

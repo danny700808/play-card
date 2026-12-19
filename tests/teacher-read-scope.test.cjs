@@ -28,7 +28,12 @@ test('teacher homepage opts into scoped profiles and returns only own lessons',a
  c.withTeacherLessonPlanLabels=async()=>{throw Error('Teacher entry must not project historical tuition periods');};
  const result=await c.teacherPortalData({weekStart:'2026-09-07',scheduleDays:1});
  assert.equal(result.inactivityEnabled,undefined,'dormant tracking must not request a popup');
- assert.equal(result.passReviewEnabled,undefined,'staged campaign must not interrupt teachers');
+ assert.equal(result.passReviewEnabled,true,'regular teacher sees the review beside each name');
+ assert.equal(result.passReviewReadOnly,true,'the trial must not enable writes or reminders');
+ const delegated=[];
+ c.passReviewService=()=>({teacher:(data,session,readOnly)=>delegated.push([session.teacherId,data.action,readOnly])});
+ for (const action of ['list','detail','finish']) await c.teacherPortalData({passReview:true,action,readOnly:false});
+ assert.deepEqual(delegated,[['t','list',true],['t','detail',true],['t','finish',true]]);
  c.mobilePreviewContext.current=()=>({role:'teacher'});
  const preview=await c.teacherPortalData({weekStart:'2026-09-07',scheduleDays:1});
  assert.equal(preview.passReviewReadOnly,true);

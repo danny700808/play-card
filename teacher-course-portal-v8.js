@@ -303,7 +303,10 @@
 
   function mergeData(next) {
     data = Object.assign({}, data, next || {});
-    if (next?.week && Array.isArray(next.roster)) data.passReviewEnabled = next.passReviewEnabled === true;
+    if (next?.week && Array.isArray(next.roster)) {
+      data.passReviewEnabled = next.passReviewEnabled === true;
+      data.passReviewReadOnly = next.passReviewReadOnly === true;
+    }
     ['rooms','subjects','events','roster','payroll','adjustments'].forEach((key) => {
       if (!Array.isArray(data[key])) data[key] = [];
     });

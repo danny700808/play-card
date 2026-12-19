@@ -40,22 +40,40 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright'), assert=re
       if(q.action==='cancel'){window.cancelled=q;window.invites=[];return {data:{ok:true}};}
       throw Error('unexpected write');
     }
-    if(name.startsWith('coursePortalTeacherData')) return {data:{teacher:{id:'t',name:'示範老師'},roster:[{id:'student',name:'測試同學',subjectIds:['s']}],lessons:[],events:[],irregularCourses:[],stoppedCourses:[],subjects:[],rooms:[],weekStart:q.weekStart}};
+    if(q.passReview){
+      const row={studentId:'student',studentName:'測試生',status:'open',canInvite:false,bound:true,version:0,requests:[]};
+      const read={enabled:true,readOnly:true,reminders:false};
+      if(q.action==='list')return {data:{...read,rows:[row]}};
+      if(q.action==='detail')return {data:{...read,row,history:{lessons:[],periods:[]}}};
+      throw Error('unexpected review write');
+    }
+    if(name.startsWith('coursePortalTeacherData')) return {data:{teacher:{id:'t',name:'示範老師'},passReviewEnabled:true,passReviewReadOnly:true,roster:[{id:'student',name:'測試生',subjectIds:['s']}],lessons:[],events:[],irregularCourses:[{studentIds:['student']}],stoppedCourses:[],subjects:[],rooms:[],weekStart:q.weekStart}};
     return {data:{}};
   }})})};
  });
  await page.goto('https://portal.test/teacher-course-portal.html?tab=students');
  const binding=page.locator('[data-student-action]');
  await binding.getByText('3/3',{exact:false}).waitFor();
- const widths=[320,360,375,390,400,430,520,521,768,1200];
+ const widths=[320,360,375,390,393,400,430,459,460,520,521,620,621,768,1200];
  const shot=async name=>{if(process.env.SHOTS) await page.screenshot({path:path.join(process.env.SHOTS,name+'.png')})};
  for(const width of widths){
    await page.setViewportSize({width,height:760});
    const overflow=await page.evaluate(()=>[...document.querySelectorAll('.teacher-roster-row,.teacher-roster-row .btn')].filter(n=>n.scrollWidth>n.clientWidth+1||n.getBoundingClientRect().right>innerWidth).map(n=>n.innerText));
    if([320,390,400].includes(width))await shot('list-'+width);
    assert.deepEqual(overflow,[],String(width));
+   const rects=await page.locator('.teacher-roster-row').evaluate(r=>
+     ['.roster-person','.roster-irregular','[data-pass-review]','[data-student-action]','.teacher-roster-actions']
+       .map(s=>{const n=r.querySelector(s),{left,right,top,bottom}=n.getBoundingClientRect();return {left,right,top,bottom,end:left+n.scrollWidth};}));
+   const [name,note,review,access,others]=rects;
+   assert.ok(name.end<=review.left && note.end<=review.left && review.right<=access.left && access.right<=others.left,
+     'name / review / binding overlap '+width+' '+JSON.stringify(rects));
+   assert.ok(Math.max(name.top,review.top,access.top,others.top)<Math.min(name.bottom,review.bottom,access.bottom,others.bottom),
+     'review and binding must stay beside the name at '+width);
  }
  await page.setViewportSize({width:360,height:740});
+ await page.locator('[data-pass-review]').click();
+ await page.locator('.pr-dialog[open] .pr-warn').waitFor();
+ await page.locator('.pr-dialog [data-pr=close]').first().click();
  await binding.click();
  await page.locator('.binding-row').first().waitFor();
  assert.equal(await page.locator('.binding-row').count(),3);
@@ -125,6 +143,6 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright'), assert=re
  await binding.waitFor();
  assert.equal(await page.locator('.yc-term').count(),0);
  assert.deepEqual(errors,[]);
- console.log('Teacher mobile: roster fits 10 widths, 3 distinct accounts, confirmation, shared read-only tuition and attendance, subject, date and return passed.');
+ console.log('Teacher mobile: inline roster fits '+widths.length+' widths, 3 distinct accounts, confirmation, shared read-only tuition and attendance, subject, date and return passed.');
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1})

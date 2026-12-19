@@ -5650,7 +5650,12 @@ function passReviewService(){
 }
 async function teacherPortalData(data) {
   const session = await requireSession(data, ['teacher']);
-  if (data.passReview === true) return passReviewService().teacher(data,session,Boolean(mobilePreviewContext.current()));
+  if (data.passReview === true) {
+    // The normal roster can show the same scoped, read-only pass as the
+    // manager's phone preview before reminders and writes are turned on.
+    const readOnly = Boolean(mobilePreviewContext.current()) || !passReviewActive();
+    return passReviewService().teacher(data,session,readOnly);
+  }
   if (data.inactivity === true) return teacherInactivityReview(data,session);
   if (data.studentBindings === true) {
     // Rebuild scope on the server. An old week or a client-supplied ID cannot grant write access.
@@ -5771,10 +5776,8 @@ async function teacherPortalData(data) {
     ...followupState
   };
   if (require('./teacherInactivity').policy.prompts && !mobilePreviewContext.current()) result.inactivityEnabled=true;
-  if (mobilePreviewContext.current()) {
-    result.passReviewEnabled=true;
-    result.passReviewReadOnly=true;
-  } else if (passReviewActive()) result.passReviewEnabled=true;
+  result.passReviewEnabled=true;
+  result.passReviewReadOnly=Boolean(mobilePreviewContext.current()) || !passReviewActive();
   if (includePayroll) {
     const approvedCancellations = cancellationRows.filter((row) => clean(row.status) === 'approved');
     result.payroll = mergeTeacherPayrollRows(
