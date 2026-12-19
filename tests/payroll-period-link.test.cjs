@@ -42,3 +42,62 @@ test('explicitly revised zero-tuition plans retain fixed teacher pay and single-
  free.planSnapshot.splitType='none';free.planSnapshot.splitValue=0;
  assert.equal(api.payrollWithCurrentPeriods([{...row,teacherPayAdjustment:420}],[free])[0].teacherAmount,420);
 });
+
+const group = {teacherId:'teacher', studentIds:['pair'], subjectId:'guitar', date:'2026-12-19'};
+const soloLesson = {memberId:'one', memberName:'甲同學', amount:700, originalAmount:900};
+function payForLesson(course, single = null, extra = {}) {
+  const event = {...group, soloLesson:single, ...extra};
+  const payroll = api.attendancePayrollCalculation(event, [{studentId:'pair', period:course, lessonUnits:1}], group.date);
+  return {...group, ...payroll};
+}
+test('one shared four-lesson period has three regular payroll entries and one final solo price, including on recalculation', () => {
+  const course = period('term','pair',3600);
+  const attendance = [payForLesson(course), payForLesson(course), payForLesson(course), payForLesson(course, soloLesson)];
+  const updated = {...course, expectedAmount:3400, soloBaseExpectedAmount:3600, soloLessons:[soloLesson]};
+  for (const rows of [attendance, api.payrollWithCurrentPeriods(attendance,[updated])]) {
+    assert.deepEqual(rows.map(r => r.lessonPrice), [900,900,900,700]);
+    assert.deepEqual(rows.map(r => r.teacherAmount), [540,540,540,420]);
+    assert.equal(rows.reduce((sum,r) => sum + r.schoolShare,0),1360);
+    assert.equal(rows.reduce((sum,r) => sum + r.collectedAmount,0),0);
+    assert.equal(rows[3].soloLesson.memberName,'甲同學');
+    assert.equal(rows[3].payrollCalculation.inputs.soloLesson.amount,700);
+    assert.equal(rows[3].payrollCalculation.students.length,1);
+    assert.equal(rows[3].payrollCalculation.students[0].outputs.teacherPayLessonPrice,700);
+  }
+  // A normal sign-in after cancellation must clear the prior solo flag in merge writes.
+  const normal = payForLesson(updated);
+  assert.equal(normal.soloLesson,null);
+  assert.equal(normal.payrollCalculation.inputs.soloLesson,null);
+  assert.equal(normal.teacherAmount,540);
+  const changed = {...updated,planSnapshot:{...updated.planSnapshot,splitValue:70}};
+  const archived = {...attendance[3],soloLesson:undefined};
+  assert.equal(api.payrollWithCurrentPeriods([archived],[changed])[0].teacherAmount,490);
+});
+test('single-lesson final price skips repeat discounts and respects fixed pay, no-pay plans and manual adjustments', () => {
+  const course = {...period('term','pair',4000),discountType:'ratio',discount:.1,payByDiscount:true};
+  assert.equal(payForLesson(course).teacherAmount,540);
+  const adjusted = {...course, expectedAmount:3400, discount:0, discountType:'amount',
+    soloBaseExpectedAmount:4000, soloBaseDiscount:.1, soloBaseDiscountType:'ratio'};
+  assert.equal(payForLesson(adjusted).teacherAmount,540);
+  assert.equal(payForLesson({...adjusted,soloCreditApplied:200}).lessonPrice,900);
+  const entry = payForLesson(course,soloLesson,{teacherPayAdjustment:50});
+  assert.equal(entry.baseTeacherAmount,420);
+  assert.equal(entry.teacherAmount,470);
+  assert.equal(entry.schoolShare,230);
+  assert.equal(api.payrollWithCurrentPeriods([entry],[course])[0].teacherAmount,470);
+  for(const [splitType,splitValue] of [['fixed',450],['none',0]]) {
+    const plan = {...course,planSnapshot:{...course.planSnapshot,splitType,splitValue}};
+    const result = payForLesson(plan,soloLesson);
+    assert.equal(result.teacherAmount,splitValue);
+    assert.equal(result.lessonPrice,700);
+  }
+});
+test('a solo lesson cannot multiply one charge over several students, units or allocations', () => {
+  const course = period('term','pair',3600);
+  const event = {...group, soloLesson};
+  const part = {studentId:'pair',period:course,lessonUnits:1};
+  for (const amount of [-1,0,1.5,NaN,Infinity]) assert.throws(()=>payForLesson(course,{...soloLesson,amount}));
+  assert.throws(()=>api.attendancePayrollCalculation(event,[part,part],group.date));
+  assert.throws(()=>api.attendancePayrollCalculation(event,[{...part,lessonUnits:2}],group.date));
+  assert.throws(()=>payForLesson(course,soloLesson,{type:'teacher_gift'}));
+});

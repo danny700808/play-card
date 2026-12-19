@@ -6,7 +6,8 @@ const money = n => 'NT$' + Number(n).toLocaleString('zh-TW');
 const periodLabel = item => '第 ' + item.number + ' 期';
 function description(row, detail=false) {
   const parts = row.items.map(i => periodLabel(i) + (detail ? ' ' + money(i.amount) : ''));
-  if (row.prepayCount) parts.push('預繳 ' + row.prepayCount + ' 期' + (detail ? ' ' + money(row.prepayCount*row.prepayUnit) : ''));
+  if (row.prepayCount) parts.push('預繳 ' + row.prepayCount + ' 期' + (detail ? ' ' + money(row.prepayCount*row.prepayUnit-(row.soloCreditApplied||0)) : ''));
+  if (row.soloCreditApplied) parts.push('已折抵 '+money(row.soloCreditApplied));
   return parts.join('、');
 }
 function matches(r,p) {
@@ -35,7 +36,10 @@ function optionsFor(periods, requests, student) {
     const hold = open.find(renewing);
     const retry = own.find(r=>r.subjectId===subjectId && r.status==='needs_resubmission' && renewing(r));
     if (source.expectedAmount>0 || hold) result.push({...base,id:'advance-'+source.id,prepaySourceId:source.id,
-      expectedAmount:source.expectedAmount,remainingAmount:source.expectedAmount,prepayCount:hold?.prepayCount||retry?.prepayCount||1,
+      expectedAmount:source.soloBaseNetAmount ?? source.expectedAmount,
+      remainingAmount:(source.soloBaseNetAmount ?? source.expectedAmount)-(source.soloCreditForwarded?0:source.soloCredit||0),
+      ...(source.soloCredit && !source.soloCreditForwarded ? {soloCreditApplied:source.soloCredit} : {}),
+      prepayCount:hold?.prepayCount||retry?.prepayCount||1,
       status:hold?.status||retry?.status||'payment_due',reviewNote:retry?.reviewNote||''});
   }
   return result;
@@ -60,9 +64,11 @@ function validateCart(input, choices, fail) {
   const plan=available.find(o=>o.prepaySourceId);
   if (prepayCount && (!plan || plan.prepaySourceId!==input.prepaySourceId)) fail();
   const prepayUnit=prepayCount ? plan.expectedAmount : 0;
-  if (items.reduce((s,i)=>s+i.amount,0)+prepayUnit*prepayCount!==expectedAmount) fail();
+  const credit=prepayCount ? plan.soloCreditApplied||0 : 0;
+  if (items.reduce((s,i)=>s+i.amount,0)+prepayUnit*prepayCount-credit!==expectedAmount) fail();
   const {studentName,subjectName,teacherId,teacherName}=plan||available[0];
   return {studentId,subjectId,studentName,subjectName,teacherId,teacherName,items,expectedAmount,prepayCount,
+    ...(credit ? {soloCreditApplied:credit} : {}),
     prepayUnit,prepaySourceId:prepayCount?plan.prepaySourceId:''};
 }
 
