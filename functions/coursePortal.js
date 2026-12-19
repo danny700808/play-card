@@ -14421,18 +14421,25 @@ function stoppedCourseBalance(stop, periods) {
   return {currentUnpaidAmount:Math.max(0, balanceCents) / 100, balanceVerified:true};
 }
 
-async function managerCalendarFollowup({countsOnly = false} = {}) {
-  const [modes,stops]=await Promise.all([db.collection('coursePortalIrregularCourses').where('enabled','==',true).get(),db.collection('coursePortalStudentSuspensions').where('status','==','active').get()]);
-  const stopped=stops.docs.map(doc=>({...jsonValue(doc.data()),id:doc.id}));
+async function managerCalendarFollowup({countsOnly = false, review = false, stopId = '', tx = null} = {}) {
+  const read=query=>tx?tx.get(query):query.get();
+  const suspensions=db.collection('coursePortalStudentSuspensions');
+  const [modes,stops]=await Promise.all([
+    stopId?{docs:[]}:read(db.collection('coursePortalIrregularCourses').where('enabled','==',true)),
+    stopId?read(suspensions.doc(stopId)).then(doc=>({docs:doc.exists?[doc]:[]})):read(suspensions.where('status','==','active'))
+  ]);
+  const stopped=stops.docs.map(doc=>({...jsonValue(doc.data()),id:doc.id})).filter(row=>row.status==='active');
   const result = {ok:true,irregularCourses:modes.docs.map(doc=>({...jsonValue(doc.data()),id:doc.id})),stoppedCourseReceivables:stopped};
   if (countsOnly) return {...result, followupStops:stopped};
   const ids=[...new Set(stopped.map(row=>clean(row.studentId)).filter(Boolean))],chunks=[];
   for(let offset=0;offset<ids.length;offset+=30)chunks.push(ids.slice(offset,offset+30));
-  const scoped=async(collection,field)=>(await Promise.all(chunks.map(chunk=>db.collection(collection).where(field,'in',chunk).get()))).flatMap(snapshot=>snapshot.docs);
-  const [mirrorDocs,periodDocs,transactions,mirrorAttendance,portalAttendance]=await Promise.all([
+  const scoped=async(collection,field)=>(await Promise.all(chunks.map(chunk=>read(db.collection(collection).where(field,'in',chunk))))).flatMap(snapshot=>snapshot.docs);
+  const records=async collection=>review?(await scoped(collection,'studentId')).map(doc=>doc.data()):[];
+  const [mirrorDocs,periodDocs,transactions,mirrorAttendance,portalAttendance,bindings,messages,payments,notices]=await Promise.all([
     scoped(MIRROR.tuitionPeriods,'source.studentId'), scoped(TUITION_PERIODS,'studentId'),
     scoped(TUITION_TRANSACTIONS,'studentId'), scoped(MIRROR.attendance,'source.studentId'),
-    scoped(ATTENDANCE_RECORDS,'studentId')
+    scoped(ATTENDANCE_RECORDS,'studentId'),records('coursePortalStudentBindings'),records('coursePortalStudentMessages'),
+    records(TUITION_PAYMENT_REQUESTS),records('courseStoppedTuitionNotices')
   ]);
   const mirrorSources=docs=>docs.filter(doc=>doc.data().sourceActive!==false).map(doc=>Object.assign({__id:doc.id},jsonValue(doc.data().source)||{}));
   const basePeriods=mergePortalTuitionRows(mirrorSources(mirrorDocs),periodDocs,[]);
@@ -14444,6 +14451,7 @@ async function managerCalendarFollowup({countsOnly = false} = {}) {
   // Prefer explicit attendance over counters, including a zero after cancellation.
   // Preserve older periods' usage when there is no linked attendance history.
   const attended = new Map();
+  const datesByPeriod = new Map();
   for (const row of history.concat(portal)) {
     for (const item of attendanceAllocations(row)) attended.set(item.periodId, 0);
   }
@@ -14451,6 +14459,8 @@ async function managerCalendarFollowup({countsOnly = false} = {}) {
     if (row.active === false || row.deducted === false || normalizeScheduleStatus(row.status) !== 'attended') continue;
     for (const item of attendanceAllocations(row)) {
       attended.set(item.periodId, (attended.get(item.periodId) || 0) + Number(item.lessonUnits));
+      if(!datesByPeriod.has(item.periodId)) datesByPeriod.set(item.periodId,[]);
+      datesByPeriod.get(item.periodId).push(eventDate(row));
     }
   }
   for (const row of periods) {
@@ -14462,13 +14472,49 @@ async function managerCalendarFollowup({countsOnly = false} = {}) {
       delete row.receivedAmount;
     }
   }
+  const today=currentTaipeiDay();
+  const profiles=review?await scoped(MIRROR.students,'source.id'):[];
+  const names=new Map(mirrorSources(profiles).map(p=>[sourceId(p),clean(p.name)]));
   const followupStops=stopped.map(stop=>{
     const related=periods.filter(row=>row.active!==false && row.status!=='cancelled' &&
       eventStudentIds(row).includes(stop.studentId) && (!stop.subjectId||eventSubjectId(row)===stop.subjectId) &&
       (!stop.teacherId||!eventTeacherId(row)||eventTeacherId(row)===stop.teacherId));
-    return {...stop,...stoppedCourseBalance(stop,related)};
+    const row={...stop,...stoppedCourseBalance(stop,related)};
+    if(review && row.balanceVerified && row.currentUnpaidAmount>0) {
+      row.studentName=names.get(stop.studentId)||clean(stop.studentName);
+      row.subjectName=clean(stop.subjectName||related.find(p=>p.subjectName)?.subjectName);
+      const periodIds=new Set(related.map(sourceId));
+      const reviewed=require('./stoppedTuition').review(row,{
+        today,monthAfter:key=>addMonths(key,1),bindings,messages,payments,notices,periodIds,
+        dates:[...periodIds].flatMap(id=>datesByPeriod.get(id)||[])
+      });
+      row.review=reviewed.info;
+      if(stopId) row.internalReview=reviewed;
+    }
+    return row;
   });
   return {...result, followupStops, balanceBasis:'attended'};
+}
+
+async function managerStoppedReminder(data, uid) {
+  const stopId=clean(data.stopId);
+  if(!stopId || stopId.includes('/') || !['preview','send'].includes(data.action) || !uid)
+    throw new HttpsError('invalid-argument','請重新選擇停課資料。');
+  const service=require('./stoppedTuition');
+  const execute=async tx=>{
+    const {followupStops}=await managerCalendarFollowup({review:true,stopId,tx});
+    const row=followupStops[0], reviewed=row?.internalReview;
+    if(!reviewed || (data.action==='send' && reviewed.info.blocked))
+      throw new HttpsError('failed-precondition',reviewed?.info.blocked||'請重新核對欠款。');
+    const today=currentTaipeiDay();
+    const draft=service.preview(row,reviewed,TUITION_PAYMENT_BANK,PORTAL_BASE,today);
+    if(data.action==='preview') return {...draft,blocked:reviewed.info.blocked};
+    if(!tx || draft.version!==data.version || data.confirm!==true)
+      throw new HttpsError('failed-precondition','欠款或綁定已更新，請重新預覽。');
+    service.enqueue({tx,db,stamp:FieldValue.serverTimestamp(),uid,today,row,reviewed,draft});
+    return {ok:true,count:draft.count};
+  };
+  return data.action==='send'?db.runTransaction(execute):execute(null);
 }
 
 async function managerCalendarBootstrap(data) {
@@ -14779,7 +14825,8 @@ module.exports = {
   studentEnrollmentCounts,
   enrollmentProofEnd,
   managerScheduleCatalog,
-  managerCalendarFollowup
+  managerCalendarFollowup,
+  managerStoppedReminder
 };
 async function mobileTeacherRoster() {
   const [bindings,teachers,approved]=await Promise.all([db.collection('coursePortalTeacherBindings').where('status','==','active').get(),mirrorRows('teachers'),require('./teacherManagerPreview').approvedTeacherTargets(db)]);

@@ -117,7 +117,16 @@
     function open(studentId,sessionToken) {
       if (!context || context.studentId!==studentId || context.sessionToken!==sessionToken) {
         reset();
+
         context={studentId,sessionToken};
+        const params=new URLSearchParams(location.search), code=params.get('stopped');
+        if (params.get('studentId')===studentId && /^[0-9a-f]{14}$/.test(code||'')) {
+          form.elements.topic.value='學費與繳款';
+          input.value='【停課繳費 '+code+'】\n轉帳日期與時間：\n金額：\n轉出帳號末五碼：';
+          count.textContent=input.value.length+' / 1000';
+          input.rows=6;
+          context.report=code;
+        }
       }
       if(!sending)load();
     }
@@ -130,6 +139,10 @@
       if(!context || sending || submit.disabled)return;
       const who=context,body=input.value.trim(),topic=form.elements.topic.value;
       if(!body || !topic) {showStatus(result,'請選擇問題類別並填寫問題描述。',true);return;}
+      if(who.report && body.startsWith('【停課繳費 '+who.report+'】') &&
+         (topic!=='學費與繳款'|| !/轉帳日期與時間：[ \t]*\S/.test(body) || !/金額：[ \t]*[0-9]/.test(body) || !/轉出帳號末五碼：[ \t]*\d{5}[ \t]*$/m.test(body))) {
+        showStatus(result,'請確認學費與繳款類別、轉帳日期與時間、金額及帳號末五碼。請勿提供完整帳號。',true);return;
+      }
       if (!attempt || attempt.body!==body || attempt.topic!==topic) {
         const requestId=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
         attempt={body,topic,requestId};

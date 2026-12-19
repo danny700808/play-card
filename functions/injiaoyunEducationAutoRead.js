@@ -165,7 +165,11 @@ function registerInjiaoyunEducationAutoRead(exportsObject) {
       if (clean(request && request.data && request.data.scope) === 'calendar-irregular') {
         const {managerCalendarFollowup}=require('./coursePortal');
         const {withPortalReads}=require('./portalReadContext');
-        return await withPortalReads(managerCalendarFollowup)({countsOnly:request.data.countsOnly === true});
+        return await withPortalReads(managerCalendarFollowup)({countsOnly:request.data.countsOnly === true,review:request.data.review===true});
+      }
+      if (request.data?.scope === 'stopped-tuition-reminder') {
+        const {managerStoppedReminder}=require('./coursePortal');
+        return await managerStoppedReminder(request.data,request.auth.uid);
       }
       if (clean(request && request.data && request.data.scope) === 'teacher-payroll-month') {
         const { teacherPayrollMonthData, managerTeacherPayrollCatalog } = require('./coursePortal');
