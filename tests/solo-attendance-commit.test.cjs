@@ -26,6 +26,26 @@ const pp='coursePortalTuitionPeriods/', ar='coursePortalAttendanceRecords/', pr=
 const entries=prefix=>[...memory.rows].filter(([k])=>k.startsWith(prefix)).map(([,v])=>v);
 const group={id:'a',memberIds:['a','b'],memberNames:['甲','乙'],startDate:'2026-10-01',active:true};
 const data={soloLesson:{memberId:'b',amount:700,memberName:'不可信',originalAmount:1}};
+test('existing and future shared pairs across subjects expose both choices only on their own lessons',()=>{
+  const {projectCourseGroups}=require('../functions/courseGroups');
+  for(const [subjectId,date,studentIds] of [
+    ['violin','2026-12-19',['a','b']],['piano','2026-12-19',['a']],['guitar','2027-02-01',['a']]
+  ]){
+    const pair={...group,name:'甲乙',startDate:date==='2027-02-01'?date:group.startDate};
+    const people=[{id:'a',name:'甲'},{id:'b',name:'乙'},{id:'c',name:'丙'}];
+    const raw={id:'e',date,type:'fixed',teacherId:'t',subjectId,studentIds,startTime:'16:00',endTime:'17:00'};
+    const lesson=(groups,event=raw)=>{
+      const students=Object.fromEntries(projectCourseGroups('students',people,groups).map(s=>[s.id,s]));
+      const [projected]=projectCourseGroups('events',[event],groups);
+      return api.lesson(projected,{students,rooms:{},teachers:{},subjects:{}},'t');
+    };
+    assert.deepEqual(lesson([pair]).soloMembers,[{id:'a',name:'甲'},{id:'b',name:'乙'}]);
+    assert.equal(lesson([]).soloMembers,undefined);
+    assert.equal(lesson([{...pair,active:false}]).soloMembers,undefined);
+    assert.equal(lesson([pair],{...raw,studentIds:['a','c']}).soloMembers,undefined);
+    assert.equal(lesson([{...pair,memberIds:['a','b','c'],memberNames:['甲','乙','丙']}]).soloMembers,undefined);
+  }
+});
 function setup(paid=0) {
   memory.rows.clear();
   memory.rows.set('coursePortalStudentGroups/a',group);

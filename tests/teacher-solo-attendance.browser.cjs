@@ -73,13 +73,22 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     await shot('02-select');
     const button = form.getByRole('button',{name:'確認簽到'});
     await button.click();
-    assert.match(await form.getByRole('alert').innerText(),/學生/);
+    assert.equal(await form.getByRole('alert').count(),0);
+    assert.equal(await form.locator('input[type=radio]').first().evaluate(el=>el===document.activeElement),true);
     await form.locator('input[type=radio]').first().check();
     const amount = form.locator('[name=amount]');
-    for (const value of ['', '-1', '0', '1000000', '88.5', '1e3']) {
+    assert.equal(await amount.inputValue(),'');
+    assert.equal(await amount.getAttribute('placeholder'),null);
+    assert.equal(await form.locator('.teacher-solo-price').innerText().then(s=>s.replace(/\s/g,'')),'本堂應收學費NT$元');
+    for (const value of ['', '  ', '-1', '0', '1000000', '88.5', '1e3']) {
       await amount.fill(value);
       await button.click();
-      assert.match(await form.getByRole('alert').innerText(),/整數/);
+      assert.equal(await form.getByRole('alert').count(),0);
+      assert.equal(await amount.evaluate(el=>el===document.activeElement),true);
+      if (!value) {
+        await amount.press('Enter');
+        if (process.env.SHOTS) await form.screenshot({path:path.join(process.env.SHOTS,'blank-fee-check.png'),animations:'disabled'});
+      }
     }
     assert.equal(await page.evaluate(()=>window.calls.length),0);
     await page.locator('#closeTeacherQuick').click();
@@ -126,6 +135,21 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     const payroll = await page.locator('#payrollList').innerText();
     assert.ok(payroll.includes('僅'+names[0]+'上課') && payroll.includes('420'));
     await shot('05-payroll');
+    for (const fee of [2000, 2001]) {
+      await page.reload();
+      await slot.click();
+      await actions.locator('[data-quick-solo]').click();
+      await form.locator('input[type=radio]').last().check();
+      assert.equal(await amount.inputValue(),'');
+      await amount.fill(String(fee));
+      assert.equal(await page.evaluate(()=>window.calls.length),0);
+      await button.click();
+      await page.waitForFunction(()=>window.refreshed);
+      const submitted=await page.evaluate(()=>window.calls);
+      assert.deepEqual(submitted.map(q=>q.attendancePreview),[true,false]);
+      assert.deepEqual(submitted[1].soloLesson,{memberId:'m1',amount:fee});
+    }
+    assert.deepEqual(prompts,[]);
     assert.deepEqual(errors,[]);
     console.log('Solo teacher attendance passed on mobile with mock-only sign-in and payroll.');
   } finally {

@@ -1816,11 +1816,10 @@ let inactivityChecked='';
             `).join('')}
           </div>
         </fieldset>
-        <label class="teacher-solo-price">今天這堂課收多少錢？
-          <span>NT$<input type="text" inputmode="numeric" autocomplete="off" name="amount" required placeholder="輸入本堂學費">元</span>
+        <label class="teacher-solo-price">本堂應收學費
+          <span>NT$<input type="text" inputmode="numeric" autocomplete="off" name="amount" required>元</span>
         </label>
         ${late ? `<div class="notice">補簽到會收取行政處理費 NT$${SOLO_LATE_FEE}。</div>` : ''}
-        <div role="alert"></div>
         <button type="submit" class="primary">確認簽到</button>
       </form>`, {type:'solo-attendance', row, late});
     document.querySelector('.teacher-solo-form').addEventListener('submit', confirmSoloAttendance);
@@ -1832,20 +1831,16 @@ let inactivityChecked='';
     const {row, late} = quickContext;
     if (teacherOperations.busy(operationKey(row))) return;
     const form = event.currentTarget;
-    const message = form.querySelector('[role="alert"]');
     const memberId = form.elements.memberId.value;
     const amount = clean(form.elements.amount.value);
     if (!memberId || !row.soloMembers.some(member => member.id === memberId)) {
-      message.textContent = '請選擇今天上課的學生。';
       form.querySelector('input[type="radio"]').focus();
       return;
     }
     if (!/^[1-9][0-9]{0,5}$/.test(amount)) {
-      message.textContent = '請輸入 1 到 999,999 元的整數。';
       form.elements.amount.focus();
       return;
     }
-    message.textContent = '';
     const inputs = form.querySelectorAll('input');
     inputs.forEach(input => { input.disabled = true; });
     try {
