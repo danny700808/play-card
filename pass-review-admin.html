@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="robots" content="noindex,nofollow">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#165a46">
+  <title>上課證核對管理｜柚子樂器</title>
+  <link rel="stylesheet" href="student-class-pass.css?v=20261217-shared">
+  <link rel="stylesheet" href="pass-review-admin.css?v=20261219-1">
+</head>
+<body class="pra-body">
+  <header class="pra-brand">
+    <img src="yuzu-logo-green.png" alt="柚子樂器" width="108">
+    <a href="portal.html#course-students">返回學生與學費</a>
+  </header>
+  <main id="passReviewAdmin"><p role="status">正在確認管理者權限…</p></main>
+  <script src="config.js?v=20260919-taiwan-storage-v3"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-functions-compat.js"></script>
+  <script src="manager-auth.js?v=20261024-session-stability-v1"></script>
+  <script src="course-portal-common.js?v=20260919-taiwan-v2"></script>
+  <script src="course-lesson-units.js?v=20261009-duration-v1"></script>
+  <script src="student-class-pass.js?v=20261217-shared"></script>
+  <script src="pass-review-admin.js?v=20261219-1"></script>
+  <script>PassReviewAdmin.start(document.getElementById('passReviewAdmin'));</script>
+</body>
+</html>

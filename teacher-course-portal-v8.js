@@ -303,6 +303,7 @@
 
   function mergeData(next) {
     data = Object.assign({}, data, next || {});
+    if (next?.week && Array.isArray(next.roster)) data.passReviewEnabled = next.passReviewEnabled === true;
     ['rooms','subjects','events','roster','payroll','adjustments'].forEach((key) => {
       if (!Array.isArray(data[key])) data[key] = [];
     });
@@ -414,6 +415,7 @@
     const locked = ['teacherDailyReminderBackdrop','teacherMoreBackdrop','teacherQuickBackdrop','teacherAnnouncementBackdrop']
       .some(overlayIsOpen);
     document.body.classList.toggle('teacher-more-open', locked);
+    if (!locked && data.passReviewEnabled) queuePassCheck();
   }
 
   function closeDailyReminder() {
@@ -901,16 +903,100 @@
     });
   }
 
+  let reviewPanel, reviewAccount, lastReviewRead = 0, reviewTimer, reviewListPending, reviewShown = '';
+  function passReview() {
+    if (!token || data.passReviewEnabled !== true || !global.TeacherPassReview) return null;
+    if (!reviewPanel || reviewAccount !== token) {
+      reviewPanel?.close();
+      reviewAccount = token;
+      lastReviewRead = 0;
+      reviewPanel = global.TeacherPassReview.create({
+        api:payload => {
+          if ((data.passReviewReadOnly || token==='readonly-preview') && !['list','detail'].includes(payload.action)) {
+            throw Error('唯讀預覽，無法儲存。');
+          }
+          return invoke('coursePortalTeacherData',{sessionToken:token,passReview:true,...payload});
+        },
+        readOnly:()=>data.passReviewReadOnly===true,
+        account:()=>token,today:todayKey,openBinding:student=>studentBindings()?.open(student)
+      });
+    }
+    return reviewPanel;
+  }
+  function queuePassCheck() {
+    if (!data.passReviewEnabled || document.hidden) return;
+    global.clearTimeout(reviewTimer);
+    // Let the existing profile / announcement reminder finish first.
+    reviewTimer=global.setTimeout(() => {
+      if (activeTab==='schedule' && teacherUtilityStatusLoading) queuePassCheck();
+      else checkPassTasks();
+    }, 250);
+  }
+  function paintPassRoster(force=false) {
+    const review=passReview();
+    if (!review) return;
+    review.paint();
+    if (force || Date.now()-lastReviewRead>30000) queuePassCheck();
+  }
+  async function checkPassTasks() {
+    const panel=passReview(), account=token, teacher=data.teacher?.id;
+    if (!panel || !teacher || document.hidden || reviewListPending || activeTab==='payroll') return;
+    const day=todayKey(), storageKey='youzi.teacherPortal.passReview.v1.'+encodeURIComponent(teacher);
+    const shown=()=>{
+      if (reviewShown===storageKey+'|'+day) return true;
+      try {return global.localStorage.getItem(storageKey)===day;} catch (_) {return false;}
+    };
+    const ready=()=>token===account && token!=='readonly-preview' && !data.passReviewReadOnly &&
+      data.passReviewEnabled===true && !document.hidden && activeTab==='schedule' &&
+      !planner && !teacherUtilityStatusLoading && !trackingOverlayOpen() && !document.querySelector('dialog[open]') &&
+      !teacherOperations.hasPending() && !shown();
+    if (activeTab==='schedule' && !ready()) return;
+    reviewListPending=true;
+    try {
+      const result=await panel.refresh();
+      if (token!==account || (!result?.enabled && !result?.readOnly)) return;
+      lastReviewRead=Date.now();
+      if (result.readOnly || !result.reminders || result.today!==day || !ready()) return;
+      // A cached week can contain cancelled lessons. Use a verified schedule and
+      // check the official closure before ever marking a reminder as delivered.
+      const current=data.week?.start<=day && day<=data.week?.end && isRecentlyVerifiedWeek(data.week.start);
+      const snapshot=current ? data : await invoke('coursePortalTeacherData',{
+        sessionToken:account,weekStart:day,scheduleDays:1,includePayroll:false
+      });
+      if (!ready() || snapshot.passReviewEnabled!==true || snapshot.teacher?.id!==teacher) return;
+      const candidates=global.TeacherPassReview.scheduled(result.rows,snapshot.events,day,
+        global.YouziClassClosureBanner?.get?.(day,account));
+      if (!candidates.length) return;
+      const check=await invoke('coursePortalClassClosures',{sessionToken:account,startDate:day,endDate:day});
+      if (!Array.isArray(check.closures) || check.closures.length || day!==todayKey() || !ready()) return;
+      if (panel.remind(candidates)) {
+        reviewShown=storageKey+'|'+day;
+        try {global.localStorage.setItem(storageKey,day);} catch (_) {}
+      }
+    } catch (_) {
+      // Failed reads are not an empty list. The roster can still retry a detail directly.
+      if (token===account && activeTab==='students') toast('核對進度暫時無法更新，可點「核對課表」重新查詢。','error');
+    } finally { reviewListPending=false; }
+  }
+
   let rosterBindings;
   function studentBindings() {
     if (!rosterBindings && typeof global.createRosterBindings === 'function') {
       rosterBindings = global.createRosterBindings({invoke,session:()=>token,week:()=>weekStart,
-        roster:()=>data.roster,current:()=>quickContext,showQuick,escapeHtml,toast});
+        roster:()=>data.roster,current:()=>quickContext,showQuick,escapeHtml,toast,
+        reviewEnabled:()=>data.passReviewEnabled===true,
+        openReview:student=>{
+          const panel=passReview();
+          if (!panel) return toast('請重新整理後再核對。','error');
+          closeQuick();
+          panel.open(student);
+        }});
     }
     return rosterBindings;
   }
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && activeTab === 'students') studentBindings()?.load(true);
+    if (!document.hidden && data.passReviewEnabled) queuePassCheck();
   });
 
   function currentIrregularStudents(courses, day) {
@@ -955,6 +1041,7 @@
       return `<article class="list-row teacher-roster-row">${rosterName(student, irregular)}<button class="btn teacher-roster-binding" type="button" data-student-action="${escapeHtml(student.id)}" aria-label="管理${escapeHtml(student.name)}的綁定權限"><span>綁定權限</span><span>查看帳號 ›</span></button><span class="teacher-roster-actions"><button class="btn primary" type="button" data-view-history="${escapeHtml(student.id)}">課程紀錄</button><button class="btn" type="button" data-edit-student="${escapeHtml(student.id)}">編輯資料</button><button class="btn" type="button" data-bonus-student="${escapeHtml(student.id)}" data-bonus-name="${escapeHtml(student.name)}" aria-label="教務申請"><span>教務</span><span>申請</span></button></span></article>`;
     }).join('');
     studentBindings()?.load();
+    if (data.passReviewEnabled) paintPassRoster();
   }
 
   function rosterStudent(studentId) {
@@ -1152,6 +1239,7 @@ let inactivityChecked='';
     if (activeTab === 'payroll') renderPayroll();
     showBound(true);
     if(data.inactivityEnabled===true)checkInactivity();
+    if(data.passReviewEnabled===true)queuePassCheck();
   }
 
   function showDataFreshness(text, canRetry) {
@@ -1255,6 +1343,7 @@ let inactivityChecked='';
     if (activeTab === 'schedule') { renderWeek(); requestAnimationFrame(updateWeekViewport); if(data.inactivityEnabled===true)checkInactivity(); }
     if (activeTab === 'students') { renderRoster(); renderIrregularCourses(); }
     if (activeTab === 'payroll') load(true);
+    if(data.passReviewEnabled===true)queuePassCheck();
   }
 
   function openMore() {

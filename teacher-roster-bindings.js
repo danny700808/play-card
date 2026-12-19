@@ -1,6 +1,6 @@
 (function (global) {
   'use strict';
-  global.createRosterBindings = function ({invoke,session,week,roster,showQuick,current,escapeHtml:esc,toast}) {
+  global.createRosterBindings = function ({invoke,session,week,roster,showQuick,current,escapeHtml:esc,toast,openReview,reviewEnabled}) {
     let request = 0, state, busy = false;
     const status = count => count ? '已綁定' : '未綁定';
     const label = (count,limit) => status(count,limit)+' '+count+'/'+limit;
@@ -102,13 +102,14 @@
     function who(person){
       return person.name+(person.relationship?' · '+person.relationship:'')+(person.code?' · '+person.code:'');
     }
-    function requestCard(row){
+    function requestCard(row, locked){
       const add=row.kind==='add';
       return '<article class="binding-review"><strong>'+(add?'新增查看帳號':'解除綁定')+'</strong>'+
         '<small>'+esc(at(row.requestedAt))+' · 申請人 '+esc(who(row.applicant))+'</small>'+
         '<p>'+(add?'希望新增':'解除對象')+'　'+esc(who(row.target))+'</p>'+
         '<p>理由　'+esc(row.reason)+'</p><div class="binding-pair">'+
-        btn('review-reject','退回',row.key)+btn('review-approve',add?'同意並產生邀請':'同意解除',row.key,'primary')+
+        btn('review-reject','退回',row.key)+(locked && add ? '<span>待核對課表</span>' :
+          btn('review-approve',add?'同意並產生邀請':'同意解除',row.key,'primary'))+
         '</div></article>';
     }
     function accountName(row){
@@ -118,6 +119,7 @@
     const inviteLabel=(row,i)=>'連結 '+(i+1)+' · '+at(row.expires)+' 到期';
     function details(ctx) {
       const {limit,count,accounts,invites,readOnly}=ctx.detail;
+      const locked=ctx.detail.canInvite===false;
       const requests=readOnly?[]:ctx.detail.requests||[];
       const free=Math.max(0,limit-count-invites.length);
       const rows=accounts.map(row=>{
@@ -127,22 +129,25 @@
         return '<div class="binding-row"><strong>'+esc(same?accountName(row):shortName(row))+'</strong>'+
           (readOnly?'':pending?'<span>待審核</span>':btn('ask-remove','解除此帳號',row.key,'danger'))+'</div>';
       }).join('');
-      let html=requests.map(requestCard).join('')+(rows ? '<strong>可查看課程與學費的帳號</strong>'+rows : '<p>目前尚無綁定帳號。</p>');
+      let html=requests.map(row=>requestCard(row,locked)).join('')+(rows ? '<strong>可查看課程與學費的帳號</strong>'+rows : '<p>目前尚無綁定帳號。</p>');
       if (readOnly) {
         html+='<p>'+(session()==='readonly-preview'?'唯讀預覽，請以授課老師帳號管理綁定。':'此筆課程僅供查看，請洽門市協助綁定。')+'</p>';
+        if (reviewEnabled?.() && openReview) html+=btn('review-pass','查看「核對課表」','','primary');
       } else {
-        if(free)html+=btn('invite','＋ 新增 1 人，取得邀請連結','','primary');
+        if(locked)html+='<p>請先核對課表，再新增或換發邀請。既有綁定仍可查看與解除。</p>' +
+          (openReview ? btn('review-pass','核對課表','','primary') : '');
+        else if(free)html+=btn('invite','＋ 新增 1 人，取得邀請連結','','primary');
         else if(count>=limit)html+='<p>已滿 '+limit+' 人，請先解除要更換的帳號。</p>';
         else html+='<p>剩餘名額已保留給下方連結。要另邀 1 人，請先停用不再使用的連結。</p>';
         if(invites.length){
           html+='<details class="binding-unused"'+(!free?' open':'')+'><summary>管理未使用的連結（'+invites.length+'）</summary>'+
             invites.map((row,i)=>'<div class="binding-pending"><b>'+esc(inviteLabel(row,i))+'</b>'+
-              (issued.has(row.key)?btn('reopen','查看並複製原連結',row.key):'')+
-              '<div class="binding-pair">'+(count<limit?btn('ask-replace','換發新連結',row.key):'')+
+              (!locked&&issued.has(row.key)?btn('reopen','查看並複製原連結',row.key):'')+
+              '<div class="binding-pair">'+(!locked&&count<limit?btn('ask-replace','換發新連結',row.key):'')+
               btn('ask-cancel','停用此連結',row.key)+'</div></div>').join('')+'</details>';
         }
       }
-      const quota=readOnly||count>=limit?'':' · '+(invites.length?invites.length+' 人待綁定 · ':'')+'可再邀請 '+free+' 人';
+      const quota=readOnly||count>=limit||locked?'':' · '+(invites.length?invites.length+' 人待綁定 · ':'')+'可再邀請 '+free+' 人';
       sheet(ctx,label(count,limit)+quota,html);
     }
     async function open(student) {
@@ -173,7 +178,9 @@
       const {binding:action,key}=button.dataset;
       const student=ctx.student;
       if (action==='reload') return open(student);
+      if (action==='review-pass') return openReview?.(student);
       if (ctx.detail?.readOnly) return;
+      if (ctx.detail?.canInvite===false && ['invite','ask-replace','replace','reopen','copy','share'].includes(action)) return;
       if(action==='reopen'){
         const entry=issued.get(key);
         if(!entry||entry.account!==ctx.account||entry.studentId!==student.id||entry.result.expires<=Date.now())return open(student);
@@ -214,6 +221,7 @@
         const row=ctx.detail.requests.find(r=>r.key===key);
         if(!row)return;
         const approve=action==='review-approve', add=row.kind==='add';
+        if (approve && add && ctx.detail.canInvite===false) return;
         const title=approve?(add?'確認產生專屬邀請':'確認解除綁定'):'確認退回申請';
         const note=!approve?'保留目前的綁定。':add?'請私下傳送邀請，對方完成驗證後才能查看資料。':'只解除這位學生的查看權限，保留課程與繳費紀錄。';
         if(!confirm([title,'學生　'+student.name,'申請人　'+who(row.applicant),(add?'新增對象　':'解除對象　')+who(row.target),note].join('\n')))return;

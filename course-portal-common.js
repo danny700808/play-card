@@ -173,7 +173,7 @@
   }
 
   async function call(name, data) {
-    const cacheable = isCacheableCall(name);
+    const cacheable = isCacheableCall(name) && !data?.passReview && !data?.studentBindings;
     const cached = cacheable ? readDataCache(name, data) : null;
     if (cached) {
       invoke(name, data).then((fresh) => {

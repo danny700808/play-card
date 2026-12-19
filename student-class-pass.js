@@ -66,7 +66,7 @@
     } else if (due === 0 && Number(period.expectedAmount)===0) mark = '免繳費';
     const count=Math.max(1,Number(period.lessonCount)||4);
     const used=Math.round((Number(period.usedCount)||0)*100)/100;
-    return `<table class="yc-term" aria-label="第 ${num} 期上課紀錄">${columns}
+    return `<table class="yc-term" data-period-id="${escape(period.id)}" aria-label="第 ${num} 期上課紀錄">${columns}
       <thead class="yc-paybox"><tr><th class="yc-id" rowspan="2">第 ${num} 期<small class="yc-progress">已用 ${used}/${count} 堂</small></th><th scope="col">收費日期</th><th scope="col">收費章</th></tr>
       <tr class="yc-values"><td class="yc-paid">${date}</td><td class="yc-mark">${mark}</td></tr>
       <tr class="yc-lessons"><th scope="col">堂次</th><th scope="col">上課日期</th><th scope="col">老師簽到</th></tr></thead>
