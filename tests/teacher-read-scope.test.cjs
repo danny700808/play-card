@@ -23,8 +23,10 @@ test('teacher homepage opts into scoped profiles and returns only own lessons',a
  const c={...helpers,requireSession:async()=>({teacherId:'t'}),dateKey:v=>v,addDays:(day,n)=>new Date(Date.parse(day)+n*86400000).toISOString().slice(0,10),currentTaipeiDay:()=> '2026-09-10',db:{collection:()=>chain},ATTENDANCE_CANCELLATIONS:'cancel',TEACHER_PAYROLL_MIN_MONTH:'2026-07',scheduleBundle:async(a,b,id,opt)=>{options=opt;return bundle},eventTeacherId:r=>r.teacherId,eventStudentIds:r=>r.studentIds||[],eventSubjectId:r=>r.subjectId,sourcePhone:r=>r.phone,normalizePhone:v=>v||'',sourceActive:()=>true,firstArray:(r,keys)=>r[keys[0]]||[]};
  vm.createContext(c);vm.runInContext(backend.slice(backend.indexOf('function teacherFollowupSnapshot('),backend.indexOf('async function teacherPortalData('))+extract(backend,'teacherPortalData'),c);
  // Plan labels have their own tests; this fixture checks authorized schedule scope.
+ c.require=require('node:module').createRequire(require.resolve('../functions/coursePortal.js'));
  c.withTeacherLessonPlanLabels=async()=>{throw Error('Teacher entry must not project historical tuition periods');};
  const result=await c.teacherPortalData({weekStart:'2026-09-07',scheduleDays:1});
+ assert.equal(result.inactivityEnabled,undefined,'dormant tracking must not request a popup');
  assert.equal(result.week.end,'2026-09-07');
  const five=await c.teacherPortalData({weekStart:"2026-09-07",scheduleDays:5});
  assert.equal(five.week.end,"2026-09-11");

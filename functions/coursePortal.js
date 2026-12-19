@@ -5518,8 +5518,101 @@ async function teacherScheduleLabels(events,teacherId,options){
   return events.map(e=>byEvent.get(e)?.includes('免費試上')?{...e,lessonPlanLabel:byEvent.get(e)}:e);
 }
 
+async function teacherInactivityReview(data,session) {
+  const tracking=require('./teacherInactivity');
+  if(!tracking.policy.prompts || mobilePreviewContext.current())return {enabled:false,rows:[]};
+  const teacherId=clean(session.teacherId),today=currentTaipeiDay();
+  const choices=db.collection('coursePortalTeacherFollowupDecisions');
+  const stops=db.collection('coursePortalStudentSuspensions');
+  const modes=db.collection('coursePortalIrregularCourses');
+  const scoped=(collection,field)=>db.collection(collection).where(field,'==',teacherId);
+  let version;
+  async function readClasses(tx){
+    const get=q=>tx?tx.get(q):q.get();
+    const [mirror,portal]=await Promise.all([
+      get(scoped(MIRROR.attendance,'source.teacherId')),get(scoped(ATTENDANCE_RECORDS,'teacherId'))
+    ]);
+    return mergePortalAttendanceRows(
+      mirror.docs.filter(d=>d.data().sourceActive!==false).map(d=>d.data().source),
+      portal.docs.map(d=>d.data())
+    ).map(row=>({teacherId:eventTeacherId(row),subjectId:eventSubjectId(row),studentIds:eventStudentIds(row),
+      status:normalizeScheduleStatus(row.status),active:row.active,date:eventDate(row)}));
+  }
+  return tracking.handle({...data,action:data.action==='review'?'':data.action},{
+    key:parts=>hash(JSON.stringify(parts)),
+    async load(){
+      version=await readScheduleVersion();
+      const [bundle,history,saved]=await Promise.all([
+        scheduleBundle(today,portalMaximumAdvanceDate(),teacherId,{teacherHome:true}),
+        readClasses(),choices.where('teacherId','==',teacherId).get()
+      ]);
+      const {stoppedCourses,irregularCourses}=teacherFollowupSnapshot(bundle,teacherId);
+      const courses=[];
+      for(const mode of [...stoppedCourses,...irregularCourses]){
+        const stop=bundle.suspensions.find(s=>(s.id||s.suspensionId)===mode.id);
+        for(const studentId of mode.studentIds){
+          const subjectId=mode.subjectId;
+          const own=r=>eventTeacherId(r)===teacherId&&eventStudentIds(r).includes(studentId)&&eventSubjectId(r)===subjectId;
+          const source=[...bundle.fixedCourses,...bundle.temporaryCourses].filter(own);
+          const sourceIds=[...new Set(source.flatMap(r=>courseSourceIds(r).concat(sourceId(r))).filter(Boolean))];
+          courses.push({teacherId,studentId,subjectId,id:mode.id,effectiveDate:mode.effectiveDate,
+            name:clean(bundle.maps.students[studentId]?.name||mode.studentName),
+            subject:clean(bundle.maps.subjects[subjectId]?.name),
+            stopped:Boolean(stop),automatic:stop?.requestedBy==='automatic-inactivity',
+            revision:asMillis((stop||mode).updatedAt)||mode.effectiveDate,
+            booked:bundle.resourceEvents.some(r=>own(r)&&eventDate(r)>=today&&
+              !['cancelled','leave','absent'].includes(normalizeScheduleStatus(r.status))),
+            resuming:Boolean(mode.resumedFrom)||!sourceIds.length,
+            sourceIds,stopId:hash(['teacher-stop',teacherId,studentId,subjectId].join('|'))});
+        }
+      }
+      return {today,teacherId,courses,history,decisions:new Map(saved.docs.map(d=>[d.id,d.data()]))};
+    },
+    async remember(choice){
+      await choices.doc(choice.key).set({...choice,updatedAt:FieldValue.serverTimestamp()});
+    },
+    async fee(c){
+      const result=await managerCalendarFollowup({stopId:c.stopId});
+      const row=result.followupStops[0];
+      return row?.balanceVerified && row.studentId===c.studentId && row.teacherId===teacherId &&
+        row.subjectId===c.subjectId && row.paymentStatus!=='settled'?row.currentUnpaidAmount:null;
+    },
+    async stop(c,last,key){
+      if(!tracking.policy.automaticStops || !tracking.policy.prompts || c.booked || c.resuming)return false;
+      const committed=await db.runTransaction(async tx=>{
+        const ref=stops.doc(c.stopId);
+        const [state,mode,stop,choice,history]=await Promise.all([
+          tx.get(scheduleVersionRef()),tx.get(modes.doc(c.id)),tx.get(ref),tx.get(choices.doc(key)),readClasses(tx)
+        ]);
+        assertScheduleWritable(state);
+        const m=mode.data();
+        const actual=tracking.latestAttendance(history,today).get(JSON.stringify([teacherId,c.studentId,c.subjectId]));
+        if(currentTaipeiDay()!==today || actual!==last || !m?.enabled || m.resumedFrom ||
+           m.teacherId!==teacherId || m.subjectId!==c.subjectId || !m.studentIds?.includes(c.studentId) ||
+           stop.data()?.status==='active' || choice.data()?.choice!=='keep' ||
+           Number(state.data()?.version||0)!==version)return false;
+        const stamp=FieldValue.serverTimestamp();
+        // This transition preserves the original course. Tuition is checked separately,
+        // never converted to a full-period debt or a payment request here.
+        tx.set(ref,{suspensionId:c.stopId,teacherId,studentId:c.studentId,subjectId:c.subjectId,
+          teacherName:clean(session.teacherName),studentName:c.name,subjectName:c.subject,
+          status:'active',effectiveDate:today,courseIdsAtStop:c.sourceIds,requestedBy:'automatic-inactivity',
+          requestedAt:stamp,requestedAtText:nowText(),updatedAt:stamp,lastAttended:last,
+          paymentStatus:'pending',receivableTrackingVersion:'attended-only-v1',
+          receivablePeriodsAtStop:[],priorIrregularId:c.id});
+        tx.set(scheduleVersionRef(),{version:FieldValue.increment(1),updatedAt:stamp,updatedBy:'teacher-inactivity'},{merge:true});
+        return true;
+      });
+      if(committed)version++;
+      return committed;
+    }
+  });
+}
+
+
 async function teacherPortalData(data) {
   const session = await requireSession(data, ['teacher']);
+  if (data.inactivity === true) return teacherInactivityReview(data,session);
   if (data.studentBindings === true) {
     // Rebuild scope on the server. An old week or a client-supplied ID cannot grant write access.
     const today = currentTaipeiDay();
@@ -5638,6 +5731,7 @@ async function teacherPortalData(data) {
     events: await teacherScheduleLabels(ownEvents,session.teacherId,data),
     ...followupState
   };
+  if (require('./teacherInactivity').policy.prompts && !mobilePreviewContext.current()) result.inactivityEnabled=true;
   if (includePayroll) {
     const approvedCancellations = cancellationRows.filter((row) => clean(row.status) === 'approved');
     result.payroll = mergeTeacherPayrollRows(

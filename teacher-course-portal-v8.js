@@ -422,6 +422,7 @@
     dialog.classList.add('hidden');
     dialog.setAttribute('aria-hidden', 'true');
     syncTeacherOverlayScrollLock();
+    if(data.inactivityEnabled===true)checkInactivity();
   }
 
   function showDailyReminder(state) {
@@ -1076,6 +1077,63 @@
   }
 
   let shownLoginNotice = '';
+let inactivityChecked='';
+  function trackingOverlayOpen(){
+    return ['teacherDailyReminderBackdrop','teacherMoreBackdrop','teacherQuickBackdrop','teacherAnnouncementBackdrop'].some(overlayIsOpen) ||
+      Boolean(document.querySelector('[role="dialog"]:not(.hidden):not([hidden]):not([aria-hidden="true"])')?.getClientRects().length);
+  }
+  async function checkInactivity(){
+    if(data.inactivityEnabled!==true||!token||activeTab!=='schedule'||document.hidden||
+       teacherOperations.hasPending()||trackingOverlayOpen())return;
+    const account=token,key=account+'|'+todayKey();
+    if(inactivityChecked===key)return;
+    inactivityChecked=key;
+    try{
+      const result=await invoke('coursePortalTeacherData',{sessionToken:account,inactivity:true,action:'review'});
+      if(token!==account||result.enabled!==true)return;
+      if(result.changed){clearCache();await load(true);}
+      if(token!==account||activeTab!=='schedule'||document.hidden||trackingOverlayOpen()){
+        inactivityChecked='';return;
+      }
+      if(result.rows?.length)showTrackingList(result.rows);
+    }catch(error){inactivityChecked='';}
+  }
+  function showTrackingList(rows){
+    showQuick('學生上課追蹤','已滿三週沒有上課，請逐一確認。',rows.map((row,i)=>
+      '<button type="button" data-tracking-index="'+i+'">'+escapeHtml(row.name||'學生')+' · '+escapeHtml(row.subject)+
+      '｜'+row.days+' 天 · '+(row.stage==='autoStopped'?'已自動停課':row.stopped?'已停課':'不定時')+'</button>'
+    ).join('')+'<button type="button" data-cancel-flow>稍後處理</button>',{type:'tracking-list',rows});
+  }
+  function showTrackingCourse(rows,index){
+    const item=rows[index],stopped=item.stopped;
+    const original=(stopped?data.stoppedCourses:data.irregularCourses||[])?.find(row=>row.id===item.id);
+    const row={...original,id:item.id,studentName:item.name,studentIds:[item.studentId],subjectId:item.subjectId};
+    const account=item.fee>0?'已上課尚欠 NT$'+Number(item.fee).toLocaleString('zh-TW')+'。請提醒學生或家長繳清已上課的差額。':
+      item.fee===0?'已上課費用已結清。':'學費由櫃檯核對，請勿依整期金額催繳。';
+    const guidance=stopped?(item.stage==='autoStopped'?'已滿六週，系統已轉為停課。':'目前已停課。')+account:
+      (item.canAutoStop?'維持不定時後，每週提醒。若滿六週仍未上課且沒有預約，系統將轉為停課。':'請確認是否維持不定時，或安排上課。');
+    showQuick(item.name+' · '+item.subject,'最後上課日 '+item.last+'｜已 '+item.days+' 天未上課',
+      '<p class="teacher-quick-description">'+escapeHtml(guidance)+'</p>'+
+      (original?'<button type="button" data-followup-action="single">安排一堂課</button>':'')+
+      (stopped?'<button type="button" data-followup-action="irregular">改回不定時</button><button type="button" data-tracking-decision>已查看，維持停課</button>':
+      '<button type="button" data-tracking-decision>繼續維持不定時</button><button type="button" data-followup-action="stop">辦理停課</button>')+
+      '<button type="button" data-tracking-back>返回追蹤名單</button>',
+      {type:'followup-choice',row,stopped,tracking:{rows,item}});
+  }
+  async function trackingDecision(context,button){
+    const {rows,item}=context.tracking,account=token;
+    button.disabled=true;
+    try{
+      const result=await invoke('coursePortalTeacherData',{sessionToken:account,inactivity:true,key:item.key,
+        action:item.stopped?'acknowledge':'keep'});
+      if(account!==token||context!==quickContext)return;
+      if(!result.ok){toast('課程已變更，請重新整理後確認。','error');return;}
+      const next=rows.filter(r=>r.key!==item.key);
+      if(next.length)showTrackingList(next);else closeQuick();
+    }catch(e){toast('未能儲存，請再試一次。','error');}
+    finally{button.disabled=false;}
+  }
+
   function renderAll() {
     if (data.loginNotice && data.loginNotice.loginAtText && shownLoginNotice !== data.loginNotice.loginAtText) {
       shownLoginNotice = data.loginNotice.loginAtText;
@@ -1093,6 +1151,7 @@
     if (activeTab === 'students') { renderRoster(); renderIrregularCourses(); }
     if (activeTab === 'payroll') renderPayroll();
     showBound(true);
+    if(data.inactivityEnabled===true)checkInactivity();
   }
 
   function showDataFreshness(text, canRetry) {
@@ -1193,7 +1252,7 @@
     document.querySelectorAll('[data-panel]').forEach((node) => node.classList.toggle('hidden', node.dataset.panel !== activeTab));
     const panel = document.querySelector(`[data-panel="${activeTab}"]`);
     if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    if (activeTab === 'schedule') { renderWeek(); requestAnimationFrame(updateWeekViewport); }
+    if (activeTab === 'schedule') { renderWeek(); requestAnimationFrame(updateWeekViewport); if(data.inactivityEnabled===true)checkInactivity(); }
     if (activeTab === 'students') { renderRoster(); renderIrregularCourses(); }
     if (activeTab === 'payroll') load(true);
   }
@@ -2233,6 +2292,11 @@
   });
   document.getElementById('teacherQuickActions').addEventListener('click', async (event) => {
     const context = quickContext;
+    const track=event.target.closest('[data-tracking-index]');
+    if(track&&context?.type==='tracking-list')return showTrackingCourse(context.rows,Number(track.dataset.trackingIndex));
+    if(context?.tracking&&event.target.closest('[data-tracking-back]'))return showTrackingList(context.tracking.rows);
+    const decision=event.target.closest('[data-tracking-decision]');
+    if(context?.tracking&&decision)return trackingDecision(context,decision);
     if (context?.type === 'roster-bindings') return studentBindings().click(event,context);
     const durationConfirm = event.target.closest('[data-confirm-attendance-duration]');
     if (durationConfirm && context && context.type === 'attendance-duration') {
