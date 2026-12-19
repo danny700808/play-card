@@ -31,8 +31,41 @@ test('teacher homepage opts into scoped profiles and returns only own lessons',a
  assert.equal(result.passReviewEnabled,false);
  assert.equal(result.passReviewReadOnly,true);
  c.HttpsError=class extends Error{constructor(code,message){super(message);this.code=code}};
- c.passReviewService=()=>assert.fail('paused requests must not load the review service');
  c.currentTaipeiDay=()=> '2026-12-19';
+ const loadModule=c.require,review=loadModule('./passReview');
+ const fixture=require('./pass-review-fixture.cjs').makeFixture(review);
+ c.passReviewService=()=>assert.fail('weekly schedule must not fetch pass review data');
+ for(const preview of [null,{role:'teacher'}]){
+   c.mobilePreviewContext.current=()=>preview;
+   const week=await c.teacherPortalData({weekStart:'2026-12-19',scheduleDays:1});
+   assert.equal(week.passReviewEnabled,true);
+   assert.equal(week.passReviewReadOnly,Boolean(preview));
+ }
+ c.passReviewService=()=>fixture.api;
+ c.requireSession=async()=>({role:'teacher',teacherId:'t1'});
+ const db=c.db;
+ c.db=fixture.db;c.hash=fixture.deps.hash;
+ const listArgs={passReview:true,action:'list',readOnly:false,reminders:true};
+ const previewList=await c.teacherPortalData(listArgs);
+ assert.equal(previewList.readOnly,true);
+ assert.equal(previewList.reminders,false);
+ assert.ok(previewList.rows.length&&previewList.rows.every(row=>!row.canInvite));
+ const finish={passReview:true,action:'finish',studentId:'s2',datesChecked:true,feesChecked:true,version:0,readOnly:false};
+ await assert.rejects(c.teacherPortalData(finish),/唯讀/);
+ c.mobilePreviewContext.current=()=>null;
+ const manual=await c.teacherPortalData(listArgs);
+ assert.equal(manual.enabled,true);assert.equal(manual.reminders,false);assert.equal(manual.rows.length,5);
+ assert.equal(await c.passInviteAllowed('t1','s2'),false);
+ assert.equal((await c.teacherPortalData(finish)).reminders,false);
+ assert.equal(await c.passInviteAllowed('t1','s2'),true);
+ assert.equal(await c.passInviteAllowed('other','s2'),false);
+ vm.runInContext(extract(backend,'courseLessonHistory'),c);
+ c.loadPassHistory=async (data,s)=>s.role;
+ assert.equal(await c.courseLessonHistory({studentId:'s2',studentPass:true}),'teacher');
+ c.db=db;c.requireSession=async()=>({role:'teacher',teacherId:'t'});
+ // Simulate a separate emergency pause without changing the released campaign.
+ c.require=name=>name==='./passReview'?{...review,campaign:{...review.campaign,teacherPaused:true}}:loadModule(name);
+ c.passReviewService=()=>assert.fail('paused requests must not load the review service');
  for (const preview of [null,{role:'teacher'}]) {
    c.mobilePreviewContext.current=()=>preview;
    const week=await c.teacherPortalData({weekStart:'2026-12-19',scheduleDays:1});
@@ -46,12 +79,10 @@ test('teacher homepage opts into scoped profiles and returns only own lessons',a
    assert.equal(await c.passInviteAllowed('t','s'),false);
  }
  c.mobilePreviewContext.current=()=>null;
- vm.runInContext(extract(backend,'courseLessonHistory'),c);
- c.loadPassHistory=async (data,s)=>s.role;
- c.requireSession=async()=>({role:'teacher',teacherId:'t'});
  await assert.rejects(c.courseLessonHistory({studentId:'s',studentPass:true}),/尚未開放/);
  c.requireSession=async()=>({role:'student'});
  assert.equal(await c.courseLessonHistory({studentId:'s',studentPass:true}),'student');
+ c.require=loadModule;
  c.requireSession=async()=>({role:'teacher',teacherId:'t'});
  assert.equal(result.week.end,'2026-09-07');
  const five=await c.teacherPortalData({weekStart:"2026-09-07",scheduleDays:5});

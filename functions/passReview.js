@@ -2,8 +2,8 @@
 
 // Activation is server-only. The end date limits the daily prompt, not access
 // to unresolved requests, completed reviews or the invitation guard.
-// Keep existing manager cases available. Teacher tools need an explicit release, regardless of date.
-const campaign = Object.freeze({enabled:true,teacherPaused:true,start:'2026-12-19',end:'2027-01-18'});
+// Manual review and invitations stay available. Background prompts require an explicit opt-in.
+const campaign = Object.freeze({enabled:true,teacherPaused:false,teacherReminders:false,start:'2026-12-19',end:'2027-01-18'});
 const CASES='coursePortalPassReviews';
 const PHOTOS='coursePortalPassReviewPhotos';
 const LOG='coursePortalPassReviewEvents';
@@ -56,7 +56,9 @@ function createPassReview({db,hash,today,nowText,roster,bindings,history,prepare
   const denied=()=>fail('請由負責此學生的授課老師操作。','permission-denied');
   function active(){return policy.enabled && today()>=policy.start;}
   function header(){
-    return {enabled:active(),today:today(),start:policy.start,end:policy.end,reminders:active()&&today()<=policy.end};
+    const enabled=active();
+    return {enabled,today:today(),start:policy.start,end:policy.end,
+      reminders:policy.teacherReminders===true && !policy.teacherPaused && enabled && today()<=policy.end};
   }
   function view(person,state={},bound=false) {
     const status=statusOf(state);

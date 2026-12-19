@@ -1,6 +1,6 @@
 'use strict';
 // No live client, networking or persistent storage in this fixture.
-function makeFixture(domain,{policy={...domain.campaign,enabled:true,teacherPaused:false},initialDay='2026-12-19'}={}) {
+function makeFixture(domain,{policy=domain.campaign,initialDay='2026-12-19'}={}) {
   let day=initialDay;
   const tables=new Map(),linked=new Set(['s5']),seen=new Map();
   const fakeKey=raw=>{
