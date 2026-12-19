@@ -5,6 +5,7 @@ on:
   push:
     branches: [main]
     paths:
+      - .github/workflows/deploy-personal-workspace.yml
       - functions/coursePortal.js
       - functions/mobilePreviewContext.js
       - functions/teacherManagerPreview.js
@@ -87,7 +88,33 @@ jobs:
           NODE
       - name: Install pinned Firebase CLI
         run: npm install --global firebase-tools@15.24.0
+      # Install the readers and duplicate-payment guards with submissions still
+      # disabled. Never invoke the notification job or a financial operation.
+      - name: Prepare historical payment readers and guards before teacher release
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[pass-review-guards]')
+        env:
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/youzi-internal-workspace.json
+        run: |
+          set -euo pipefail
+          node -e "if(require('./functions/passReview').campaign.enabled)throw Error('Stage readers before enabling submissions')"
+          targets=(
+            coursePortalLessonHistory coursePortalLessonHistoryTaiwan coursePortalStudentData coursePortalStudentDataTaiwan
+            coursePortalStudentSubmitTuitionPayment coursePortalAdminTuitionPaymentAction coursePortalStudentReminderDaily
+            coursePortalAdminRecordTuitionTransaction coursePortalAdminRecordTuitionTransactionTaiwan
+            coursePortalAdminSaveTuitionPeriods coursePortalAdminSaveTuitionPeriodsTaiwan
+            coursePortalAdminEnsureTuitionReceipt coursePortalAdminEnsureTuitionReceiptTaiwan
+            loadInjiaoyunEducationMirrorAuto loadInjiaoyunEducationMirrorAutoTaiwan
+            coursePortalTeacherStopStudent coursePortalTeacherStopStudentTaiwan
+            coursePortalAdminSaveLessonSettings coursePortalAdminSaveLessonSettingsTaiwan
+            coursePortalAdminData coursePortalAdminWorkspaceSliceTaiwan
+          )
+          only=$(printf 'functions:%s,' "${targets[@]}")
+          firebase deploy --project youzi-c1b74 --non-interactive --only "${only%,}" 2>&1 | tee "$RUNNER_TEMP/pass-readers.log"
+          for name in "${targets[@]}"; do
+            grep -E "functions\[$name\(.*(Successful (update|create) operation|Skipped)" "$RUNNER_TEMP/pass-readers.log" >/dev/null || { echo "Missing deployment for $name" >&2; exit 1; }
+          done
       - name: Deploy teacher calendar and manager preview together
+        if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[pass-review-guards]')
         env:
           GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/youzi-internal-workspace.json
         run: |
