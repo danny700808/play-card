@@ -113,8 +113,8 @@ jobs:
           for name in "${targets[@]}"; do
             grep -E "functions\[$name\(.*(Successful (update|create) operation|Skipped)" "$RUNNER_TEMP/pass-readers.log" >/dev/null || { echo "Missing deployment for $name" >&2; exit 1; }
           done
-      - name: Update only the source of existing reminder handlers without changing scheduler jobs or regions
-        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[pass-review-guards]')
+      - name: Update existing reminder code and runtime without changing scheduler jobs or regions
+        if: github.event_name == 'push' && (contains(github.event.head_commit.message, '[pass-review-guards]') || contains(github.event.head_commit.message, '[pass-review-reminder]'))
         working-directory: functions
         env:
           GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/youzi-internal-workspace.json
@@ -134,8 +134,9 @@ jobs:
               const {data:reader}=await client.request({url:base+prefix+'coursePortalLessonHistory'});
               const source=reader.buildConfig.source;
               if(reader.state!=='ACTIVE'||!source?.storageSource?.object||!source.storageSource.bucket)throw Error('Source not ready in '+region);
-              const {data:op}=await client.request({url:base+name,method:'PATCH',params:{updateMask:'buildConfig.source'},
-                data:{name,buildConfig:{source}}});
+              if(reader.buildConfig.runtime!=='nodejs22')throw Error('Unexpected runtime in '+region);
+              const {data:op}=await client.request({url:base+name,method:'PATCH',params:{updateMask:'buildConfig.source,buildConfig.runtime'},
+                data:{name,buildConfig:{source,runtime:reader.buildConfig.runtime}}});
               let status=op;
               for(let i=0;i<120&&!status.done;i++){
                 await new Promise(resolve=>setTimeout(resolve,5000));
@@ -147,7 +148,7 @@ jobs:
           })().catch(e=>{console.error(e.message);process.exitCode=1;});
           NODE
       - name: Deploy teacher calendar and manager preview together
-        if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[pass-review-guards]')
+        if: github.event_name != 'push' || (!contains(github.event.head_commit.message, '[pass-review-guards]') && !contains(github.event.head_commit.message, '[pass-review-reminder]'))
         env:
           GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/youzi-internal-workspace.json
         run: |
