@@ -2,8 +2,8 @@
 
 // Activation is server-only. The end date limits the daily prompt, not access
 // to unresolved requests, completed reviews or the invitation guard.
-// Manual review and invitations stay available. Background prompts require an explicit opt-in.
-const campaign = Object.freeze({enabled:true,teacherPaused:false,teacherReminders:false,start:'2026-12-19',end:'2027-01-18'});
+// Teacher controls and prompts stay closed until staff have been notified and the owner explicitly releases them.
+const campaign = Object.freeze({enabled:true,teacherPaused:true,teacherReminders:false,start:'2026-12-19',end:'2027-01-18'});
 const CASES='coursePortalPassReviews';
 const PHOTOS='coursePortalPassReviewPhotos';
 const LOG='coursePortalPassReviewEvents';

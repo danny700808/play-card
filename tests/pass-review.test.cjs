@@ -62,8 +62,7 @@ test('manager mobile preview stays read only after release and cannot send or bi
  for(const action of ['submit','finish','forgot'])await assert.rejects(read({...submit,action}),/唯讀/);
  assert.equal(f.tables.get(domain.CASES).size,0);
 });
-test('manual review and invitations stay available without prompts for teachers and managers',async()=>{
- assert.equal(domain.campaign.teacherPaused,false);
+test('a future manual release can still leave prompts off',async()=>{
  assert.equal(domain.campaign.teacherReminders,false);
  const f=setup();
  for(const day of ['2026-12-19','2026-12-31','2027-01-18','2027-01-19']){
@@ -86,12 +85,16 @@ test('manual review and invitations stay available without prompts for teachers 
 });
 test('only a server boolean true can enable reminders',async()=>{
  for(const teacherReminders of [undefined,null,'true',1]){
-  const f=setup({policy:{...domain.campaign,teacherReminders}});
+  const f=setup({policy:{...domain.campaign,teacherPaused:false,teacherReminders}});
   for(const read of [f.teacher,f.manager])assert.equal((await read({action:'list'})).reminders,false);
  }
 });
 test('paused teacher launch is silent, including preview and old clients, while keeping manager cases',async()=>{
- const f=setup({policy:{...domain.campaign,teacherPaused:true,teacherReminders:true}});
+ assert.equal(domain.campaign.teacherPaused,true);
+ assert.equal(domain.campaign.teacherReminders,false);
+ const f=setup({policy:domain.campaign});
+ const attempt=setup({policy:{...domain.campaign,teacherReminders:true}});
+ assert.equal((await attempt.teacher({action:'list'})).reminders,false);
  for (const preview of [false,true]){
   const call=d=>f.api.teacher(d,{role:'teacher',teacherId:'t1'},preview);
   assert.deepEqual(await call({action:'list'}),{enabled:false,readOnly:false,reminders:false,rows:[]});
@@ -116,7 +119,7 @@ test('disabled campaign prevents writes and forged IDs cannot change records',as
  assert.equal(w.tables.get(domain.CASES).size,0);
 });
 test('an explicitly enabled reminder is limited to the inclusive Taipei month',async()=>{
- const f=setup({policy:{...domain.campaign,teacherReminders:true},initialDay:'2026-12-18'}),list=()=>f.teacher({action:'list'});
+ const f=setup({policy:{...domain.campaign,teacherPaused:false,teacherReminders:true},initialDay:'2026-12-18'}),list=()=>f.teacher({action:'list'});
  assert.equal((await list()).reminders,false);
  for(const d of ['2026-12-19','2026-12-31','2027-01-18']){f.setDay(d);assert.equal((await list()).reminders,true);}
  await f.finish('s2');f.setDay('2027-01-19');assert.equal((await list()).reminders,false);

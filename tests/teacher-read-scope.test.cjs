@@ -33,6 +33,8 @@ test('teacher homepage opts into scoped profiles and returns only own lessons',a
  c.HttpsError=class extends Error{constructor(code,message){super(message);this.code=code}};
  c.currentTaipeiDay=()=> '2026-12-19';
  const loadModule=c.require,review=loadModule('./passReview');
+ // Simulate a later manual launch separately from the actual release policy below.
+ c.require=name=>name==='./passReview'?{...review,campaign:{...review.campaign,teacherPaused:false}}:loadModule(name);
  const fixture=require('./pass-review-fixture.cjs').makeFixture(review);
  c.passReviewService=()=>assert.fail('weekly schedule must not fetch pass review data');
  for(const preview of [null,{role:'teacher'}]){
@@ -63,8 +65,8 @@ test('teacher homepage opts into scoped profiles and returns only own lessons',a
  c.loadPassHistory=async (data,s)=>s.role;
  assert.equal(await c.courseLessonHistory({studentId:'s2',studentPass:true}),'teacher');
  c.db=db;c.requireSession=async()=>({role:'teacher',teacherId:'t'});
- // Simulate a separate emergency pause without changing the released campaign.
- c.require=name=>name==='./passReview'?{...review,campaign:{...review.campaign,teacherPaused:true}}:loadModule(name);
+ // Check the deployed configuration, including both preview and stale real clients.
+ c.require=loadModule;
  c.passReviewService=()=>assert.fail('paused requests must not load the review service');
  for (const preview of [null,{role:'teacher'}]) {
    c.mobilePreviewContext.current=()=>preview;
