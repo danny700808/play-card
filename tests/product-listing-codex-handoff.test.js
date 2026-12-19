@@ -244,7 +244,7 @@ test('交接逐案件列出來源、待繁體化、完成圖與圖片狀態', ()
   assert.match(prompt, /修改選項後必須重讀兩層/);
   assert.match(prompt, /不得虛構 GTIN 或未知屬性/);
   assert.match(prompt, /product-listing-store-promo\.png 放在最後補充圖/);
-  assert.match(prompt, /PC 預覽確認實體商品說明與出貨及保固說明位於最後兩張固定介紹圖之前/);
+  assert.match(prompt, /PC 預覽確認實體商品說明與出貨及保固說明依序結尾，不含導外圖/);
   assert.match(prompt, /按一次「產生商品資訊」/);
   assert.match(prompt, /每一個細項各自的 cleanMain/);
   assert.match(prompt, /不得只上傳第一個細項的圖片/);
@@ -266,7 +266,7 @@ test('交接逐案件列出來源、待繁體化、完成圖與圖片狀態', ()
   assert.match(prompt, /每個特色、使用重點與規格屬性都必須在 fieldEvidence 指向來源/);
   assert.match(prompt, /一般商品標題、內文、圖卡.*不得加入「柚子樂器」/);
   assert.match(prompt, /兩段固定說明/);
-  assert.match(prompt, /最後兩張固定介紹圖之前/);
+  assert.match(prompt, /出貨與保固說明為最後區塊，回條記 fixedNoticesAtEnd/);
   assert.match(prompt, /後端重讀確認後才可建立 preparedSnapshot/);
   assert.match(prompt, /本次 .*沿用同一份已完成介紹/);
 });
@@ -294,7 +294,7 @@ test('新細項的父商品會沿用已儲存的來源圖佇列，但不把未�
 test('Codex 交接指令明確區分乾淨主圖、官網直式首圖與蝦皮方形品牌首圖', () => {
   const prompt = section('function productListingCodexHandoffPrompt', 'function productListingCodexThreadUrl');
   assert.match(prompt, /cleanMain 是純白底、無品牌框、無新增 Logo/);
-  assert.match(prompt, /正好三項簡潔且已查證的特色，以及正好兩張有框線的小細節圖/);
+  assert.match(prompt, /正好三項簡潔且已查證的特色，以及正好三張有框線的小細節圖/);
   assert.match(prompt, /上方品牌區固定高 200 px，精確占整張高度 20%/);
   assert.match(prompt, /Logo 位於頁首中間偏右、完整留在品牌區內/);
   assert.match(prompt, /50 種完整商業海報藝術方向以 random-without-replacement 抽一種/);
@@ -303,8 +303,8 @@ test('Codex 交接指令明確區分乾淨主圖、官網直式首圖與蝦皮�
   assert.match(prompt, /被判定為資訊卡.*都在進平台前停止/);
   assert.match(prompt, /商業海報視覺 QA 與 brandRenderProof/);
   assert.match(prompt, /商品本體原有且不可分離的印字必須保留/);
-  assert.match(prompt, /1:1 與 7:10 沿用相同藝術方向及相同兩張細節來源/);
-  assert.match(prompt, /主商品與兩張細節小圖必須來自同一完整貨號三張不同照片/);
+  assert.match(prompt, /1:1 與 7:10 沿用相同藝術方向及相同三張細節來源/);
+  assert.match(prompt, /主商品與三張細節小圖必須來自同一完整貨號四張不同照片/);
   assert.match(prompt, /不得加入地址、電話、QR Code、價格、導外訊息、左下娃娃、PIC COLLAGE 或殘缺文字/);
   assert.match(prompt, /半截文字整塊刪除/);
 });

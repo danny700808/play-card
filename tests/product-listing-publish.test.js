@@ -94,18 +94,21 @@ const VALID_COMMERCIAL_POSTER_PROOF = Object.freeze({
   productIntegratedAsHero: true,
   strongCommercialHierarchy: true,
   threeFeaturesIntegrated: true,
-  exactlyTwoDistinctDetailInsets: true,
+  exactlyThreeDistinctDetailInsets: true,
   detailInsetsUseOtherSourceImages: true,
   detailInsetsMatchFeatureCopy: true,
   independentAspectRatioReflow: true,
   headerHeightExactly20Percent: true,
   logoSafeMarginIntact: true,
   thinOuterFrameIntact: true,
+  exactOriginalRedSloganVisibleAndReadable: true,
+  originalCircularLogoVisibleAndUnmodified: true,
+  headerAssetPairVerifiedFromFinalPixels: true,
   verificationSource: 'test-commercial-poster-visual-qa'
 });
 
 function brandTemplateFields(role, styleAssignment = TEST_BRAND_STYLE, detailSourceImageUrls = [
-  'https://example.com/source-clean.jpg', 'https://example.com/source-clean-two.jpg'
+  'https://example.com/source-clean.jpg', 'https://example.com/source-clean-two.jpg', 'https://example.com/source-inset-third.jpg'
 ]) {
   return {
     imageStandardVersion: BRAND_TEMPLATE.imageStandardVersion,
@@ -462,8 +465,8 @@ test('listing snapshot applies fixed rich content disclaimer, MOMO delivery and 
   assert.equal(snapshot.imagePolicy.imageStandardVersion, 'youzi-v3-brand-image-standard-2026-09-04');
   assert.equal(snapshot.imagePolicy.mainImageTemplate, 'youzi-commercial-poster-brand-template-v5');
   assert.equal(snapshot.imagePolicy.mainImageAspectRatio, '1:1-and-7:10-independently-reflowed-pair');
-  assert.equal(snapshot.imagePolicy.mainImageBackdrop, 'locked-20pct-youzi-green-header-safe-logo-two-detail-commercial-poster');
-  assert.equal(snapshot.imagePolicy.mainImageProductPlacement, 'one-dominant-product-with-two-distinct-source-detail-insets-within-thin-green-border');
+  assert.equal(snapshot.imagePolicy.mainImageBackdrop, 'locked-20pct-youzi-green-header-safe-logo-three-detail-commercial-poster');
+  assert.equal(snapshot.imagePolicy.mainImageProductPlacement, 'one-dominant-product-with-three-distinct-source-detail-insets-within-thin-green-border');
   assert.equal(snapshot.imagePolicy.outputProfiles.storefrontPortrait.templateVersion, BRAND_TEMPLATE.version);
   assert.equal(snapshot.imagePolicy.outputProfiles.storefrontPortrait.templateAssetSha256, BRAND_TEMPLATE.storefrontPortrait.sha256);
   assert.equal(snapshot.imagePolicy.outputProfiles.storefrontPortrait.fixedStoreSlogan, '有音樂的生活更有風格');
@@ -473,7 +476,7 @@ test('listing snapshot applies fixed rich content disclaimer, MOMO delivery and 
   assert.equal(snapshot.imagePolicy.outputProfiles.storefrontPortrait.fixedHeaderHeightRatio, 0.20);
   assert.equal(snapshot.imagePolicy.outputProfiles.brandedHero.logoRightSafeMarginRatio, 0.05);
   assert.equal(snapshot.imagePolicy.outputProfiles.brandedHero.logoMustRemainInsideHeader, true);
-  assert.equal(snapshot.imagePolicy.outputProfiles.brandedHero.verifiedDetailInsetCount, 2);
+  assert.equal(snapshot.imagePolicy.outputProfiles.brandedHero.verifiedDetailInsetCount, 3);
   assert.equal(snapshot.imagePolicy.outputProfiles.brandedHero.detailSourcesMustDifferFromMainAndEachOther, true);
   assert.equal(snapshot.imagePolicy.outputProfiles.brandedHero.detailImagesMustMatchFeatureCopy, true);
   assert.equal(snapshot.imagePolicy.outputProfiles.brandedHero.independentAspectRatioReflowRequired, true);
@@ -1252,19 +1255,20 @@ test('v3 image gates reject branded images whose locked template hash changed', 
   }), /未使用固定綠底品牌母版/);
 });
 
-test('v3 image gates require the approved safe-logo layer proof, two distinct detail sources and exact assigned style', () => {
+test('v3 image gates require the approved safe-logo layer proof, three distinct detail sources and exact assigned style', () => {
   const sourceImageUrl = 'https://supplier.example.com/render-proof-source.jpg';
   const cleanFlags = { containsLogo: false, containsContactInfo: false, containsQrCode: false, containsText: false, greenBrandTemplate: false, momoPromotionEligible: true };
   const brandFlags = { ...cleanFlags, containsLogo: true, containsText: true, greenBrandTemplate: true, momoPromotionEligible: false };
   const cleanRow = { sourceImageUrl, url: 'https://cdn.example.com/render-proof-clean.jpg', status: 'ready', localizationStatus: 'completed', roles: ['cleanMain'], assetFlags: cleanFlags };
   const approvedBrand = { sourceImageUrl, url: 'https://cdn.example.com/render-proof-brand.jpg', status: 'ready', localizationStatus: 'completed', roles: ['brandedHero'], assetFlags: brandFlags, ...brandTemplateFields('brandedHero') };
   const detailRows = [
+    { sourceImageUrl: 'https://example.com/source-inset-third.jpg', url: 'https://cdn.example.com/render-proof-detail-three.jpg', status: 'ready', localizationStatus: 'completed', roles: ['localizedDetail'], assetFlags: cleanFlags },
     { sourceImageUrl: 'https://example.com/source-clean.jpg', url: 'https://cdn.example.com/render-proof-detail-one.jpg', status: 'ready', localizationStatus: 'completed', roles: ['localizedDetail'], assetFlags: cleanFlags },
     { sourceImageUrl: 'https://example.com/source-clean-two.jpg', url: 'https://cdn.example.com/render-proof-detail-two.jpg', status: 'ready', localizationStatus: 'completed', roles: ['localizedDetail'], assetFlags: cleanFlags }
   ];
   const withoutProof = { ...approvedBrand };
   delete withoutProof.brandRenderProof;
-  const frozenSourceImageUrls = [sourceImageUrl, 'https://example.com/source-clean.jpg', 'https://example.com/source-clean-two.jpg'];
+  const frozenSourceImageUrls = [sourceImageUrl, 'https://example.com/source-clean.jpg', 'https://example.com/source-clean-two.jpg', 'https://example.com/source-inset-third.jpg'];
   assert.throws(() => helpers.finalizedRoleRowsForCase('render-proof-product', { sourceImageUrls: frozenSourceImageUrls, sku: 'RENDER-1' }, {
     productSku: 'RENDER-1', brandCreativeStyleAssignment: TEST_BRAND_STYLE,
     generatedListingImages: [cleanRow, withoutProof, ...detailRows]
@@ -1466,21 +1470,22 @@ test('完成前中央或細項仍引用 frozen source 即拒絕，平台快速�
 test('pending handoff sources can receive later Codex outputs and become one immutable final publish snapshot', () => {
   const sourceOne = 'https://supplier.example.com/pending-1.jpg';
   const sourceTwo = 'https://supplier.example.com/pending-2.jpg';
-  const sourceThree = 'https://supplier.example.com/pending-3.jpg';
+  const sourceThree = 'https://supplier.example.com/pending-3.jpg', sourceFour = 'https://supplier.example.com/pending-4.jpg';
   const flags = { containsLogo: false, containsContactInfo: false, containsQrCode: false, containsText: false, greenBrandTemplate: false, momoPromotionEligible: false };
   const frozen = {
     workflowVersion: 'youzi-four-channel-listing-v3', imageStandardVersion: BRAND_TEMPLATE.imageStandardVersion, snapshotId: 'handoff-input-1', productId: 'late-product',
-    cases: [{ productId: 'late-product', sku: 'LATE-1', sourceImageUrls: [sourceOne, sourceTwo, sourceThree], gallerySourceImageUrls: [sourceOne, sourceTwo, sourceThree] }]
+    cases: [{ productId: 'late-product', sku: 'LATE-1', sourceImageUrls: [sourceOne, sourceTwo, sourceThree, sourceFour], gallerySourceImageUrls: [sourceOne, sourceTwo, sourceThree, sourceFour] }]
   };
   const currentCase = {
     productSku: 'LATE-1', productDescription: '完整商品介紹',
     brandCreativeStyleAssignment: TEST_BRAND_STYLE,
     generatedListingImages: [
       { sourceImageUrl: sourceOne, url: 'https://cdn.example.com/late-clean.jpg', sourceOrder: 1, status: 'ready', localizationStatus: 'completed', roles: ['cleanMain'], assetFlags: { ...flags, momoPromotionEligible: true } },
-      { sourceImageUrl: sourceOne, url: 'https://cdn.example.com/late-storefront.jpg', sourceOrder: 1, status: 'ready', localizationStatus: 'completed', roles: ['storefrontPortrait'], assetFlags: { ...flags, containsLogo: true, containsText: true, greenBrandTemplate: true }, ...brandTemplateFields('storefrontPortrait', TEST_BRAND_STYLE, [sourceTwo, sourceThree]) },
-      { sourceImageUrl: sourceOne, url: 'https://cdn.example.com/late-branded.jpg', sourceOrder: 1, status: 'ready', localizationStatus: 'completed', roles: ['brandedHero'], assetFlags: { ...flags, containsLogo: true, containsText: true, greenBrandTemplate: true }, ...brandTemplateFields('brandedHero', TEST_BRAND_STYLE, [sourceTwo, sourceThree]) },
+      { sourceImageUrl: sourceOne, url: 'https://cdn.example.com/late-storefront.jpg', sourceOrder: 1, status: 'ready', localizationStatus: 'completed', roles: ['storefrontPortrait'], assetFlags: { ...flags, containsLogo: true, containsText: true, greenBrandTemplate: true }, ...brandTemplateFields('storefrontPortrait', TEST_BRAND_STYLE, [sourceTwo, sourceThree, sourceFour]) },
+      { sourceImageUrl: sourceOne, url: 'https://cdn.example.com/late-branded.jpg', sourceOrder: 1, status: 'ready', localizationStatus: 'completed', roles: ['brandedHero'], assetFlags: { ...flags, containsLogo: true, containsText: true, greenBrandTemplate: true }, ...brandTemplateFields('brandedHero', TEST_BRAND_STYLE, [sourceTwo, sourceThree, sourceFour]) },
       { sourceImageUrl: sourceTwo, url: 'https://cdn.example.com/late-detail.jpg', sourceOrder: 2, status: 'ready', localizationStatus: 'completed', roles: ['cleanMain'], assetFlags: { ...flags, momoPromotionEligible: true } },
-      { sourceImageUrl: sourceThree, url: 'https://cdn.example.com/late-detail-2.jpg', sourceOrder: 3, status: 'ready', localizationStatus: 'completed', roles: ['localizedDetail'], assetFlags: flags }
+      { sourceImageUrl: sourceThree, url: 'https://cdn.example.com/late-detail-2.jpg', sourceOrder: 3, status: 'ready', localizationStatus: 'completed', roles: ['localizedDetail'], assetFlags: flags },
+      { sourceImageUrl: sourceFour, url: 'https://cdn.example.com/late-detail-3.jpg', sourceOrder: 3, status: 'ready', localizationStatus: 'completed', roles: ['localizedDetail'], assetFlags: flags }
     ]
   };
   const finalized = helpers.finalizePreparedMediaSnapshot(frozen, new Map([['late-product', currentCase]]));
@@ -1528,7 +1533,7 @@ test('active v3 job 只復用目前 schema/policy/order/final snapshot/fingerpri
     workflowVersion: 'youzi-four-channel-listing-v3', imageStandardVersion: BRAND_TEMPLATE.imageStandardVersion, snapshotId: 'reuse-input', productId,
     cases: [{
       productId, sku: 'REUSE-1',
-      sourceImageUrls: ['https://supplier.example.com/reuse-a.jpg', 'https://supplier.example.com/reuse-b.jpg', 'https://supplier.example.com/reuse-c.jpg']
+      sourceImageUrls: ['https://supplier.example.com/reuse-a.jpg', 'https://supplier.example.com/reuse-b.jpg', 'https://supplier.example.com/reuse-c.jpg', 'https://supplier.example.com/reuse-d.jpg']
     }]
   };
   const baseFlags = { containsLogo: false, containsContactInfo: false, containsQrCode: false, containsText: false, greenBrandTemplate: false, momoPromotionEligible: false };
@@ -1541,7 +1546,8 @@ test('active v3 job 只復用目前 schema/policy/order/final snapshot/fingerpri
       { sourceImageUrl: frozen.cases[0].sourceImageUrls[0], url: 'https://cdn.example.com/reuse-storefront.jpg', status: 'ready', localizationStatus: 'completed', roles: ['storefrontPortrait'], assetFlags: { ...baseFlags, containsLogo: true, containsText: true, greenBrandTemplate: true }, ...brandTemplateFields('storefrontPortrait', TEST_BRAND_STYLE, frozen.cases[0].sourceImageUrls.slice(1)) },
       { sourceImageUrl: frozen.cases[0].sourceImageUrls[0], url: 'https://cdn.example.com/reuse-brand.jpg', status: 'ready', localizationStatus: 'completed', roles: ['brandedHero'], assetFlags: { ...baseFlags, containsLogo: true, containsText: true, greenBrandTemplate: true }, ...brandTemplateFields('brandedHero', TEST_BRAND_STYLE, frozen.cases[0].sourceImageUrls.slice(1)) },
       { sourceImageUrl: frozen.cases[0].sourceImageUrls[1], url: 'https://cdn.example.com/reuse-promo.jpg', status: 'ready', localizationStatus: 'completed', roles: ['localizedDetail'], assetFlags: { ...baseFlags, momoPromotionEligible: true } },
-      { sourceImageUrl: frozen.cases[0].sourceImageUrls[2], url: 'https://cdn.example.com/reuse-detail.jpg', status: 'ready', localizationStatus: 'completed', roles: ['localizedDetail'], assetFlags: baseFlags }
+      { sourceImageUrl: frozen.cases[0].sourceImageUrls[2], url: 'https://cdn.example.com/reuse-detail.jpg', status: 'ready', localizationStatus: 'completed', roles: ['localizedDetail'], assetFlags: baseFlags },
+      { sourceImageUrl: frozen.cases[0].sourceImageUrls[3], url: 'https://cdn.example.com/reuse-detail2.jpg', status: 'ready', localizationStatus: 'completed', roles: ['localizedDetail'], assetFlags: baseFlags }
     ]
   };
   const finalized = helpers.finalizePreparedMediaSnapshot(frozen, new Map([[productId, listingCase]]));
@@ -1912,7 +1918,7 @@ test('Shopee helper payload maps researched guitar fields and large-item logisti
     brandHeaderHeightPx: 200,
     brandGreenHex: '#95C3A2',
     logoRightSafeMarginRatio: 0.05,
-    requiredDetailInsetCount: 2,
+    requiredDetailInsetCount: 3,
     detailSourcesMustDifferFromMainAndEachOther: true,
     detailImagesMustMatchFeatureCopy: true,
     independentAspectRatioReflowRequired: true,
@@ -2794,8 +2800,8 @@ test('2100307-4 固定 v3 實際資料可在不送出的模擬通過四通路預
   const cleanFlags = { containsLogo: false, containsText: false, containsContactInfo: false, containsQrCode: false, greenBrandTemplate: false, momoPromotionEligible: false };
   const completed = [
     { sourceImageUrl: sources[0], url: 'https://cdn.example.com/2100307-4-clean-main.png', roles: ['cleanMain'], assetFlags: { ...cleanFlags } },
-    { sourceImageUrl: sources[0], url: 'https://cdn.example.com/2100307-4-storefront-portrait.png', roles: ['storefrontPortrait'], assetFlags: { ...cleanFlags, containsLogo: true, containsText: true, greenBrandTemplate: true }, ...brandTemplateFields('storefrontPortrait', TEST_BRAND_STYLE, [sources[1], sources[2]]) },
-    { sourceImageUrl: sources[0], url: 'https://cdn.example.com/2100307-4-branded-hero.png', roles: ['brandedHero'], assetFlags: { ...cleanFlags, containsLogo: true, containsText: true, greenBrandTemplate: true }, ...brandTemplateFields('brandedHero', TEST_BRAND_STYLE, [sources[1], sources[2]]) },
+    { sourceImageUrl: sources[0], url: 'https://cdn.example.com/2100307-4-storefront-portrait.png', roles: ['storefrontPortrait'], assetFlags: { ...cleanFlags, containsLogo: true, containsText: true, greenBrandTemplate: true }, ...brandTemplateFields('storefrontPortrait', TEST_BRAND_STYLE, [sources[1], sources[2], sources[3]]) },
+    { sourceImageUrl: sources[0], url: 'https://cdn.example.com/2100307-4-branded-hero.png', roles: ['brandedHero'], assetFlags: { ...cleanFlags, containsLogo: true, containsText: true, greenBrandTemplate: true }, ...brandTemplateFields('brandedHero', TEST_BRAND_STYLE, [sources[1], sources[2], sources[3]]) },
     { sourceImageUrl: sources[1], url: 'https://cdn.example.com/2100307-4-localized-2.png', roles: ['localizedDetail'], assetFlags: { ...cleanFlags } },
     { sourceImageUrl: sources[1], url: 'https://cdn.example.com/2100307-4-momo-promo.png', roles: ['specification'], assetFlags: { ...cleanFlags, momoPromotionEligible: true } },
     { sourceImageUrl: sources[2], url: 'https://cdn.example.com/2100307-4-clean-detail.png', roles: ['cleanMain'], assetFlags: { ...cleanFlags } },

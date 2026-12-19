@@ -31,7 +31,7 @@ const CODEX_ONLY_LISTING_MODE = true;
 const BRAND_TEMPLATE_ASSET_BASE_URL = clean(process.env.YOUZI_HOSTING_URL || 'https://danny700808.github.io/play-card').replace(/\/$/, '');
 const BRAND_IMAGE_STANDARD_VERSION = 'youzi-v3-brand-image-standard-2026-09-04';
 const BRAND_TEMPLATE_VERSION = 'youzi-commercial-poster-brand-template-v5';
-const BRAND_TEMPLATE_COMPOSITION = 'locked-20pct-brand-header-safe-logo-two-detail-commercial-poster-v5';
+const BRAND_TEMPLATE_COMPOSITION = 'locked-20pct-brand-header-safe-logo-three-detail-commercial-poster-v5';
 const BRAND_TEMPLATE_PROFILES = Object.freeze({
   storefrontPortrait: Object.freeze({
     url: `${BRAND_TEMPLATE_ASSET_BASE_URL}/product-listing-brand-template-portrait.png`,
@@ -490,7 +490,7 @@ function researchPrompt(context) {
     '你是台灣樂器行的商品上架編輯。任務是把「這一件商品」整理成可直接檢查、修改與上架的資料，不是撰寫研究或稽核報告。',
     '第一步必須逐張分析使用者提供的原始商品圖片與圖片內可辨識文字（OCR），並讀完既有商品說明；再用商品名稱、使用者網址、精確型號或條碼確認商品。使用者指定的型號、顏色與版本就是本次上架對象。內部 SKU 故意不提供，不可拿 SKU 當品牌、型號或搜尋依據。',
     '如果有使用者提供的商品頁，先打開該頁；再以品牌官網、台灣代理商、型錄或可用的零售頁補齊資料。沒有網址時，直接依商品名稱、品牌、型號與圖片搜尋。圖片、OCR、既有文字與外部來源的事實都要互相比對，不可跳過案件資料直接生成文案。',
-    '條碼、認證、產地、包裝尺寸與重量不可憑空猜測；不確定就回傳 null。若固定內容數量仍缺乏可驗證事實，繼續查證；查證後仍不足則列入 missingFields 並讓發布門檻停止，絕不能用推測湊數。店家目前的商品保固政策固定為「保固半年」，除非使用者明確指定其他保固，否則 warrantyInfo 請填「保固半年」。',
+    '條碼、認證、產地、包裝尺寸與重量不可憑空猜測；不確定就回傳 null。若固定內容數量仍缺乏可驗證事實，繼續查證；查證後仍不足則列入 missingFields 並讓發布門檻停止，絕不能用推測湊數。一般商品保固政策固定為「保固半年」。平台保固欄與商品介紹分開處理。一般商品有適用保固欄時預設半年店家保固，月份欄填 6 個月，日數欄填 180 天。若原廠明定最低期限，依原廠明定期限及方式填寫，不能縮短。已確定是耗材且欄位可省略時留白，必填則依實際條款選不適用或無保固，不虛填半年。無對應選項時記錄該站缺口。介紹末端固定保留「實體商品說明」與「出貨與保固說明」兩段原文，不加入半年字樣。存後重開後台和買家頁，分別查專欄及兩段原文各一次、逐字相符、順序正確。缺漏、重複或買家頁不可見均不得報完成。warrantyInfo 一般填「保固半年」，確認耗材填「耗材」，有原廠明定時填原廠保固與實際期限，附來源。',
     '參考網址若是淘寶或供應商頁，可以參考圖片、排版、簡體中文與特色，但請重新寫成自然的台灣繁體中文，不逐字複製。',
     'productDescription 是店家唯一需要檢查與編輯的完整商品介紹。格式固定為：先用 2～4 句自然、活潑的繁體中文介紹商品、適合對象與使用情境；空一行後寫「商品特色」，固定整理 10 個不重複且可驗證的重點並用「1. 」「2. 」編號；再空一行寫「使用方式／適用情境」，固定整理 10 個有來源的使用方法、注意事項、適用情境或使用心得；每一點以約 20 個中文字為原則；再空一行寫「商品規格」，把所有可查到的適用屬性逐欄列出，每項使用「欄位：內容」。必要時可加「包裝內容」。不得湊數、猜測或虛構心得；無法查證到 10＋10 時列入 missingFields，交由發布門檻停止。不要在對外文案寫研究過程、來源比對或身分確認說明。',
     '每一項特色、使用重點與規格都必須在 fieldEvidence 留下對應依據；先核對精確型號或條碼，再依序採用原廠／原廠說明書、台灣代理商或經銷商，以及多個可信的使用指南或實際使用經驗。來源互相衝突時不要自行選一個，請記錄在 sourceConflicts。',
@@ -501,14 +501,14 @@ function researchPrompt(context) {
     'EasyStore 使用安全 HTML；MOMO 轉成原生文字／圖片區塊；Coupang 使用安全 HTML 或等價的 IMAGE／TEXT contentDetails；蝦皮必須使用 EasyStore 通路的進階商品描述，把文字與全部圖片一起帶入，禁止只發布純文字。所有格式都不得放 script、外部追蹤碼或不受控嵌入內容。',
     '柚子樂器的蝦皮樂器分類固定先走「愛好與收藏品 > 樂器與樂器配件」，第三層只能從「鍵盤樂器、打擊樂器、管樂器、樂器配件、其他、弦樂器」選一個，不可跳層，也不可自行改寫分類名稱。',
     '電吉他、木吉他與貝斯的完整分類固定為「愛好與收藏品 > 樂器與樂器配件 > 弦樂器 > 吉他、貝斯」；不可寫成「吉他與貝斯」，不可略過「弦樂器」，也不可在後面杜撰「電吉他」等不存在的層級。其他商品必須依商品本身選正確第三層，不能沿用吉他分類。',
-    'shopeeCategoryPath 決定後，必須把該分類模板列出的每個適用屬性逐欄研究並放入 shopeeAttributeValues。可由原廠規格確認的材質、弦數、拾音器配置等先找齊；Warranty Duration、Warranty Type、實際店家保固、無可靠來源的重量或尺寸不可猜測，留空並列入 missingFields，讓管理者在確認上架前填寫。',
+    'shopeeCategoryPath 決定後，必須把該分類模板列出的每個適用屬性逐欄研究並放入 shopeeAttributeValues。可由原廠規格確認的材質、弦數、拾音器配置等先找齊；適用的一般商品填 Warranty Duration=6 Months 與 Warranty Type=Supplier Warranty，耗材及原廠期限按前述例外。無可靠來源的重量或尺寸不可猜測，留空並列入 missingFields。',
     '平台分類只能提供實際查到或分類模板允許的路徑／名稱；未查到正式分類代碼時，不可杜撰代碼，並在對應 requiredNotes 說明待人工選擇。',
     '本店所有商品都屬於樂器、樂器配件、音樂教學或樂器周邊。MOMO 與 Coupang／酷澎分類必須限定在「樂器／樂器配件」分類樹內，再選最接近商品本質的有效葉分類；不可因名稱含弦、袋、架、線材或電子等字樣，誤分到五金、箱包、一般線材或一般消費電子。',
     '另外整理 EasyStore 發佈到蝦皮時可自動填寫的欄位：shopeeBrand 放品牌；shopeeAttributeValues 是陣列，每筆 label 必須盡量使用 EasyStore 畫面顯示的原文欄位名稱，value 使用畫面下拉選單最可能出現的簡短值。',
     '樂器常見 label 包含 Weight、Warranty Duration、Warranty Type、Accessory Type、Length、Neck Material、Traditional Music Instrument、Guitar Shape、Hand Configuration、Quantity、Quantity per Pack、Body Material、Guitar Type、Pickup Configuration、Fretboard Material、Dimension (L x W x H)、Number of Strings、Item condition、Color。只放與此商品有關且有根據的欄位。',
     categoryTemplateGuide,
     'NCC、BSMI、保固、產地等不可推測；不適用或不確定時不要加入 shopeeAttributeValues。Quantity 與 Quantity per Pack 若為單件商品可填 1；Item condition 只有明確為新品時才填 New。每筆標示 high、medium 或 low，並用 note 簡短寫依據。',
-    'imagePlan 是進站前必須執行的圖片製作與編排指示，不是可略過的建議：要包含 EasyStore 700×1000（7:10）storefrontPortrait 首圖、蝦皮 1000×1000（1:1）brandedHero 首圖、MOMO／酷澎乾淨 1000×1000 cleanMain 首圖，以及依事實製作的繁體特色圖、規格圖、細項圖與 MOMO 專推圖。兩張品牌首圖的 #95C3A2 頁首均精確占高度 20%（200 px），使用未重畫的原始紅色標語及 Logo、5% 右側安全距離與 #4F775F 細框；下方必須有一張主圖、三項特色及兩張來自不同且非主圖來源、直接對應特色的細節圖，1:1 與 7:10 必須獨立重新構圖。不得假設使用者有未提供的授權素材，也不得把來源原圖當成平台完成圖。',
+    'imagePlan 是進站前必須執行的圖片製作與編排指示，不是可略過的建議：要包含 EasyStore 700×1000（7:10）storefrontPortrait 首圖、蝦皮 1000×1000（1:1）brandedHero 首圖、MOMO／酷澎乾淨 1000×1000 cleanMain 首圖，以及依事實製作的繁體特色圖、規格圖、細項圖與 MOMO 專推圖。兩張品牌首圖的 #95C3A2 頁首均精確占高度 20%（200 px），使用未重畫的原始紅色標語及 Logo、5% 右側安全距離與 #4F775F 細框；下方必須有一張主圖、三項特色及三張來自不同且非主圖來源、直接對應特色的細節圖，1:1 與 7:10 必須獨立重新構圖。不得假設使用者有未提供的授權素材，也不得把來源原圖當成平台完成圖。',
     '包裝尺寸必須優先尋找外箱／包裝長寬高與毛重，不要把商品本體尺寸冒充包裝尺寸。',
     '若是明顯可超商寄送的小型商品，但找不到官方包裝尺寸，可用保守估算並將 packageMeasurementMode 設為 estimated；大型樂器不可估成小包裹。',
     '判斷 convenience 時，請查詢蝦皮台灣目前可用物流的材積與重量限制，並在 packageResearchNote 簡述判斷依據；若無法確認就不要把大型商品判成可超商。',
@@ -678,7 +678,8 @@ function buildBrandTemplateImagePrompt(context, listingCase, role) {
     ? String(profile.featureMinimum)
     : `${profile.featureMinimum}～${profile.featureMaximum}`;
   return [
-    `第一張是主商品來源圖，第二、三張是兩張不同來源的細節圖，第四張是不可變品牌母版 ${BRAND_TEMPLATE_VERSION} 的版面參考。最終角色為 ${role}，尺寸 ${profile.widthPx}×${profile.heightPx}（${profile.aspectRatio}）。`,
+    '套用案件已選定的構圖，兩個比例均須獨立編排。' + listingBrandCreative.layoutForStyle(style.styleId).name,
+    `第一張是主商品來源圖，第二、三、四張是三張不同來源的細節圖，第五張是不可變品牌母版 ${BRAND_TEMPLATE_VERSION} 的版面參考。最終角色為 ${role}，尺寸 ${profile.widthPx}×${profile.heightPx}（${profile.aspectRatio}）。`,
     `這不是資訊卡排版任務。必須先依 ${listingBrandCreative.COMMERCIAL_POSTER_STANDARD_VERSION} 完成一張真正可刊登的商業商品海報，再於最後合成固定品牌頁首、Logo 與框線；不得跳過完整海報創作階段。`,
     '固定品牌區必須完全照核准版本：綠色頁首固定為 #95C3A2，精確占整張高度 20%（200 px）；紅色標語「有音樂的生活更有風格」與圓形柚子樂器 Logo 必須直接使用核准原始素材，不得由 AI 重畫、改字、改色或變形。Logo 置於頁首中間偏右、完整留在頁首內，直徑為頁首高度 70%～78%，右側安全距離至少為整張寬度 5%，不得貼邊或被平台裁切。',
     '下方 80% 商業設計區四周固定保留一條 #4F775F 連續細綠色圓角框：1000 寬版線寬 4 px、700 寬版線寬 3 px，外框內縮約 7 px。照片、色塊、文字與裝飾全部停在框線內，不得蓋滿、吃掉或省略框線。',
@@ -688,7 +689,7 @@ function buildBrandTemplateImagePrompt(context, listingCase, role) {
     '先建立符合風格的完整藝術指導與畫面概念，再把真實商品整合為海報主角，接著用商業字體、照片／質感背景、圖示或風格化圖形建立第一眼層級，並把三項特色融入同一視覺故事；完成後才套固定品牌圖層。',
     '同一商品的 1:1 與 7:10、以及同組所有細項必須沿用完全相同的藝術方向與視覺語言，但要針對比例獨立重新構圖，不可把一張圖生硬縮放、拉伸、裁切，也不可退回簡單資訊卡。',
     '內容區至少 65% 保持奶油白、白、淺灰或明亮照片；深色只可用於文字與小面積重點，禁止整片深色、黑底或厚重滿版。',
-    '內容區固定包含一張清楚完整的主商品圖，以及正好兩個有框線的細節小圖。兩張細節圖必須分別取自第二、第三張來源圖，彼此不同，也都不得是主圖的重複裁切；請挑選最能支持賣點的細節，不得無邏輯隨機取圖。每張細節圖旁的特色文字必須直接對應該圖可見內容，例如拾音器特色配拾音器近照、琴橋特色配琴橋近照。來源不足三張或無法找到兩張可對應賣點的不同細節圖時立即停止，不得複製主圖或虛構細節。商品必須清楚完整、比例正確並成為主視覺。',
+    '內容區固定包含一張清楚完整的主商品圖，以及正好三個有框線的細節小圖。三張細節圖必須分別取自第二、第三、第四張來源圖，彼此不同，也都不得是主圖的重複裁切；請挑選最能支持賣點的細節，不得無邏輯隨機取圖。每張細節圖旁的特色文字必須直接對應該圖可見內容，例如拾音器特色配拾音器近照、琴橋特色配琴橋近照。來源不足三張或無法找到兩張可對應賣點的不同細節圖時立即停止，不得複製主圖或虛構細節。商品必須清楚完整、比例正確並成為主視覺。',
     `用清楚的台灣繁體中文呈現正好 ${featureCount} 個不重複且已查證的商品特色；若不足 ${featureCount} 個，必須先停止主圖製作並補齊證據，不得少放或虛構。`,
     '文字可依風格使用不同但真正可讀的商業字體、大小、粗細與編排，不限定微軟正黑體；標題必須具有明確的商業海報層級，不能全部使用相同字級、字重或普通系統字。不可產生手畫假字。商品外觀、顏色、型號、零件、比例、材質與配件數量不得改變。',
     '材質保真：風格紋理只能用在海報背景，不得加到商品布面或改變口袋、五金。若先前生成圖已新增花紋或錯誤材質，不能沿用錯圖反覆修補；改用原始來源或已核對 cleanMain 作商品基準，保留同一 styleId 重建。相同材質錯誤連續兩次仍失敗就記錄 image-qa-failed，停止盲目循環，未核對完成不可標 ready 或 approved。',
@@ -708,7 +709,7 @@ function brandCommercialPosterQaSchema() {
     required: [
       'approved', 'fullCommercialPosterDesign', 'genericInformationCardLayoutFound',
       'assignedStyleControlsWholeComposition', 'productIntegratedAsHero',
-      'strongCommercialHierarchy', 'threeFeaturesIntegrated', 'exactlyTwoDistinctDetailInsets',
+      'strongCommercialHierarchy', 'threeFeaturesIntegrated', 'exactlyThreeDistinctDetailInsets',
       'detailInsetsUseOtherSourceImages', 'detailInsetsMatchFeatureCopy', 'independentAspectRatioReflow',
       'headerHeightExactly20Percent', 'brandGreenAndOriginalArtworkIntact', 'logoSafeMarginIntact',
       'thinOuterFrameIntact', 'productUnobscured', 'fixedHeaderAndLogoIntact', 'borderDoesNotCrossLogo',
@@ -722,7 +723,7 @@ function brandCommercialPosterQaSchema() {
       productIntegratedAsHero: { type: 'boolean' },
       strongCommercialHierarchy: { type: 'boolean' },
       threeFeaturesIntegrated: { type: 'boolean' },
-      exactlyTwoDistinctDetailInsets: { type: 'boolean' },
+      exactlyThreeDistinctDetailInsets: { type: 'boolean' },
       detailInsetsUseOtherSourceImages: { type: 'boolean' },
       detailInsetsMatchFeatureCopy: { type: 'boolean' },
       independentAspectRatioReflow: { type: 'boolean' },
@@ -758,7 +759,7 @@ function buildBrandCommercialPosterQaRequest(imageBase64, context, role, styleAs
             '視覺完成度應達到明亮工業海報或生活雜誌海報的水準；不要求複製固定版型，但不可比這些基準簡陋。',
             `指定風格：${style.styleName}（${style.family}），版型方向：${style.layout}，底色：${style.background}，重點色：${style.accents.join('、')}。指定風格必須控制整張內容區，不是只出現在小色塊。`,
             '固定品牌規則也必須同時成立：#95C3A2 綠色頁首精確為 200 px／20%，紅色標語與圓形 Logo 都是未重畫的原始素材，Logo 在頁首中間偏右且右側至少保留 5% 安全距離，#4F775F 細圓角外框完整。',
-            '內容區必須有一張主商品圖與正好兩張有框線的小細節圖；兩張小圖來自兩個不同且不是主圖的來源，並各自與旁邊特色文字直接相關。若是另一比例版本，必須獨立重新編排，不能拉伸或直接裁切。',
+            '內容區必須有一張主商品圖與正好三張有框線的小細節圖，三張小圖來自三個不同且不是主圖的來源，並各自與旁邊特色文字直接相關。若是另一比例版本，必須獨立重新編排，不能拉伸或直接裁切。',
             `圖片角色：${role}；商品：${clean(context && context.name) || '未命名商品'}。`,
             '只有所有布林條件均符合、沒有制式資訊卡退化，而且 issues 為空時，approved 才可為 true。'
           ].join('\n')
@@ -786,7 +787,7 @@ function brandCommercialPosterQaPasses(value) {
     && qa.productIntegratedAsHero === true
     && qa.strongCommercialHierarchy === true
     && qa.threeFeaturesIntegrated === true
-    && qa.exactlyTwoDistinctDetailInsets === true
+    && qa.exactlyThreeDistinctDetailInsets === true
     && qa.detailInsetsUseOtherSourceImages === true
     && qa.detailInsetsMatchFeatureCopy === true
     && qa.independentAspectRatioReflow === true
@@ -1145,7 +1146,7 @@ async function callOpenAIImageEditWithSources(apiKey, sources, prompt, model) {
 }
 
 async function callOpenAIImageEdit(apiKey, sourceImageUrls, prompt, model) {
-  const urls = (Array.isArray(sourceImageUrls) ? sourceImageUrls : [sourceImageUrls]).map(safeHttpUrl).filter(Boolean).slice(0, 4);
+  const urls = (Array.isArray(sourceImageUrls) ? sourceImageUrls : [sourceImageUrls]).map(safeHttpUrl).filter(Boolean).slice(0, 5);
   if (!urls.length) throw new Error('找不到可編輯的來源圖片。');
   const sources = [];
   for (const url of urls) sources.push(await downloadImageForEdit(url));
@@ -2034,8 +2035,8 @@ function registerProductAiResearch(target) {
     if (!imageUrls.length) {
       throw new HttpsError('failed-precondition', '請先上傳至少一張你有權使用的真實商品照片。');
     }
-    if (imageUrls.length < 3) {
-      throw new HttpsError('failed-precondition', 'V3 品牌首圖需要一張主圖與兩張不同來源的細節圖，請先準備至少三張真實商品照片。');
+    if (new Set(imageUrls).size < 4 || new Set(imageUrls.slice(0, 4)).size < 4) {
+      throw new HttpsError('failed-precondition', 'V3 品牌首圖需要一張主圖與三張不同來源的細節圖，請先準備至少四張真實商品照片。');
     }
     let apiKey = '';
     try { apiKey = clean(OPENAI_API_KEY.value()); } catch (_) { apiKey = clean(process.env.OPENAI_API_KEY); }
@@ -2049,7 +2050,7 @@ function registerProductAiResearch(target) {
         listingCase.brandCreativeStyleAssignment,
         `${clean(context && (context.productId || context.sku || context.name))}|${clean(listingCase.researchedProductName)}`
       );
-      const detailSourceImageUrls = imageUrls.slice(1, 3);
+      const detailSourceImageUrls = imageUrls.slice(1, 4);
       const imageJobs = [
         { mode: 'clean-main', role: 'cleanMain', sourceOrder: 1, sourceImageUrl: imageUrls[0], sourceImageUrls: [imageUrls[0]] },
         { mode: 'storefront-template', role: 'storefrontPortrait', sourceOrder: 1, sourceImageUrl: imageUrls[0], detailSourceImageUrls, sourceImageUrls: [imageUrls[0], ...detailSourceImageUrls, BRAND_TEMPLATE_PROFILES.storefrontPortrait.url] },
@@ -2118,13 +2119,16 @@ function registerProductAiResearch(target) {
             productIntegratedAsHero: brandCommercialPosterQa.productIntegratedAsHero === true,
             strongCommercialHierarchy: brandCommercialPosterQa.strongCommercialHierarchy === true,
             threeFeaturesIntegrated: brandCommercialPosterQa.threeFeaturesIntegrated === true,
-            exactlyTwoDistinctDetailInsets: brandCommercialPosterQa.exactlyTwoDistinctDetailInsets === true,
+            exactlyThreeDistinctDetailInsets: brandCommercialPosterQa.exactlyThreeDistinctDetailInsets === true,
             detailInsetsUseOtherSourceImages: brandCommercialPosterQa.detailInsetsUseOtherSourceImages === true,
             detailInsetsMatchFeatureCopy: brandCommercialPosterQa.detailInsetsMatchFeatureCopy === true,
             independentAspectRatioReflow: brandCommercialPosterQa.independentAspectRatioReflow === true,
             headerHeightExactly20Percent: brandCommercialPosterQa.headerHeightExactly20Percent === true,
             logoSafeMarginIntact: brandCommercialPosterQa.logoSafeMarginIntact === true,
             thinOuterFrameIntact: brandCommercialPosterQa.thinOuterFrameIntact === true,
+            exactOriginalRedSloganVisibleAndReadable: brandCommercialPosterQa.brandGreenAndOriginalArtworkIntact === true,
+            originalCircularLogoVisibleAndUnmodified: brandCommercialPosterQa.fixedHeaderAndLogoIntact === true,
+            headerAssetPairVerifiedFromFinalPixels: brandCommercialPosterQa.fixedHeaderAndLogoIntact === true && brandCommercialPosterQa.brandGreenAndOriginalArtworkIntact === true,
             verificationSource: 'openai-commercial-poster-visual-qa'
           }
         ) : null;

@@ -12,7 +12,7 @@ function approvedWhiteHeader(proof, seed) {
 
 const STYLE_CATALOG_VERSION = 'youzi-full-commercial-poster-style-catalog-v2';
 const COMMERCIAL_POSTER_STANDARD_VERSION = 'youzi-full-commercial-poster-v2';
-const RENDER_PROOF_VERSION = 'youzi-brand-creative-render-v3';
+const RENDER_PROOF_VERSION = 'youzi-brand-creative-render-v5';
 
 const STYLE_CATALOG = Object.freeze([
   ['bold-coral-impact', '珊瑚撞色', '海報撞色', '#FFF8F1', '#F05A47|#19A974', '大標題＋斜角重點帶'],
@@ -93,7 +93,7 @@ const STYLE_SELECTION_POLICY = Object.freeze({
     'integrated-product-hero-composition',
     'commercial-headline-typography',
     'three-feature-visual-story',
-    'two-distinct-source-detail-insets-mapped-to-feature-copy',
+    'three-distinct-source-detail-insets-mapped-to-feature-copy',
     'locked-20-percent-brand-header-safe-logo-and-border-composite',
     'commercial-poster-visual-qa'
   ]),
@@ -103,7 +103,7 @@ const STYLE_SELECTION_POLICY = Object.freeze({
     'strong-first-glance-hierarchy',
     'style-specific-typography-texture-and-accents',
     'three-features-integrated-into-one-poster-composition',
-    'two-detail-insets-from-distinct-non-main-sources',
+    'three-detail-insets-from-distinct-non-main-sources',
     'detail-insets-visually-match-their-feature-copy',
     'independent-layout-reflow-for-each-output-ratio'
   ]),
@@ -115,6 +115,21 @@ const STYLE_SELECTION_POLICY = Object.freeze({
     'reused-identical-layout-across-style-ids'
   ])
 });
+
+// Bind composition to the persisted style. Retries and both ratios share a family.
+const HERO_LAYOUTS = Object.freeze([
+  '格線｜主體居中，下方三張等寬說明圖',
+  '情境標題｜大標引導視線，主體與重點分區',
+  '留白｜型號與主體留出呼吸空間，細節沿邊對齊',
+  '技術圖解｜連接埠近照與功能逐項編號',
+  '巨字｜主標和數字放大，細節搭配短說明'
+]);
+const LAYOUT_EXAMPLES = ['swiss-grid', 'bright-magazine', 'ivory-copper-premium', 'blueprint-light', 'oversized-type-light'];
+function layoutForStyle(styleId) {
+  const example = LAYOUT_EXAMPLES.indexOf(styleId);
+  const index = example >= 0 ? example : Math.max(0, STYLE_IDS.indexOf(styleId)) % HERO_LAYOUTS.length;
+  return { id: index + 1, name: HERO_LAYOUTS[index] };
+}
 
 function styleById(value) {
   const id = String(value == null ? '' : value).trim();
@@ -168,7 +183,7 @@ function renderProof(existing, seed, verification) {
     productIntegratedAsHero: checked.productIntegratedAsHero === true,
     strongCommercialHierarchy: checked.strongCommercialHierarchy === true,
     threeFeaturesIntegrated: checked.threeFeaturesIntegrated === true,
-    exactlyTwoDistinctDetailInsets: checked.exactlyTwoDistinctDetailInsets === true,
+    exactlyThreeDistinctDetailInsets: checked.exactlyThreeDistinctDetailInsets === true,
     detailInsetsUseOtherSourceImages: checked.detailInsetsUseOtherSourceImages === true,
     detailInsetsMatchFeatureCopy: checked.detailInsetsMatchFeatureCopy === true,
     independentAspectRatioReflow: checked.independentAspectRatioReflow === true,
@@ -193,7 +208,7 @@ function renderProof(existing, seed, verification) {
 function renderProofMatches(value, expected, seed) {
   const proof = value && typeof value === 'object' ? value : {};
   const style = assignment(expected, seed);
-  const legacy = proof.version === RENDER_PROOF_VERSION && !proof.authorizedHeaderOverride && proof.exactOriginalSloganGlyphsWhiteAndReadable !== true;
+  const legacy = proof.version === 'youzi-brand-creative-render-v3' && !proof.authorizedHeaderOverride && proof.exactOriginalSloganGlyphsWhiteAndReadable !== true;
   return (legacy || proof.version === RENDER_PROOF_VERSION || proof.version === 'youzi-brand-creative-render-v4')
     && proof.styleCatalogVersion === STYLE_CATALOG_VERSION
     && proof.styleId === style.styleId
@@ -212,14 +227,14 @@ function renderProofMatches(value, expected, seed) {
     && proof.productIntegratedAsHero === true
     && proof.strongCommercialHierarchy === true
     && proof.threeFeaturesIntegrated === true
-    && proof.exactlyTwoDistinctDetailInsets === true
+    && (proof.version === RENDER_PROOF_VERSION ? proof.exactlyThreeDistinctDetailInsets === true : proof.exactlyTwoDistinctDetailInsets === true)
     && proof.detailInsetsUseOtherSourceImages === true
     && proof.detailInsetsMatchFeatureCopy === true
     && proof.independentAspectRatioReflow === true
     && proof.headerHeightExactly20Percent === true
     && proof.logoSafeMarginIntact === true
     && proof.thinOuterFrameIntact === true
-    && (legacy || ((proof.exactOriginalRedSloganVisibleAndReadable === true || approvedWhiteHeader(proof, seed))
+    && (legacy || ((proof.exactOriginalRedSloganVisibleAndReadable === true || (proof.version !== RENDER_PROOF_VERSION && approvedWhiteHeader(proof, seed)))
       && proof.originalCircularLogoVisibleAndUnmodified === true
       && proof.headerAssetPairVerifiedFromFinalPixels === true))
     && Boolean(String(proof.verificationSource || '').trim())
@@ -237,6 +252,7 @@ module.exports = {
   RENDER_PROOF_VERSION,
   STYLE_CATALOG,
   STYLE_IDS,
+  layoutForStyle,
   STYLE_SELECTION_POLICY,
   styleById,
   deterministicStyle,

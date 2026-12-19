@@ -19,7 +19,7 @@ const h = require('../functions/productListingPublish')._test;
 require('../functions/listingSourceMedia');
 Module._load = load;
 
-const executionRevision = 'youzi-v3-execution-2026-12-19-r8';
+const executionRevision = 'youzi-v3-execution-2026-12-19-r9';
 const workflowVersion = 'youzi-four-channel-listing-v3';
 const url = (name) => 'https://example.com/' + name;
 const sku = '010-A';
@@ -112,10 +112,13 @@ test('over-capacity descriptions must combine two complete same-SKU photos witho
 
 const state = {status:'verified',receipt:{listingId:'M2',status:'active'}};
 const evidence = {listingId:'M2',url:url('listing'),skus:[sku,other],galleryVerified:true,
-  descriptionVerified:true,variantsVerified:true,videoStatus:'not-applicable'};
+  fixedNoticesVerified:true,warrantyFieldVerified:true,descriptionVerified:true,variantsVerified:true,videoStatus:'not-applicable'};
 test('buyer page evidence covers the complete SKU set and same listing and video action', () => {
   const problems = (patch, data = snapshot) => h.buyerPageProblems(data,'momo',state,{...evidence,...patch});
   assert.deepEqual(problems({}),[]);
+  assert.ok(problems({fixedNoticesVerified:false}).includes('buyer-page-fixed-notices-unverified'));
+  assert.ok(problems({warrantyFieldVerified:false}).includes('buyer-page-warranty-field-unverified'));
+  assert.deepEqual(problems({fixedNoticesVerified:false,warrantyFieldVerified:false}, {...snapshot,executionRevision:executionRevision.replace('r9','r8')}),[]);
   assert.ok(problems({listingId:'M1'}).includes('buyer-page-listing-id-mismatch'));
   assert.ok(problems({skus:[sku,sku]}).includes('buyer-page-sku-mismatch'));
   assert.ok(problems({}, {...snapshot,videoAction:'preserve'}).includes('buyer-page-video-status-mismatch'));

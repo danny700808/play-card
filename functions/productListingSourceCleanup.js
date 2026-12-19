@@ -53,7 +53,7 @@ function cleanupReadinessBlocker(productId, caseRecord, jobId, jobRecord) {
   const job = jobRecord && typeof jobRecord === 'object' ? jobRecord : {};
   const input = caseRecord?.codexHandoff?.preflightSnapshot;
   if (policy.retainSourceBinaries === true || input?.executionPolicy?.retainSourceBinaries === true ||
-      input?.executionRevision === 'youzi-v3-execution-2026-12-19-r8' || caseRecord?.sourceMediaAllocation?.status === 'classified') {
+      input?.executionRevision === 'youzi-v3-execution-2026-12-19-r8' || input?.executionRevision === 'youzi-v3-execution-2026-12-19-r9' || caseRecord?.sourceMediaAllocation?.status === 'classified') {
     return { code:'retain-originals', message:'案件須保留原始素材與分圖依據，不執行來源檔清理' };
   }
   if (!prefix) return { code: 'unsafe-product-id', message: '商品案件代碼無法安全轉成 Storage 路徑' };

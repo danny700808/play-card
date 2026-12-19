@@ -38,8 +38,8 @@ test('website OpenAI endpoints are disabled while listings use the Codex convers
 test('main product image prompt locks the approved green brand template and Taiwan wording', () => {
   const prompt = research.buildMainTemplateImagePrompt({ name: 'Ibanez AZES40', brand: 'Ibanez', model: 'AZES40' }, { sellingPoints: 'HSS 拾音配置' });
   assert.match(prompt, /第一張是主商品來源圖/);
-  assert.match(prompt, /第二、三張是兩張不同來源的細節圖/);
-  assert.match(prompt, /第四張是不可變品牌母版/);
+  assert.match(prompt, /第二、三、四張是三張不同來源的細節圖/);
+  assert.match(prompt, /第五張是不可變品牌母版/);
   assert.match(prompt, /不可變品牌母版/);
   assert.match(prompt, /台灣繁體中文/);
   assert.match(prompt, /有音樂的生活更有風格/);
@@ -58,8 +58,8 @@ test('main product image prompt locks the approved green brand template and Taiw
   assert.match(prompt, /制式資訊卡/);
   assert.match(prompt, /場景或圖像系統、商品融入方式、標題字體/);
   assert.match(prompt, /至少 65%/);
-  assert.match(prompt, /正好兩個有框線的細節小圖/);
-  assert.match(prompt, /分別取自第二、第三張來源圖/);
+  assert.match(prompt, /正好三個有框線的細節小圖/);
+  assert.match(prompt, /分別取自第二、第三、第四張來源圖/);
   assert.match(prompt, /特色文字必須直接對應該圖可見內容/);
   assert.match(prompt, /正好 3 個不重複且已查證的商品特色/);
   assert.match(prompt, /左下娃娃或 PIC COLLAGE/);
@@ -89,7 +89,7 @@ test('commercial poster QA rejects generic information cards and requires the fu
     productIntegratedAsHero: true,
     strongCommercialHierarchy: true,
     threeFeaturesIntegrated: true,
-    exactlyTwoDistinctDetailInsets: true,
+    exactlyThreeDistinctDetailInsets: true,
     detailInsetsUseOtherSourceImages: true,
     detailInsetsMatchFeatureCopy: true,
     independentAspectRatioReflow: true,
@@ -110,7 +110,7 @@ test('commercial poster QA rejects generic information cards and requires the fu
     productIntegratedAsHero: true,
     strongCommercialHierarchy: true,
     threeFeaturesIntegrated: true,
-    exactlyTwoDistinctDetailInsets: true,
+    exactlyThreeDistinctDetailInsets: true,
     detailInsetsUseOtherSourceImages: true,
     detailInsetsMatchFeatureCopy: true,
     independentAspectRatioReflow: true,

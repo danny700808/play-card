@@ -22,10 +22,16 @@ const LISTING_WORKFLOW_ID = 'youzi-four-channel-listing-v3';
 const LISTING_JOB_SCHEMA_VERSION = 6;
 const LISTING_AUTOMATION_POLICY_VERSION = 41;
 const R8_EXECUTION_REVISION = 'youzi-v3-execution-2026-12-19-r8';
+const R9_EXECUTION_REVISION = 'youzi-v3-execution-2026-12-19-r9';
+// Recorded against the actual r8 policy, before updating listingExecutionPolicy.
+const R8_POLICY_FINGERPRINT = 'b6a22a98739a1490418fcf3983731864ad300da6cc3986c74ec9d7987e576f7c';
+function usesR9(snapshot) {
+  return snapshot?.executionRevision === R9_EXECUTION_REVISION;
+}
 // Keep the exact previous immutable policy resumable without granting a blanket version exemption.
 const R7_POLICY_FINGERPRINT = 'f33b740a6e65dd1c9a9462d4b266c73d989b56ab5a7e90acba42ce59599209ca';
 function usesR8(snapshot) {
-  return snapshot?.executionRevision === R8_EXECUTION_REVISION;
+  return snapshot?.executionRevision === R8_EXECUTION_REVISION || usesR9(snapshot);
 }
 const EASYSTORE_SEO_TITLE_RECOMMENDED_MAX_CHARS = 70;
 const EASYSTORE_SEO_DESCRIPTION_RECOMMENDED_MAX_CHARS = 155;
@@ -124,7 +130,7 @@ const SHOPEE_IMPORTED_DESCRIPTION_IMAGE_STANDARD = Object.freeze({
   brandHeaderHeightPx: 200,
   brandGreenHex: '#95C3A2',
   logoRightSafeMarginRatio: 0.05,
-  requiredDetailInsetCount: 2,
+  requiredDetailInsetCount: 3,
   detailSourcesMustDifferFromMainAndEachOther: true,
   detailImagesMustMatchFeatureCopy: true,
   independentAspectRatioReflowRequired: true,
@@ -169,7 +175,7 @@ const BRAND_TEMPLATE_CONTRACT = Object.freeze({
     maximumDarkAreaRatio: 0.35, darkFullBleedForbidden: true
   }),
   detailInsets: Object.freeze({
-    requiredCount: 2, framed: true, sourcesMustBeDistinctFromMain: true,
+    requiredCount: 3, framed: true, sourcesMustBeDistinctFromMain: true,
     sourcesMustBeDistinctFromEachOther: true, mustMapDirectlyToFeatureCopy: true,
     insufficientValidSourcesAction: 'stop-before-render'
   }),
@@ -188,7 +194,7 @@ const BRAND_TEMPLATE_CONTRACT = Object.freeze({
     archetypes: Object.freeze(['bright-industrial-integrated-poster', 'bright-lifestyle-editorial-poster']),
     doNotCopyLayoutLiterally: true
   }),
-  composition: 'locked-20pct-brand-header-safe-logo-two-detail-commercial-poster-v5'
+  composition: 'locked-20pct-brand-header-safe-logo-three-detail-commercial-poster-v5'
 });
 const LEGACY_PHYSICAL_PRODUCT_DISCLAIMER = '商品圖片與規格僅供參考，實際內容以收到的實體商品為準。';
 const PHYSICAL_PRODUCT_DISCLAIMER = '商品圖片與文字說明僅供參考；不同批次的包裝、印刷、配色或細節可能略有差異，實際內容以收到的商品為準。';
@@ -433,20 +439,32 @@ function momoMarketPrice(snapshot) {
   return sale !== null && sale > 0 ? Math.ceil(sale * 1.35) : null;
 }
 
+function isStorePromo(url) {
+  return url === STORE_PROMO_IMAGE_URL || DESCRIPTION_PROMO_IMAGE_URLS.includes(url)
+    || /product-listing-(?:store-promo|description-promo-[12])\./i.test(url);
+}
+
+function marketplaceGallery(snapshot, value, limit = 7) {
+  if (!usesR9(snapshot)) return galleryImagesWithStorePromo(value, limit);
+  return normalizeUrls(value, 30).filter((url) => !isStorePromo(url)).slice(0, limit);
+}
+
 function shopeeAdvancedDescriptionPlan(snapshot) {
+  const tail = usesR9(snapshot) ? [] : DESCRIPTION_PROMO_IMAGE_URLS;
   const preparedProductImageUrls = normalizeUrls(Array.isArray(snapshot && snapshot.descriptionImageUrls)
     ? snapshot.descriptionImageUrls : [], 10)
-    .filter((url) => !DESCRIPTION_PROMO_IMAGE_URLS.includes(url));
-  const requiredFirstImageUrl = safeHttpUrl(snapshot && snapshot.descriptionHeroImageUrl)
+    .filter((url) => usesR9(snapshot) ? !isStorePromo(url) : !DESCRIPTION_PROMO_IMAGE_URLS.includes(url));
+  const hero = safeHttpUrl(snapshot && snapshot.descriptionHeroImageUrl);
+  const requiredFirstImageUrl = (usesR9(snapshot) && isStorePromo(hero) ? '' : hero)
     || preparedProductImageUrls[0] || '';
   const imageUrls = normalizeUrls([
     requiredFirstImageUrl,
     ...preparedProductImageUrls.filter((url) => url !== requiredFirstImageUrl),
-    ...DESCRIPTION_PROMO_IMAGE_URLS
+    ...tail
   ], 12);
   const textBlocks = shopeeDescriptionTextBlocks(snapshot && snapshot.shopeeDescription);
-  const productImageUrls = imageUrls.slice(0, Math.max(0, imageUrls.length - 2));
-  const fixedPromoUrls = imageUrls.slice(-2);
+  const productImageUrls = imageUrls.slice(0, Math.max(0, imageUrls.length - tail.length));
+  const fixedPromoUrls = tail;
   const blockPlan = [
     { type: 'text', key: 'features' },
     ...(productImageUrls[0] ? [{ type: 'image', key: 'product-image-1', imageUrl: productImageUrls[0] }] : []),
@@ -459,8 +477,7 @@ function shopeeAdvancedDescriptionPlan(snapshot) {
     })),
     { type: 'text', key: 'actual-product-notice' },
     { type: 'text', key: 'warranty-support-notice' },
-    { type: 'image', key: 'description-promo-1', imageUrl: fixedPromoUrls[0] || '' },
-    { type: 'image', key: 'description-promo-2', imageUrl: fixedPromoUrls[1] || '' }
+    ...fixedPromoUrls.map((imageUrl, i) => ({ type: 'image', key: 'description-promo-' + (i + 1), imageUrl }))
   ];
   const contentFingerprint = crypto.createHash('sha256').update(JSON.stringify({
     textBlocks,
@@ -487,7 +504,7 @@ function shopeeAdvancedDescriptionPlan(snapshot) {
     imagePreflight: { ...SHOPEE_IMPORTED_DESCRIPTION_IMAGE_STANDARD },
     contentFingerprint,
     requiredFirstImageUrl,
-    fixedLastTwoImageUrls: [...DESCRIPTION_PROMO_IMAGE_URLS],
+    fixedLastTwoImageUrls: [...tail],
     imageUrls,
     expectedImageCount: imageUrls.length,
     textBlocks,
@@ -499,6 +516,7 @@ function platformDescriptionContentPlan(snapshot) {
   const preparedImageUrls = normalizeUrls(Array.isArray(snapshot && snapshot.descriptionImageUrls)
     ? snapshot.descriptionImageUrls : [], 20);
   const fixedLayout = {
+    ...(usesR9(snapshot) ? { fixedPromoScope: 'easyStore-only' } : {}),
     version: DESCRIPTION_LAYOUT_VERSION,
     order: ['introduction-and-features', 'product-image-1', 'specifications', 'product-image-2', 'usage-advice', 'product-image-3', 'remaining-product-images', 'actual-product-notice', 'warranty-support-notice', 'description-promo-1', 'description-promo-2'],
     storePromoGalleryImageUrl: STORE_PROMO_IMAGE_URL,
@@ -525,7 +543,7 @@ function platformDescriptionContentPlan(snapshot) {
       html: clean(snapshot && snapshot.coupangDescriptionHtml),
       imageUrls: preparedImageUrls,
       supportsHeadingsParagraphsListsAndImages: true,
-      preserveFixedStoreServicePromosAtEnd: true,
+      preserveFixedStoreServicePromosAtEnd: !usesR9(snapshot),
       verifyAfterSaveAndReopen: true
     },
     momo: {
@@ -539,7 +557,7 @@ function platformDescriptionContentPlan(snapshot) {
       arbitraryRawHtmlPasteIsNotAssumed: true,
       composeWithNativeTextAndImageBlocks: true,
       preserveInterleavedTextAndImageOrder: true,
-      warrantyNoticeImmediatelyBeforeFixedLastTwoImages: true,
+      warrantyNoticeImmediatelyBeforeFixedLastTwoImages: !usesR9(snapshot),
       verifySavedTextImagesAndOrderAfterDraftReopen: true,
       imageMaximum: 20,
       imageWidthPx: 1000,
@@ -616,7 +634,8 @@ function hsinchuSizeBand(totalCm) {
 }
 
 function listingAutomationPolicy(revision = '') {
-  const r8 = revision === R8_EXECUTION_REVISION;
+  const r9 = revision === R9_EXECUTION_REVISION;
+  const r8 = revision === R8_EXECUTION_REVISION || r9;
   return {
     executionRevision: listingExecutionPolicy.version,
     latestExecutionInstructions: listingExecutionPolicy.instructions,
@@ -711,9 +730,10 @@ function listingAutomationPolicy(revision = '') {
       shopeeAdvancedDescriptionMustPreserveInterleavedPreparedOrder: true,
       shopeeAdvancedDescriptionMustUseNativeImageTransferInsteadOfExternalUrlPaste: true,
       shopeeAdvancedDescriptionMustWaitUntilImageTransferOverlayCloses: true,
-      shopeeAdvancedDescriptionMustVerifyFixedLastTwoImagesAfterTransfer: true,
+      shopeeAdvancedDescriptionMustVerifyFixedLastTwoImagesAfterTransfer: !r9,
       shopeeAdvancedDescriptionMayNotReportSuccessFromButtonClickAlone: true,
       fixedInterleavedDescriptionLayoutVersion: DESCRIPTION_LAYOUT_VERSION,
+      ...(r9 ? { fixedPromoScope: 'easyStore-only', marketplaceEndsWithWarrantyNotice: true } : {}),
       fixedStorePromoMustBeLastGalleryImage: true,
       fixedDescriptionPromosMustBeLastTwoDescriptionImages: true,
       everySelectedIntentUsesFixedDescriptionLayout: true,
@@ -755,7 +775,7 @@ function listingAutomationPolicy(revision = '') {
         fallbackToSectionRescanWithoutRestartingJob: true
       },
       fixedDefaults: {
-        warrantyDays: 180,
+        ...(r9 ? { warrantyFieldPolicy: 'case-before-default-omit-optional-consumables', defaultWarrantyDays: 180 } : { warrantyDays: 180 }),
         publishImmediately: true,
         momoThirdPartyLocationCode: MOMO_THIRD_PARTY_DELIVERY.locationCode,
         momoThirdPartyLocationRequired: true,
@@ -837,18 +857,18 @@ function listingAutomationPolicy(revision = '') {
         },
         gallery: {
           maximumCount: 7,
-          maximumProductImagesBeforeStorePromo: 6,
+          maximumProductImagesBeforeStorePromo: r9 ? 7 : 6,
           preserveExistingProductImageOrder: true,
-          storePromoMustBeFinalSupplementImage: true
+          storePromoMustBeFinalSupplementImage: !r9
         },
         htmlDescription: {
           existingRowLandmark: '已寫入HTML',
           editAction: '修改',
           previewAction: 'PC 預覽',
           saveAction: '儲存',
-          fixedNoticesBeforeFinalPromos: true,
-          fixedPromoImagesAtTail: 2,
-          noContentAfterSecondFixedImage: true,
+          fixedNoticesBeforeFinalPromos: !r9,
+          fixedPromoImagesAtTail: r9 ? 0 : 2,
+          noContentAfterSecondFixedImage: !r9,
           previewAndReopenBeforeSubmit: true
         },
         submitAction: '申請修改',
@@ -933,9 +953,9 @@ function listingAutomationPolicy(revision = '') {
       insertionTarget: 'rich-description-editor',
       deviceUploadFlow: ['prepare-unique-filename', 'focus-exact-text-boundary', 'open-rich-description-upload', 'choose-device-upload', 'set-files', 'wait-cdn-insert', 'save-draft', 'reopen-same-product', 'verify-text-image-order-and-src'],
       sameNameMaterialBankConflictReuseForbidden: true,
-      finalTwoImagesInsertAtDocumentEnd: true,
-      finalTwoImagesUploadTogetherInFixedOrder: true,
-      noContentAfterSecondFixedImage: true,
+      finalTwoImagesInsertAtDocumentEnd: !r9,
+      finalTwoImagesUploadTogetherInFixedOrder: !r9,
+      noContentAfterSecondFixedImage: !r9,
       directDeviceUploadRequiresSaveReopenProof: true,
       prepareAssetBeforeMomoNavigation: true,
       uniqueFilenameAndFingerprintRequired: true,
@@ -1654,7 +1674,7 @@ function descriptionImageBlock(url, alt = '商品介紹圖片') {
   return `<p><img src="${url}" alt="${alt}" style="width:700px;max-width:100%;height:auto"></p>`;
 }
 
-function appendShopDescriptionImages(html, imageUrls) {
+function appendShopDescriptionImages(html, imageUrls, includePromos = true) {
   const sections = fixedDescriptionSections(html);
   const images = normalizeUrls(imageUrls, 10)
     .filter((url) => url !== STORE_PROMO_IMAGE_URL && !DESCRIPTION_PROMO_IMAGE_URLS.includes(url));
@@ -1666,7 +1686,8 @@ function appendShopDescriptionImages(html, imageUrls) {
   if (images[2]) result += descriptionImageBlock(images[2]);
   result += sections.remainder;
   images.slice(3).forEach((url) => { result += descriptionImageBlock(url); });
-  return appendShopDescriptionPromos(appendPhysicalProductDisclaimerHtml(result));
+  const withNotices = appendPhysicalProductDisclaimerHtml(result);
+  return includePromos ? appendShopDescriptionPromos(withNotices) : withNotices;
 }
 
 function listingImageRoles(row) {
@@ -1708,7 +1729,7 @@ function listingImageTemplateMetadata(row) {
       ? { ...source.brandCommercialPosterQa }
       : metadata.brandCommercialPosterQa && typeof metadata.brandCommercialPosterQa === 'object'
         ? { ...metadata.brandCommercialPosterQa } : null,
-    detailSourceImageUrls: normalizeUrls(source.detailSourceImageUrls || metadata.detailSourceImageUrls, 2),
+    detailSourceImageUrls: normalizeUrls(source.detailSourceImageUrls || metadata.detailSourceImageUrls, 4),
     detailFeatureMappingsVerified: source.detailFeatureMappingsVerified === true || metadata.detailFeatureMappingsVerified === true,
     independentAspectRatioReflowVerified: source.independentAspectRatioReflowVerified === true || metadata.independentAspectRatioReflowVerified === true
   };
@@ -1724,6 +1745,7 @@ function brandTemplateMetadataMatches(row, role, expectedAssignment, seed) {
     && metadata.version === BRAND_TEMPLATE_CONTRACT.version
     && metadata.assetSha256 === profile.sha256
     && metadata.composition === BRAND_TEMPLATE_CONTRACT.composition
+    && metadata.brandRenderProof?.version === listingBrandCreative.RENDER_PROOF_VERSION
     && detailSources.length === BRAND_TEMPLATE_CONTRACT.detailInsets.requiredCount
     && new Set(detailSources).size === BRAND_TEMPLATE_CONTRACT.detailInsets.requiredCount
     && !detailSources.includes(mainSourceImageUrl)
@@ -1908,7 +1930,8 @@ function completeDescriptionImages(plan, hero, physical) {
   return urls;
 }
 
-function buildFinalPlatformImagePlan(caseRows) {
+function buildFinalPlatformImagePlan(caseRows, revision) {
+  const r9 = revision === R9_EXECUTION_REVISION;
   const groups = (Array.isArray(caseRows) ? caseRows : []).map((item) => {
     const allowed = new Set(normalizeUrls(item && item.gallerySourceImageUrls, 15));
     return (Array.isArray(item && item.roleRows) ? item.roleRows : [])
@@ -1989,7 +2012,7 @@ function buildFinalPlatformImagePlan(caseRows) {
     && !row.assetFlags.containsLogo && !row.assetFlags.containsContactInfo && !row.assetFlags.containsQrCode
     && !row.assetFlags.containsText && !row.assetFlags.greenBrandTemplate
     && row.roles.some((role) => ['cleanMain', 'localizedDetail', 'specification'].includes(role)));
-  const secondaryBrand = safeBrandedRows.find((row) => !cleanFirst[0] || row.url !== cleanFirst[0].url);
+  const secondaryBrand = !r9 && safeBrandedRows.find((row) => !cleanFirst[0] || row.url !== cleanFirst[0].url);
   const coupangRows = uniqueRows(cleanFirst.concat(secondaryBrand || [], nonHeroRows, detailRows));
   // MOMO's promotion material must be visible in position 2 or 3. Put it second,
   // then allow at most one safe branded secondary image.
@@ -2003,8 +2026,8 @@ function buildFinalPlatformImagePlan(caseRows) {
     sharedCompletedImageUrls: urls(pool),
     easyStore: { imageUrls: urls(easyRows), requiredFirstRole: 'storefrontPortrait', ready: Boolean(easyRows[0] && easyRows[0].roles.includes('storefrontPortrait')) },
     shopee: { imageUrls: urls(shopeeRows), requiredFirstRole: 'brandedHero', ready: Boolean(shopeeRows[0] && shopeeRows[0].roles.includes('brandedHero')) },
-    coupang: { imageUrls: urls(coupangRows), requiredFirstRole: 'cleanMain', ready: Boolean(coupangRows[0] && coupangRows[0].roles.includes('cleanMain')), brandedHeroAllowedAsSecondary: true, removeSecondaryBrandedHeroIfPlatformRejectsGalleryLogo: true },
-    momo: { imageUrls: urls(momoRows), requiredFirstRole: 'cleanMain', ready: Boolean(momoRows[0] && momoRows[0].roles.includes('cleanMain')), brandedHeroAllowedAsSecondary: true, promotionImageUrl: orderedPromoRow ? orderedPromoRow.url : '', promotionImageReady: Boolean(orderedPromoRow) }
+    coupang: { imageUrls: urls(coupangRows), requiredFirstRole: 'cleanMain', ready: Boolean(coupangRows[0] && coupangRows[0].roles.includes('cleanMain')), brandedHeroAllowedAsSecondary: !r9, removeSecondaryBrandedHeroIfPlatformRejectsGalleryLogo: true },
+    momo: { imageUrls: urls(momoRows), requiredFirstRole: 'cleanMain', ready: Boolean(momoRows[0] && momoRows[0].roles.includes('cleanMain')), brandedHeroAllowedAsSecondary: !r9, promotionImageUrl: orderedPromoRow ? orderedPromoRow.url : '', promotionImageReady: Boolean(orderedPromoRow) }
   };
 }
 
@@ -2117,7 +2140,7 @@ function finalizePreparedMediaSnapshot(frozenInputSnapshot, currentCasesById) {
     sourceMediaAllocation: frozen.sourceMediaPlan ? currentMap.get(frozen.productId).sourceMediaAllocation : null,
     finalizedFromFrozenInput: true,
     cases,
-    platformImagePlan: buildFinalPlatformImagePlan(cases)
+    platformImagePlan: buildFinalPlatformImagePlan(cases, frozen.executionRevision)
   };
 }
 
@@ -2357,7 +2380,7 @@ function buildListingDecisionContract(snapshot) {
     ],
     automaticFields: {
       priceFallbackOrder: ['platform-price', 'shared-online-price', 'online-price', 'store-price'],
-      warrantyDays: 180,
+      warrantyDays: usesR9(snapshot) ? snapshot.warrantyFieldPlan?.days ?? null : 180,
       publishImmediately: true,
       momoThirdPartyLocationCode: MOMO_THIRD_PARTY_DELIVERY.locationCode,
       centralImageRole: 'cleanMain',
@@ -2371,7 +2394,7 @@ function buildListingDecisionContract(snapshot) {
       brandHeaderHeightPx: 200,
       brandGreenHex: '#95C3A2',
       brandLogoRightSafeMarginRatio: 0.05,
-      brandDetailInsetCount: 2,
+      brandDetailInsetCount: 3,
       brandDetailSourcesMustDifferFromMainAndEachOther: true,
       brandDetailImagesMustMatchFeatureCopy: true,
       brandAspectRatiosMustBeIndependentlyReflowed: true,
@@ -2490,7 +2513,39 @@ function buildListingDecisionContract(snapshot) {
   };
 }
 
-function buildPlatformPageContracts() {
+// warrantyInfo is the verified case field. Never infer terms from a title or marketing copy.
+function warrantyFieldPlan(value) {
+  const info = clean(value).replace(/\s+/g, '');
+  const manufacturer = /原廠|製造商/.test(info);
+  const period = info.match(/(\d+)(個月|月|年|天|日)/);
+  const noWarranty = /無保固|不提供保固|不適用/.test(info);
+  if (noWarranty || (!manufacturer && /耗材|消耗品/.test(info))) {
+    return { mode: 'omit-if-optional', days: null, months: null, requiredFallback: 'verified-no-warranty-or-not-applicable' };
+  }
+  if (manufacturer && !period && !info.includes('半年')) {
+    return { mode: 'check-manufacturer-term', days: null, months: null };
+  }
+  const amount = period ? Number(period[1]) : 6;
+  const unit = period?.[2] || '個月';
+  const months = /天|日/.test(unit) ? null : amount * (unit === '年' ? 12 : 1);
+  const days = months === null ? amount : (unit === '年' ? amount * 365 : (months % 12 === 0 ? months / 12 * 365 : months * 30));
+  if (!amount) return { mode: 'check-term', days: null, months: null };
+  return { mode: manufacturer ? 'manufacturer' : 'supplier', months, days, originalTerm: amount + unit };
+}
+
+function warrantyAttributes(rows, policy) {
+  const attrs = normalizeShopeeAttributes(rows);
+  if (!policy) return attrs;
+  const others = attrs.filter((row) => !/^warranty (duration|type)$/i.test(row.label));
+  if (policy.mode === 'omit-if-optional') return others;
+  if (policy.mode !== 'supplier' || policy.days !== 180) return attrs;
+  const defaults = [['Warranty Duration', '6 Months'], ['Warranty Type', 'Supplier Warranty']];
+  return normalizeShopeeAttributes([...attrs, ...defaults.map(([label, value]) =>
+    ({label, value, confidence: 'high', note: 'V3 一般商品預設'}))]);
+}
+
+function buildPlatformPageContracts(snapshot) {
+  const warrantyField = usesR9(snapshot) ? 'warranty-per-verified-case' : 'warranty-days-180';
   const common = {
     version: 4,
     observedAt: '2026-08-30',
@@ -2626,7 +2681,7 @@ function buildPlatformPageContracts() {
         maximumQueriesAfterSubmit: 1
       },
       storeCategoryConstraints: { maximumCount: 5, relevantOnly: true, validateBeforeSave: true },
-      fixedFields: ['warranty-days-180', 'publish-immediately', 'third-party-location-000001'],
+      fixedFields: [warrantyField, 'publish-immediately', 'third-party-location-000001'],
       dynamicFields: ['mapped-leaf-category', 'category-dependent-attributes', 'regulatory-fields-when-verified', 'platform-validation-errors']
     },
     coupang: {
@@ -2696,7 +2751,7 @@ function buildPlatformPageContracts() {
         secondFixedImageMustEndDescription: true,
         submitMayTriggerReviewAndPauseSales: true
       },
-      fixedFields: ['warranty-days-180', 'preparation-days-1', 'tw-general', 'minor-purchase-allowed', 'taxable', 'submit-for-review'],
+      fixedFields: [warrantyField, 'preparation-days-1', 'tw-general', 'minor-purchase-allowed', 'taxable', 'submit-for-review'],
       dynamicFields: ['mapped-music-leaf-category', 'category-dependent-attributes', 'verified-brand', 'origin', 'package-shipping', 'platform-validation-errors']
     },
     easyStore: {
@@ -2750,13 +2805,15 @@ function buildPlatformPageContracts() {
         { key: 'publish', fields: ['prepare-publish', 'publish'] },
         { key: 'native-description-images', fields: ['seller-center-local-description-images', 'save-and-reload-verify'] }
       ],
-      fixedFields: ['warranty-days-180', 'publish-immediately', 'close-embedded-chat', 'native-local-file-description-upload'],
+      fixedFields: [warrantyField, 'publish-immediately', 'close-embedded-chat', 'native-local-file-description-upload'],
       dynamicFields: ['mapped-leaf-category', 'category-dependent-attributes', 'prepared-size-tier', 'platform-validation-errors']
     }
   };
 }
 
 function buildPreparedPlatformFieldPlan(snapshot) {
+  const warrantyPlan = usesR9(snapshot) ? snapshot.warrantyFieldPlan || warrantyFieldPlan() : warrantyFieldPlan();
+  const warrantyDays = warrantyPlan.days;
   const shipping = buildShopeeLogistics(snapshot);
   const coupangShipping = buildCoupangShipping(snapshot);
   const momoShipping = buildMomoShipping(snapshot);
@@ -2803,7 +2860,8 @@ function buildPreparedPlatformFieldPlan(snapshot) {
     description: snapshot.description,
     descriptionContentStatus: { ...(snapshot.descriptionContentStatus || {}) },
     stock: snapshot.stock,
-    warrantyDays: 180,
+    warrantyDays,
+    ...(usesR9(snapshot) ? { warrantyFieldPlan: warrantyPlan } : {}),
     publishImmediately: true,
     physicalImageUrls: normalizeUrls(snapshot.physicalImageUrls, 20),
     physicalImagePolicy: { ...(snapshot.physicalImagePolicy || {}) },
@@ -2873,7 +2931,7 @@ function buildPreparedPlatformFieldPlan(snapshot) {
     decisionContractVersion: Number(snapshot.decisionContract && snapshot.decisionContract.version) || 0,
     canonicalCategoryDecision: { ...(snapshot.canonicalCategoryDecision || {}) },
     canonicalShippingDecision: { ...shipping },
-    platformPageContracts: buildPlatformPageContracts(),
+    platformPageContracts: buildPlatformPageContracts(snapshot),
     batchFieldExecution: {
       mode: 'section-batch',
       resolveFieldsOncePerSection: true,
@@ -2888,8 +2946,8 @@ function buildPreparedPlatformFieldPlan(snapshot) {
     momo: {
       fixedFields: {
         publishImmediately: true,
-        warrantyEnabled: true,
-        warrantyDays: 180,
+        warrantyEnabled: warrantyDays != null,
+        warrantyDays,
         deliveryMethod: MOMO_THIRD_PARTY_DELIVERY.method,
         thirdPartyLocationCode: MOMO_THIRD_PARTY_DELIVERY.locationCode,
         carrier: MOMO_THIRD_PARTY_DELIVERY.carrier,
@@ -2940,14 +2998,14 @@ function buildPreparedPlatformFieldPlan(snapshot) {
           neverGuess: ['NCC', 'BSMI', '產地', '材質', '配件', '認證字號'],
           unresolvedRequiredFieldAction: 'stop-before-submit-with-exact-label'
         },
-        imageUrls: galleryImagesWithStorePromo(snapshot.platformImagePlan.momo.imageUrls, 6),
+        imageUrls: marketplaceGallery(snapshot, snapshot.platformImagePlan.momo.imageUrls, 6),
         advertisementImageUrl: momoMainImageUrl,
         promotionImageUrl: momoPromotionImageUrl,
         promotionImageReady: Boolean(momoPromotionImageUrl),
         firstSubmitMediaGate: {
           ready: momoMediaReadyBeforeFirstSubmit,
           requiredSlots: ['main-images', 'advertisement-image', 'rich-description-promotion-image'],
-          mainImageUrls: galleryImagesWithStorePromo(snapshot.platformImagePlan.momo.imageUrls, 6),
+          mainImageUrls: marketplaceGallery(snapshot, snapshot.platformImagePlan.momo.imageUrls, 6),
           advertisementImageUrl: momoMainImageUrl,
           promotionImage: {
             url: momoPromotionImageUrl,
@@ -2965,7 +3023,7 @@ function buildPreparedPlatformFieldPlan(snapshot) {
         shipping: momoShipping,
         storeCategoryNames: Array.isArray(snapshot.momoStoreCategoryNames)
           ? snapshot.momoStoreCategoryNames.slice(0, 5) : [],
-        warranty: { enabled: true, days: 180 },
+        warranty: { enabled: warrantyDays != null, days: warrantyDays },
         capacityGate: {
           enabled: true,
           maximumListings: null,
@@ -3010,7 +3068,7 @@ function buildPreparedPlatformFieldPlan(snapshot) {
       fixedFields: {
         publishImmediately: true,
         submitAction: 'create-product',
-        warrantyDays: 180,
+        warrantyDays,
         preparationDays: 1,
         complianceModel: 'TW_General',
         responsibleSeller: '尚品樂器行',
@@ -3060,11 +3118,11 @@ function buildPreparedPlatformFieldPlan(snapshot) {
         },
         existingListingEdit: {
           preserveVendorInventoryId: true,
-          galleryStorePromoMustBeLast: true,
+          galleryStorePromoMustBeLast: !usesR9(snapshot),
           htmlEditorRowLandmark: '已寫入HTML',
           htmlPreviewAction: 'PC 預覽',
           fixedNoticeHeadings: ['實體商品說明', '出貨與保固說明'],
-          noContentAfterSecondFixedImage: true,
+          noContentAfterSecondFixedImage: !usesR9(snapshot),
           submitAction: '申請修改',
           optionAttributeEditAction: '編輯',
           saveEachOptionAttributeBeforeSubmit: true,
@@ -3072,7 +3130,7 @@ function buildPreparedPlatformFieldPlan(snapshot) {
           successLandmark: '修改申請完成'
         },
         shipping: coupangShipping,
-        imageUrls: galleryImagesWithStorePromo(snapshot.platformImagePlan.coupang.imageUrls),
+        imageUrls: marketplaceGallery(snapshot, snapshot.platformImagePlan.coupang.imageUrls),
         variantGroup: variantGroup.enabled ? {
           attributeName: variantGroup.attributeName,
           items: variantGroup.items.map((row) => ({ ...row, price: row.coupangPrice }))
@@ -3135,7 +3193,7 @@ function buildPreparedPlatformFieldPlan(snapshot) {
       fixedFields: {
         workspace: 'easystore-shopee-channel-sync',
         publishImmediately: true,
-        warrantyDays: 180,
+        warrantyDays,
         neverOpenDirectSellerEditor: false,
         verifyInShopeeSellerCenterAfterEasyStoreSync: true,
         directSellerEditorFallbackWhenDescriptionImagesMissing: true,
@@ -3161,7 +3219,7 @@ function buildPreparedPlatformFieldPlan(snapshot) {
           expectedEditorImageCountSource: 'prepared-description-images',
           rejectZeroImageDescriptionBeforePublish: true,
           requiredFirstImageRole: 'brandedHero',
-          fixedLastTwoImageCount: 2,
+          fixedLastTwoImageCount: usesR9(snapshot) ? 0 : 2,
           platformMaximumImageCount: 12,
           imagePreflight: { ...SHOPEE_IMPORTED_DESCRIPTION_IMAGE_STANDARD },
           requireTextAndEveryPreparedImageBeforePublish: true,
@@ -3192,7 +3250,7 @@ function buildPreparedPlatformFieldPlan(snapshot) {
         attributes: snapshot.shopeeAttributeValues,
         packageWeightGrams,
         logistics: shipping,
-        imageUrls: galleryImagesWithStorePromo(snapshot.platformImagePlan.shopee.imageUrls),
+        imageUrls: marketplaceGallery(snapshot, snapshot.platformImagePlan.shopee.imageUrls, usesR9(snapshot) ? 9 : 7),
         variantGroup: variantGroup.enabled ? {
           attributeName: variantGroup.attributeName,
           items: variantGroup.items.map((row) => ({ ...row, price: row.easyStorePrice }))
@@ -3320,6 +3378,7 @@ function buildListingSnapshot(productId, product, listingCase, variantParentProd
     variantGroupPrimaryImageUrl = safeHttpUrl(variantGroupVariants[0].imageUrl);
   }
   const executionRevision = clean(finalizedMediaSnapshot?.executionRevision || listingCase.codexHandoff?.preflightSnapshot?.executionRevision);
+  const warrantyPlan = executionRevision === R9_EXECUTION_REVISION ? warrantyFieldPlan(listingCase.warrantyInfo) : null;
   const platformImagePlan = preparedPlatformImagePlan(listingCase, finalizedMediaSnapshot);
   const easyStoreImageSource = platformImagePlan.easyStore.ready
     ? platformImagePlan.easyStore.imageUrls
@@ -3343,12 +3402,15 @@ function buildListingSnapshot(productId, product, listingCase, variantParentProd
   ) || safeHttpUrl(
     platformImagePlan.easyStore && platformImagePlan.easyStore.imageUrls && platformImagePlan.easyStore.imageUrls[0]
   ) || safeHttpUrl(normalDescriptionImageUrls[0]);
-  const descriptionImageUrls = executionRevision === R8_EXECUTION_REVISION
+  const descriptionImageUrls = [R8_EXECUTION_REVISION, R9_EXECUTION_REVISION].includes(executionRevision)
     ? completeDescriptionImages(platformImagePlan, descriptionHeroImageUrl, physicalImageUrls)
     : normalizeUrls([descriptionHeroImageUrl, ...normalDescriptionImageUrls, ...physicalImageUrls], 10);
   const momoSpecialPromotionImageUrl = platformImagePlan.momo.promotionImageReady
     ? platformImagePlan.momo.promotionImageUrl : '';
-  const descriptionHtml = appendShopDescriptionImages(productDescriptionToSafeHtml(description), descriptionImageUrls);
+  const sourceHtml = productDescriptionToSafeHtml(description);
+  const descriptionHtml = appendShopDescriptionImages(sourceHtml, descriptionImageUrls);
+  const marketplaceHtml = executionRevision === R9_EXECUTION_REVISION
+    ? appendShopDescriptionImages(sourceHtml, descriptionImageUrls, false) : descriptionHtml;
   const brandCreativeStyleAssignment = listingBrandCreative.assignment(
     listingCase && listingCase.brandCreativeStyleAssignment,
     `${clean(productId)}|${normalizeSku(product.internalSku || product.sku || listingCase.productSku)}`
@@ -3361,6 +3423,7 @@ function buildListingSnapshot(productId, product, listingCase, variantParentProd
     listingChangeInstructions: clean(listingCase.listingChangeInstructions),
     listingMode,
     brandCreativeStyleAssignment,
+    ...(executionRevision === R9_EXECUTION_REVISION ? { heroLayout: listingBrandCreative.layoutForStyle(brandCreativeStyleAssignment.styleId) } : {}),
     variantParentProductId: listingMode === 'add-variant' ? clean(listingCase.variantParentProductId) : '',
     variantParentSku: listingMode === 'add-variant' ? normalizeSku(parentProduct.internalSku || parentProduct.sku || listingCase.variantParentSku) : '',
     variantParentName: listingMode === 'add-variant' ? clean(parentProduct.internalName || parentProduct.originalName || parentProduct.name || listingCase.variantParentName) : '',
@@ -3405,7 +3468,7 @@ function buildListingSnapshot(productId, product, listingCase, variantParentProd
     existingPlatformListingIds,
     productVideos: [
       ...(product.productVideos || []), ...(listingCase.productVideos || []),
-      ...(executionRevision === R8_EXECUTION_REVISION ? variantGroupVariants.filter((row) => row.productId !== productId).flatMap((row) => {
+      ...([R8_EXECUTION_REVISION, R9_EXECUTION_REVISION].includes(executionRevision) ? variantGroupVariants.filter((row) => row.productId !== productId).flatMap((row) => {
         const child = variantGroupContextEntry(variantGroupContext, row.productId);
         return [...(child.product?.productVideos || []), ...(child.listingCase?.productVideos || [])]
           .filter(Boolean).map((video) => ({ ...video, sourceSku: row.sku, sourceProductId: row.productId }));
@@ -3463,6 +3526,7 @@ function buildListingSnapshot(productId, product, listingCase, variantParentProd
       interleaveCompletedImagesWhenSupported: true,
       fixedDescriptionLayoutVersion: DESCRIPTION_LAYOUT_VERSION,
       fixedDescriptionOrder: ['商品介紹與特色', '商品圖一', '商品規格', '商品圖二', '使用建議', '商品圖三', '其餘商品圖', '實體商品說明', '出貨與保固說明', '固定介紹圖一', '固定介紹圖二'],
+      ...(executionRevision === R9_EXECUTION_REVISION ? { fixedPromoScope: 'easyStore-only' } : {}),
       storePromoGalleryImageUrl: STORE_PROMO_IMAGE_URL,
       storePromoMustBeLastGalleryImage: true,
       descriptionPromoImageUrls: [...DESCRIPTION_PROMO_IMAGE_URLS],
@@ -3529,8 +3593,8 @@ function buildListingSnapshot(productId, product, listingCase, variantParentProd
       galleryMaximum: 7, galleryProductMaximum: 6, overflowToDescription: true,
       imageStandardVersion: BRAND_IMAGE_STANDARD_VERSION,
       mainImageTemplate: BRAND_TEMPLATE_CONTRACT.version, mainImageAspectRatio: '1:1-and-7:10-independently-reflowed-pair',
-      mainImageBackdrop: 'locked-20pct-youzi-green-header-safe-logo-two-detail-commercial-poster',
-      mainImageProductPlacement: 'one-dominant-product-with-two-distinct-source-detail-insets-within-thin-green-border',
+      mainImageBackdrop: 'locked-20pct-youzi-green-header-safe-logo-three-detail-commercial-poster',
+      mainImageProductPlacement: 'one-dominant-product-with-three-distinct-source-detail-insets-within-thin-green-border',
       fullCommercialPosterStageRequired: true,
       genericInformationCardFallbackForbidden: true,
       approvedVisualReference: { ...BRAND_TEMPLATE_CONTRACT.approvedVisualReference },
@@ -3542,7 +3606,7 @@ function buildListingSnapshot(productId, product, listingCase, variantParentProd
           heightPx: BRAND_TEMPLATE_CONTRACT.storefrontPortrait.heightPx,
           aspectRatio: BRAND_TEMPLATE_CONTRACT.storefrontPortrait.aspectRatio,
           firstImageFor: ['easyStore'], commercialInformationDensity: 'rich-but-readable',
-          verifiedFeatureCount: { minimum: 3, maximum: 3 }, verifiedDetailInsetCount: 2,
+          verifiedFeatureCount: { minimum: 3, maximum: 3 }, verifiedDetailInsetCount: 3,
           detailSourcesMustDifferFromMainAndEachOther: true,
           detailImagesMustMatchFeatureCopy: true,
           independentAspectRatioReflowRequired: true,
@@ -3569,7 +3633,7 @@ function buildListingSnapshot(productId, product, listingCase, variantParentProd
           heightPx: BRAND_TEMPLATE_CONTRACT.brandedHero.heightPx,
           aspectRatio: BRAND_TEMPLATE_CONTRACT.brandedHero.aspectRatio,
           firstImageFor: ['shopee'], verifiedFeatureCount: { minimum: 3, maximum: 3 },
-          verifiedDetailInsetCount: 2,
+          verifiedDetailInsetCount: 3,
           detailSourcesMustDifferFromMainAndEachOther: true,
           detailImagesMustMatchFeatureCopy: true,
           independentAspectRatioReflowRequired: true,
@@ -3624,7 +3688,7 @@ function buildListingSnapshot(productId, product, listingCase, variantParentProd
         fixedHeaderHeightRatio: BRAND_TEMPLATE_CONTRACT.header.heightRatio,
         logoRightSafeMarginRatio: BRAND_TEMPLATE_CONTRACT.logo.rightSafeMarginRatio,
         logoMustRemainInsideHeader: true,
-        verifiedDetailInsetCount: 2,
+        verifiedDetailInsetCount: 3,
         detailSourcesMustDifferFromMainAndEachOther: true,
         detailImagesMustMatchFeatureCopy: true,
         independentAspectRatioReflowRequired: true,
@@ -3653,7 +3717,8 @@ function buildListingSnapshot(productId, product, listingCase, variantParentProd
     shopeeBrand: listingMode === 'add-variant'
       ? clean(variantParentListingCase && (variantParentListingCase.shopeeBrand || variantParentListingCase.brand)) || clean(parentProduct.brand) || clean(listingCase.shopeeBrand || listingCase.brand || product.brand)
       : clean(listingCase.shopeeBrand) || clean(listingCase.brand || product.brand),
-    shopeeAttributeValues: normalizeShopeeAttributes(listingCase.shopeeAttributeValues),
+    ...(warrantyPlan ? { warrantyFieldPlan: warrantyPlan } : {}),
+    shopeeAttributeValues: warrantyAttributes(listingCase.shopeeAttributeValues, warrantyPlan),
     identityStatus: clean(listingCase.identityStatus),
     identityManualConfirmed: listingCase.identityManualConfirmed === true,
     identityManualConfirmedAt: listingCase.identityManualConfirmedAt || null,
@@ -3666,7 +3731,7 @@ function buildListingSnapshot(productId, product, listingCase, variantParentProd
     momoSlogan: listingMode === 'add-variant'
       ? clean(variantParentListingCase && variantParentListingCase.momoSlogan) || clean(listingCase.momoSlogan)
       : clean(listingCase.momoSlogan),
-    momoHtml: descriptionHtml,
+    momoHtml: marketplaceHtml,
     momoCategoryCode: listingMode === 'add-variant'
       ? clean(variantParentListingCase && variantParentListingCase.momoCategoryCode) || clean(listingCase.momoCategoryCode)
       : clean(listingCase.momoCategoryCode),
@@ -3688,7 +3753,7 @@ function buildListingSnapshot(productId, product, listingCase, variantParentProd
     coupangTitle: listingMode === 'add-variant'
       ? clean(variantParentListingCase && variantParentListingCase.coupangTitle) || listingName(parentProduct, variantParentListingCase || {})
       : clean(listingCase.coupangTitle) || listingName(product, listingCase),
-    coupangDescriptionHtml: descriptionHtml,
+    coupangDescriptionHtml: marketplaceHtml,
     coupangCategoryCode: listingMode === 'add-variant'
       ? clean(variantParentListingCase && variantParentListingCase.coupangCategoryCode) || clean(listingCase.coupangCategoryCode)
       : clean(listingCase.coupangCategoryCode),
@@ -4601,7 +4666,9 @@ function fixedDescriptionMediaMissingFields(snapshot, platform, html, galleryIma
   const source = clean(html);
   if (!source && !detailImages.length && !gallery.length) return missing;
   if (detailImages.length < 3) missing.push(`${platform} 詳細介紹至少三張商品圖片`);
-  if (!gallery.length || gallery[gallery.length - 1] !== STORE_PROMO_IMAGE_URL) missing.push(`${platform} 橫向圖片最後一張店址圖`);
+  const marketplace = usesR9(snapshot) && ['MOMO', '酷澎', '蝦皮'].includes(platform);
+  if (marketplace && (!gallery.length || gallery.some(isStorePromo))) missing.push(platform + ' 需提供無導外圖庫');
+  if (!marketplace && (!gallery.length || gallery[gallery.length - 1] !== STORE_PROMO_IMAGE_URL)) missing.push(`${platform} 橫向圖片最後一張店址圖`);
   const renderedImageUrls = [];
   source.replace(/<img\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/gi, (_, url) => {
     const normalized = safeHttpUrl(url);
@@ -4611,7 +4678,8 @@ function fixedDescriptionMediaMissingFields(snapshot, platform, html, galleryIma
   detailImages.forEach((url) => {
     if (!renderedImageUrls.includes(url)) missing.push(`${platform} 詳細介紹商品圖片`);
   });
-  if (renderedImageUrls.slice(-2).join('|') !== DESCRIPTION_PROMO_IMAGE_URLS.join('|')) missing.push(`${platform} 詳細介紹最後兩張固定介紹圖`);
+  if (marketplace && renderedImageUrls.some(isStorePromo)) missing.push(platform + ' 介紹不得含店址或聯絡圖');
+  if (!marketplace && renderedImageUrls.slice(-2).join('|') !== DESCRIPTION_PROMO_IMAGE_URLS.join('|')) missing.push(`${platform} 詳細介紹最後兩張固定介紹圖`);
   const featureIndex = source.search(/<h[23]>\s*商品特色\s*<\/h[23]>/i);
   const specificationIndex = source.search(/<h[23]>\s*商品規格\s*<\/h[23]>/i);
   const usageIndex = source.search(/<h[23]>\s*(?:使用方式(?:／適用情境)?|適用情境|使用重點|使用建議)\s*<\/h[23]>/i);
@@ -4626,6 +4694,8 @@ function fixedDescriptionMediaMissingFields(snapshot, platform, html, galleryIma
   const actualProductNoticeBlock = `<p>${PHYSICAL_PRODUCT_DISCLAIMER}</p>`;
   const warrantyHeadingBlock = '<h3>出貨與保固說明</h3>';
   const warrantyNoticeBlock = `<p>${WARRANTY_SUPPORT_NOTICE}</p>`;
+  if (usesR9(snapshot) && [PHYSICAL_PRODUCT_DISCLAIMER, WARRANTY_SUPPORT_NOTICE, actualProductHeadingBlock, warrantyHeadingBlock]
+    .some((block) => source.split(block).length !== 2)) missing.push(platform + ' 固定說明與標題必須各一次');
   const actualProductHeadingIndex = source.indexOf(actualProductHeadingBlock);
   const actualProductNoticeIndex = source.indexOf(actualProductNoticeBlock);
   const warrantyHeadingIndex = source.indexOf(warrantyHeadingBlock);
@@ -4634,11 +4704,12 @@ function fixedDescriptionMediaMissingFields(snapshot, platform, html, galleryIma
   const secondPromoIndex = source.indexOf(DESCRIPTION_PROMO_IMAGE_URLS[1]);
   if (!(actualProductHeadingIndex >= 0 && actualProductNoticeIndex > actualProductHeadingIndex
     && warrantyHeadingIndex > actualProductNoticeIndex && warrantyNoticeIndex > warrantyHeadingIndex
-    && firstPromoIndex > warrantyNoticeIndex && secondPromoIndex > firstPromoIndex)) {
-    missing.push(`${platform} 實體商品與保固說明須位於最後兩張固定介紹圖之前`);
+    && (marketplace || (firstPromoIndex > warrantyNoticeIndex && secondPromoIndex > firstPromoIndex)))) {
+    missing.push(marketplace ? platform + ' 實體與保固說明順序' : `${platform} 實體商品與保固說明須位於最後兩張固定介紹圖之前`);
   }
   const finalPromoBlock = `<p><img src="${DESCRIPTION_PROMO_IMAGE_URLS[1]}" alt="柚子樂器門市與服務資訊" style="width:700px;max-width:100%;height:auto"></p>`;
-  if (!source.endsWith(finalPromoBlock)) missing.push(`${platform} 詳細介紹須以第二張固定介紹圖結尾`);
+  if (marketplace && !source.endsWith(warrantyNoticeBlock)) missing.push(platform + ' 須以出貨與保固說明結尾');
+  if (!marketplace && !source.endsWith(finalPromoBlock)) missing.push(`${platform} 詳細介紹須以第二張固定介紹圖結尾`);
   return Array.from(new Set(missing));
 }
 
@@ -4659,6 +4730,7 @@ function easyStoreMissingFields(snapshot) {
   const attributes = new Map(normalizeShopeeAttributes(snapshot.shopeeAttributeValues)
     .map((row) => [clean(row.label).toLowerCase(), row]));
   template.filter((field) => field.manualConfirmation === true).forEach((field) => {
+    if (usesR9(snapshot) && snapshot.warrantyFieldPlan?.mode === 'omit-if-optional' && /^warranty (duration|type)$/i.test(field.label)) return;
     const row = attributes.get(clean(field.label).toLowerCase());
     if (!row || row.confidence !== 'high') missing.push(`蝦皮屬性 ${field.label}`);
   });
@@ -4673,7 +4745,7 @@ function momoMissingFields(snapshot) {
   if (!snapshot.sku) missing.push('SKU');
   if (!snapshot.momoGoodsName) missing.push('MOMO 商品名稱');
   if (!snapshot.description) missing.push('完整商品介紹');
-  missing.push(...fixedDescriptionMediaMissingFields(snapshot, 'MOMO', snapshot.momoHtml, galleryImagesWithStorePromo(imagePlan.imageUrls, 6)));
+  missing.push(...fixedDescriptionMediaMissingFields(snapshot, 'MOMO', snapshot.momoHtml, marketplaceGallery(snapshot, imagePlan.imageUrls, 6)));
   if (!imagePlan.ready || imagePlan.requiredFirstRole !== 'cleanMain' || !Array.isArray(imagePlan.imageUrls) || !imagePlan.imageUrls.length) missing.push('MOMO cleanMain 首圖');
   if (!imagePlan.promotionImageReady || !snapshot.momoSpecialPromotionImageUrl) missing.push('MOMO clean-only 專推圖');
   if (snapshot.momoPrice == null) missing.push('MOMO 售價');
@@ -4692,7 +4764,7 @@ function coupangMissingFields(snapshot) {
   if (!snapshot.sku) missing.push('SKU');
   if (!snapshot.coupangTitle) missing.push('酷澎標題');
   if (!snapshot.description) missing.push('完整商品介紹');
-  missing.push(...fixedDescriptionMediaMissingFields(snapshot, '酷澎', snapshot.coupangDescriptionHtml, galleryImagesWithStorePromo(imagePlan.imageUrls)));
+  missing.push(...fixedDescriptionMediaMissingFields(snapshot, '酷澎', snapshot.coupangDescriptionHtml, marketplaceGallery(snapshot, imagePlan.imageUrls)));
   if (!imagePlan.ready || imagePlan.requiredFirstRole !== 'cleanMain' || !Array.isArray(imagePlan.imageUrls) || !imagePlan.imageUrls.length) missing.push('酷澎 cleanMain 首圖');
   if (snapshot.coupangPrice == null) missing.push('酷澎售價');
   return missing;
@@ -4703,7 +4775,7 @@ function platformPayloadSnapshot(platform, snapshot) {
   if (!['coupang', 'momo'].includes(key)) return snapshot;
   const plan = snapshot.platformImagePlan && snapshot.platformImagePlan[key] && typeof snapshot.platformImagePlan[key] === 'object'
     ? snapshot.platformImagePlan[key] : {};
-  const images = galleryImagesWithStorePromo(plan.imageUrls, key === 'momo' ? 6 : 7);
+  const images = marketplaceGallery(snapshot, plan.imageUrls, key === 'momo' ? 6 : 7);
   return {
     ...snapshot,
     images,
@@ -4712,7 +4784,7 @@ function platformPayloadSnapshot(platform, snapshot) {
       ...(snapshot.imagePolicy || {}),
       platformMainImage: key === 'coupang' || key === 'momo' ? 'cleanMain' : 'brandedHero',
       brandedHeroAllowedAfterMain: plan.brandedHeroAllowedAsSecondary === true,
-      brandedHeroExcluded: false,
+      brandedHeroExcluded: usesR9(snapshot),
       removeSecondaryBrandedHeroIfPlatformRejectsGalleryLogo: plan.removeSecondaryBrandedHeroIfPlatformRejectsGalleryLogo === true
     }
   };
@@ -5074,8 +5146,8 @@ function validatePlatformStageVerification(stage, snapshot, verification) {
       reasons.push('shopee-advanced-description-image-count-mismatch');
     }
     if (advancedEvidence.imageOrderComplete !== true) reasons.push('shopee-advanced-description-image-order-mismatch');
-    if (advancedEvidence.fixedLastTwoComplete !== true) reasons.push('shopee-advanced-description-final-promos-mismatch');
-    if (advancedEvidence.fixedNoticesBeforePromos !== true) reasons.push('shopee-advanced-description-fixed-notices-mismatch');
+    if (!usesR9(snapshot) && advancedEvidence.fixedLastTwoComplete !== true) reasons.push('shopee-advanced-description-final-promos-mismatch');
+    if (usesR9(snapshot) ? advancedEvidence.fixedNoticesAtEnd !== true : advancedEvidence.fixedNoticesBeforePromos !== true) reasons.push('shopee-advanced-description-fixed-notices-mismatch');
     const priceEvidence = observed.priceAdjustmentEvidence && typeof observed.priceAdjustmentEvidence === 'object'
       ? observed.priceAdjustmentEvidence : {};
     if (priceEvidence.enabled !== true || priceEvidence.synchronizeWithEasyStorePrice !== true) {
@@ -5460,6 +5532,10 @@ function buyerPageProblems(snapshot, platform, state, evidence = state?.buyerPag
   if (evidence.galleryVerified !== true || evidence.variantsVerified !== true || evidence.descriptionVerified !== true) {
     reasons.push('buyer-page-images-not-verified');
   }
+  if (usesR9(snapshot)) {
+    if (evidence.fixedNoticesVerified !== true) reasons.push('buyer-page-fixed-notices-unverified');
+    if (evidence.warrantyFieldVerified !== true) reasons.push('buyer-page-warranty-field-unverified');
+  }
   const videoStatus = clean(evidence.videoStatus);
   const expectedVideoStatus = snapshot.videoAction === 'preserve' ? 'preserved'
     : snapshot.productVideos?.length ? 'verified' : 'not-applicable';
@@ -5489,6 +5565,7 @@ async function recordBuyerPageEvidence(db, jobId, platform, verification, actor)
     const evidence = {
       jobId, listingId: clean(verification.listingId), url: safeHttpUrl(verification.url),
       skus: verification.skus.map(normalizeSku), galleryVerified: true, variantsVerified: true, descriptionVerified: true,
+      ...(usesR9(snapshot) ? { fixedNoticesVerified: true, warrantyFieldVerified: true } : {}),
       videoStatus: clean(verification.videoStatus), checkedBy: actor, checkedAt: admin.firestore.FieldValue.serverTimestamp()
     };
     transaction.set(jobRef, { stages: { [platform]: { buyerPageEvidence: evidence } } }, { merge: true });
@@ -5908,6 +5985,8 @@ function activeV3JobReuseBlockers(candidate, productId, listingCase) {
     || clean(policy.workflowId) !== LISTING_WORKFLOW_ID
     || !sameOrderedStrings(policy.platformExecutionPlan && policy.platformExecutionPlan.order, PLATFORM_EXECUTION_ORDER)
     || (listingSnapshotFingerprint(policy) !== listingSnapshotFingerprint(listingAutomationPolicy(snapshot.executionRevision))
+      && !(snapshot.executionRevision === R8_EXECUTION_REVISION && frozen?.executionRevision === R8_EXECUTION_REVISION
+        && listingSnapshotFingerprint(policy) === R8_POLICY_FINGERPRINT)
       && (usesR8(snapshot) || usesR8(frozen) || listingSnapshotFingerprint(policy) !== R7_POLICY_FINGERPRINT))) {
     reasons.push('automation-policy-mismatch');
   }
@@ -6005,6 +6084,7 @@ function codexAutoPublishInputFingerprint(listingCase) {
     shippingDecision: clean(listingCase && listingCase.shippingDecision),
     // Preflight repairs must change the retry fingerprint; otherwise a failed
     // attempt is permanently suppressed even after required attributes are fixed.
+    ...(listingCase?.warrantyInfo ? { warrantyInfo: clean(listingCase.warrantyInfo) } : {}),
     shopeeAttributeValues: normalizeShopeeAttributes(listingCase && listingCase.shopeeAttributeValues),
     shopeeCategoryPath: clean(listingCase && listingCase.shopeeCategoryPath),
     momoCategoryCode: clean(listingCase && listingCase.momoCategoryCode),
@@ -6805,6 +6885,11 @@ module.exports = {
     platformListingStatusFromPublish,
     appendShopDescriptionPromos,
     appendShopDescriptionImages,
+    warrantyFieldPlan,
+    warrantyAttributes,
+    marketplaceGallery,
+    fixedDescriptionMediaMissingFields,
+    shopeeAdvancedDescriptionPlan,
     listingImageAllocation,
     easyStoreGalleryImages,
     easyStoreVariantImageUrl,
