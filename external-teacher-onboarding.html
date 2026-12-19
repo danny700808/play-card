@@ -131,16 +131,51 @@ async function createOrResumeBinding(){
   }catch(error){showInlineMsg('startMsg',error.message||'資料暫時無法送出，請重試。',true);}finally{btn.disabled=false;}
 }
 function requiredBindingDone(r){return bindingVerified(r)}
+let resendUntil=0,resendTimer=null,resendBusy=false;
+function refreshResendButton(){
+  clearTimeout(resendTimer);
+  const button=document.getElementById('resendTeacherEmail');
+  if(!button)return;
+  const seconds=Math.max(0,Math.ceil((resendUntil-Date.now())/1000));
+  button.disabled=resendBusy||seconds>0;
+  const wait=seconds>60?Math.ceil(seconds/60)+' 分鐘':seconds+' 秒';
+  button.textContent=resendBusy?'正在申請重寄…':seconds?wait+' 後可重寄':'重新寄送驗證信';
+  if(seconds)resendTimer=setTimeout(refreshResendButton,seconds>120?30000:1000);
+}
+async function resendTeacherEmail(){
+  if(resendBusy||resendUntil>Date.now())return;
+  resendBusy=true;refreshResendButton();
+  const report=(text,error=false)=>{
+    const box=document.getElementById('resendTeacherStatus');
+    if(box){box.className=error?'warn':'info';box.textContent=text;}
+  };
+  report('正在申請重寄，請稍候。');
+  try{
+    const result=await teacherFormCall('legacyTeacherUpdateHttp',{id:currentId,token:currentCode,action:'resend-email'});
+    if(result.alreadyVerified){await checkBindingAndContinue();return;}
+    if(!result.retryAfter)throw Error('暫時無法確認寄送狀態，請稍後重試。');
+    resendUntil=Date.now()+result.retryAfter*1000;
+    if(result.queued)report('已安排重寄至原登記信箱。請查收「柚子樂器外聘老師資料驗證」，點信中連結繼續填寫。');
+    else report(result.retryAfter>60?'已達 24 小時內重寄 5 次的上限，請稍後再試或聯絡柚子樂器。':'剛剛已申請寄送，請稍候再查看收件匣。',true);
+  }catch(e){report('無法確認重寄結果，請先檢查信箱，稍後再試或聯絡柚子樂器。無須重新註冊。',true);}
+  finally{resendBusy=false;refreshResendButton();}
+}
 function renderBindingInstruction(r){
   const emailRequired=wantsEmail(r.bindingMethod||'email');
   let html='';
   if(emailRequired){
-    html='<div class="info"><h3>請到 Email 信箱完成驗證</h3><p>驗證信已寄到 '+esc(r.email||'您填寫的信箱')+'。點信中的連結後，就會進入第三步填寫老師資料。</p><p>若找不到信件，請查看垃圾信件匣；不要重新送出基本資料。</p><p>現在不需要貼 LINE 綁定碼。核准後會再寄登入通知，第一次從登入入口連結 LINE 即可。</p></div>';
+    html='<div class="info"><h3>請到 Email 信箱完成驗證</h3><p>驗證信已寄到 '+esc(r.email||'您填寫的信箱')+'。點信中的連結後，就會進入第三步填寫老師資料。</p><p>若找不到信件，請查看垃圾郵件匣，或按下方「重新寄送驗證信」。不用重新註冊。</p><p>現在不需要貼 LINE 綁定碼。核准後會再寄登入通知，第一次從登入入口連結 LINE 即可。</p></div>';
   }else{
     const text='柚子人員綁定 '+r.bindingCode;
     html='<div class="info"><h3>完成先前選擇的 LINE 驗證</h3><p>請使用老師本人的 LINE，把完整文字傳到柚子樂器官方帳號。收到「LINE 綁定完成」才代表驗證成功；若沒有回覆，請聯絡管理者，不要反覆貼碼。</p><div class="codebox">'+esc(text)+'</div><button class="btn primary" type="button" id="copyLegacyLineCode">複製完整文字</button> <a class="btn secondary" target="_blank" href="https://lin.ee/Fx5Y2mL">開啟官方 LINE</a><p>驗證後繼續填第三步，再等待管理者核准。這一步尚未開通課表。</p></div>';
   }
   document.getElementById('bindingInstruction').innerHTML=html+'<button class="btn secondary" type="button" id="checkBindingBtn" onclick="checkBindingAndContinue()">已完成驗證，繼續填寫</button>';
+  if(emailRequired&&!bindingVerified(r)){
+    const check=document.getElementById('checkBindingBtn');
+    check.insertAdjacentHTML('beforebegin','<div style="margin:14px 0"><button type="button" class="btn primary" id="resendTeacherEmail">重新寄送驗證信</button><div id="resendTeacherStatus" role="status" aria-live="polite"></div></div>');
+    document.getElementById('resendTeacherEmail').onclick=resendTeacherEmail;
+    refreshResendButton();
+  }
   const copy=document.getElementById('copyLegacyLineCode');if(copy)copy.onclick=()=>copyText('柚子人員綁定 '+r.bindingCode);
   const box=document.getElementById('bindStatus');if(box){box.style.display='none';box.textContent='';box.className='muted';}
 }

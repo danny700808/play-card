@@ -59,7 +59,38 @@ function createLegacyTeacherForms({db,FieldValue,baseUrl,queueEmail,queueManager
     await batch.commit();
     return {ok:true,record:publicRow(row)};
   }
+  // Keep the existing verification token so earlier emails still work.
+  async function resendVerification(data){
+    const docRef=ref(data.id);
+    return db.runTransaction(async tx=>{
+      const snap=await tx.get(docRef);
+      const row=snap.data();
+      const token=clean(data.token);
+      if(!row||!token||![row.bindingCode,row.onboardingToken].includes(token))
+        throw Error('續填連結無效，請聯絡柚子樂器。');
+      if(bound(row))return {ok:true,alreadyVerified:true};
+      if(row.status!=='waiting_bindings'||!['email','both'].includes(row.bindingMethod)||
+         !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean(row.email))||!row.emailVerificationToken)
+        throw Error('這筆登記目前無法重寄，請聯絡柚子樂器。');
+      const now=Date.now();
+      const recent=(Array.isArray(row.verificationResends)?row.verificationResends:[])
+        .filter(t=>Number.isFinite(t)&&t>now-86400000);
+      const initial=Date.parse(row.createdAt);
+      const last=Math.max(Number.isFinite(initial)?initial:0,...recent);
+      const next=Math.max(last+60000,recent.length>=5?recent[0]+86400000:0);
+      if(next>now)return {ok:true,queued:false,retryAfter:Math.ceil((next-now)/1000)};
+      const url=new URL('external-teacher-onboarding.html',baseUrl);
+      url.search=new URLSearchParams({id:docRef.id,code:token,verify:'email',emailToken:row.emailVerificationToken}).toString();
+      await queueEmail({queueId:'legacy-teacher-resend-'+docRef.id+'-'+now,
+        channel:'email',targetEmail:row.email,targetName:row.name,title:'柚子樂器外聘老師資料驗證',
+        body:'您好 '+row.name+' 老師，請點選以下連結驗證 Email 並繼續填寫原有資料，無須重新註冊：\n'+url.href,
+        source:'external-teacher-email-verify'},tx);
+      tx.update(docRef,{verificationResends:[...recent,now]});
+      return {ok:true,queued:true,retryAfter:60};
+    });
+  }
   async function update(data){
+    if(data.action==='resend-email')return resendVerification(data);
     if(data.action==='submit')throw Error('契約尚未開放簽署，請重新整理註冊頁面，於第三步送出老師資料。');
     const {ref:docRef}=await authorize(data.id,data.token),input=data.record||{};
     if(JSON.stringify(input).length>100000)throw Error('資料過大。');
