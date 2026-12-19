@@ -23,10 +23,12 @@ const LISTING_JOB_SCHEMA_VERSION = 6;
 const LISTING_AUTOMATION_POLICY_VERSION = 41;
 const R8_EXECUTION_REVISION = 'youzi-v3-execution-2026-12-19-r8';
 const R9_EXECUTION_REVISION = 'youzi-v3-execution-2026-12-19-r9';
+const R10_EXECUTION_REVISION = 'youzi-v3-execution-2026-12-19-r10';
+const R9_POLICY_FINGERPRINT = '4ef52057b9c3277689b94b08bd1232286b67dc7412380fd02f4b1d8d089f912c';
 // Recorded against the actual r8 policy, before updating listingExecutionPolicy.
 const R8_POLICY_FINGERPRINT = 'b6a22a98739a1490418fcf3983731864ad300da6cc3986c74ec9d7987e576f7c';
 function usesR9(snapshot) {
-  return snapshot?.executionRevision === R9_EXECUTION_REVISION;
+  return [R9_EXECUTION_REVISION, R10_EXECUTION_REVISION].includes(snapshot?.executionRevision);
 }
 // Keep the exact previous immutable policy resumable without granting a blanket version exemption.
 const R7_POLICY_FINGERPRINT = 'f33b740a6e65dd1c9a9462d4b266c73d989b56ab5a7e90acba42ce59599209ca';
@@ -186,7 +188,7 @@ const BRAND_TEMPLATE_CONTRACT = Object.freeze({
     renderedStyleMustMatchAssignment: true,
     commercialPosterVisualQaRequired: true,
     oldInformationCardDesignsAccepted: false,
-    styles: listingBrandCreative.STYLE_CATALOG
+    styles: listingBrandCreative.ACTIVE_STYLES
   }),
   approvedVisualReference: Object.freeze({
     id: 'approved-commercial-poster-pair-2026-09-02',
@@ -634,7 +636,7 @@ function hsinchuSizeBand(totalCm) {
 }
 
 function listingAutomationPolicy(revision = '') {
-  const r9 = revision === R9_EXECUTION_REVISION;
+  const r9 = usesR9({ executionRevision: revision });
   const r8 = revision === R8_EXECUTION_REVISION || r9;
   return {
     executionRevision: listingExecutionPolicy.version,
@@ -1931,7 +1933,7 @@ function completeDescriptionImages(plan, hero, physical) {
 }
 
 function buildFinalPlatformImagePlan(caseRows, revision) {
-  const r9 = revision === R9_EXECUTION_REVISION;
+  const r9 = usesR9({ executionRevision: revision });
   const groups = (Array.isArray(caseRows) ? caseRows : []).map((item) => {
     const allowed = new Set(normalizeUrls(item && item.gallerySourceImageUrls, 15));
     return (Array.isArray(item && item.roleRows) ? item.roleRows : [])
@@ -2447,13 +2449,13 @@ function buildListingDecisionContract(snapshot) {
           'colors', 'icons', 'information-hierarchy', 'text-position', 'typography-style'
         ],
         allowedMutations: [
-          'simplified-to-traditional-chinese',
+          'overlay-copy-only-simplified-to-traditional-chinese',
           'remove-third-party-watermark-or-outbound-seller-information',
           'remove-entire-truncated-text-block-or-retype-only-verified-complete-copy',
           'format-normalization-without-recomposition'
         ],
         forbiddenMutations: [
-          'redesign', 'recompose', 'change-background', 'change-product',
+          'alter-native-markings', 'redesign', 'recompose', 'change-background', 'change-product',
           'add-marketing-copy', 'invent-feature', 'reorder-information', 'crop-product'
         ],
         textReplacementMethod: 'ocr-recognize-erase-original-text-and-retype-with-real-traditional-chinese-font',
@@ -3378,7 +3380,7 @@ function buildListingSnapshot(productId, product, listingCase, variantParentProd
     variantGroupPrimaryImageUrl = safeHttpUrl(variantGroupVariants[0].imageUrl);
   }
   const executionRevision = clean(finalizedMediaSnapshot?.executionRevision || listingCase.codexHandoff?.preflightSnapshot?.executionRevision);
-  const warrantyPlan = executionRevision === R9_EXECUTION_REVISION ? warrantyFieldPlan(listingCase.warrantyInfo) : null;
+  const warrantyPlan = usesR9({ executionRevision }) ? warrantyFieldPlan(listingCase.warrantyInfo) : null;
   const platformImagePlan = preparedPlatformImagePlan(listingCase, finalizedMediaSnapshot);
   const easyStoreImageSource = platformImagePlan.easyStore.ready
     ? platformImagePlan.easyStore.imageUrls
@@ -3402,14 +3404,14 @@ function buildListingSnapshot(productId, product, listingCase, variantParentProd
   ) || safeHttpUrl(
     platformImagePlan.easyStore && platformImagePlan.easyStore.imageUrls && platformImagePlan.easyStore.imageUrls[0]
   ) || safeHttpUrl(normalDescriptionImageUrls[0]);
-  const descriptionImageUrls = [R8_EXECUTION_REVISION, R9_EXECUTION_REVISION].includes(executionRevision)
+  const descriptionImageUrls = usesR8({ executionRevision })
     ? completeDescriptionImages(platformImagePlan, descriptionHeroImageUrl, physicalImageUrls)
     : normalizeUrls([descriptionHeroImageUrl, ...normalDescriptionImageUrls, ...physicalImageUrls], 10);
   const momoSpecialPromotionImageUrl = platformImagePlan.momo.promotionImageReady
     ? platformImagePlan.momo.promotionImageUrl : '';
   const sourceHtml = productDescriptionToSafeHtml(description);
   const descriptionHtml = appendShopDescriptionImages(sourceHtml, descriptionImageUrls);
-  const marketplaceHtml = executionRevision === R9_EXECUTION_REVISION
+  const marketplaceHtml = usesR9({ executionRevision })
     ? appendShopDescriptionImages(sourceHtml, descriptionImageUrls, false) : descriptionHtml;
   const brandCreativeStyleAssignment = listingBrandCreative.assignment(
     listingCase && listingCase.brandCreativeStyleAssignment,
@@ -3423,7 +3425,11 @@ function buildListingSnapshot(productId, product, listingCase, variantParentProd
     listingChangeInstructions: clean(listingCase.listingChangeInstructions),
     listingMode,
     brandCreativeStyleAssignment,
-    ...(executionRevision === R9_EXECUTION_REVISION ? { heroLayout: listingBrandCreative.layoutForStyle(brandCreativeStyleAssignment.styleId) } : {}),
+    ...(executionRevision === R10_EXECUTION_REVISION ? {
+      commercialDirection: listingBrandCreative.directionForStyle(brandCreativeStyleAssignment.styleId),
+      preserveNativeMarkings: true
+    } : {}),
+    ...(usesR9({ executionRevision }) ? { heroLayout: listingBrandCreative.layoutForStyle(brandCreativeStyleAssignment.styleId) } : {}),
     variantParentProductId: listingMode === 'add-variant' ? clean(listingCase.variantParentProductId) : '',
     variantParentSku: listingMode === 'add-variant' ? normalizeSku(parentProduct.internalSku || parentProduct.sku || listingCase.variantParentSku) : '',
     variantParentName: listingMode === 'add-variant' ? clean(parentProduct.internalName || parentProduct.originalName || parentProduct.name || listingCase.variantParentName) : '',
@@ -3468,7 +3474,7 @@ function buildListingSnapshot(productId, product, listingCase, variantParentProd
     existingPlatformListingIds,
     productVideos: [
       ...(product.productVideos || []), ...(listingCase.productVideos || []),
-      ...([R8_EXECUTION_REVISION, R9_EXECUTION_REVISION].includes(executionRevision) ? variantGroupVariants.filter((row) => row.productId !== productId).flatMap((row) => {
+      ...(usesR8({ executionRevision }) ? variantGroupVariants.filter((row) => row.productId !== productId).flatMap((row) => {
         const child = variantGroupContextEntry(variantGroupContext, row.productId);
         return [...(child.product?.productVideos || []), ...(child.listingCase?.productVideos || [])]
           .filter(Boolean).map((video) => ({ ...video, sourceSku: row.sku, sourceProductId: row.productId }));
@@ -3526,7 +3532,7 @@ function buildListingSnapshot(productId, product, listingCase, variantParentProd
       interleaveCompletedImagesWhenSupported: true,
       fixedDescriptionLayoutVersion: DESCRIPTION_LAYOUT_VERSION,
       fixedDescriptionOrder: ['商品介紹與特色', '商品圖一', '商品規格', '商品圖二', '使用建議', '商品圖三', '其餘商品圖', '實體商品說明', '出貨與保固說明', '固定介紹圖一', '固定介紹圖二'],
-      ...(executionRevision === R9_EXECUTION_REVISION ? { fixedPromoScope: 'easyStore-only' } : {}),
+      ...(usesR9({ executionRevision }) ? { fixedPromoScope: 'easyStore-only' } : {}),
       storePromoGalleryImageUrl: STORE_PROMO_IMAGE_URL,
       storePromoMustBeLastGalleryImage: true,
       descriptionPromoImageUrls: [...DESCRIPTION_PROMO_IMAGE_URLS],
@@ -5985,6 +5991,8 @@ function activeV3JobReuseBlockers(candidate, productId, listingCase) {
     || clean(policy.workflowId) !== LISTING_WORKFLOW_ID
     || !sameOrderedStrings(policy.platformExecutionPlan && policy.platformExecutionPlan.order, PLATFORM_EXECUTION_ORDER)
     || (listingSnapshotFingerprint(policy) !== listingSnapshotFingerprint(listingAutomationPolicy(snapshot.executionRevision))
+      && !(snapshot.executionRevision === R9_EXECUTION_REVISION && frozen?.executionRevision === R9_EXECUTION_REVISION
+        && listingSnapshotFingerprint(policy) === R9_POLICY_FINGERPRINT)
       && !(snapshot.executionRevision === R8_EXECUTION_REVISION && frozen?.executionRevision === R8_EXECUTION_REVISION
         && listingSnapshotFingerprint(policy) === R8_POLICY_FINGERPRINT)
       && (usesR8(snapshot) || usesR8(frozen) || listingSnapshotFingerprint(policy) !== R7_POLICY_FINGERPRINT))) {
@@ -6250,7 +6258,7 @@ async function publishProductListingCaseHandler(request) {
       }
       const representativeMissing = variantRepresentativeMissingFields(snapshot);
       if (representativeMissing.length) {
-        throw new HttpsError('failed-precondition', `細項代表圖尚未完成繁體化：${representativeMissing.join('、')}。請先完成圖片處理；系統不會直接使用簡體原圖。`);
+        throw new HttpsError('failed-precondition', `細項代表圖尚未完成繁體化：${representativeMissing.join('、')}。請先完成圖片處理；系統不會直接使用未驗收的原圖。`);
       }
       const shopeeLogistics = buildShopeeLogistics(snapshot);
       preflightMissing = {

@@ -481,7 +481,7 @@ test('listing snapshot applies fixed rich content disclaimer, MOMO delivery and 
   assert.equal(snapshot.imagePolicy.outputProfiles.brandedHero.detailImagesMustMatchFeatureCopy, true);
   assert.equal(snapshot.imagePolicy.outputProfiles.brandedHero.independentAspectRatioReflowRequired, true);
   assert.equal(snapshot.imagePolicy.outputProfiles.storefrontPortrait.thinOuterGreenBorderRequired, true);
-  assert.equal(snapshot.imagePolicy.brandTemplateContract.creativeStyleSystem.catalogSize, 50);
+  assert.equal(snapshot.imagePolicy.brandTemplateContract.creativeStyleSystem.catalogSize, 30);
   assert.equal(snapshot.imagePolicy.brandTemplateContract.creativeStyleSystem.selectionMode, 'random-without-replacement');
   assert.equal(snapshot.imagePolicy.brandTemplateContract.creativeStyleSystem.minimumLightAreaRatio, 0.65);
   assert.equal(snapshot.imagePolicy.brandTemplateContract.creativeStyleSystem.forbidDarkFullBleedBackground, true);

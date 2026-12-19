@@ -71,10 +71,22 @@ const STYLE_CATALOG = Object.freeze([
 
 const STYLE_IDS = Object.freeze(STYLE_CATALOG.map((style) => style.id));
 
+// Keep the historical catalog readable for already assigned cases and render proofs.
+const ART_DIRECTIONS = Object.freeze(require('./listingCommercialStyles.json'));
+const ACTIVE_STYLES = Object.freeze(Object.keys(ART_DIRECTIONS).map((id) => {
+  const style = styleById(id);
+  if (!style) throw new Error('Unknown commercial style ' + id);
+  return Object.freeze({ ...style, direction: ART_DIRECTIONS[id] });
+}));
+function directionForStyle(id) {
+  return ACTIVE_STYLES.find(style => style.id === id)?.direction || styleById(id)?.layout || '';
+}
+
 const STYLE_SELECTION_POLICY = Object.freeze({
   version: STYLE_CATALOG_VERSION,
   commercialPosterStandardVersion: COMMERCIAL_POSTER_STANDARD_VERSION,
-  catalogSize: STYLE_CATALOG.length,
+  catalogSize: ACTIVE_STYLES.length,
+  poolVersion: 'commercial-30-v1',
   selectionMode: 'random-without-replacement',
   resetOnlyAfterAllStylesUsed: true,
   preventImmediateRepeatAcrossCycles: true,
@@ -143,7 +155,7 @@ function deterministicStyle(seed) {
     hash ^= value.charCodeAt(index);
     hash = Math.imul(hash, 16777619);
   }
-  return STYLE_CATALOG[Math.abs(hash >>> 0) % STYLE_CATALOG.length];
+  return ACTIVE_STYLES[Math.abs(hash >>> 0) % ACTIVE_STYLES.length];
 }
 
 function assignment(existing, seed) {
@@ -251,7 +263,7 @@ module.exports = {
   COMMERCIAL_POSTER_STANDARD_VERSION,
   RENDER_PROOF_VERSION,
   STYLE_CATALOG,
-  STYLE_IDS,
+  STYLE_IDS, ACTIVE_STYLES, directionForStyle,
   layoutForStyle,
   STYLE_SELECTION_POLICY,
   styleById,

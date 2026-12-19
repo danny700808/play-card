@@ -67,7 +67,7 @@ test('main product image prompt locks the approved green brand template and Taiw
   assert.match(prompt, /同一商品的 1:1 與 7:10/);
   assert.match(prompt, /針對比例獨立重新構圖/);
   assert.doesNotMatch(prompt, /不得套用店家品牌模板/);
-  assert.match(prompt, /不得保留簡體字、大陸用語、亂碼、錯字或被裁掉一半的文字/);
+  assert.match(prompt, /後加文案不得保留簡體字、大陸用語、亂碼、錯字或被裁掉一半的文字/);
 });
 
 test('commercial poster QA rejects generic information cards and requires the full approved design stage', () => {
@@ -541,4 +541,13 @@ test('small convenience-store products receive safe estimates only when no packa
   ], [40, 30, 10, 1]);
   assert.equal(merged.update.packageMeasurementMode, 'estimated');
   assert.equal(merged.update.aiResearch.status, 'completed');
+});
+
+test('r10 compares actual sources with output, protects simplified product markings', () => {
+  const qa = research;
+  const req = qa.buildProductImageQaRequest('AAAA', { qaSourceImages: ['https://example.org/am702.jpg'] }, 'localizedDetail');
+  assert.equal(req.input[0].content[1].image_url, 'https://example.org/am702.jpg');
+  assert.match(req.input[0].content[0].text, /原生簡體不得列入/);
+  for (const field of ['nativeMarkingsPreserved','uncertainTextOrigin']) assert.ok(req.text.format.schema.required.includes(field));
+  assert.match(qa.buildProductImageCorrectionPrompt({}), /即使是簡體也原樣保留/);
 });

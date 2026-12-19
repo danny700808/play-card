@@ -193,7 +193,7 @@ test('交接逐案件列出來源、待繁體化、完成圖與圖片狀態', ()
   assert.match(prompt, /上方品牌區固定高 200 px，精確占整張高度 20%/);
   assert.match(prompt, /不得貼邊或跨入內容區/);
   assert.match(prompt, /內容區外框固定 #4F775F、內縮約 7 px、圓角細線/);
-  assert.match(prompt, /50 種完整商業海報藝術方向以 random-without-replacement/);
+  assert.match(prompt, /30 種完整商業海報藝術方向以 random-without-replacement/);
   assert.match(prompt, /1:1 與 7:10 沿用相同藝術方向/);
   assert.match(prompt, /OCR 逐字辨識/);
   assert.match(prompt, /禁止用筆畫塗改、描字/);
@@ -297,7 +297,7 @@ test('Codex 交接指令明確區分乾淨主圖、官網直式首圖與蝦皮�
   assert.match(prompt, /正好三項簡潔且已查證的特色，以及正好三張有框線的小細節圖/);
   assert.match(prompt, /上方品牌區固定高 200 px，精確占整張高度 20%/);
   assert.match(prompt, /Logo 位於頁首中間偏右、完整留在品牌區內/);
-  assert.match(prompt, /50 種完整商業海報藝術方向以 random-without-replacement 抽一種/);
+  assert.match(prompt, /30 種完整商業海報藝術方向以 random-without-replacement 抽一種/);
   assert.match(prompt, /未完成完整商業海報階段.*都在進平台前停止/);
   assert.match(prompt, /使用淺色低對比背景/);
   assert.match(prompt, /被判定為資訊卡.*都在進平台前停止/);

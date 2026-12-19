@@ -609,11 +609,12 @@ function buildOpenAIImageRequest(context, listingCase, imageUrls, model) {
   const content = [{
     type: 'input_text',
     text: [
+      '僅後加的促銷文案、標題及圖解註記做臺灣繁體化。商品本體、按鍵、面板、螢幕、標籤及原廠包裝的原生文字即使是簡體也原樣保留，不改字、不擦除、不重畫。來源不明先保留原圖並列待查，未確認不發布該圖。',
       '這是一張已排版的供應商商品介紹圖，請做「最小幅度的台灣繁體中文在地化」。',
       '必須保留原圖的商品外觀、顏色、型號、材質、配件數量、拍攝角度、裁切、背景、圖示、視覺層級與整體版面；不重新設計、不改成正方形。',
-      '先用 OCR 逐字辨識可讀文字，乾淨移除原簡體字，再用真實可讀的繁體中文字型重新排回原位置；禁止用筆畫塗改、描字或生成像手畫的假字。尺寸、數字、型號、單位與已確認商品事實不變。',
+      '先用 OCR 逐字辨識可讀文字，只移除後加文案的簡體字，再用真實可讀的繁體中文字型重新排回原位置；禁止用筆畫塗改、描字或生成像手畫的假字。尺寸、數字、型號、單位與已確認商品事實不變。',
       '可清除人民幣價格、折扣、購物平台介面標記、第三方店家名稱、賣家聯絡方式與賣家 QR code；商品本體或原廠包裝上的品牌、型號及原生印刷必須保留。',
-      '若原文太小、模糊、被裁切或無法準確辨識，不可放大假清晰：改找同商品更清楚完整的來源，找不到就跳過該圖。截斷文字整塊移除，或只依已驗證資料重打完整句子；不新增行銷賣點、規格、認證、保固或贈品。',
+      '若原文太小、模糊、被裁切或無法準確辨識，不可放大假清晰：改找同商品更清楚完整的來源，找不到就跳過該圖。後加文案截斷文字整塊移除，或只依已驗證資料重打完整句子；不新增行銷賣點、規格、認證、保固或贈品。',
       `確認商品：${clean(source.researchedProductName) || context.name || '未命名商品'}`,
       `已確認完整介紹：${clean(source.productDescription) || clean(source.commonProductDescription) || '未提供'}`,
       `圖片規劃：${clean(source.imagePlan) || '白底或簡潔情境的商品介紹圖'}`,
@@ -635,11 +636,12 @@ function buildLocalizedImagePrompt(context, listingCase, position, total) {
   const source = listingCase || {};
   return [
     '你正在編輯一張已完成排版的供應商商品介紹圖。目標是用於台灣電商上架，只做必要的繁體中文在地化。',
+    '僅後加的促銷文案、標題及圖解註記做臺灣繁體化。商品本體、按鍵、面板、螢幕、標籤及原廠包裝的原生文字即使是簡體也原樣保留，不改字、不擦除、不重畫。來源不明先保留原圖並列待查，未確認不發布該圖。',
     '這是圖像編輯任務，不是重新設計。輸出必須保持與輸入圖相同的寬高比與構圖。',
     '嚴格保留：商品本體、品牌、型號、顏色、材質、配件數量、拍攝角度、背景、圖示、圖片順序感、文字區塊位置及視覺風格。',
-    '在同一次圖片編輯內，先用 OCR 逐字辨識圖片中所有可讀中文，乾淨移除原簡體文字，再以真實可讀的繁體中文字型重新排回原文字區塊；禁止用筆畫塗改、描字或生成像手畫的假字。',
-    '將所有可清楚辨識的簡體中文改為自然、正確的台灣繁體中文；中國大陸用語改為台灣常用說法。數字、規格、型號與單位不得改變。',
-    '截圖邊緣若出現被裁切一半、不完整或無法正常閱讀的文字，整個殘缺文字區塊直接移除；只有案件內存在已驗證完整內容時，才可在原位置重打完整繁體文字，不得猜測補字。',
+    '在同一次圖片編輯內，先用 OCR 逐字辨識圖片中所有可讀中文，只移除後加文案的簡體文字，再以真實可讀的繁體中文字型重新排回原文字區塊；禁止用筆畫塗改、描字或生成像手畫的假字。',
+    '只將後加文案中可清楚辨識的簡體中文改為自然、正確的台灣繁體中文；中國大陸用語改為台灣常用說法。數字、規格、型號與單位不得改變。',
+    '後加文案在截圖邊緣若出現被裁切一半、不完整或無法正常閱讀的文字，整個殘缺文字區塊直接移除；只有案件內存在已驗證完整內容時，才可在原位置重打完整繁體文字，不得猜測補字。',
     '可移除：人民幣價格、折扣、購物平台介面元素、第三方店家名稱、賣家聯絡方式、賣家 QR code。',
     '必須保留：商品本體與原廠包裝上的品牌、型號、原生印刷及合法著作權標示；第三方商家浮水印不得誤當成原廠品牌保留。',
     '一般來源僅尺寸不足但商品與文字仍可辨識時，已授權依平台規格等比例調整尺寸，並以真實繁體字型重新排字；不必再次詢問。不得裁切、改構圖、重畫商品或把插值宣稱為新增細節。模糊、不完整或無法正常辨識的來源仍不得放大假清晰或憑印象重畫；改找同商品更清楚完整來源，找不到就跳過該圖。相容圖必須檢查實際尺寸、比例、格式、檔案大小與視覺可讀性，並保留來源與輸出雜湊。',
@@ -657,6 +659,7 @@ function buildLocalizedImagePrompt(context, listingCase, position, total) {
 function buildCleanMainImagePrompt(context, listingCase) {
   const source = listingCase || {};
   return [
+    '僅後加的促銷文案、標題及圖解註記做臺灣繁體化。商品本體、按鍵、面板、螢幕、標籤及原廠包裝的原生文字即使是簡體也原樣保留，不改字、不擦除、不重畫。來源不明先保留原圖並列待查，未確認不發布該圖。',
     '請以第一張真實商品來源圖製作 1000×1000 的乾淨商品主圖。',
     '背景為純白；商品完整去背、置中並放大，最長邊至少占畫面 80%，在不裁切商品的前提下以 90～95% 為目標。',
     '不得加入任何文字、店家 Logo、品牌框、標語、地址、電話、QR Code、浮水印、贈品、情境道具或未包含配件。商品本體原有且不可分離的印字與原廠標誌必須保留。',
@@ -678,7 +681,8 @@ function buildBrandTemplateImagePrompt(context, listingCase, role) {
     ? String(profile.featureMinimum)
     : `${profile.featureMinimum}～${profile.featureMaximum}`;
   return [
-    '套用案件已選定的構圖，兩個比例均須獨立編排。' + listingBrandCreative.layoutForStyle(style.styleId).name,
+    '僅後加的促銷文案、標題及圖解註記做臺灣繁體化。商品本體、按鍵、面板、螢幕、標籤及原廠包裝的原生文字即使是簡體也原樣保留，不改字、不擦除、不重畫。來源不明先保留原圖並列待查，未確認不發布該圖。',
+    '依案件指定風格為兩個比例分別排版，優先採用此字體與圖框設計。' + listingBrandCreative.directionForStyle(style.styleId),
     `第一張是主商品來源圖，第二、三、四張是三張不同來源的細節圖，第五張是不可變品牌母版 ${BRAND_TEMPLATE_VERSION} 的版面參考。最終角色為 ${role}，尺寸 ${profile.widthPx}×${profile.heightPx}（${profile.aspectRatio}）。`,
     `這不是資訊卡排版任務。必須先依 ${listingBrandCreative.COMMERCIAL_POSTER_STANDARD_VERSION} 完成一張真正可刊登的商業商品海報，再於最後合成固定品牌頁首、Logo 與框線；不得跳過完整海報創作階段。`,
     '固定品牌區必須完全照核准版本：綠色頁首固定為 #95C3A2，精確占整張高度 20%（200 px）；紅色標語「有音樂的生活更有風格」與圓形柚子樂器 Logo 必須直接使用核准原始素材，不得由 AI 重畫、改字、改色或變形。Logo 置於頁首中間偏右、完整留在頁首內，直徑為頁首高度 70%～78%，右側安全距離至少為整張寬度 5%，不得貼邊或被平台裁切。',
@@ -693,7 +697,7 @@ function buildBrandTemplateImagePrompt(context, listingCase, role) {
     `用清楚的台灣繁體中文呈現正好 ${featureCount} 個不重複且已查證的商品特色；若不足 ${featureCount} 個，必須先停止主圖製作並補齊證據，不得少放或虛構。`,
     '文字可依風格使用不同但真正可讀的商業字體、大小、粗細與編排，不限定微軟正黑體；標題必須具有明確的商業海報層級，不能全部使用相同字級、字重或普通系統字。不可產生手畫假字。商品外觀、顏色、型號、零件、比例、材質與配件數量不得改變。',
     '材質保真：風格紋理只能用在海報背景，不得加到商品布面或改變口袋、五金。若先前生成圖已新增花紋或錯誤材質，不能沿用錯圖反覆修補；改用原始來源或已核對 cleanMain 作商品基準，保留同一 styleId 重建。相同材質錯誤連續兩次仍失敗就記錄 image-qa-failed，停止盲目循環，未核對完成不可標 ready 或 approved。',
-    '不得加入價格、地址、電話、QR Code、導流文字、額外浮水印、左下娃娃或 PIC COLLAGE。不得保留簡體字、大陸用語、亂碼、錯字或被裁掉一半的文字。',
+    '不得加入價格、地址、電話、QR Code、導流文字、額外浮水印、左下娃娃或 PIC COLLAGE。後加文案不得保留簡體字、大陸用語、亂碼、錯字或被裁掉一半的文字。',
     `商品：${clean(source.researchedProductName) || context.name || '未命名商品'}`,
     `品牌：${clean(source.brand) || context.brand || '未提供'}`,
     `型號：${clean(source.model) || context.model || '未提供'}`,
@@ -757,6 +761,8 @@ function buildBrandCommercialPosterQaRequest(imageBase64, context, role, styleAs
             '合格作品必須像完整廣告海報：有明確藝術指導，商品與情境照片或圖像系統整合，標題具有第一眼層級，三項特色以圖示、編號、節奏或其他符合風格的方法融入同一敘事，並有風格專屬的字體、材質、背景與裝飾。',
             '若只是淺色畫布、商品去背圖、三個普通矩形或膠囊標籤、表格式資訊卡、幾行同字級文字，或只換配色卻沿用通用骨架，genericInformationCardLayoutFound 必須為 true，approved 必須為 false。',
             '視覺完成度應達到明亮工業海報或生活雜誌海報的水準；不要求複製固定版型，但不可比這些基準簡陋。',
+            '僅後加的促銷文案、標題及圖解註記做臺灣繁體化。商品本體、按鍵、面板、螢幕、標籤及原廠包裝的原生文字即使是簡體也原樣保留，不改字、不擦除、不重畫。來源不明先保留原圖並列待查，未確認不發布該圖。',
+            '檢查字型、框型及編排。' + listingBrandCreative.directionForStyle(style.styleId),
             `指定風格：${style.styleName}（${style.family}），版型方向：${style.layout}，底色：${style.background}，重點色：${style.accents.join('、')}。指定風格必須控制整張內容區，不是只出現在小色塊。`,
             '固定品牌規則也必須同時成立：#95C3A2 綠色頁首精確為 200 px／20%，紅色標語與圓形 Logo 都是未重畫的原始素材，Logo 在頁首中間偏右且右側至少保留 5% 安全距離，#4F775F 細圓角外框完整。',
             '內容區必須有一張主商品圖與正好三張有框線的小細節圖，三張小圖來自三個不同且不是主圖的來源，並各自與旁邊特色文字直接相關。若是另一比例版本，必須獨立重新編排，不能拉伸或直接裁切。',
@@ -809,9 +815,11 @@ function productImageQaSchema() {
   return {
     type: 'object',
     additionalProperties: false,
-    required: ['approved', 'simplifiedChineseFound', 'mainlandWordingFound', 'garbledChineseFound', 'simplifiedFragments', 'mainlandFragments', 'garbledFragments', 'summary'],
+    required: ['approved', 'nativeMarkingsPreserved', 'uncertainTextOrigin', 'simplifiedChineseFound', 'mainlandWordingFound', 'garbledChineseFound', 'simplifiedFragments', 'mainlandFragments', 'garbledFragments', 'summary'],
     properties: {
       approved: { type: 'boolean' },
+      nativeMarkingsPreserved: { type: 'boolean' },
+      uncertainTextOrigin: { type: 'boolean' },
       simplifiedChineseFound: { type: 'boolean' },
       mainlandWordingFound: { type: 'boolean' },
       garbledChineseFound: { type: 'boolean' },
@@ -836,15 +844,18 @@ function buildProductImageQaRequest(imageBase64, context, mode, model) {
           type: 'input_text',
           text: [
             '你是台灣電商商品圖片的發布前文字品管。請逐一檢查圖片內所有可見中文，不可因為圖片是 AI 產生就假設正確。',
-            '找出仍使用的簡體字、中國大陸用語，以及無法正常閱讀的亂碼、錯字或殘缺中文字。只回報圖片上實際看見的字，不可臆測。',
-            '圖片邊緣若有被截斷一半或排版不完整的文字，也必須列為問題；不得因仍能猜出原意就通過。',
+            '僅後加的促銷文案、標題及圖解註記做臺灣繁體化。商品本體、按鍵、面板、螢幕、標籤及原廠包裝的原生文字即使是簡體也原樣保留，不改字、不擦除、不重畫。來源不明先保留原圖並列待查，未確認不發布該圖。',
+            '最後一張是待驗成品，前面為原始來源。比對成品中的實物印字，改動、遮蓋、憑空重畫則 nativeMarkingsPreserved=false。無法區分的字標 uncertainTextOrigin=true。原生簡體不得列入問題欄位。',
+            '只找出後加文案仍使用的簡體字、中國大陸用語，以及無法正常閱讀的亂碼、錯字或殘缺中文字。只回報圖片上實際看見的字，不可臆測。',
+            '後加文案在圖片邊緣若有被截斷一半或排版不完整的文字，也必須列為問題；不得因仍能猜出原意就通過。',
             '繁簡字形相同的中文字不算簡體；品牌、型號、英文、數字與單位本身不算問題。',
-            '若任何一項問題存在，approved 必須為 false；只有全部中文均為自然台灣繁體且可正常閱讀時，approved 才能為 true。',
+            '若任何一項問題存在，approved 必須為 false；只有原字保留、歸屬明確且全部後加文案均為自然台灣繁體、可正常閱讀時，approved 才能為 true。',
             `圖片類型：${mode === 'main-template' ? '中性淺色商業商品主圖' : '商品介紹圖'}`,
             `商品：${context.name || '未命名商品'}`
           ].join('\n')
         },
-        { type: 'input_image', image_url: `data:image/png;base64,${clean(imageBase64)}`, detail: 'high' }
+        ...(context.qaSourceImages || []).slice(0, 4).map(url => ({ type: 'input_image', image_url: url, detail: 'high' })),
+        { type: 'input_image', image_url: `data:image/${context.qaSourceImages ? 'jpeg' : 'png'};base64,${clean(imageBase64)}`, detail: 'high' }
       ]
     }],
     text: {
@@ -866,7 +877,8 @@ function buildProductImageCorrectionPrompt(qa) {
   (Array.isArray(source.garbledFragments) ? source.garbledFragments : []).forEach((text) => issues.push(`亂碼／錯字：${clean(text)}`));
   return [
     '這張台灣電商圖片未通過文字品管。只修正下列文字問題，其他所有內容保持不變。',
-    '把簡體字改為自然台灣繁體，把中國大陸用語改為台灣常用說法；亂碼或殘缺中文字須改成可正常閱讀的正確繁體中文。',
+    '僅後加的促銷文案、標題及圖解註記做臺灣繁體化。商品本體、按鍵、面板、螢幕、標籤及原廠包裝的原生文字即使是簡體也原樣保留，不改字、不擦除、不重畫。來源不明先保留原圖並列待查，未確認不發布該圖。',
+    '只把後加文案中的簡體字改為自然台灣繁體，把中國大陸用語改為台灣常用說法；亂碼或殘缺中文字須改成可正常閱讀的正確繁體中文。',
     '嚴格保留商品、品牌、型號、顏色、尺寸、數字、單位、構圖、背景、圖示、文字位置與整體風格；不得新增未證實內容。',
     `已偵測問題：${issues.filter(Boolean).join('；') || clean(source.summary) || '中文文字未通過品管，請逐字檢查修正'}`
   ].join('\n');
@@ -1235,7 +1247,7 @@ async function callOpenAIImageQa(apiKey, imageBase64, context, mode, model) {
   if (!result || typeof result.approved !== 'boolean') throw new Error('圖片繁體文字檢查沒有回傳有效結果。');
   const hasReportedIssue = result.simplifiedChineseFound === true || result.mainlandWordingFound === true || result.garbledChineseFound === true ||
     [].concat(result.simplifiedFragments || [], result.mainlandFragments || [], result.garbledFragments || []).some((value) => clean(value));
-  result.approved = result.approved === true && !hasReportedIssue;
+  result.approved = result.approved === true && !hasReportedIssue && result.nativeMarkingsPreserved === true && result.uncertainTextOrigin === false;
   return result;
 }
 
@@ -2133,6 +2145,10 @@ function registerProductAiResearch(target) {
           }
         ) : null;
         const imageBytes = await encodePlatformListingImage(normalizedBytes);
+        const nativeTextQa = await withOpenAIImageRetry(() => callOpenAIImageQa(
+          apiKey, imageBytes.toString('base64'), { ...context, qaSourceImages: job.sourceImageUrls }, job.role, DEFAULT_IMAGE_QA_MODEL
+        ));
+        if (!nativeTextQa.approved) throw new Error('原生文字比對或後加文案未通過，保留原件待查。' + clean(nativeTextQa.summary));
         if (!imageBytes.length || imageBytes.length > 25 * 1024 * 1024) throw new Error('OpenAI 回傳的圖片大小不正確。');
         const downloadToken = crypto.randomUUID();
         const objectPath = `ops-product-listing-cases/${productId}/generated/${Date.now()}-${String(index + 1).padStart(2, '0')}-${job.role}-${crypto.randomBytes(4).toString('hex')}.jpg`;
@@ -2160,6 +2176,7 @@ function registerProductAiResearch(target) {
           localizationStatus: 'completed',
           localizedAt: new Date().toISOString(),
           sourceImageUrl: job.sourceImageUrl,
+          nativeTextQa,
           sourceFinalUrl: edited.sourceFinalUrl,
           sourceOrder: job.sourceOrder,
           roles: [job.role],
