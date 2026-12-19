@@ -2,7 +2,7 @@
 
 // Activation is server-only. The end date limits the daily prompt, not access
 // to unresolved requests, completed reviews or the invitation guard.
-const campaign = Object.freeze({enabled:false,start:'2026-12-19',end:'2027-01-18'});
+const campaign = Object.freeze({enabled:true,start:'2026-12-19',end:'2027-01-18'});
 const CASES='coursePortalPassReviews';
 const PHOTOS='coursePortalPassReviewPhotos';
 const LOG='coursePortalPassReviewEvents';
@@ -10,6 +10,34 @@ const clean=x=>typeof x==='string'?x.trim():'';
 function validDate(day,today) {
   return /^\d{4}-\d{2}-\d{2}$/.test(day) && day>='1900-01-01' && day<=today &&
     Number.isFinite(Date.parse(day)) && new Date(day).toISOString().slice(0,10)===day;
+}
+// Use six calendar months, clamped to the last day of the target month.
+// The caller supplies the business date in Taipei, independent of the host TZ.
+function reviewWindow(through) {
+  const [year,month,day]=through.split('-').map(Number);
+  const last=new Date(Date.UTC(year,month-6,0)).getUTCDate();
+  return {reviewFrom:new Date(Date.UTC(year,month-7,Math.min(day,last))).toISOString().slice(0,10),
+    reviewThrough:through};
+}
+function scopeHistory(payload,person,state,range) {
+  if(!Array.isArray(payload?.periods)||!Array.isArray(payload.lessons))throw Error('課表讀取不完整，請重新查詢。');
+  const {reviewFrom:from,reviewThrough:through}=range;
+  const within=d=>typeof d==='string' && d>=from && d<=through;
+  const requests=new Set((state?.requests||[]).filter(r=>['pending','photo','returned'].includes(r.status)).map(r=>r.periodId));
+  const recent=payload.lessons.filter(l=>within(l.date));
+  const linked=new Set(recent.map(l=>l.periodId));
+  const periods=payload.periods.filter(p=>p.studentId===person.studentId && p.teacherId===person.teacherId &&
+    (within(p.startDate)||linked.has(p.id)||requests.has(p.id)||
+     (p.transactions||[]).some(t=>within(t.date)&&t.active!==false&&t.type!=='refund'))).map(p=>({
+      ...p,spansBoundary:!!p.startDate&&p.startDate<from,
+      transactions:(p.transactions||[]).filter(t=>within(t.date))
+    }));
+  const ids=new Set(periods.map(p=>p.id));
+  const subjects=new Set(periods.map(p=>p.subjectId));
+  return {...range,minDate:from,fromDate:from,standardFrom:payload.minDate||'',
+    periods,lessons:recent.filter(l=>ids.has(l.periodId)),
+    otherLessons:(payload.otherLessons||[]).filter(l=>within(l.date)&&l.teacherId===person.teacherId),
+    subjects:(payload.subjects||[]).filter(s=>subjects.has(s.id))};
 }
 function statusOf(state) {
   const requests=state.requests||[];
@@ -32,6 +60,7 @@ function createPassReview({db,hash,today,nowText,roster,bindings,history,prepare
   function view(person,state={},bound=false) {
     const status=statusOf(state);
     return {...person,status,version:state.version||0,bound,checked:!!state.checked,
+      reviewFrom:state.reviewFrom||'',reviewThrough:state.reviewThrough||'',earlierPolicy:state.earlierPolicy||'',
       forgotDate:state.forgotDate||'',canInvite:!active()||status==='done',
       requests:(state.requests||[]).filter(r=>r.status!=='dismissed').map(({reviewerId,...r})=>r)};
   }
@@ -53,10 +82,11 @@ function createPassReview({db,hash,today,nowText,roster,bindings,history,prepare
   }
   async function detail(person,state,id=''){
     const {teacherId,studentId}=person;
+    const range=reviewWindow(today());
     const photo=id && state?.requests?.find(r=>r.id===id&&r.hasPhoto);
     const [payload,bound,image]=await Promise.all([
-      history(teacherId,studentId),bindings([studentId]),photo?photos.doc(photo.id).get():null]);
-    return {...header(),row:view(person,state,bound.has(studentId)),history:payload,photoData:image?.data()?.photoData||''};
+      history(teacherId,studentId,range.reviewFrom),bindings([studentId]),photo?photos.doc(photo.id).get():null]);
+    return {...header(),row:view(person,state,bound.has(studentId)),history:scopeHistory(payload,person,state,range),photoData:image?.data()?.photoData||''};
   }
   function save(tx,ref,state,actor,action,request){
     const version=state.version+1;
@@ -65,6 +95,7 @@ function createPassReview({db,hash,today,nowText,roster,bindings,history,prepare
     tx.set(ref,next);
     tx.create(events.doc(ref.id+'-'+version),{caseId:ref.id,actor,action,version,at:stamp,
       studentId:state.studentId,teacherId:state.teacherId,checked:state.checked,status:next.status,
+      ...(state.reviewFrom?{reviewFrom:state.reviewFrom,reviewThrough:state.reviewThrough,earlierPolicy:state.earlierPolicy}:{}),
       ...(request?{request:{...request}}:{})});
     return next;
   }
@@ -88,10 +119,13 @@ function createPassReview({db,hash,today,nowText,roster,bindings,history,prepare
     const ref=cases.doc(key(teacherId,studentId));
     // Resolve roster, the scoped pass and binding in parallel. History has its
     // own teacher authorization. No data is returned until roster verification.
-    const [people,bound,payload,snapshot]=await Promise.all([roster(teacherId),bindings([studentId]),
-      ['detail','submit','finish'].includes(action)?history(teacherId,studentId):null,action==='detail'?ref.get():null]);
+    const range=reviewWindow(today());
+    const [people,bound,raw,snapshot]=await Promise.all([roster(teacherId),bindings([studentId]),
+      ['detail','submit','finish'].includes(action)?history(teacherId,studentId,range.reviewFrom):null,
+      action==='forgot'?null:ref.get()]);
     const person=people.find(p=>p.studentId===studentId&&p.teacherId===teacherId);
     if(!person)denied();
+    const payload=['detail','submit','finish'].includes(action)?scopeHistory(raw,person,snapshot.data(),range):null;
     if(action==='detail'){
       const result={...header(),row:view(person,snapshot.data(),bound.has(studentId)),history:payload};
       return preview?asPreview(result):result;
@@ -120,9 +154,12 @@ function createPassReview({db,hash,today,nowText,roster,bindings,history,prepare
         state.forgotDate=today();
       }else if(action==='finish'){
         if(data.datesChecked!==true||data.feesChecked!==true)fail('請先核對日期、堂數及各期學費。');
+        if((data.reviewThrough&&data.reviewThrough!==range.reviewThrough)||
+           (data.reviewFrom&&data.reviewFrom!==range.reviewFrom)||today()!==range.reviewThrough)conflict();
         if(state.requests.some(r=>r.status==='photo'))fail('請先補上教室要求的照片。');
         const own=payload.periods.filter(p=>p.studentId===studentId&&p.teacherId===teacherId);
-        if(!own.length)fail('目前沒有可核對的上課證，請洽教室確認。');
+        if(!own.length && data.useOnlineRecord!==true)fail('近半年查無期別，請確認以目前線上課表為準。');
+        if(own.length && data.useOnlineRecord===true)conflict();
         const unresolved=own.filter(p=>p.outstandingAmount>0&&!p.paidAmount&&
           !['pending_review','onsite_pending'].includes(p.paymentState)&&
           !state.requests.some(r=>r.periodId===p.id&&r.status==='pending'));
@@ -135,6 +172,7 @@ function createPassReview({db,hash,today,nowText,roster,bindings,history,prepare
           r.status='dismissed';
         }
         state.checked=true;
+        Object.assign(state,range,{earlierPolicy:'online',checkedPeriodCount:own.length});
         state.checkedAtText=nowText();
       }else{
         const id=ref.id+'-'+hash(periodId);
@@ -195,4 +233,4 @@ function createPassReview({db,hash,today,nowText,roster,bindings,history,prepare
   }
   return {teacher,manager,active};
 }
-module.exports={campaign,CASES,keyOf,statusOf,createPassReview};
+module.exports={campaign,CASES,keyOf,statusOf,createPassReview,reviewWindow,scopeHistory};

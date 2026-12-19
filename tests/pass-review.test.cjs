@@ -6,7 +6,51 @@ const setup=opts=>makeFixture(domain,opts);
 const submit={action:'submit',studentId:'s1',periodId:'s1-p2',version:0,paidDate:'2026-11-07',confirmed:true};
 const decision=(req,action='approve')=>({action,id:req.id,version:req.version,confirmed:true,reason:'請核對日期'});
 const get=async (f,s='s1')=>(await f.teacher({action:'detail',studentId:s})).row;
-test('manager mobile preview reads only teacher scope before release and cannot send or bind',async()=>{
+test('six calendar months include both endpoints and clamp short or leap months',()=>{
+ assert.deepEqual(domain.reviewWindow('2026-12-19'),{reviewFrom:'2026-06-19',reviewThrough:'2026-12-19'});
+ assert.equal(domain.reviewWindow('2027-08-31').reviewFrom,'2027-02-28');
+ assert.equal(domain.reviewWindow('2024-08-31').reviewFrom,'2024-02-29');
+ assert.equal(domain.reviewWindow('2027-03-31').reviewFrom,'2026-09-30');
+});
+test('legacy sign-ins across the cutover stay searchable, old debt alone does not block or settle',async()=>{
+ const f=setup(),h=f.histories.get('s1');
+ const [p,old]=h.periods;
+ p.startDate='2026-05-12';old.startDate='2026-05-17';
+ h.lessons=[{periodId:p.id,date:'2026-06-18'},{periodId:p.id,date:'2026-06-19'},
+   {periodId:old.id,date:'2026-06-18'},{periodId:p.id,date:'2026-12-19'},{periodId:p.id,date:'2026-12-20'}];
+ p.transactions=[{date:'2026-05-12',amount:2800}];
+ h.periods.push({...p,id:'else',teacherId:'else',startDate:'2026-11-01'});
+ const {history}=await f.teacher({action:'detail',studentId:'s1'});
+ assert.deepEqual(history.periods.map(p=>p.id),[p.id,'s1-p3']);
+ assert.deepEqual(history.lessons.map(l=>l.date),['2026-06-19','2026-12-19']);
+ assert.equal(history.periods[0].spansBoundary,true);assert.equal(history.periods[0].transactions.length,0);
+ await assert.rejects(f.teacher(submit),/僅能補登/);
+ const {row}=await f.finish('s1');
+ assert.equal(row.reviewFrom,'2026-06-19');assert.equal(row.reviewThrough,'2026-12-19');
+ assert.equal(row.status,'done');assert.equal(row.earlierPolicy,'online');
+ assert.equal(f.tables.get('fixturePayments').size,0);assert.equal(old.outstandingAmount,2800);
+ assert.equal([...f.tables.get('coursePortalPassReviewEvents').values()][0].reviewFrom,row.reviewFrom);
+ assert.equal((await f.manager({action:'detail',teacherId:'t1',studentId:'s1'})).row.reviewThrough,row.reviewThrough);
+});
+test('a genuinely empty window needs an explicit online fallback and cannot bypass a new unpaid period',async()=>{
+ const f=setup(),finish={action:'finish',studentId:'s1',version:0,datesChecked:true,feesChecked:true,useOnlineRecord:true};
+ await assert.rejects(f.teacher(finish));
+ f.histories.set('s1',{periods:[],lessons:[]});
+ await assert.rejects(f.finish('s1'),/線上課表/);
+ await assert.rejects(f.teacher({...finish,reviewFrom:'2026-07-21'}));
+ const result=await f.teacher(finish);
+ assert.equal(result.row.canInvite,true);assert.equal(result.row.earlierPolicy,'online');
+ assert.equal(f.tables.get('fixturePayments').size,0);
+});
+test('proof requests do not disappear when a period ages out during approval',async()=>{
+ const f=setup();const {row}=await f.teacher(submit);
+ await f.manager(decision(row.requests[0],'photo'));f.setDay('2027-08-20');
+ const {history}=await f.teacher({action:'detail',studentId:'s1'});
+ assert.deepEqual(history.periods.map(p=>p.id),['s1-p2']);
+ assert.deepEqual(history.lessons,[]);
+ await assert.rejects(f.finish('s1',2),/照片/);
+});
+test('manager mobile preview stays read only after release and cannot send or bind',async()=>{
  const f=setup({policy:domain.campaign});
  const read=d=>f.api.teacher(d,{role:'teacher',teacherId:'t1'},true);
  const data=await read({action:'list'});
@@ -18,9 +62,10 @@ test('manager mobile preview reads only teacher scope before release and cannot 
  for(const action of ['submit','finish','forgot'])await assert.rejects(read({...submit,action}),/唯讀/);
  assert.equal(f.tables.get(domain.CASES).size,0);
 });
-test('rollout is staged, preview and forged IDs cannot change records',async()=>{
- const f=setup({policy:domain.campaign});
- assert.equal(domain.campaign.enabled,false);
+test('rollout is active, disabling still prevents writes and forged IDs cannot change records',async()=>{
+ const f=setup({policy:{...domain.campaign,enabled:false}});
+ assert.equal(domain.campaign.enabled,true);
+ assert.equal((await setup({policy:domain.campaign}).teacher({action:'list'})).reminders,true);
  assert.deepEqual((await f.teacher({action:'list'})).rows,[]);
  await assert.rejects(f.teacher(submit),/尚未開放/);
  const w=setup();

@@ -5649,7 +5649,7 @@ function passReviewService(){
     db,hash,today:currentTaipeiDay,nowText,roster:passReviewRoster,preparePayment:preparePassPayment,
     fail:(message,code='invalid-argument')=>{throw new HttpsError(code,message);},
     bindings:async ids=>require('./studentRosterBindings').boundStudentIds(db,ids,await readCourseGroups()),
-    history:(teacherId,studentId)=>loadPassHistory({studentId,studentPass:true,fromDate:COURSE_HISTORY_MIN_DATE},{role:'teacher',teacherId},true),
+    history:(teacherId,studentId,fromDate)=>loadPassHistory({studentId,studentPass:true,fromDate},{role:'teacher',teacherId},true),
     validatePhoto:async dataUrl=>{
       try {
         const info=await sharp(Buffer.from(dataUrl.split(',')[1],'base64'),{limitInputPixels:16000000}).metadata();
@@ -5662,8 +5662,7 @@ function passReviewService(){
 async function teacherPortalData(data) {
   const session = await requireSession(data, ['teacher']);
   if (data.passReview === true) {
-    // The normal roster can show the same scoped, read-only pass as the
-    // manager's phone preview before reminders and writes are turned on.
+    // Only an authorized teacher in the live portal can submit a review.
     const readOnly = Boolean(mobilePreviewContext.current()) || !passReviewActive();
     return passReviewService().teacher(data,session,readOnly);
   }
@@ -8632,6 +8631,16 @@ async function historyEventsForStudent(studentId, startDate, endDate, forReview=
     .map(row => ({...row,startTime:eventStart(row)}))};
 }
 
+async function reviewAttendanceForStudent(studentId) {
+  const snap=await db.collection(MIRROR.attendance).where('source.studentId','==',studentId).get();
+  const rows=[];
+  for(const doc of snap.docs) {
+    const envelope=doc.data();
+    if(envelope.sourceActive===false||envelope.source?.studentId!==studentId)continue;
+    rows.push({__id:doc.id,...jsonValue(envelope.source)});
+  }
+  return projectCourseGroups('attendance',rows,await readCourseGroups());
+}
 async function historyAttendanceForPeriods(periods, studentId, fromDate) {
   const candidates = selectHistoryPeriods(periods.map(row => ({...row,
     studentId,subjectId:eventSubjectId(row),teacherId:eventTeacherId(row),
@@ -8677,17 +8686,21 @@ async function loadPassHistory(data,session,forReview=false) {
     if (!bindings.some(row => clean(row.studentId) === studentId)) throw new HttpsError('permission-denied', '沒有這位學生的查看權限。');
   }
   const fromDate = dateKey(data.fromDate);
-  if (data.fromDate && (!fromDate || fromDate < COURSE_HISTORY_MIN_DATE)) {
+  if (data.fromDate && (!fromDate || (!forReview && fromDate < COURSE_HISTORY_MIN_DATE))) {
     throw new HttpsError('failed-precondition', '新系統未承接此日期之前的資料，請至實體上課證查詢。');
   }
   const today = currentTaipeiDay();
   if (fromDate > today) throw new HttpsError('invalid-argument', '請選擇今天或之前的日期。');
   const candidates = selectHistoryPeriods(ownedPeriods.map(row => ({ ...row, outstandingAmount: tuitionOutstandingAmount(row) })), fromDate);
   const earliest = candidates.map(row => dateKey(row.startDate || row.beginDate)).filter(Boolean).sort()[0];
-  const eventFrom = !earliest || candidates.some(row => !dateKey(row.startDate || row.beginDate)) || earliest < COURSE_HISTORY_MIN_DATE ? COURSE_HISTORY_MIN_DATE : earliest;
+  const eventFrom = forReview ? fromDate :
+    !earliest || candidates.some(row => !dateKey(row.startDate || row.beginDate)) || earliest < COURSE_HISTORY_MIN_DATE ? COURSE_HISTORY_MIN_DATE : earliest;
   const [rawPeriods, mirrorAttendance, portalAttendance, subjects, teachers, bundle, historyFixedCourses, historyTemporaryCourses,correctionSnapshot,reviewPayments] = await Promise.all([
     Promise.resolve(ownedPeriods),
-    historyAttendanceForPeriods(ownedPeriods, studentId, fromDate),
+    // The historical pass can have a pre-migration start or no period link.
+    // Read this student's own sign-ins before applying the rolling review window.
+    forReview ? reviewAttendanceForStudent(studentId) :
+      historyAttendanceForPeriods(ownedPeriods, studentId, fromDate),
     portalAttendanceForStudents([studentId]), mirrorRows('subjects'), mirrorRows('teachers'),
     historyEventsForStudent(studentId, eventFrom, today,forReview),
     mirrorRows('fixedCourses'), studentTemporaryCourses(studentId),
@@ -8699,10 +8712,12 @@ async function loadPassHistory(data,session,forReview=false) {
   const historyRelatedRows = [...courses, ...bundle.resourceEvents, ...allAttendance].filter(item => eventStudentIds(item).includes(studentId));
   const numberedHistoryPeriods = await assignNewSystemPeriodNumbers(applyPortalAttendanceToPeriods(rawPeriods, mirrorAttendance, portalAttendance),
     {readOnly:forReview||!!mobilePreviewContext.current()});
+  const reviewAliases=new Map();
   const periods = numberedHistoryPeriods.map(row => {
     const id = sourceId(row);
     const periodAliases = new Set([id, clean(row.sourcePaymentId), id.replace(/^period_/, '')].filter(Boolean));
-    const linked = allAttendance.filter(item => periodAliases.has(clean(item.periodId || item.studentPayment)));
+    if(forReview)for(const alias of periodAliases)reviewAliases.set(alias,id);
+    const linked = allAttendance.filter(item => periodAliases.has(clean(item.periodId || item.studentPayment || (forReview&&item.sourcePaymentId))));
     const course = courses.find(item => courseSourceIds(item).includes(clean(row.sourceCourseId || row.courseId || row.fixedCourseId))) || courses.find(item => firstArray(item, ['studentPaymentIds', 'tuitionPeriodIds', 'paymentIds']).some(payment => periodAliases.has(clean(payment)))) || {};
     const subjectId = eventSubjectId(row) || eventSubjectId(linked[0] || {}) || eventSubjectId(course);
     const related = historyRelatedRows.filter(item => eventSubjectId(item) === subjectId);
@@ -8729,7 +8744,8 @@ async function loadPassHistory(data,session,forReview=false) {
     };
   }).filter(row => session.role !== 'teacher' || row.teacherId === session.teacherId);
   const lessons = allAttendance.flatMap(row => attendanceAllocations(row).map(allocation => ({...row, ...allocation}))).filter(row => eventDate(row) && eventDate(row) <= today).map(row => ({
-    id: sourceId(row), periodId: (periods.find(period => period.id === clean(row.periodId || row.studentPayment) || period.id.replace(/^period_/, '') === clean(row.periodId || row.studentPayment)) || {}).id || clean(row.periodId || row.studentPayment), date: eventDate(row), startTime: eventStart(row),
+    id: sourceId(row), periodId: forReview ? reviewAliases.get(clean(row.periodId||row.studentPayment||row.sourcePaymentId))||clean(row.periodId||row.studentPayment) :
+      (periods.find(period => period.id === clean(row.periodId || row.studentPayment) || period.id.replace(/^period_/, '') === clean(row.periodId || row.studentPayment)) || {}).id || clean(row.periodId || row.studentPayment), date: eventDate(row), startTime: eventStart(row),
     subjectId: eventSubjectId(row), teacherId: eventTeacherId(row), status: normalizeScheduleStatus(row.status || row.type), late: row.late === true, attendanceRecordedAt: row.late === true ? taipeiTimestamp(row.attendanceRecordedAtText || row.createdAt || row.createdAtText) : '',
     ...(row.soloLesson ? {soloLesson:row.soloLesson} : {}),
     lessonUnits: attendanceLessonUnits(row), durationMinutes: row.durationMinutes || 60,
@@ -8755,8 +8771,10 @@ async function loadPassHistory(data,session,forReview=false) {
       lessonUnits: allocation.lessonUnits,
       deducted: slot.status === 'filled' }));
   }
-  const selected = selectHistoryPeriods(periods, fromDate);
-  if (data.studentPass===true && (session.role==='student' || session.role==='teacher')) {
+  // Only the internal review caller may fetch across the migration boundary.
+  // scopeHistory filters these periods and lessons before any response is returned.
+  const selected = forReview ? periods : selectHistoryPeriods(periods, fromDate);
+  if (!forReview && data.studentPass===true && (session.role==='student' || session.role==='teacher')) {
     // Keep current lessons visible even after paying several periods ahead.
     const paidNow = new Set(selected.filter(p=>p.paidAmount>0).flatMap(p=>p.transactions.map(t=>t.date)).filter(Boolean));
     for (const p of periods) {
@@ -8797,6 +8815,8 @@ async function loadPassHistory(data,session,forReview=false) {
     }
   }
   return { ok: true, minDate: COURSE_HISTORY_MIN_DATE, fromDate, periods: selected, ...(tuitionPayment ? { tuitionPayment } : {}),
+    ...(forReview ? {otherLessons:lessons.filter(l=>l.teacherId===session.teacherId &&
+      !selected.some(p=>p.id===l.periodId)&&l.deducted!==false&&['attended','present','checked_in','normal','absent'].includes(l.status))} : {}),
     subjects: [...new Map(periods.map(row => [row.subjectId, { id: row.subjectId, name: row.subjectName }])).values()],
     lessons: lessons.filter(row => selected.some(period => period.id === row.periodId))
       .sort((a, b) => (a.attendanceRecordedAt || `${a.date} ${a.startTime || '00:00'}`).localeCompare(b.attendanceRecordedAt || `${b.date} ${b.startTime || '00:00'}`) || String(a.id).localeCompare(String(b.id))) };

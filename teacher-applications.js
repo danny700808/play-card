@@ -13,6 +13,7 @@
   }
   function record(item, manage){
     const card=node('article','edu-record','');
+    card.dataset.eduType=item.type==='deduction'?'deduction':'reward';
     const head=node('div','edu-head','');
     head.append(node('b','',[item.teacherName,kind(item),item.studentName].filter(Boolean).join(' · ')),
       node('span','edu-badge '+item.status,states[item.status]));
@@ -95,6 +96,10 @@
     let student,account,type,busy=false,requestId;
     const rpc=payload=>invoke('coursePortalTeacherBonusRequest',{sessionToken:account,...payload});
     const log=history(cursor=>rpc({action:'history',cursor}));
+    const impact=node('p','edu-effect','');
+    impact.setAttribute('role','status');
+    form.querySelector('.edu-switch').after(impact);
+    const submitLabel=()=> '送出'+kind({type})+'申請';
     function setDeferred(){
       const off=type==='reward'&&fields.deferAmount.checked;
       fields.amount.disabled=off;
@@ -110,14 +115,17 @@
       const reward=type==='reward';
       form.reset();
       requestId=crypto.randomUUID();
+      form.dataset.eduType=type;
+      submit.textContent=submitLabel();
+      impact.textContent=reward?'獎勵核准後，會加計當月薪資。':'扣款核准後，會從當月薪資扣除。';
       form.querySelectorAll('[data-kind]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.kind===type)));
       byId('eduPerson').hidden=byId('eduReward').hidden=!reward;
       byId('eduChoice').hidden=byId('eduAmountHelp').hidden=!reward;
       if(reward)fields.amount.setAttribute('aria-describedby','eduAmountHelp');
       else fields.amount.removeAttribute('aria-describedby');
       byId('bonusStudentName').textContent=reward?student.name:'';
-      byId('eduDescLabel').textContent=reward?'內容或備註':'事件';
-      fields.description.placeholder=reward?'請簡述商品名稱，例如課本、移調夾':'請填寫扣款事件';
+      byId('eduDescLabel').textContent=reward?'獎勵項目':'扣款事由';
+      fields.description.placeholder=reward?'請簡述商品名稱，例如課本、移調夾':'請填寫扣款事由，例如自購教材';
       byId('eduAmountLabel').textContent=kind({type})+'金額';
       fields.photo.required=reward;
       fields.photo.disabled=!reward||preview();
@@ -157,7 +165,7 @@
       if(busy||preview()||form.hidden||!student)return;
       const reward=type==='reward',deferAmount=reward&&fields.deferAmount.checked;
       const description=fields.description.value.trim(),value=fields.amount.value;
-      if(!description){notice.textContent=reward?'請填寫商品名稱。':'請填寫事件。';return;}
+      if(!description){notice.textContent=reward?'請填寫商品名稱。':'請填寫扣款事由。';return;}
       if(!deferAmount&&!valid(value)){notice.textContent='請填寫 1 至 1,000,000 元的整數。';return;}
       busy=toggle.disabled=byId('eduFields').disabled=byId('closeBonusRequest').disabled=true;
       submit.textContent='送出中…';
@@ -177,7 +185,7 @@
       }catch(error){notice.textContent=error.message;}
       finally{
         busy=toggle.disabled=byId('eduFields').disabled=byId('closeBonusRequest').disabled=false;
-        submit.textContent='送出申請';
+        submit.textContent=submitLabel();
       }
     };
     return {open};

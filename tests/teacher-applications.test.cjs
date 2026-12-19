@@ -57,3 +57,45 @@ test('old applications remain reviewable and more than 30 records are accessible
  assert.equal(a.requests.length,30);assert.equal(b.requests.length,2);assert.equal(b.cursor,'');
  await api.review({id:'old0',action:'approve',amount:100},admin);assert.equal(payroll.get('bonus-old0').type,'teacher_bonus');
 });
+
+test('teacher sees the selected salary direction in the switch, guidance and submit label, including after a retry', async()=>{
+ const {JSDOM}=require('jsdom'),fs=require('node:fs');
+ const dom=new JSDOM(fs.readFileSync('teacher-course-portal.html','utf8'),{runScripts:'outside-only',url:'https://example.test/'});
+ const w=dom.window,doc=w.document,find=s=>doc.querySelector('#bonusRequestModal '+s);
+ doc.getElementById('bonusRequestModal').showModal=()=>{};
+ w.eval(fs.readFileSync('teacher-applications.js','utf8'));
+ let session='t1';
+ const calls=[];
+ const ui=w.TeacherApplications.teacher({session:()=>session,invoke:async(name,q)=>{
+   calls.push(q);throw Error('請稍後再試');
+ }});
+ ui.open({id:'s1',name:'學生甲'});
+ const verify=(type,kind,impact)=>{
+   assert.equal(find('form').dataset.eduType,type);
+   assert.equal(find('.edu-switch [aria-pressed=true]').dataset.kind,type);
+   assert.equal(doc.querySelectorAll('.edu-switch [aria-pressed=true]').length,1);
+   assert.match(find('.edu-effect').textContent,impact);
+   assert.equal(find('#eduSubmit').textContent,'送出'+kind+'申請');
+   assert.equal(find('#eduAmountLabel').textContent,kind+'金額');
+ };
+ verify('reward','獎勵',/加計當月薪資/);
+ assert.equal(find('#bonusStudentName').textContent,'學生甲');
+ find('[data-kind=deduction]').click();
+ verify('deduction','扣款',/從當月薪資扣除/);
+ assert.equal(find('#eduPerson').hidden,true);
+ assert.equal(find('#eduReward').hidden,true);
+ assert.equal(find('#eduDescLabel').textContent,'扣款事由');
+ find('[name=description]').value='自購教材';find('[name=amount]').value='150';
+ find('#eduSubmit').click();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(calls.length,1);assert.equal(calls[0].type,'deduction');
+ assert.equal(calls[0].amount,150);assert.equal(calls[0].studentId,undefined);
+ verify('deduction','扣款',/從當月薪資扣除/);
+ find('[data-kind=reward]').click();
+ verify('reward','獎勵',/加計當月薪資/);
+ session='readonly-preview';ui.open({id:'s1',name:'學生甲'});
+ find('[data-kind=deduction]').click();
+ assert.ok(find('#eduSubmit').disabled);
+ assert.equal(calls.length,1);
+ dom.window.close();
+});

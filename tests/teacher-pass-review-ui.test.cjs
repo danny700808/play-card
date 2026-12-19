@@ -18,7 +18,8 @@ function fixture(init = row, periods = [period]) {
   win.HTMLDialogElement.prototype.showModal = function(){this.setAttribute('open','');};
   win.HTMLDialogElement.prototype.close = function(){this.removeAttribute('open');};
   const state = {current:{...init}, calls:[], bound:[], changes:[], account:'teacher'};
-  const history = {periods,lessons:[{periodId:'p',status:'attended',date:'2026-12-12'}]};
+  const history = {reviewFrom:'2026-06-19',reviewThrough:day,standardFrom:'2026-07-21',periods,
+    lessons:[{periodId:'p',status:'attended',date:'2026-12-12',startTime:'17:30'}]};
   state.api = async data => {
     state.calls.push(data);
     if (data.action === 'list') return {enabled:true,today:day,rows:[state.current]};
@@ -181,6 +182,30 @@ test('the manager phone preview can open the real pass and fee form with only li
   assert.deepEqual(f.state.calls.map(r=>r.action),['list','detail']);
 });
 
+test('look up a date without hiding other unpaid terms or triggering a write',async()=>{
+  const f=fixture(row,[period,{...period,id:'other',periodNo:2,transactions:[{date:'2026-07-01'}]}]);
+  await f.review.open(row);
+  const date=f.find('.pr-lookup input'),note=f.find('.pr-lookup [role=status]');
+  assert.equal(date.min,'2026-06-19');assert.equal(date.max,day);
+  date.value='2026-12-12';date.onchange();assert.match(note.textContent,/17:30 已簽到/);
+  date.value='2026-07-01';date.onchange();assert.match(note.textContent,/第 2 期.*已繳費/);
+  date.value='2026-06-19';date.onchange();assert.match(note.textContent,/當天查無/);
+  date.value='2026-06-18';date.onchange();assert.match(note.textContent,/期間內/);
+  assert.equal(f.find('[data-pr=finish]').disabled,true);
+  assert.deepEqual(f.state.calls.map(x=>x.action),['detail']);
+});
+test('a successful empty response permits the online fallback, a failed fetch never does',async()=>{
+  const f=fixture(row,[]);
+  await f.review.open(row);
+  assert.match(f.find('[data-pr=finish]').textContent,/線上課表為準/);
+  f.click('finish');await tick();
+  assert.equal(f.state.calls.at(-1).useOnlineRecord,true);
+  assert.equal(f.state.calls.at(-1).reviewFrom,'2026-06-19');
+  f.review.close();f.state.api=async()=>{throw Error('連線中斷')};
+  await f.review.open(row);
+  assert.equal(f.find('[data-pr=finish]'),null);
+  assert.ok(f.find('[data-pr=reload]'));
+});
 test('one click confirms paid periods, excludes payments in progress and opens the next student', async()=>{
   const pending={...period,paymentState:'pending_review',id:'pending',periodNo:3};
   const paid={...period,paidAmount:2800,outstandingAmount:0,transactions:[{date:'2026-11-30'}]};
