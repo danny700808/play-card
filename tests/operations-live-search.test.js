@@ -670,7 +670,10 @@ test('listing case offers the standard platform actions plus one fixed descripti
   const generator = productAiResearchSource.slice(generatorStart);
   assert.match(generator, /processingMode: 'single-pass'/);
   assert.match(generator, /localizationStatus: 'completed'/);
-  assert.doesNotMatch(generator, /callOpenAIImageQa\(/);
+  // A read-only QA pass compares source and final artwork. Never auto-redraw rejected lettering.
+  assert.match(generator, /callOpenAIImageQa\(/);
+  assert.match(generator, /if \(!nativeTextQa.approved\) throw new Error/);
+  assert.ok(generator.indexOf('if (!nativeTextQa.approved)') < generator.indexOf('await bucket.file(objectPath).save'));
   assert.doesNotMatch(generator, /buildProductImageCorrectionPrompt\(/);
 });
 
