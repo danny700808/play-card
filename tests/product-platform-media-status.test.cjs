@@ -26,3 +26,12 @@ test('wrong variant and wrong listing can never supply a price',()=>{
  assert.equal(c.productPriceInfo(p,'shopee').price,'$100');p.platformMediaAudit.shopee.price.listingId='321';
  assert.equal(c.productPriceInfo(p,'shopee').price,'');
 });
+test('The editor labels only missing values, retained targets and exceptions beside their own fields',()=>{
+ const p={easyStorePrice:2540,shopeePrice:2550,platformMediaAudit:{easyStore:{price:{status:'mismatch',actualPrice:2540,checkedAt:'2026-12-17'}}},platformListingStatus:{shopee:{status:'missing',lastCheckedAt:'2026-12-19'},momo:{listingId:'m1',status:'active'}}};
+ assert.equal(c.editorPriceHint(p,'easyStore').text,'');
+ assert.equal(c.editorPriceHint(p,'shopee').text,'（可能未上架）');
+ assert.equal(c.editorPriceHint(p,'momo').text,'（價格待確認）');
+ p.platformPriceSync={Shopee:{status:'seller-upload',targetPrice:2550,requestedAt:'2026-12-19'}};
+ assert.equal(c.editorPriceHint(p,'shopee').text,'（待送蝦皮）');
+ assert.equal(c.productPriceInfo({platformMediaAudit:{momo:{price:{status:'pending-review',actualPrice:450}}}},'momo').price,'');
+});

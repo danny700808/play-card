@@ -41,21 +41,27 @@ test('desktop SKU, barcode action and stock all occupy the same row',()=>{
 const formSource=source.slice(source.indexOf('  function productFormHtml('),source.indexOf('  function listingCaseValue('));
 const formContext={attr:v=>String(v==null?'':v).replaceAll('&','&amp;').replaceAll('"','&quot;'),escapeHtml:v=>String(v||''),formatNumber:v=>v,productImagePanelHtml:()=>'<div>images</div>',productInlineMediaHtml:()=>'<div>three media columns</div>'};
 const saveValuesSource=source.slice(source.indexOf('  function productSaveValues('),source.indexOf('  function productSaveNotice('));
-const renderForm=vm.runInNewContext(saveValuesSource+formSource+'\nproductFormHtml',{ ...formContext,priceSyncPanelHtml:()=>'<div>已查驗</div>',clean:v=>v==null?'':String(v).trim(),numberOrNull:v=>v==null||v===''?null:Number(v)});
+const renderForm=vm.runInNewContext(saveValuesSource+formSource+'\nproductFormHtml',{ ...formContext,editorPriceHint:()=>({text:'',note:''}),clean:v=>v==null?'':String(v).trim(),numberOrNull:v=>v==null||v===''?null:Number(v)});
 test('editor A hides unwanted fields without losing their saved values',()=>{
- const html=renderForm({docId:'x',sku:'2040934',originalName:'音箱',storePrice:1500,easyStorePrice:1580,momoPrice:1680,coupangPrice:1600,internal:{brand:'M-VAVE',model:'Combo',barcode:'01234',category:'音箱',status:'inactive',note:'原備註'}});
+ const html=renderForm({docId:'x',sku:'2040934',originalName:'音箱',storePrice:1500,easyStorePrice:1580,shopeePrice:1710,momoPrice:1680,coupangPrice:1600,internal:{brand:'M-VAVE',model:'Combo',barcode:'01234',category:'音箱',status:'inactive',note:'原備註'}});
  for(const [key,value] of Object.entries({brand:'M-VAVE',model:'Combo',barcode:'01234',category:'音箱',status:'inactive',note:'原備註'}))assert.ok(html.includes('type="hidden" name="'+key+'" value="'+value+'"'));
  for(const label of ['品牌','型號','國際條碼／GTIN','分類','狀態','備註','共同網路售價'])assert.ok(!html.includes('<label>'+label+'</label>'));
  assert.ok(!html.includes('重新套用到三平台'));
+ assert.match(html,/官網（EasyStore）售價/);
+ assert.match(html,/蝦皮售價.*name="shopeePrice"[^>]*value="1710"/);
+ assert.doesNotMatch(html,/opsPriceReceipts|ops-price-chip|已查驗/);
  assert.ok(html.includes('value="1580"')&&html.includes('value="1680"')&&html.includes('value="1600"'));
  assert.ok(html.indexOf('</form>')<html.indexOf('id="productInlineListing"'));
  assert.ok(html.includes('ops-product-identity-fields'));
 });
-test('editing store price fans out on user input, not when opening a product',()=>{
+test('only new products seed the original three platforms from store price',()=>{
  const fields=[{value:'1580',dataset:{priceOverride:'1'}},{value:'1680',dataset:{priceOverride:'1'}},{value:'1600',dataset:{priceOverride:'1'}}];
- const shared={value:'1500'},form={};
+ const shared={value:'1500'},form={dataset:{id:'existing'}};
  const functions=source.slice(source.indexOf('  function applySharedOnlinePrice('),source.indexOf('  function markPlatformPriceOverride('));
  const apply=vm.runInNewContext(functions+'\napplyStorePriceToPlatforms',{query:()=>shared,queryAll:()=>fields});
+ apply({closest:()=>form,value:'1800',validity:{valid:true}});
+ assert.equal(shared.value,'1500');
+ form.dataset.id='';
  assert.deepEqual(fields.map(x=>x.value),['1580','1680','1600']);
  apply({closest:()=>form,value:'1800',validity:{valid:true}});
  assert.deepEqual(fields.map(x=>x.value),['1800','1800','1800']);

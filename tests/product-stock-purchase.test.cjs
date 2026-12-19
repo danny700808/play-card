@@ -160,3 +160,25 @@ test('receipt edits can keep metadata empty and change quantity by the delta',as
 test('rendering or reopening a receipt does not fill in an omitted arrival time',()=>{
   const f=fixture();Object.assign(f.context,{purchaseEntrySearchResult:()=>({rows:[],html:''}),emptyHtml:()=>'',purchaseEntrySeriesTabs:()=>'',mobileSearchPadHtml:()=>'',supplierSelectOptions:()=>'',purchaseSupplierSummary:()=>'',attr:clean,escapeHtml:clean});Object.assign(f.state,{purchaseEntryReceivedAt:'',purchaseEntryCart:[]});vm.runInNewContext(extract('renderPurchaseEntry'),f.context);const html=f.context.renderPurchaseEntry();assert.equal(f.state.purchaseEntryReceivedAt,'');assert.match(html,/value="unknown"/);assert.doesNotMatch(html,/id="purchaseEntryReceivedAt"[^>]*required/);assert.doesNotMatch(html,/id="purchaseEntrySupplier"[^>]*required/);
 });
+test('Shopee edits are independent of store, website, inventory and outbound API requests',async()=>{
+  const f=fixture({after:0,raw:{shopeePrice:750},fields:{shopeePrice:810}});
+  await f.save();
+  const p=f.list('products')[0];
+  assert.equal(p.shopeePrice,810);assert.equal(p.storePrice,720);assert.equal(p.easyStorePrice,720);
+  assert.equal(p.platformPriceSync.Shopee.status,'seller-upload');assert.equal(p.platformPriceSync.Shopee.autoSyncEnabled,false);
+  assert.equal(f.list('queue').length,0);assert.equal(f.list('priceQueue').length,0);
+});
+test('Three independently changed channels enter one scoped request without touching Shopee or store',async()=>{
+  const f=fixture({after:0,raw:{shopeePrice:751},fields:{easyStorePrice:709,shopeePrice:751,momoPrice:849,coupangPrice:870}});
+  await f.save();await f.save();
+  const p=f.list('products')[0];assert.equal(p.storePrice,720);assert.equal(p.shopeePrice,751);
+  assert.equal(p.platformPriceSync.Shopee,undefined);
+  assert.equal(f.list('priceQueue').length,1);
+  assert.deepEqual(Array.from(f.list('priceQueue')[0].platforms),['EasyStore','MOMO','Coupang']);
+  for(const k of f.list('priceQueue')[0].platforms)assert.equal(p.platformPriceSync[k].orderSyncSku,'2000110');
+});
+test('A preexisting odd Coupang price, a missing listing and unchanged receipt do not generate a write to a platform',async()=>{
+  const f=fixture({after:0,raw:{coupangPrice:715,platformListingStatus:{easyStore:{status:'missing'}}},fields:{easyStorePrice:740,coupangPrice:715}});
+  await f.save();assert.equal(f.list('products')[0].platformPriceSync.EasyStore.status,'manual-required');
+  assert.equal(f.list('priceQueue').length,0);
+});

@@ -863,7 +863,7 @@ async function loadProducts(db, indexOnly = false) {
   // Order matching needs identities, not product descriptions, images, or full cost histories.
   const collection = db.collection(PRODUCT_COLLECTION);
   const query = indexOnly ? collection.select('enabled','internalSku','sku','code','productCode','onlinePackSku','onlinePackUnits',
-    ...PRICE_CHANNELS.flatMap(channel => ['status','autoSyncEnabled'].map(key => 'platformPriceSync.' + channel + '.' + key))) : collection;
+    ...PRICE_CHANNELS.flatMap(channel => ['status','autoSyncEnabled','orderSyncSku'].map(key => 'platformPriceSync.' + channel + '.' + key))) : collection;
   const snap = await query.get();
   const products = [];
   snap.forEach((doc) => {
@@ -878,7 +878,8 @@ async function refreshAgentProducts(db, products, changed, requested) {
   const selected = products.filter(product => changed.has(product.id) || requested.has(product.id) ||
     PRICE_CHANNELS.some(channel => {
       const row = priceSyncState(product)[channel];
-      return row?.autoSyncEnabled === true && ['agent-required','error','unmapped'].includes(row.status);
+      return row?.autoSyncEnabled === true && (['agent-required','error','unmapped'].includes(row.status) ||
+        (row.status === 'pending' && !!row.orderSyncSku));
     }));
   const live = [];
   for (let i = 0; i < selected.length; i += 100) {
@@ -1577,7 +1578,21 @@ function pricePlan(products, settings, requested, manual, now = Date.now(), requ
       const row = priceSyncState(product)[platform];
       if (!row || !['pending','agent-required','error','unmapped'].includes(row.status)) continue;
       const pending = row.status === 'pending';
-      if (pending ? !explicit.includes(platform) : row.autoSyncEnabled !== true) continue;
+      // An interrupted editor request can be picked up by the next manual or scheduled
+      // order run. Only a new, SKU-bound edit grants this right. Imports never set it.
+      const bound = !!row.orderSyncSku;
+      const resume = bound && !requested.size && !requests.length && row.autoSyncEnabled === true;
+      if (pending ? !explicit.includes(platform) && !resume : row.autoSyncEnabled !== true) continue;
+      if (bound) {
+        const channel = {EasyStore:'easyStore', MOMO:'momo', Coupang:'coupang'}[platform];
+        const raw = product.raw, at = priceRequestTime(row.requestedAt);
+        if (!at || at > now + 300000 || raw.enabled === false || normalizeSku(row.orderSyncSku) !== sellerSku(product) ||
+            !Number.isSafeInteger(row.targetPrice) || row.targetPrice <= 0 || raw[channel+'Price'] !== row.targetPrice ||
+            ['missing','inactive','rejected','restricted','draft','pending-review','pending','queued'].includes(raw.platformListingStatus?.[channel]?.status)) {
+          needsReview++;
+          continue;
+        }
+      }
       const target = platformTargetPrice(product, platform);
       if (target == null || numberOrNull(row.targetPrice) !== target) { needsReview++; continue; }
       if (!pending) {
@@ -1588,7 +1603,7 @@ function pricePlan(products, settings, requested, manual, now = Date.now(), requ
         }
         const last = parseDate(row.lastAttemptAt)?.getTime() || 0;
         const delay = Math.min(24 * 3600000, 1800000 * 2 ** Math.min(6, Number(row.retryCount) || 0));
-        if (manual || requested.size || now < last + delay || retries >= 10) { deferred++; continue; }
+        if ((manual && !bound) || requested.size || now < last + delay || retries >= 10) { deferred++; continue; }
         retries++;
       }
       channels.push(platform);

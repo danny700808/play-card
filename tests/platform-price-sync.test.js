@@ -194,3 +194,20 @@ test('MOMO and Coupang readback receipts require exact run, SKU, expected price 
     assert.equal(db.writes[2].platformMediaAudit,undefined);
   }
 });
+test('Both order paths resume only a saved channel with the same SKU and unchanged target', async()=>{
+  const queued={...pending,autoSyncEnabled:true,orderSyncSku:'SKU'};
+  const p=item({EasyStore:queued,MOMO:pending,Shopee:queued});
+  const run=(product,manual)=>api.pricePlan([product],settings,new Set(),manual,now).selected.get('p');
+  for(const manual of [true,false]){
+    assert.deepEqual(run(p,manual),['EasyStore']);
+    for(const extra of [{easyStorePrice:1600},{enabled:false},{internalSku:'SKU',onlinePackSku:'OTHER',onlinePackUnits:3},{platformListingStatus:{easyStore:{status:'inactive'}}}]){
+      assert.equal(run(item({EasyStore:queued},extra),manual),undefined);
+    }
+    for(const edit of [{autoSyncEnabled:false},{status:'success'},{orderSyncSku:'SKU-2'},{targetPrice:0},{requestedAt:null}]){
+      assert.equal(run(item({EasyStore:{...queued,...edit}}),manual),undefined);
+    }
+    assert.equal(run(item({Shopee:queued}),manual),undefined);
+  }
+  const db={getAll:async (...args)=>{args.pop();return args.map(ref=>({exists:true,id:'p',ref,data:()=>p.raw}))}};
+  assert.equal((await api.refreshAgentProducts(db,[p],new Set(),new Set())).length,1);
+});

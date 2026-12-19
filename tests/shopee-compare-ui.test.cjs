@@ -28,7 +28,7 @@ function setup(){
   return ctx;
 }
 test('Only readbacks and successful newer EasyStore receipts can suggest a price',()=>{
-  const {shopeeComparisonItem:item}=setup();
+  const app=setup(),item=p=>app.shopeeComparisonItem(p,'easyStore');
   assert.equal(item(product()).price,300);
   assert.equal(item({...product(),platformMediaAudit:{}}).price,null);
   assert.equal(item({...product(),easyStorePrice:400}).price,null);
@@ -64,8 +64,8 @@ test('Stock zero is valid, missing counts, duplicates, sets and ambiguous IDs ar
 });
 test('Before saving, re-read selected products and refuse stale values, IDs or missing records',async()=>{
   const ctx=setup(),rows=[{sku:'TEST',shopeeId:'999',modelId:'666',stockChanged:true,priceChanged:true,newStock:0,newPrice:300}];
-  const before=new Map(ctx.shopeeComparisonCatalog().map(v=>[v.sku,v]));
-  const check=(stock=true,price=true)=>ctx.validateShopeeExport(rows,[{sku:'TEST',price,stock}],before);
+  const before=new Map(ctx.shopeeComparisonCatalog('easyStore').map(v=>[v.sku,v]));
+  const check=(stock=true,price=true)=>ctx.validateShopeeExport(rows,[{sku:'TEST',price,stock}],before,'easyStore');
   await check();
   ctx.server.availableStock=1;
   await assert.rejects(check(),/已改變/);
@@ -91,4 +91,18 @@ test('Both entry points load comparison before products, with per-field opt-in a
   assert.match(ui,/!review\|\|!verified.checked\|\|!checked.size/);
   assert.match(ui,/await validateShopeeExport[\s\S]*await api.generate[\s\S]*downloadBlob/);
   assert.doesNotMatch(ui,/全選|fetch\(|\.update\(|\.add\(|XMLHttpRequest|uploadBytes/);
+});
+
+test('Shopee defaults to its own verified or explicitly edited price, with no website fallback',()=>{
+  const {shopeeComparisonItem:item}=setup(),p=product();
+  assert.equal(item(p).price,null);
+  p.shopeePrice=320;
+  p.platformMediaAudit.shopee={price:{status:'verified',actualPrice:320,checkedAt:'2026-12-11'}};
+  assert.equal(item(p).price,320);
+  assert.equal(item(p,'easyStore').price,300);
+  p.shopeePrice=345;
+  assert.equal(item(p).price,null);
+  p.platformPriceSync={Shopee:{status:'seller-upload',targetPrice:345,requestedAt:'2026-12-19',orderSyncSku:'TEST'}};
+  assert.equal(item(p).price,345);
+  assert.equal(item({...p,sku:'OTHER'}).price,null);
 });
