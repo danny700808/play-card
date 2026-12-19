@@ -615,26 +615,36 @@
   function renderFollowupCounts(){
     ['day','week'].forEach(function(view){var teacher=view==='week'?$('weekTeacher').value:'',rows=followupRows(teacher);['Irregular','Stopped'].forEach(function(type){$(view+type+'Count').textContent=view==='week'&&!teacher?0:followupStopsCache===null?'…':rows.filter(function(row){return (row.kind==='stopped')===(type==='Stopped');}).length;});});
   }
-  var followupMonthFilter='all',currentFollowupKind='day';
+  var followupMonthFilter='all',currentFollowupKind='day',openStoppedRows=null;
   function followupMonthKey(row){return clean(row.effectiveDate||row.stopDate||row.requestedAtText).slice(0,7)||'unknown';}
   function openFollowupList(kind,selectedMonth){
     currentFollowupKind=kind;if(selectedMonth)followupMonthFilter=selectedMonth;
-    var stoppedList=kind.indexOf('stopped')>=0,teacher=kind.indexOf('week')===0?$('weekTeacher').value:'',allRows=followupRows(teacher).filter(function(row){return (row.kind==='stopped')===stoppedList;}),months=Array.from(new Set(allRows.map(followupMonthKey))).sort().reverse();
+    var stoppedList=kind.indexOf('stopped')>=0,teacher=kind.indexOf('week')===0?$('weekTeacher').value:'',allRows=followupRows(teacher).filter(function(row){return (row.kind==='stopped')===stoppedList;});
+    // Keep the same verified results when switching months during a background count refresh.
+    if(!stoppedList)openStoppedRows=null;
+    else if(selectedMonth&&openStoppedRows)allRows=openStoppedRows;
+    else openStoppedRows=allRows;
+    var months=Array.from(new Set(allRows.map(followupMonthKey))).sort().reverse();
     var rows=allRows.filter(function(row){return !stoppedList||followupMonthFilter==='all'||followupMonthKey(row)===followupMonthFilter;}).sort(function(a,b){return followupMonthKey(b).localeCompare(followupMonthKey(a));});
     var monthLabel=function(key){return key==='unknown'?'未記錄生效日期':Number(key.slice(0,4))+' 年 '+Number(key.slice(5,7))+' 月';};
     var filterHtml=stoppedList?'<div class="filters"><label>停課月份 <select class="control" data-followup-month><option value="all">全部月份</option>'+months.map(function(month){return '<option value="'+esc(month)+'" '+(month===followupMonthFilter?'selected':'')+'>'+monthLabel(month)+'</option>';}).join('')+'</select></label><span>共 '+rows.length+' 筆學生科目</span></div>':'<div class="filters">共 '+rows.length+' 筆學生科目</div>',lastMonth='';
     $('calendarIssuesTitle').textContent=(teacher?teacherById(teacher).name+'・':'')+(stoppedList?'停課學生':'不定時學生');
-    $('calendarIssuesSubtitle').textContent=stoppedList?'依停課月份列示，未收款以最新帳務為準。點擊可查看學費紀錄。':'列出目前所有不定時學生，不依月份限制。點擊可查看學費紀錄。';
-    $('calendarIssuesBody').innerHTML=filterHtml+(rows.length?'<div class="calendar-issue-list">'+rows.map(function(row){var key=followupMonthKey(row),heading=stoppedList&&key!==lastMonth?'<h3>'+monthLabel(key)+'</h3>':'';lastMonth=key;var stopped=row.kind==='stopped',label=!stopped?'不定時':!row.balanceVerified?'已停課・帳務待核對':row.unpaidBalance>0?'已停課・尚有未收款':'已停課・已結清',details=stopped?(row.effectiveDate?'停課日期 '+esc(row.effectiveDate)+'｜':'')+(!row.balanceVerified?'請開啟學費紀錄核對':row.unpaidBalance>0?'未收款 '+money(row.unpaidBalance)+'・前往收款':'目前無未收款'):(row.resumedFrom?esc(row.resumedFrom)+' 起恢復固定課':'需另約上課時間');return heading+'<button type="button" class="calendar-issue-row" data-followup-student="'+esc(row.studentId)+'" data-followup-subject="'+esc(row.subjectId||'')+'"><span class="tag '+(stopped&&row.unpaidBalance>0?'red':stopped?'gray':'green')+'">'+label+'</span><b>'+esc(studentById(row.studentId).name||row.studentName||'學生')+'</b><small>'+esc(subjectById(row.subjectId).name||row.subjectName||'')+'｜'+esc(teacherById(row.teacherId).name||row.teacherName||'')+'</small><em>'+details+'</em></button>';}).join('')+'</div>':'<div class="calendar-issue-empty">'+(stoppedList?'這個月份沒有停課學生。':'目前沒有不定時學生。')+'</div>');openModal('calendarIssuesModal');
+    $('calendarIssuesSubtitle').textContent=stoppedList?'未收款只算已上課的費用扣除實收後的差額。未上的課不計入。':'列出目前所有不定時學生，不依月份限制。點擊可查看學費紀錄。';
+    $('calendarIssuesBody').innerHTML=filterHtml+(rows.length?'<div class="calendar-issue-list">'+rows.map(function(row){var key=followupMonthKey(row),heading=stoppedList&&key!==lastMonth?'<h3>'+monthLabel(key)+'</h3>':'';lastMonth=key;var stopped=row.kind==='stopped',label=!stopped?'不定時':!row.balanceVerified?'已停課・帳務待核對':row.unpaidBalance>0?'已停課・尚有未收款':'已停課・無欠款',details=stopped?(row.effectiveDate?'停課日期 '+esc(row.effectiveDate)+'｜':'')+(!row.balanceVerified?'請開啟學費紀錄核對':row.unpaidBalance>0?'已上課尚欠 '+money(row.unpaidBalance)+'・查看學費紀錄':'無需補繳・查看學費紀錄'):(row.resumedFrom?esc(row.resumedFrom)+' 起恢復固定課':'需另約上課時間');return heading+'<button type="button" class="calendar-issue-row" data-followup-student="'+esc(row.studentId)+'" data-followup-subject="'+esc(row.subjectId||'')+'"><span class="tag '+(stopped&&row.balanceVerified&&row.unpaidBalance>0?'red':stopped?'gray':'green')+'">'+label+'</span><b>'+esc(studentById(row.studentId).name||row.studentName||'學生')+'</b><small>'+esc(subjectById(row.subjectId).name||row.subjectName||'')+'｜'+esc(teacherById(row.teacherId).name||row.teacherName||'')+'</small><em>'+details+'</em></button>';}).join('')+'</div>':'<div class="calendar-issue-empty">'+(stoppedList?'這個月份沒有停課學生。':'目前沒有不定時學生。')+'</div>');openModal('calendarIssuesModal');
   }
-  var irregularLoadPromise=null,irregularLoadedAt=0;
-  function refreshIrregularList(force){
+  var irregularLoadPromise=null,irregularLoadedAt=0,loadingStoppedBalances=false;
+  function refreshIrregularList(force,withBalances){
     if(currentView!=='calendar'&&force!==true)return Promise.resolve(true);
-    if(irregularLoadPromise)return irregularLoadPromise;
-    if(calendarBootstrapLoading||!desktopCalendar()||window.location.hash!=='#course-calendar'||window.document.hidden||(force!==true&&Date.now()-irregularLoadedAt<30000))return Promise.resolve();
+    if(irregularLoadPromise){
+      if(withBalances===true&&!loadingStoppedBalances)return irregularLoadPromise.then(function(){return refreshIrregularList(true,true);});
+      return irregularLoadPromise;
+    }
+    if(calendarBootstrapLoading||!desktopCalendar()||window.location.hash!=='#course-calendar'||window.document.hidden||(force!==true&&Date.now()-irregularLoadedAt<30000))return Promise.resolve(withBalances===true?false:undefined);
+    loadingStoppedBalances=withBalances===true;
     irregularLoadPromise=(async function(){
       try{
-        var snapshot=await window.YouziCoursePreviewData.loadCalendarFollowupState();
+        var snapshot=await window.YouziCoursePreviewData.loadCalendarFollowupState(!loadingStoppedBalances);
+        if(loadingStoppedBalances&&snapshot.balanceBasis!=='attended')throw Error('尚未取得已上課費用');
         var changed=JSON.stringify(snapshot.irregularCourses||[])!==JSON.stringify(state.irregularCourses||[]);
         state.irregularCourses=snapshot.irregularCourses||[];
         state.stoppedCourseReceivables=snapshot.stoppedCourseReceivables||[];
@@ -642,7 +652,7 @@
         irregularLoadedAt=Date.now();
         if(changed)renderCalendar();else renderFollowupCounts();return true;
       }catch(error){if(error.reauth)$('calendarReauthPanel').classList.remove('hidden');if(force===true)toast('名單讀取失敗','請稍後再試。','error');return false;}
-      finally{irregularLoadPromise=null;}
+      finally{irregularLoadPromise=null;loadingStoppedBalances=false;}
     })();
     return irregularLoadPromise;
   }
@@ -2279,7 +2289,7 @@
     $('loadPublishedBtn').addEventListener('click',function(){if(!loadingMigration&&!operationRunning)openModal('loadPublishedModal');});
     $('confirmLoadPublishedBtn').addEventListener('click',loadPublishedWorkspace);
     if($('refreshCloudBtn'))$('refreshCloudBtn').addEventListener('click',loadPublishedWorkspace);
-    $('dayIrregularBtn').addEventListener('click',async function(){if(await refreshIrregularList(true)===false)return;openFollowupList('day');});$('weekIrregularBtn').addEventListener('click',async function(){if(await refreshIrregularList(true)===false)return;openFollowupList('week');});$('dayStoppedBtn').addEventListener('click',async function(){if(await refreshIrregularList(true)===false)return;openFollowupList('day-stopped');});$('weekStoppedBtn').addEventListener('click',async function(){if(await refreshIrregularList(true)===false)return;openFollowupList('week-stopped');});window.addEventListener('focus',refreshIrregularList);window.addEventListener('hashchange',refreshIrregularList);window.setInterval(refreshIrregularList,60000);
+    $('dayIrregularBtn').addEventListener('click',async function(){if(await refreshIrregularList(true)===false)return;openFollowupList('day');});$('weekIrregularBtn').addEventListener('click',async function(){if(await refreshIrregularList(true)===false)return;openFollowupList('week');});$('dayStoppedBtn').addEventListener('click',async function(){if(await refreshIrregularList(true,true)===false)return;openFollowupList('day-stopped');});$('weekStoppedBtn').addEventListener('click',async function(){if(await refreshIrregularList(true,true)===false)return;openFollowupList('week-stopped');});window.addEventListener('focus',refreshIrregularList);window.addEventListener('hashchange',refreshIrregularList);window.setInterval(refreshIrregularList,60000);
     $('calendarReauthBtn').addEventListener('click',async function(){var bridge=window.YouziOperationsManagerAuth;if(bridge){bridge.clearRedirectMarker(window);await bridge.redirectToLoginOnce(window,window.firebase.auth());}});
     try{localStorage.removeItem('youzi.courseScheduler.sandbox.v1');localStorage.removeItem('youzi.courseScheduler.sandboxUndo.v1');localStorage.removeItem('youzi.courseScheduler.lastMode.v1');}catch(_){}
     embeddedMode=window.__YOUZI_COURSE_INLINE_MODE__===true||urlOption('embed')==='1';document.body.classList.toggle('embedded-in-operations',embeddedMode);requestPersistentStorage();
