@@ -16,9 +16,57 @@ test('recent students include recent lessons and new periods but omit inactive h
 test('combined followup reads only stopped students ledgers and uses current payments',async()=>{
  const stop=(id,studentId)=>doc(id,{status:'active',studentId,teacherId:'teacher',subjectId:'guitar',effectiveDate:'2026-09-01',receivablePeriodsAtStop:[{id:'p-'+studentId,outstandingAmount:2800}]});
  const data={collections:{coursePortalStudentSuspensions:[stop('s1','owing'),stop('s2','paid')],opsEducationMirrorTuitionPeriods:[mirror('p-owing',period('p-owing','owing','2026-08-01')),mirror('p-paid',period('p-paid','paid','2026-08-01')),mirror('p-unrelated',period('p-unrelated','old','2020-01-01'))],coursePortalTuitionPaymentTransactions:[doc('tx1',{studentId:'owing',periodId:'p-owing',status:'confirmed',type:'payment',amount:1000}),doc('tx2',{studentId:'paid',periodId:'p-paid',status:'confirmed',type:'payment',amount:2800})]}};
+ // The whole period is owed only when all four lessons were taken.
+ data.collections.opsEducationMirrorTuitionPeriods[0].data.source.usedCount=4;
  const result=await context.loadBackendForScheduleTests(data).managerCalendarFollowup();
  assert.equal(result.followupStops.find(r=>r.studentId==='owing').currentUnpaidAmount,1800);assert.equal(result.followupStops.find(r=>r.studentId==='paid').currentUnpaidAmount,0);assert.equal(result.followupStops.length,2);
  for(const q of data.queries.filter(q=>/Tuition/.test(q.name)))assert.ok(q.filters.length>0,'must not scan all '+q.name);
+});
+
+test('stopped balances compare attended tuition with receipts across periods of the same course only',async()=>{
+ const cases=[
+   ['unused',0,0,0],['covered',2,1400,0],['prepaid',2,2800,0],['partial',2,700,700],
+   ['discount',2,700,0,{discount:0.5}],['fraction',1.5,700,350],
+   ['void',2,700,700,{voidedLessonCount:1,expectedAmount:2100}],
+   ['refund',2,2100,0,{transactions:[{type:'refund',amount:700}]}],
+   ['legacy',1,undefined,0,{transactions:[{type:'payment',amount:1400},{type:'refund',amount:700}]}],
+   ['carry',2,0,700],['unknown',undefined,0,0]
+ ];
+ const make=(id,s,usedCount,paidAmount,extra)=>mirror(id,{...period(id,s,today),usedCount,paidAmount,...extra});
+ const state={collections:{
+   coursePortalStudentSuspensions:cases.map(([s])=>doc(s,{studentId:s,subjectId:'guitar',teacherId:'teacher',status:'active'})),
+   opsEducationMirrorTuitionPeriods:cases.map(([s,u,p,,extra])=>make(s,s,u,p,extra)).concat([
+     make('previous','carry',3,2800),make('other','carry',0,2800,{subjectId:'piano'}),
+     make('elsewhere','carry',0,2800,{teacherId:'other'})]),
+   coursePortalTuitionPaymentTransactions:[doc('extra',{studentId:'legacy',periodId:'legacy',type:'payment',amount:100,status:'confirmed'})]
+ }};
+ const api=context.loadBackendForScheduleTests(state);
+ const counts=await api.managerCalendarFollowup({countsOnly:true});
+ assert.equal(counts.followupStops.length,cases.length);
+ assert.ok(!state.queries.some(q=>/Tuition|Attendance/.test(q.name)));
+ const res=await api.managerCalendarFollowup();
+ for(const [s,,,expected] of cases){
+   const row=res.followupStops.find(r=>r.studentId===s);
+   assert.equal(row.currentUnpaidAmount,expected,s);
+   assert.equal(row.balanceVerified,s!=='unknown',s);
+ }
+});
+
+test('stopped list deduplicates sign-ins and excludes cancelled, absent, free and leave records',async()=>{
+ const base={studentId:'s',teacherId:'teacher',periodId:'p',status:'attended',date:today,deducted:true};
+ const state={collections:{
+   coursePortalStudentSuspensions:[doc('s',{...base,status:'active',subjectId:'guitar'})],
+   opsEducationMirrorTuitionPeriods:[mirror('p',{...period('p','s',today),usedCount:4})],
+   opsEducationMirrorAttendance:['once','cancel'].map(eventId=>mirror(eventId,{...base,eventId})),
+   coursePortalAttendanceRecords:[
+     doc('a',{...base,eventId:'once'}),doc('b',{...base,eventId:'cancel',status:'cancelled'}),
+     doc('c',{...base,eventId:'leave',status:'leave'}),doc('d',{...base,eventId:'free',deducted:false}),
+     doc('e',{...base,eventId:'absent',status:'absent'}),doc('f',{...base,eventId:'new',lessonUnits:0.5})
+   ]
+ }};
+ const result=await context.loadBackendForScheduleTests(state).managerCalendarFollowup();
+ assert.equal(result.followupStops[0].currentUnpaidAmount,1050);
+ for(const q of state.queries.filter(q=>/Attendance/.test(q.name)))assert.ok(q.filters.length);
 });
 
  test('directory returns current counts and one-character matches without loading ledgers',async()=>{

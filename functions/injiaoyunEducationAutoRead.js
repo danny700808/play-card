@@ -165,7 +165,7 @@ function registerInjiaoyunEducationAutoRead(exportsObject) {
       if (clean(request && request.data && request.data.scope) === 'calendar-irregular') {
         const {managerCalendarFollowup}=require('./coursePortal');
         const {withPortalReads}=require('./portalReadContext');
-        return await withPortalReads(managerCalendarFollowup)();
+        return await withPortalReads(managerCalendarFollowup)({countsOnly:request.data.countsOnly === true});
       }
       if (clean(request && request.data && request.data.scope) === 'teacher-payroll-month') {
         const { teacherPayrollMonthData, managerTeacherPayrollCatalog } = require('./coursePortal');

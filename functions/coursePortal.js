@@ -14388,17 +14388,87 @@ async function managerRecentStudents() {
     loadedAt:new Date().toISOString(),mirrorMeta:{status:'success'}};
 }
 
-async function managerCalendarFollowup() {
+// Only the stopped-student list settles delivered lessons. Normal tuition
+// collection still bills a whole period, including the unused lessons.
+function stoppedCourseBalance(stop, periods) {
+  const unverified = {currentUnpaidAmount:0, balanceVerified:false};
+  if (!periods.length && (stop.receivablePeriodsAtStop || []).length) return unverified;
+  let balanceCents = 0;
+  for (const row of periods) {
+    const used = firstFiniteNumber(row, ['usedCount', 'attendedCount']);
+    const count = firstFiniteNumber(row, ['lessonCount', 'totalLessons']);
+    const gross = tuitionExpectedAmount(row);
+    const net = tuitionNetExpectedAmount(row);
+    if (used === null || used < 0 || !Number.isFinite(net) ||
+        (used > 0 && (!(count > 0) || firstFiniteNumber(row, ['expectedAmount','tuitionAmount','courseAmount','feeAmount','amount']) === null))) return unverified;
+    // Imported periods sometimes already exclude voided lessons from the price.
+    const plan = row.planSnapshot || {};
+    const available = count - Number(row.voidedLessonCount || 0);
+    const reduced = available > 0 && available < count && Number(plan.lessonCount) === count &&
+      Math.round(Number(plan.amount) * available * 100 / count) === Math.round(gross * 100);
+    const units = reduced ? available : count;
+    const charge = used ? Math.round(net * 100 * Math.min(1, used / units)) : 0;
+    // A transaction-only import is already net of refunds. Explicit receipt
+    // totals in the portal are gross, so subtract confirmed refunds once.
+    const explicit = firstFiniteNumber(row, ['paidAmount','receivedAmount','paid','received']);
+    const refunds = explicit === null ? 0 : (row.transactions || []).reduce((sum, tx) =>
+      tx && tx.type === 'refund' && tx.active !== false && (!tx.status || tx.status === 'confirmed')
+        ? sum + transactionAmount(tx) : sum, 0);
+    const paid = Math.max(0, tuitionBasePaidAmount(row) - refunds);
+    if (!Number.isFinite(paid)) return unverified;
+    balanceCents += charge - Math.round(paid * 100);
+  }
+  return {currentUnpaidAmount:Math.max(0, balanceCents) / 100, balanceVerified:true};
+}
+
+async function managerCalendarFollowup({countsOnly = false} = {}) {
   const [modes,stops]=await Promise.all([db.collection('coursePortalIrregularCourses').where('enabled','==',true).get(),db.collection('coursePortalStudentSuspensions').where('status','==','active').get()]);
   const stopped=stops.docs.map(doc=>({...jsonValue(doc.data()),id:doc.id}));
+  const result = {ok:true,irregularCourses:modes.docs.map(doc=>({...jsonValue(doc.data()),id:doc.id})),stoppedCourseReceivables:stopped};
+  if (countsOnly) return {...result, followupStops:stopped};
   const ids=[...new Set(stopped.map(row=>clean(row.studentId)).filter(Boolean))],chunks=[];
   for(let offset=0;offset<ids.length;offset+=30)chunks.push(ids.slice(offset,offset+30));
   const scoped=async(collection,field)=>(await Promise.all(chunks.map(chunk=>db.collection(collection).where(field,'in',chunk).get()))).flatMap(snapshot=>snapshot.docs);
-  const [mirrorDocs,periodDocs,transactions,receipts]=await Promise.all([scoped(MIRROR.tuitionPeriods,'source.studentId'),scoped(TUITION_PERIODS,'studentId'),scoped(TUITION_TRANSACTIONS,'studentId'),scoped(TUITION_RECEIPTS,'studentId')]);
-  const mirrorSources=mirrorDocs.filter(doc=>doc.data().sourceActive!==false).map(doc=>Object.assign({__id:doc.id},jsonValue(doc.data().source)||{}));
-  const periods=mergePortalTuitionRows(mirrorSources,periodDocs,transactions,receipts);
-  const followupStops=stopped.map(stop=>{const related=periods.filter(row=>eventStudentIds(row).includes(stop.studentId)&&(!stop.subjectId||eventSubjectId(row)===stop.subjectId)&&(!stop.teacherId||!eventTeacherId(row)||eventTeacherId(row)===stop.teacherId));return {...stop,currentUnpaidAmount:related.reduce((sum,row)=>sum+tuitionOutstandingAmount(row),0),balanceVerified:related.length>0||!(stop.receivablePeriodsAtStop||[]).length};});
-  return {ok:true,irregularCourses:modes.docs.map(doc=>({...jsonValue(doc.data()),id:doc.id})),stoppedCourseReceivables:stopped,followupStops};
+  const [mirrorDocs,periodDocs,transactions,mirrorAttendance,portalAttendance]=await Promise.all([
+    scoped(MIRROR.tuitionPeriods,'source.studentId'), scoped(TUITION_PERIODS,'studentId'),
+    scoped(TUITION_TRANSACTIONS,'studentId'), scoped(MIRROR.attendance,'source.studentId'),
+    scoped(ATTENDANCE_RECORDS,'studentId')
+  ]);
+  const mirrorSources=docs=>docs.filter(doc=>doc.data().sourceActive!==false).map(doc=>Object.assign({__id:doc.id},jsonValue(doc.data().source)||{}));
+  const basePeriods=mergePortalTuitionRows(mirrorSources(mirrorDocs),periodDocs,[]);
+  const transactionOnly=new Set(basePeriods.filter(row=>
+    firstFiniteNumber(row,['paidAmount','receivedAmount','paid','received'])===null).map(sourceId));
+  const periods=mergePortalTuitionRows(basePeriods,[],transactions);
+  const history=mirrorSources(mirrorAttendance);
+  const portal=portalAttendance.map(doc=>jsonValue(doc.data()));
+  // Prefer explicit attendance over counters, including a zero after cancellation.
+  // Preserve older periods' usage when there is no linked attendance history.
+  const attended = new Map();
+  for (const row of history.concat(portal)) {
+    for (const item of attendanceAllocations(row)) attended.set(item.periodId, 0);
+  }
+  for (const row of mergePortalAttendanceRows(history,portal)) {
+    if (row.active === false || row.deducted === false || normalizeScheduleStatus(row.status) !== 'attended') continue;
+    for (const item of attendanceAllocations(row)) {
+      attended.set(item.periodId, (attended.get(item.periodId) || 0) + Number(item.lessonUnits));
+    }
+  }
+  for (const row of periods) {
+    if (attended.has(sourceId(row))) row.usedCount = attended.get(sourceId(row));
+    // Recompute from the combined transactions when an imported payment
+    // history already contained refunds before the first portal payment.
+    if (transactionOnly.has(sourceId(row))) {
+      delete row.paidAmount;
+      delete row.receivedAmount;
+    }
+  }
+  const followupStops=stopped.map(stop=>{
+    const related=periods.filter(row=>row.active!==false && row.status!=='cancelled' &&
+      eventStudentIds(row).includes(stop.studentId) && (!stop.subjectId||eventSubjectId(row)===stop.subjectId) &&
+      (!stop.teacherId||!eventTeacherId(row)||eventTeacherId(row)===stop.teacherId));
+    return {...stop,...stoppedCourseBalance(stop,related)};
+  });
+  return {...result, followupStops, balanceBasis:'attended'};
 }
 
 async function managerCalendarBootstrap(data) {
