@@ -97,3 +97,14 @@ test('product inventory no longer exposes the completed EasyStore API sync actio
   assert.match(source, /data-action="product-platform-status-edit"/);
   assert.match(source, /openProductPlatformStatus\(el\.dataset\.id\)/);
 });
+
+test('EasyStore gallery imports and unmatches leave completed central photos intact',()=>{
+  for(const incoming of ['storefront', null]){
+    const update={imageUrl:incoming,imageUrls:[incoming],variantImageUrls:[incoming],parentImageUrls:[incoming],onlineName:'live'};
+    const standard={...update};
+    EasyStoreSync.protectCentralListingPhotos({imageUrl:'kit',imageSource:'localized-clean-main'},update);
+    assert.deepEqual(update,{onlineName:'live'});
+    EasyStoreSync.protectCentralListingPhotos({},standard);
+    assert.equal(standard.imageUrl,incoming);
+  }
+});

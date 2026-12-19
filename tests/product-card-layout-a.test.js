@@ -76,3 +76,25 @@ test('inline listing reads the case without rebuilding product images or nesting
  assert.ok(source.includes('replacement.replaceWith(oldEditor)'));
  assert.ok(source.includes('await saveProduct(master,{keepOpen:true})'));
 });
+
+test('V3 server receipt repairs stale thumbnails only for the same SKU and keeps edits intact',()=>{
+ const code=source.slice(source.indexOf('  function refreshCatalogProductImages('),source.indexOf('  async function loadProductMediaReceipt('));
+ const p={docId:'doc',sku:'123-2',internal:{imageUrls:[]},name:'Black',imageUrls:[],price:200};
+ const grid={replaceChildren(el){this.src=el.src;}},panel={};
+ const sync=vm.runInNewContext(code+'\nrefreshCatalogProductImages',{
+  clean:v=>String(v||''),safeUrl:v=>v,catalogById:()=>p,normalizeInternal:v=>v,
+  buildCatalogValues:(_,v)=>v,productDisplayImage:v=>v.variantImageUrls[0],
+  queryAll:()=>[{dataset:{id:'doc'}}],query:s=>s.includes('grid')?grid:panel,
+  productImagePanelHtml:v=>v.imageUrls[0],state:{productEditId:'doc'},document:{createElement:()=>({})}
+ });
+ const base={internalSku:'123-2',imageSource:'localized-clean-main',imageUrl:'kit',imageUrls:['kit','clean','detail'],variantImageUrls:['kit'],price:0};
+ assert.equal(sync(p,{...base,internalSku:'123-1'}),false);
+ assert.equal(sync(p,{...base,imageUrl:''}),false);
+ assert.ok(sync(p,base));assert.equal(grid.src,'kit');assert.equal(panel.outerHTML,'kit');
+ assert.equal(p.price,200);assert.equal(p.internal.imageUrls[2],'detail');assert.equal(sync(p,base),false);
+});
+test('V3 internal white kit and visual verification instructions reach long and short handoffs',()=>{
+ const policy=require('../functions/listingExecutionPolicy').instructions.join('\n');
+ const note=source.slice(source.indexOf('  function productListingVerificationInstructions('),source.indexOf('  function productListingBatchActivationPrompt('));
+ for(const text of [policy,note])for(const term of ['純白底方圖','已確認隨附的配件','編輯頁主圖','細項圖片首張','不得報完成'])assert.ok(text.includes(term),term);
+});

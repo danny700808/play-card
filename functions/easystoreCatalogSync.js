@@ -432,6 +432,12 @@ function fieldChanged(oldValue, newValue) {
   return oldValue !== newValue;
 }
 
+// Keep per-SKU catalog images separate from storefront galleries, including on unmatch.
+function protectCentralListingPhotos(existing, update) {
+  if (existing.imageSource !== 'localized-clean-main' || !clean(existing.imageUrl)) return;
+  for (const key of ['imageUrl', 'imageUrls', 'parentImageUrls', 'variantImageUrls']) delete update[key];
+}
+
 function hasAnyChange(existing, update) {
   return Object.keys(update).some((key) => fieldChanged(existing[key], update[key]));
 }
@@ -636,6 +642,7 @@ async function matchCentralProducts(db, catalogRows, duplicateSkus) {
       }
     }
 
+    protectCentralListingPhotos(existing, update);
     if (hasAnyChange(existing, update)) {
       operations.push({ ref: document.ref, data: update });
     }
@@ -762,6 +769,7 @@ function registerEasyStoreCatalogSync(exportsObject) {
 }
 
 module.exports = {
+  protectCentralListingPhotos,
   registerEasyStoreCatalogSync,
   managerClaimsAllowed,
   isAllowedCaller,

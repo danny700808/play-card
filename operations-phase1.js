@@ -31,7 +31,7 @@
     employeeSalaryConfigHistory:'employeeSalaryConfigHistory',
     parttimeRecords:'parttimeRecords'
   };
-  const OPERATION_PRODUCT_READ_FIELDS = ["archivedProductImageUrls", "alternateNames", "autoCreated", "averageCost", "avgCost", "barcode", "brand", "category", "code", "color", "commonProductDescription", "completedListingImageUrls", "costLayers", "countryOfOrigin", "coupangCategoryCode", "coupangPrice", "createdAt", "currentStock", "ean", "easyStoreHasMultipleVariants", "easyStoreHasVariantImage", "easyStoreMatched", "easyStorePrice", "easyStoreProductVariantCount", "easyStoreSyncedAt", "easyStoreVariantImageId", "easyStoreVariantImageStatus", "enabled", "imageSource", "imageUrl", "imageUrls", "importInitialized", "includedItems", "internalName", "internalSku", "latestPurchaseCost", "material", "minStock", "model", "modelNo", "momoCategoryCode", "momoPrice", "movingAverageCost", "name", "note", "onHand", "onlineName", "onlinePackSku", "onlinePackUnits", "onlinePrice", "onlineUrl", "openingStock", "openingUnitCost", "originalName", "originalSalePrice", "packageHeightCm", "packageLengthCm", "packageMeasurementMode", "packageResearchNote", "packageResearchSourceUrl", "packageResearchStatus", "packageWeightKg", "packageWidthCm", "parentImageUrls", "physicalImageUrls", "physicalImages", "physicalImagesUpdatedAt", "physicalOriginalImageUrls", "platformListingStatus", "platformMappings", "platformMediaAudit", "platformPriceOverrides", "platformPriceSync", "platformPricesInitialized", "productArchived", "productCode", "productResearchSourceUrls", "productResearchStatus", "productResearchUpdatedAt", "productVideoUrls", "productVideos", "productVideosUpdatedAt", "purchaseCost", "purchasePrice", "referencePurchaseCost", "remark", "reserved", "reservedStock", "retailPrice", "safetyStock", "salePrice", "saleRewardPercent", "searchKeywords", "sellingPoints", "sharedOnlinePrice", "shippingDecision", "shopeeCategoryPath", "sku", "source", "sourceCollection", "sourceFile", "sourceKey", "sourceProductId", "sourceVariantId", "specificationText", "status", "stock", "storePrice", "updatedAt", "variantImageUrl", "variantImageUrls", "variantName", "warrantyInfo", "zeroCostConfirmed", "zeroCostConfirmedAt", "zeroCostConfirmedBy", "備註", "商品名稱", "商品編號", "型號", "條碼"];
+  const OPERATION_PRODUCT_READ_FIELDS = ["archivedProductImageUrls", "alternateNames", "autoCreated", "averageCost", "avgCost", "barcode", "brand", "category", "code", "color", "commonProductDescription", "completedListingImageUrls", "costLayers", "countryOfOrigin", "coupangCategoryCode", "coupangPrice", "createdAt", "currentStock", "ean", "easyStoreHasMultipleVariants", "easyStoreHasVariantImage", "easyStoreMatched", "easyStorePrice", "easyStoreProductVariantCount", "easyStoreSyncedAt", "easyStoreVariantImageId", "easyStoreVariantImageStatus", "enabled", "imageSource", "imageUrl", "imageUrls", "importInitialized", "includedItems", "internalName", "internalIdentificationImageUrl", "internalSku", "latestPurchaseCost", "material", "minStock", "model", "modelNo", "momoCategoryCode", "momoPrice", "movingAverageCost", "name", "note", "onHand", "onlineName", "onlinePackSku", "onlinePackUnits", "onlinePrice", "onlineUrl", "openingStock", "openingUnitCost", "originalName", "originalSalePrice", "packageHeightCm", "packageLengthCm", "packageMeasurementMode", "packageResearchNote", "packageResearchSourceUrl", "packageResearchStatus", "packageWeightKg", "packageWidthCm", "parentImageUrls", "physicalImageUrls", "physicalImages", "physicalImagesUpdatedAt", "physicalOriginalImageUrls", "platformListingStatus", "platformMappings", "platformMediaAudit", "platformPriceOverrides", "platformPriceSync", "platformPricesInitialized", "productArchived", "productCode", "productResearchSourceUrls", "productResearchStatus", "productResearchUpdatedAt", "productVideoUrls", "productVideos", "productVideosUpdatedAt", "purchaseCost", "purchasePrice", "referencePurchaseCost", "remark", "reserved", "reservedStock", "retailPrice", "safetyStock", "salePrice", "saleRewardPercent", "searchKeywords", "sellingPoints", "sharedOnlinePrice", "shippingDecision", "shopeeCategoryPath", "sku", "source", "sourceCollection", "sourceFile", "sourceKey", "sourceProductId", "sourceVariantId", "specificationText", "status", "stock", "storePrice", "updatedAt", "variantImageUrl", "variantImageUrls", "variantName", "warrantyInfo", "zeroCostConfirmed", "zeroCostConfirmedAt", "zeroCostConfirmedBy", "備註", "商品名稱", "商品編號", "型號", "條碼"];
   const READ_LIMIT = 10000;
   const FIRESTORE_READ_TIMEOUT_MS = 45 * 1000;
   const BATCH_SIZE = 400;
@@ -2701,7 +2701,7 @@ function renderOverviewV7(){
     function enqueue(card){
       const p=catalogById(card.dataset.id);if(!p)return;
       const cached=productMediaCache.get(p.docId);
-      if(cached&&Date.now()-cached.at<120000){applyProductMediaReceipt(p,cached.raw);return;}
+      if(cached&&Date.now()-cached.at<120000&&productDisplayImage(p)){applyProductMediaReceipt(p,cached.raw);return;}
       if(!p.mediaPresenceLoading)productMediaPending.set(p.docId,card);
       pumpVisibleProductMedia();
     }
@@ -3332,7 +3332,7 @@ function renderOverviewV7(){
     return scope+' 有 sourceMediaPlan 時先讀指定貨號與各款補圖，來源不決定父商品、庫存或賣場歸屬，按完整 SKU、型號、尺寸、顏色及原圖內容逐張核對，勿把第一張套用全組。以 scripts/assign-listing-media.cjs 依原序檢查、保存並重讀根案件 sourceMediaAllocation（同 snapshotId、classified）。每張記 sourceImageUrl、適用 skus、representativeFor 及 reason。共用要有依據；他品、矛盾及 galleryExcludedKeys 排除項註明原因與 excluded，原檔保留。逐款確認來源及唯一代表圖後才寫回各自 generatedListingImages。未分完或有疑義不得發布，不改寫原快照及授權，不重建工作。';
   }
   function productListingVerificationInstructions(){
-    return '只查本次 listingTargetPlatforms。未指定更動的價差、優惠、庫存及有效影片與連結保留。送出前依完整 SKU 及平台編號排除重複；送出後重開後台與買家頁逐款切換，查平台編號、SKU、價格、庫存、狀態、主圖裁切、圖序、細項圖、圖文、合圖、影片及商品連結。逐貨號回寫 platformListingStatus、listingId、lastCheckedAt 與原因。酷澎送審保留回條及 pending-review，未核准勿寫 active。無法看到買家頁記待驗，不得假填。原文各一次且順序及位置正確才記 fixedNoticesVerified，專欄期限、保固種類正確或確認不適用才記 warrantyFieldVerified。實際通過才呼叫 verifyProductListingStage，參數 {jobId,stage:"buyer-page",platform,verification:{listingId,url,skus,galleryVerified:true,variantsVerified:true,descriptionVerified:true,fixedNoticesVerified:true,warrantyFieldVerified:true,videoStatus}}，platform 用 easyStore、shopee、momo 或 coupang，skus 列逐一核對的完整貨號，videoStatus 按事實填 verified、preserved 或 not-applicable。';
+    return '只查本次 listingTargetPlatforms。完整上架或補原系統圖片時，按完整貨號把本色商品的純白底方圖同步到商品資訊列表、編輯頁主圖與細項圖片首張。主體清楚，保留機身原字，不加綠框、促銷字、貨號或大字標籤。已確認隨附的配件依實際品項及數量放在主體旁，排除選購品、道具和未確認品。最後須重新載入營運中心商品資訊，逐一搜尋完整貨號，實看商品卡、編輯主圖和細項圖片首張，點開放大核對顏色、配件及其餘詳圖。每款記錄畫面驗收結果。只有資料庫網址、顯示無圖、圖片載入失敗或錯款都不得報完成。未指定更動的價差、優惠、庫存及有效影片與連結保留。送出前依完整 SKU 及平台編號排除重複；送出後重開後台與買家頁逐款切換，查平台編號、SKU、價格、庫存、狀態、主圖裁切、圖序、細項圖、圖文、合圖、影片及商品連結。逐貨號回寫 platformListingStatus、listingId、lastCheckedAt 與原因。酷澎送審保留回條及 pending-review，未核准勿寫 active。無法看到買家頁記待驗，不得假填。原文各一次且順序及位置正確才記 fixedNoticesVerified，專欄期限、保固種類正確或確認不適用才記 warrantyFieldVerified。實際通過才呼叫 verifyProductListingStage，參數 {jobId,stage:"buyer-page",platform,verification:{listingId,url,skus,galleryVerified:true,variantsVerified:true,descriptionVerified:true,fixedNoticesVerified:true,warrantyFieldVerified:true,videoStatus}}，platform 用 easyStore、shopee、momo 或 coupang，skus 列逐一核對的完整貨號，videoStatus 按事實填 verified、preserved 或 not-applicable。';
   }
   function productListingBatchActivationPrompt(rows,runId){
     return [
@@ -4625,11 +4625,34 @@ function ensureSalesClock(){
     const el=query('.ops-product-inline-media');if(el&&el.dataset.productId===p.docId)el.outerHTML=productInlineMediaHtml(p);
     queryAll('.ops-product-card-layout-a, .ops-product-text-row').filter(function(card){return card.dataset.id===p.docId;}).forEach(function(card){const status=query('.ops-product-platform-status',card);if(status)status.outerHTML=productPlatformStatusHtml(p,card.classList.contains('ops-product-text-row'));});
   }
+  // A long-lived catalog can predate a listing write. Reuse the same product read
+  // as the platform badges. Never rebuild the form or replace unsaved fields.
+  function refreshCatalogProductImages(p,current){
+    if(!p||!p.internal||catalogById(p.docId)!==p||!clean(p.sku)||clean(current.internalSku||current.sku)!==clean(p.sku))return false;
+    if(current.imageSource!=='localized-clean-main'||!safeUrl(current.imageUrl))return false;
+    const latest=normalizeInternal(current,p.docId);
+    const keys=['imageUrl','imageUrls','parentImageUrls','variantImageUrls','completedListingImageUrls','internalIdentificationImageUrl','archivedProductImageUrls','imageSource'];
+    const local=Object.assign({},p.internal);
+    keys.forEach(function(k){local[k]=latest[k];});
+    const values=buildCatalogValues(null,local);
+    if(!values.imageUrl||!keys.some(function(k){return JSON.stringify(p.internal[k])!==JSON.stringify(latest[k])||k!=='archivedProductImageUrls'&&JSON.stringify(p[k])!==JSON.stringify(values[k]);}))return false;
+    keys.forEach(function(k){p.internal[k]=latest[k];if(k!=='archivedProductImageUrls')p[k]=values[k];});
+    queryAll('.ops-product-card-layout-a').filter(function(card){return card.dataset.id===p.docId;}).forEach(function(card){
+      const grid=query('.ops-product-image-grid',card);
+      if(grid){const img=document.createElement('img');img.src=productDisplayImage(p);img.alt=p.originalName||p.name||p.sku;grid.replaceChildren(img);}
+    });
+    if(state.productEditId===p.docId){
+      const panel=query('#productForm .ops-product-media-panel');
+      if(panel)panel.outerHTML=productImagePanelHtml(p);
+    }
+    return true;
+  }
   async function loadProductMediaReceipt(p){
     try{
       const snapshots=await Promise.all([state.db.collection(COLLECTIONS.listingCases).doc(p.docId).get(),state.db.collection(COLLECTIONS.products).doc(p.docId).get()]),snap=snapshots[0],raw=snap.exists?snap.data()||{}:{};
       if(snapshots[1].exists){
         const current=snapshots[1].data()||{};
+        if(!snapshots[1].metadata?.fromCache&&!snapshots[1].metadata?.hasPendingWrites)refreshCatalogProductImages(p,current);
         p.platformMediaAudit=current.platformMediaAudit||{};
         if(p.internal)p.internal.platformMediaAudit=p.platformMediaAudit;
         if(current.platformListingStatus)p.platformListingStatus=current.platformListingStatus;
@@ -6663,7 +6686,7 @@ executionPolicy:{workflowVersion:PRODUCT_LISTING_WORKFLOW_VERSION,imageStandardV
       '同一輪圖片處理只產生本次目標通路需要的首圖版型，不得替未選通路多做圖片，也不得進平台後才重新裁切或設計。若本次包含 EasyStore，storefrontPortrait 使用 700×1000 px、7:10；包含蝦皮時 brandedHero 使用 1000×1000 px、1:1；包含 MOMO／酷澎時 cleanMain 為 1000×1000 px、1:1。兩張品牌首圖圖片規格固定為 '+PRODUCT_BRAND_IMAGE_STANDARD_VERSION+'，母版版本固定為 '+PRODUCT_BRAND_TEMPLATE_CONTRACT.version+'；必須保存 imageStandardVersion、templateVersion、templateAssetSha256、templateComposition、三張細節來源、brandCreativeStyleAssignment、商業海報視覺 QA 與 brandRenderProof。任何缺少、母版雜湊不符、細節來源不是三張不同且非主圖的本案凍結來源、圖文不相符、未獨立重排版、未完成完整商業海報階段、被判定為資訊卡、視覺 QA 未通過或風格證明不符，都在進平台前停止。缺少新圖片規格識別碼的舊 V3、舊版母版、舊風格目錄與舊 render proof 一律失效。全部使用 sRGB、優先 JPEG、每張不超過 1,000,000 bytes。來源截圖在分析前先建立標準化工作副本：長邊以 1600～2000 px 為宜、目標 1800 px，超過 2400 px 才縮小，分析用副本不任意放大，發布相容輸出依上方已授權規則處理，並保留 sourceImageUrl 與雜湊譜系。發布前依已知平台規格先產生相容輸出，不必等待平台拒絕；若平台另回報可識別的圖片規格錯誤，再依同一來源修正並回寫驗證收據。',
       'cleanMain 是純白底、無品牌框、無新增 Logo、無地址／電話／QR Code、可辨識真實商品的乾淨完成圖，而且不得加入任何文字；商品本體原有且不可分離的印字必須保留，商品最長邊至少占 80%，在不裁切商品下以 90～95% 為目標。storefrontPortrait 與 brandedHero 的上方品牌區固定高 200 px，精確占整張高度 20%，綠色固定 #95C3A2；紅色標語「有音樂的生活更有風格」與圓形柚子樂器 Logo 必須直接套用原始素材，禁止 AI 重畫、改字、改色或變形。Logo 位於頁首中間偏右、完整留在品牌區內，直徑約為頁首高度 70%～78%，右側安全距離至少為整張寬度 5%（1000 寬至少 50 px、700 寬至少 35 px），不得貼邊或跨入內容區。下方 80% 為完整商業排版：一張主商品圖、品牌／型號／名稱、正好三項簡潔且已查證的特色，以及正好三張有框線的小細節圖。三張細節圖必須分別來自另外三張不同來源圖，彼此不同且都不是主圖裁切；必須選最能表達賣點的素材，每張小圖與旁邊特色文字直接相關。來源不足四張、找不到三張有效細節來源或無法和文案對應時停止，不得複製主圖、亂選圖片或虛構內容。內容區外框固定 #4F775F、內縮約 7 px、圓角細線，1000 寬版為 4 px、700 寬版為 3 px，所有內容不得遮住或省略外框。每個根商品從 30 種完整商業海報藝術方向以 random-without-replacement 抽一種；抽中的風格控制整個下方內容區，但不得改變品牌區、商品身分與固定結構。主商品與三張細節小圖必須來自同一完整貨號四張不同照片，缺來源先補查，仍缺列待補。1:1 與 7:10 沿用相同藝術方向及相同三張細節來源，但必須各自重新構圖，禁止拉伸、直接裁切或生硬縮放。兩者不得加入地址、電話、QR Code、價格、導外訊息、左下娃娃、PIC COLLAGE 或殘缺文字。',
       '圖片完成並寫回案件後，必須把本案所有完成圖依上架順序排成一張聯絡表／總覽圖，並在目前 Codex 對話一次顯示；不得逐張分散發送。總覽圖只是進度回報，不是審核關卡；顯示後直接繼續建立 preparedSnapshot 與本次所選通路發布，不得要求使用者確認，也不得等待回覆或中斷流程。',
-      '中央商品每個完整貨號各自指定本款 cleanMain，外觀易混時在此列另存 internalIdentificationImageUrl（同款實物照片、完整貨號與大字差異）。商品資訊列表首圖及細項圖片首張用內部辨識圖或 cleanMain，細項圖片保留乾淨代表圖、規格尺寸、本款專用及適用共用圖。實拍原件歸實體圖，影片歸介紹影片。離開再按完整貨號重開，查看列表、點開放大圖庫及準備上架各細項代表圖，核對上架圖片預覽勾選與順序。品牌綠底圖不得蓋掉中央辨識主圖，內部辨識圖不得送平台。',
+      '中央商品每個完整貨號各自指定本款 cleanMain，內部白底含配件版另存於此列 internalIdentificationImageUrl。若有額外規格辨識文字，另放後續細項圖。商品資訊列表首圖及細項圖片首張用內部辨識圖或 cleanMain，細項圖片保留乾淨代表圖、規格尺寸、本款專用及適用共用圖。實拍原件歸實體圖，影片歸介紹影片。離開再按完整貨號重開，查看列表、點開放大圖庫及準備上架各細項代表圖，核對上架圖片預覽勾選與順序。品牌綠底圖不得蓋掉中央辨識主圖，內部辨識圖不得送平台。',
       '[共用圖片池與平台角色]',
       '橫向圖庫依全部編號的完成輸出公平合併為同一個共用池，原圖與直式介紹另按逐張清單保存，整組最多 15 個不同完成圖 URL，不是每個編號各 15 張。共用池內 storefrontPortrait 最多一張、brandedHero 最多一張，而且只能使用根案件的整組首圖；接著讓每個細項各取一張對應來源的 cleanMain／variantRepresentative，最後才輪流補真正不同的 localizedDetail 或 specification。不得把各細項重複套版的綠底首圖當成不同圖片補滿容量；EasyStore、蝦皮正式圖庫若出現第二張同角色品牌母版就視為錯誤並原地移除。上架圖片預覽的勾選範圍是唯一允許上架的圖片範圍；未勾選圖片不得加入平台圖庫，也不得使用未驗收的原圖。',
       '以下平台圖片規則只在該平台屬於 listingTargetPlatforms 時適用：EasyStore 首圖必須是 storefrontPortrait；蝦皮首圖必須是 brandedHero；酷澎與 MOMO 首圖必須是 cleanMain。storefrontPortrait 不得送到 MOMO 或酷澎；brandedHero 只能在 MOMO／酷澎第 2 張以後且不得含地址、電話或 QR Code。若平台明確回傳整個圖庫禁止 Logo／文字，才移除該平台的 brandedHero 次圖。找不到已選平台規定首圖時停止該平台，不得拿另一角色、店面宣傳圖或舊圖補位。',
