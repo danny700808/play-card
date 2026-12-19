@@ -10,6 +10,9 @@ on:
       - functions/teacherManagerPreview.js
       - functions/portalReadContext.js
       - functions/personalWorkspace.js
+      - functions/passReview.js
+      - functions/passHistoricalPayment.js
+      - functions/studentRosterBindings.js
 
 permissions:
   contents: read
@@ -51,6 +54,7 @@ jobs:
           node --check functions/index.js
           node --check functions/personalWorkspace.js
           node --test tests/personal-workspace-backend.test.cjs tests/personal-payroll-preview.test.cjs tests/teacher-read-scope.test.cjs tests/teacher-manager-preview.test.cjs tests/teacher-free-plan-label.test.cjs tests/personal-preview-frame.test.cjs tests/teacher-course-portal-mobile.test.js
+          node --test tests/pass-review.test.cjs tests/pass-historical-payment.test.cjs tests/student-roster-bindings.test.cjs
       - name: Verify additional personnel and form services for the manual rollout
         if: github.event_name == 'workflow_dispatch'
         run: |
@@ -87,7 +91,7 @@ jobs:
         env:
           GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/youzi-internal-workspace.json
         run: |
-          targets=functions:personalWorkspace,functions:coursePortalTeacherData,functions:coursePortalTeacherDataTaiwan
+          targets=functions:personalWorkspace,functions:coursePortalTeacherData,functions:coursePortalTeacherDataTaiwan,functions:coursePortalPassReviewAdmin
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             targets="$targets,functions:personDataAdminProfileChangeAction"
           fi
@@ -103,7 +107,7 @@ jobs:
             const client = await new GoogleAuth({scopes:['https://www.googleapis.com/auth/cloud-platform']}).getClient();
             for (const region of ['asia-east1','us-central1']) {
               const services=['personalWorkspace','coursePortalTeacherData'];
-              if(region==='asia-east1')services.push('coursePortalTeacherDataTaiwan');
+              if(region==='asia-east1')services.push('coursePortalTeacherDataTaiwan','coursePortalPassReviewAdmin');
               if(process.env.GITHUB_EVENT_NAME==='workflow_dispatch')services.push('personDataAdminProfileChangeAction');
               for (const name of services) {
                 const {data} = await client.request({url:`https://cloudfunctions.googleapis.com/v2/projects/youzi-c1b74/locations/${region}/functions/${name}`});

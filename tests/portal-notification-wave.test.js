@@ -16,13 +16,14 @@ test('LINE priority, Email-only, and explicit failure fallback do not duplicate 
   assert.match(result.body, /receipt.png/);
   assert.equal(result.emailFallbackEnabled, false);
 });
-async function tuitionRun({ events = [], bindings = [{ studentId: 's', email: 'parent@example.test', reminderPayment: true }], requests = [] }) {
+async function tuitionRun({ events = [], bindings = [{ studentId: 's', email: 'parent@example.test', reminderPayment: true }], requests = [], periods = [] }) {
   const queued = [];
   const ctx = { ...policy, clean: v => String(v || ''), currentTaipeiDay: () => '2026-09-12',
     eventDate: row => row.date, eventSubjectId: row => row.subjectId, eventStudentIds: row => row.studentIds,
     normalizeScheduleStatus: v => v, hash: v => v, PORTAL_BASE: 'https://example.test', TUITION_PAYMENT_REQUESTS: 'requests',
     scheduleBundle: async () => ({ resourceEvents: events, maps: { students: {}, subjects: {}, teachers: {} } }),
-    mirrorRows: async () => [], assignNewSystemPeriodNumbers: async rows => rows, ensureTuitionPaymentRequests: async () => {},
+    passHistoricalPayment: require('../functions/passHistoricalPayment'),
+    mirrorRows: async () => periods, assignNewSystemPeriodNumbers: async rows => rows, ensureTuitionPaymentRequests: async () => {},
     queueCoursePortalNotice: async (id, row) => queued.push({ id, ...row }),
     db: { collection: name => ({ where() { return this; }, async get() { return { docs: (name === 'requests' ? requests : bindings).map((row, n) => ({ id: String(n), data: () => row })) }; } }) }
   };
@@ -39,6 +40,18 @@ test('tuition notice requires actual lesson, unpaid balance and opt-in; amount r
   const notices = await tuitionRun({ events: [lesson], requests: [due] });
   assert.equal(notices.length, 1); assert.match(notices[0].body, /2,000/); assert.doesNotMatch(notices[0].body, /今天|上課時間|最後一堂/);
   assert.equal(notices[0].channel, 'email');
+});
+test('daily reminders exclude historical payment claims but preserve other periods',async()=>{
+  const events=[{date:'2026-09-12',studentIds:['s'],subjectId:'piano',status:'scheduled'}];
+  const due={studentId:'s',subjectId:'piano',expectedAmount:2800,targetPeriodId:'p1',nextPeriodNo:1};
+  for(const status of ['pending','approved']){
+    const periods=[{id:'p1',studentId:'s',subjectId:'piano',periodNo:1,passPayment:{status}}];
+    assert.equal((await tuitionRun({events,periods,requests:[due]})).length,0);
+    assert.equal((await tuitionRun({events,periods,requests:[{...due,targetPeriodId:''}]})).length,0);
+    const notices=await tuitionRun({events,periods,requests:[due,{...due,targetPeriodId:'p2',nextPeriodNo:2,expectedAmount:1400}]});
+    assert.equal(notices.length,1);
+    assert.match(notices[0].body,/1,400/);
+  }
 });
 test('all login security notices remain silent', async () => {
   const context = {}; vm.runInNewContext(extract('queueSessionSecurityNotice'), context);

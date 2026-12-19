@@ -96,7 +96,12 @@ function accessSummary(group) {
   return {key:accessKey(group),label:masked(row),method,relation:clean(row.relationship)||'本人',
     code:digest(JSON.stringify(doc.id)).slice(0,6).toUpperCase()};
 }
-async function rosterBindings({db,FieldValue,Timestamp,session,data,roster,groups,preview,review}) {
+async function boundStudentIds(db,studentIds,groups) {
+  const ids = [...new Set(studentIds.flatMap(id=>members(id,groups)))];
+  const docs = await byStudents(db,ids);
+  return new Set(accounts(docs).flatMap(peers=>peers.map(d=>canonicalStudentId(d.data().studentId,groups))));
+}
+async function rosterBindings({db,FieldValue,Timestamp,session,data,roster,groups,preview,review,passGate}) {
   const teacherId = session.teacherId;
   const action = clean(data.action) || 'list';
   const studentId = clean(data.studentId);
@@ -126,7 +131,8 @@ async function rosterBindings({db,FieldValue,Timestamp,session,data,roster,group
   if (action === 'detail') {
     const [docs,snap,requests] = await Promise.all([byStudents(db,ids),invites.get(),readOnly||!review?[]:review.pending(teacherId)]);
     const linked = accounts(docs);
-    return {readOnly,limit:LIMIT,count:linked.length,requests:requests.filter(req=>req.studentId===studentId),
+    const canInvite=!readOnly && (!passGate || await passGate(teacherId,studentId));
+    return {readOnly,canInvite,limit:LIMIT,count:linked.length,requests:requests.filter(req=>req.studentId===studentId),
       accounts:linked.map(accessSummary),
       invites:activeInvites(snap).map(doc => ({key:doc.id,expires:doc.data().expiresAt.toMillis()}))};
   }
@@ -135,6 +141,8 @@ async function rosterBindings({db,FieldValue,Timestamp,session,data,roster,group
     const [docs,snap] = await Promise.all([byStudents(db,ids,tx),tx.get(invites)]);
     const linked = accounts(docs);
     const pending = activeInvites(snap);
+    // Check the authoritative review in the same transaction as issuing an invitation.
+    const canInvite=!passGate || await passGate(teacherId,studentId,tx);
     const selected = pending.find(doc => doc.id === key);
     const now = FieldValue.serverTimestamp();
     const revoke = doc => tx.update(doc.ref,{status:'revoked',revokedAt:now,revokedByTeacherId:teacherId});
@@ -153,6 +161,7 @@ async function rosterBindings({db,FieldValue,Timestamp,session,data,roster,group
     if (action === 'cancel') { revoke(selected);return {ok:true}; }
     return issueInvite();
     function issueInvite() {
+      if (!canInvite) fail('請先完成上課證核對，並等待所有補登申請核准後再邀請家長。');
       if (linked.length >= LIMIT) full();
       if (action !== 'replace' && pending.length + linked.length >= LIMIT) fail('已有待使用的邀請，請重新產生或取消。');
       if (action === 'replace') revoke(selected);
@@ -164,4 +173,4 @@ async function rosterBindings({db,FieldValue,Timestamp,session,data,roster,group
     }
   });
 }
-module.exports = {rosterBindings,commitStudent,checkInvite};
+module.exports = {rosterBindings,commitStudent,checkInvite,boundStudentIds};

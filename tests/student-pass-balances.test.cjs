@@ -23,6 +23,7 @@ function fixture(conflict=false){
   const ref={get:async()=>({exists:false})};
   const ctx={clean:s=>String(s||'').trim(), HttpsError:class extends Error{},requireSession:async()=>({role:'student'}),
     activeStudentBindingsForSession:async()=>[{studentId:'s'}],
+    studentPaymentLedger:async()=>[p],passHistoricalPayment:require('../functions/passHistoricalPayment'),
     courseLessonHistory:async opts=>{assert(opts.studentPass);return {periods:[p],tuitionPayment:{requests:[quote]}}},
     db:{collection:()=>({doc:()=>ref,where:()=>({})}),runTransaction:async action=>action({
       get:async key=>key===ref?{exists:false}:{docs:conflict?[{id:'other',data:()=>quote}]:[]},

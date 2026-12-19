@@ -24,9 +24,16 @@ test('teacher homepage opts into scoped profiles and returns only own lessons',a
  vm.createContext(c);vm.runInContext(backend.slice(backend.indexOf('function teacherFollowupSnapshot('),backend.indexOf('async function teacherPortalData('))+extract(backend,'teacherPortalData'),c);
  // Plan labels have their own tests; this fixture checks authorized schedule scope.
  c.require=require('node:module').createRequire(require.resolve('../functions/coursePortal.js'));
+ c.mobilePreviewContext={current:()=>null};
  c.withTeacherLessonPlanLabels=async()=>{throw Error('Teacher entry must not project historical tuition periods');};
  const result=await c.teacherPortalData({weekStart:'2026-09-07',scheduleDays:1});
  assert.equal(result.inactivityEnabled,undefined,'dormant tracking must not request a popup');
+ assert.equal(result.passReviewEnabled,undefined,'staged campaign must not interrupt teachers');
+ c.mobilePreviewContext.current=()=>({role:'teacher'});
+ const preview=await c.teacherPortalData({weekStart:'2026-09-07',scheduleDays:1});
+ assert.equal(preview.passReviewReadOnly,true);
+ assert.equal(preview.passReviewEnabled,true);
+ c.mobilePreviewContext.current=()=>null;
  assert.equal(result.week.end,'2026-09-07');
  const five=await c.teacherPortalData({weekStart:"2026-09-07",scheduleDays:5});
  assert.equal(five.week.end,"2026-09-11");

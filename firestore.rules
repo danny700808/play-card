@@ -257,6 +257,10 @@ service cloud.firestore {
     match /teacherContractTemplates/{document=**} { allow read, write: if isManagerAuth(); }
     match /teacherContractSettings/{document=**} { allow read, write: if isManagerAuth(); }
 
+    // 上課證、佐證與審核紀錄僅供已驗證的課務服務存取。
+    match /coursePortalPassReviews/{document=**} { allow read, write: if false; }
+    match /coursePortalPassReviewPhotos/{document=**} { allow read, write: if false; }
+    match /coursePortalPassReviewEvents/{document=**} { allow read, write: if false; }
     // 其他未知集合先不開放，避免整個資料庫完全裸開。
     match /{document=**} {
       allow read, write: if false;

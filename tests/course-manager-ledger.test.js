@@ -52,7 +52,7 @@ function fixture() {
     sourceId: row => row && (row.id || row.__id) || '', jsonValue: value => value,
     HttpsError: class extends Error { constructor(code, message) { super(message); this.code = code; } },
     MIRROR: { tuitionPeriods: 'mirror', attendance:'mirrorAttendance' }, ATTENDANCE_RECORDS:'attendance', TUITION_PERIODS: 'periods', TUITION_TRANSACTIONS: 'transactions',
-    normalizeScheduleStatus: value=>value,
+    FEE_PLAN_COLLECTION:'feePlans', normalizeScheduleStatus: value=>value,
     attendanceLessonUnits: row=>Number(row.lessonUnits)||1,
     attendanceRowsMatch: (a,b)=>a.id===b.id,
     FieldValue: { serverTimestamp: () => 'server-time' },
