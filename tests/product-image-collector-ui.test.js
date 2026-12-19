@@ -303,26 +303,26 @@ test("完成圖會保留來源與多角色譜系，不把同一來源壓成單�
   assert.match(snapshot, /hero-role-conflict/);
 });
 
-test("中央圖片仍先寫入重讀，快速核對不蒐集平台圖片回條且不啟動來源清理", () => {
+test("中央圖片寫入後重讀，逐站驗收並保留來源", () => {
   const syncStart = operationsSource.indexOf("async function syncCompletedListingImagesToProduct");
   const syncEnd = operationsSource.indexOf("function normalizeProductShopeeAttributes", syncStart);
   const sync = operationsSource.slice(syncStart, syncEnd);
   const persist = sync.indexOf("await productRef.set");
-  const reload = sync.indexOf("await productRef.get");
+  const reload = sync.indexOf("await productRef.get", persist);
   const verify = sync.indexOf("重新讀取不一致");
-  const retain = sync.indexOf("blocked-until-all-central-variant-platform-references-verified");
+  const retain = sync.indexOf("sourceImageRetentionPolicy:productListingRetentionPolicy()");
   assert.ok(persist >= 0 && reload > persist && verify > reload && retain > verify);
-  assert.match(sync, /sourceBinaryCleanupRequired:true/);
-  assert.match(sync, /cleanupWorkerRequired:true/);
-  assert.match(sync, /eligibleForDeletion:false/);
+  assert.match(operationsSource, /sourceBinaryCleanupRequired:false/);
+  assert.match(operationsSource, /cleanupWorkerRequired:false/);
+  assert.match(operationsSource, /eligibleForDeletion:false/);
   assert.doesNotMatch(sync, /\.delete\(|deleteObject|referenceImageUrls:\[\]/);
 
   const promptStart = operationsSource.indexOf("function productListingCodexHandoffPrompt");
   const promptEnd = operationsSource.indexOf("function productListingCodexThreadUrl", promptStart);
   const prompt = operationsSource.slice(promptStart, promptEnd);
-  assert.match(prompt, /圖片角色、來源譜系與平台圖片計畫只在進站前完整驗證一次/);
-  assert.match(prompt, /送出後不再逐張蒐集平台 CDN 網址/);
-  assert.match(prompt, /只有平台明確回報圖片錯誤/);
+  assert.match(prompt, /productListingVerificationInstructions\(\)/);
+  assert.match(operationsSource, /送出後重開後台與買家頁逐款切換/);
+  assert.match(operationsSource, /verifyProductListingStage.*buyer-page/);
   assert.match(operationsSource, /snapshot\.executionPolicy\.sourceBinaryCleanupRequired=false/);
   assert.match(operationsSource, /snapshot\.executionPolicy\.cleanupWorkerRequired=false/);
   assert.match(operationsSource, /snapshot\.executionPolicy\.retainSourceBinaries=true/);

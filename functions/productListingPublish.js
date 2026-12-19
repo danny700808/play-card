@@ -21,6 +21,12 @@ const PLATFORM_QUEUE_COLLECTION = 'opsProductListingQueue';
 const LISTING_WORKFLOW_ID = 'youzi-four-channel-listing-v3';
 const LISTING_JOB_SCHEMA_VERSION = 6;
 const LISTING_AUTOMATION_POLICY_VERSION = 41;
+const R8_EXECUTION_REVISION = 'youzi-v3-execution-2026-12-19-r8';
+// Keep the exact previous immutable policy resumable without granting a blanket version exemption.
+const R7_POLICY_FINGERPRINT = 'f33b740a6e65dd1c9a9462d4b266c73d989b56ab5a7e90acba42ce59599209ca';
+function usesR8(snapshot) {
+  return snapshot?.executionRevision === R8_EXECUTION_REVISION;
+}
 const EASYSTORE_SEO_TITLE_RECOMMENDED_MAX_CHARS = 70;
 const EASYSTORE_SEO_DESCRIPTION_RECOMMENDED_MAX_CHARS = 155;
 const EASYSTORE_SEO_DESCRIPTION_LEGACY_HELP_MAX_CHARS = 255;
@@ -87,7 +93,7 @@ const ADMIN_EMAILS = new Set(['danny700808@gmail.com']);
 const SHOPEE_AUTOFILL_SCHEMA_VERSION = 8;
 const PLATFORM_QUEUE_PENDING_STATUSES = new Set(['awaiting-store-agent', 'processing']);
 const PLATFORM_QUEUE_COMPLETED_STATUSES = new Set(['completed', 'created', 'updated', 'published', 'success']);
-const PLATFORM_QUEUE_RECEIPT_STATUSES = new Set([...PLATFORM_QUEUE_COMPLETED_STATUSES, 'submitted-to-platform-review', 'under-review']);
+const PLATFORM_QUEUE_RECEIPT_STATUSES = new Set([...PLATFORM_QUEUE_COMPLETED_STATUSES, 'submitted-to-platform-review', 'under-review', 'pending-review']);
 const LISTING_IMAGE_ROLES = new Set(['cleanMain', 'brandedHero', 'storefrontPortrait', 'localizedDetail', 'specification', 'variantRepresentative']);
 const LISTING_INTENTS = new Set(['create-single', 'create-group', 'merge-existing', 'add-variant', 'update-existing']);
 const SHOP_ASSET_BASE_URL = clean(process.env.YOUZI_HOSTING_URL || 'https://danny700808.github.io/play-card').replace(/\/$/, '');
@@ -609,7 +615,8 @@ function hsinchuSizeBand(totalCm) {
   return 'S210';
 }
 
-function listingAutomationPolicy() {
+function listingAutomationPolicy(revision = '') {
+  const r8 = revision === R8_EXECUTION_REVISION;
   return {
     executionRevision: listingExecutionPolicy.version,
     latestExecutionInstructions: listingExecutionPolicy.instructions,
@@ -635,9 +642,9 @@ function listingAutomationPolicy() {
       reuseExistingDraft: true,
       neverCreateNewOnRetry: true,
       stopOnMultipleMatches: true,
-      skipPreSubmitCatalogSearchWhenNoPlatformId: true,
-      treatHandoffSkuAsNewWhenNoPlatformId: true,
-      exactLookupOnlyForUncertainSubmitRecovery: true
+      skipPreSubmitCatalogSearchWhenNoPlatformId: !r8,
+      treatHandoffSkuAsNewWhenNoPlatformId: !r8,
+      exactLookupOnlyForUncertainSubmitRecovery: !r8
     },
     retry: {
       retryTransientFailureUntilVerified: true,
@@ -662,12 +669,12 @@ function listingAutomationPolicy() {
         'listing-id', 'exact-sku', 'price', 'stock', 'status', 'one-official-list-match',
         'complete-variant-sku-set', 'variant-name', 'variant-price', 'variant-stock', 'variant-image'
       ],
-      intentionallySkippedAfterSubmit: [
-        'duplicate-platform-list-and-official-catalog-check', 'reopen-saved-draft'
-      ],
+      intentionallySkippedAfterSubmit: r8 ? [] : ['duplicate-platform-list-and-official-catalog-check', 'reopen-saved-draft'],
+      buyerPageReceiptRequired: r8,
       imageReceiptContract: {
         verifiedOnceBeforePlatformNavigation: true,
         postSubmitImageUrlCollectionRequired: false,
+        verifySavedGalleryDescriptionAndVariantsOnBuyerPage: r8,
         platformErrorTriggersTargetedImageCheck: true,
         groupedAndAddVariantRequireEveryVariantImage: true
       },
@@ -848,7 +855,7 @@ function listingAutomationPolicy() {
         reviewMayPauseSales: true,
         pendingReviewIsNotActiveListing: true
       },
-      verification: 'single-final-check-after-submit'
+      verification: r8 ? 'official-list-and-buyer-page-readback' : 'single-final-check-after-submit'
     },
     momoPublishRecovery: {
       failureSignatures: [
@@ -1309,6 +1316,12 @@ function summarizePlatformsForStorage(platforms) {
   return summary;
 }
 
+function isReviewStatus(value) {
+  const status = clean(value).toLowerCase().replace(/[ _]+/g, '-');
+  return ['under-review', 'in-review', 'pending-review', 'submitted-to-platform-review', 'in-approval',
+    'approval-requested', 'approval-req', 'approval-pending', 'waiting-for-approval', '待審', '待審核', '審核中', '已送審'].includes(status);
+}
+
 function platformListingStatusFromPublish(previous, platforms, stages) {
   const current = previous && typeof previous === 'object' ? previous : {};
   const stageRows = stages && typeof stages === 'object' ? stages : {};
@@ -1326,7 +1339,7 @@ function platformListingStatusFromPublish(previous, platforms, stages) {
     const receiptStatus = clean(receipt.status).toLowerCase();
     const rawStatus = clean(raw.status).toLowerCase();
     const stageVerified = clean(stage.status).toLowerCase() === 'verified';
-    const pendingReview = platform === 'coupang' && [receiptStatus, rawStatus].some((value) => ['under-review', 'submitted-to-platform-review', 'pending-review', '審核中'].includes(value));
+    const pendingReview = [receiptStatus, rawStatus].some(isReviewStatus);
     const successSubmitted = ['created', 'updated', 'completed', 'already-completed'].includes(rawStatus);
     const preservedLiveStatus = ['active', 'mapped', 'inactive'].includes(clean(old.status)) ? clean(old.status) : '';
     const resolvedStatus = pendingReview
@@ -1341,7 +1354,7 @@ function platformListingStatusFromPublish(previous, platforms, stages) {
       ...old,
       status: resolvedStatus,
       listingId: clean(receipt.listingId || raw.productId || raw.listingId || old.listingId),
-      note: clean(pendingReview ? '正式清單確認審核中，本次送審完成；不安排回查，後續由獨立狀態檢測更新。' : stageVerified && successSubmitted ? '正式商品已核對完成。' : raw.message).slice(0, 800),
+      note: clean(pendingReview ? '已送審，不安排回查排程。待正式清單與買家頁確認，請勿重送。' : stageVerified && successSubmitted ? '正式商品已核對完成。' : raw.message).slice(0, 800),
       lastCheckedAt: checkedAt,
       lastCheckedBy: stageVerified ? '商品上架正式清單核對' : (old.lastCheckedBy || ''),
       lastAttemptedAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -1838,6 +1851,7 @@ function finalizedRoleRowsForCase(productId, frozenCase, currentCase) {
     });
     readyRows.push({
       productId: clean(productId), sourceImageUrl, url, roles,
+      internalIdentificationImageUrl: cleanRepresentativeRoleRow(row) ? safeHttpUrl(row.internalIdentificationImageUrl) : '',
       sourceOrder: Math.max(0, Number(row && row.sourceOrder) || frozenSources.indexOf(sourceImageUrl) + 1),
       assetFlags: listingImageAssetFlags(row),
       templateContract: listingImageTemplateMetadata(row),
@@ -1871,6 +1885,27 @@ function finalizedRoleRowsForCase(productId, frozenCase, currentCase) {
     }
   });
   return readyRows;
+}
+
+// A pair of full, same-SKU sources may share one vertically combined detail output.
+function completeDescriptionImages(plan, hero, physical) {
+  const result = [hero];
+  for (const item of plan.imageReferenceCases) {
+    const ownRows = plan.roleAssignments.filter((row) => row.productId === item.productId);
+    for (const source of item.sourceImageUrls) {
+      const rows = ownRows.filter((row) => row.sourceImageUrl === source);
+      const details = rows.filter((row) => row.roles.some((role) => ['localizedDetail', 'specification'].includes(role)));
+      const chosen = details.length ? details
+        : rows.filter((row) => cleanRepresentativeRoleRow(row) || row.roles.includes('variantRepresentative'));
+      if (!chosen.length && !(item.excludedSources || []).some((row) => row.sourceImageUrl === source)) {
+        throw new Error(item.sku + ' 有來源尚未對應至完成圖或排除理由。');
+      }
+      chosen.forEach((row) => result.push(row.url));
+    }
+  }
+  const urls = normalizeUrls([...result, ...physical, ...plan.imageReferenceCases.flatMap((item) => item.physicalImageUrls || [])], Infinity);
+  if (urls.length > 10) throw new Error('介紹圖超出可用格數，請將同款兩張完整圖片上下合併，保留比例和兩筆來源對應，勿截斷實拍或規格圖。');
+  return urls;
 }
 
 function buildFinalPlatformImagePlan(caseRows) {
@@ -1979,7 +2014,7 @@ function frozenInputSnapshotFingerprint(snapshot) {
 }
 
 function finalizePreparedMediaSnapshot(frozenInputSnapshot, currentCasesById) {
-  const frozen = frozenInputSnapshot && typeof frozenInputSnapshot === 'object' ? frozenInputSnapshot : {};
+  const frozen = require('./listingSourceMedia').resolveSourceMediaSnapshot(frozenInputSnapshot || {}, currentCasesById);
   if (clean(frozen.workflowVersion) !== LISTING_WORKFLOW_ID) throw new Error('只能從 v3 凍結輸入快照建立完成圖快照。');
   if (clean(frozen.imageStandardVersion) !== BRAND_IMAGE_STANDARD_VERSION) {
     throw new Error('這筆凍結輸入是舊版 V3 圖片規格；請回營運中心重新建立目前 V3 快照。');
@@ -1993,13 +2028,26 @@ function finalizePreparedMediaSnapshot(frozenInputSnapshot, currentCasesById) {
     const productId = clean(frozenCase && frozenCase.productId);
     const currentCase = currentMap.get(productId);
     if (!productId || !currentCase) throw new Error(`${productId || '未知商品'}無法重讀最新案件。`);
+    if (frozenCase.sku && currentCase.productSku && normalizeSku(currentCase.productSku) !== normalizeSku(frozenCase.sku)) {
+      throw new Error(productId + ' 的商品編號已異動，請重新比對分圖清單。');
+    }
+    if (usesR8(frozen) && frozenCase.sourceImageUrls?.length > 20) {
+      throw new Error(productId + ' 的原圖超過單案容量，請保留原圖及對照另行分批。');
+    }
     const roleRows = finalizedRoleRowsForCase(productId, frozenCase, currentCase);
+    if (roleRows.some((row) => row.internalIdentificationImageUrl && allFrozenSourceUrls.has(row.internalIdentificationImageUrl))) {
+      throw new Error(productId + ' 的內部辨識圖仍是來源原圖。');
+    }
     if (roleRows.some((row) => allFrozenSourceUrls.has(row.url))) {
       throw new Error(`${productId}的完成圖仍是本組其他商品的凍結來源原圖。`);
     }
     const representativeSourceImageUrl = safeHttpUrl(frozenCase && frozenCase.representativeSourceImageUrl);
     const representativeRow = representativeSourceImageUrl
       ? roleRows.find((row) => row.sourceImageUrl === representativeSourceImageUrl && cleanRepresentativeRoleRow(row)) : null;
+    if (usesR8(frozen) && ((representativeSourceImageUrl && !representativeRow)
+      || (!representativeSourceImageUrl && frozen.sourceMediaPlan))) {
+      throw new Error(productId + ' 的指定代表圖缺少同一來源的乾淨完成圖。');
+    }
     const frozenPreparedCase = frozenCase && frozenCase.preparedCase && typeof frozenCase.preparedCase === 'object'
       ? frozenCase.preparedCase : {};
     const physicalOriginalImageUrls = normalizeUrls(
@@ -2013,6 +2061,10 @@ function finalizePreparedMediaSnapshot(frozenInputSnapshot, currentCasesById) {
       && !physicalOriginalImageUrls.includes(mappedOutput)
       && mappedOriginals.every((url) => physicalOriginalImageUrls.includes(url))
       && normalizeUrls(currentCase.physicalImageUrls, 20).includes(mappedOutput);
+    if (usesR8(frozen) && physicalOriginalImageUrls.length
+      && (!verifiedPhysicalDerivative || !sameOrderedStrings(mappedOriginals, physicalOriginalImageUrls))) {
+      throw new Error(productId + ' 的實拍成品尚未對應全部原照及原順序。');
+    }
     const physicalImageUrls = verifiedPhysicalDerivative ? [mappedOutput] : normalizeUrls(
       Array.isArray(frozenPreparedCase.physicalImageUrls) ? frozenPreparedCase.physicalImageUrls : currentCase.physicalImageUrls,
       20
@@ -2025,9 +2077,14 @@ function finalizePreparedMediaSnapshot(frozenInputSnapshot, currentCasesById) {
       representativeSourceImageUrl,
       representativeCompletedImageUrl: representativeRow ? representativeRow.url : '',
       roleRows,
+      excludedSources: (currentCase.sourceImageReview || []).filter((row) => row?.status === 'excluded'
+        && row.reviewed === true && frozenCase.sourceImageUrls.includes(row.sourceImageUrl)
+        && !roleRows.some((role) => role.sourceImageUrl === row.sourceImageUrl))
+        .map(({ sourceImageUrl, reasonCode, reason }) => ({ sourceImageUrl, reasonCode, reason })),
       preparedCase: {
         imageRoleAssignments: roleRows.map((row) => ({
           sourceImageUrl: row.sourceImageUrl, url: row.url, roles: row.roles.slice(), assetFlags: { ...row.assetFlags },
+          internalIdentificationImageUrl: row.internalIdentificationImageUrl,
           templateContract: row.templateContract && row.templateContract.version ? { ...row.templateContract } : null,
           creativeStyleAssignment: row.creativeStyleAssignment ? { ...row.creativeStyleAssignment } : null,
           brandRenderProof: row.brandRenderProof ? { ...row.brandRenderProof } : null,
@@ -2037,8 +2094,10 @@ function finalizePreparedMediaSnapshot(frozenInputSnapshot, currentCasesById) {
         physicalOriginalImageUrls,
         physicalImagePolicy: {
           preserveOriginal: true,
-          customerFacingDerivative: 'label-only',
-          labelText: '實體圖',
+          customerFacingDerivative: 'watermark-only',
+          combineAllOriginalsInOrder: true,
+          watermarkOpacity: 0.13,
+          labelText: '柚子樂器｜實體圖',
           aiEditingForbidden: true,
           placement: 'description-only-after-completed-images-before-fixed-notices-and-final-promos',
           neverUseAsMainImage: true
@@ -2053,7 +2112,9 @@ function finalizePreparedMediaSnapshot(frozenInputSnapshot, currentCasesById) {
     imageStandardVersion: BRAND_IMAGE_STANDARD_VERSION,
     snapshotId: `${clean(frozen.snapshotId) || clean(frozen.productId)}-final`,
     inputSnapshotId: clean(frozen.snapshotId),
-    inputSnapshotFingerprint: frozenInputSnapshotFingerprint(frozen),
+    inputSnapshotFingerprint: frozenInputSnapshotFingerprint(frozenInputSnapshot),
+    executionRevision: clean(frozen.executionRevision),
+    sourceMediaAllocation: frozen.sourceMediaPlan ? currentMap.get(frozen.productId).sourceMediaAllocation : null,
     finalizedFromFrozenInput: true,
     cases,
     platformImagePlan: buildFinalPlatformImagePlan(cases)
@@ -2096,6 +2157,7 @@ function preparedPlatformImagePlan(listingCase, finalizedMediaSnapshot = null) {
       if (!url || !sourceImageUrl || url === sourceImageUrl || !roles.length) return;
       roleRows.push({
         productId: clean(item && item.productId), sourceImageUrl, url, roles,
+        internalIdentificationImageUrl: cleanRepresentativeRoleRow(row) ? safeHttpUrl(row.internalIdentificationImageUrl) : '',
         assetFlags: listingImageAssetFlags(row),
         templateContract: listingImageTemplateMetadata(row),
         assetFlagsDeclared: Boolean(row && row.assetFlags && typeof row.assetFlags === 'object'
@@ -2184,10 +2246,14 @@ function preparedPlatformImagePlan(listingCase, finalizedMediaSnapshot = null) {
     inputSnapshotId: clean(prepared.inputSnapshotId),
     inputSnapshotFingerprint: clean(prepared.inputSnapshotFingerprint),
     roleAssignments: roleRows,
+    sourceMediaAllocation: prepared.sourceMediaAllocation || null,
     imageReferenceCases: (Array.isArray(prepared.cases) ? prepared.cases : []).map((item) => ({
       productId: clean(item && item.productId),
       sku: clean(item && item.sku),
       sourceImageUrls: normalizeUrls(item && item.sourceImageUrls, 20),
+      excludedSources: item?.excludedSources || [],
+      physicalOriginalImageUrls: normalizeUrls(item?.preparedCase?.physicalOriginalImageUrls, 20),
+      physicalImageUrls: normalizeUrls(item?.preparedCase?.physicalImageUrls, 20),
       representativeSourceImageUrl: safeHttpUrl(item && item.representativeSourceImageUrl),
       representativeCompletedImageUrl: safeHttpUrl(item && item.representativeCompletedImageUrl),
       sourceImageRetention: item && item.preparedCase && item.preparedCase.sourceImageRetention && typeof item.preparedCase.sourceImageRetention === 'object'
@@ -2287,7 +2353,7 @@ function buildListingDecisionContract(snapshot) {
     deterministicSteps: [
       'freeze-case-input', 'validate-completed-image-lineage', 'sync-central-clean-images',
       'prepare-platform-field-plan-once', 'run-momo-coupang-easystore-roots',
-      'run-shopee-after-easystore', 'verify-each-platform-once', 'cleanup-source-binaries-after-all-verification'
+      'run-shopee-after-easystore', 'verify-each-platform-once', 'retain-originals-and-archive-replaced-assets'
     ],
     automaticFields: {
       priceFallbackOrder: ['platform-price', 'shared-online-price', 'online-price', 'store-price'],
@@ -2327,7 +2393,7 @@ function buildListingDecisionContract(snapshot) {
       coupangContentType: 'HTML',
       coupangContentDetailType: 'TEXT',
       coupangContentDetailMustRemainNonEmpty: true,
-      physicalImageTransform: 'label-only-with-original-retained',
+      physicalImageTransform: 'physical-collage-watermark-v2-20261030',
       physicalImagePlacement: 'description-only-after-completed-images-before-fixed-notices-and-final-promos',
       galleryLastImage: STORE_PROMO_IMAGE_URL,
       descriptionLayoutVersion: DESCRIPTION_LAYOUT_VERSION,
@@ -2370,7 +2436,7 @@ function buildListingDecisionContract(snapshot) {
         textReplacementMethod: 'ocr-recognize-erase-original-text-and-retype-with-real-traditional-chinese-font',
         handDrawnOrPaintedGlyphsForbidden: true,
         preserveOriginalTypographyCharacterWhenPossible: true,
-        blurryTinyOrIncompleteSourceAction: 'find-clearer-complete-source-or-skip',
+        blurryTinyOrIncompleteSourceAction: usesR8(snapshot) ? 'find-clearer-source-or-record-reviewed-exclusion' : 'find-clearer-complete-source-or-skip',
         blurrySourceUpscalingForbidden: true,
         newMarketingCopyForbidden: true,
         unchangedWhenNoSimplifiedTextOrForbiddenMarks: true,
@@ -3253,6 +3319,7 @@ function buildListingSnapshot(productId, product, listingCase, variantParentProd
   if (variantGroupEnabled && variantGroupVariants.length) {
     variantGroupPrimaryImageUrl = safeHttpUrl(variantGroupVariants[0].imageUrl);
   }
+  const executionRevision = clean(finalizedMediaSnapshot?.executionRevision || listingCase.codexHandoff?.preflightSnapshot?.executionRevision);
   const platformImagePlan = preparedPlatformImagePlan(listingCase, finalizedMediaSnapshot);
   const easyStoreImageSource = platformImagePlan.easyStore.ready
     ? platformImagePlan.easyStore.imageUrls
@@ -3276,11 +3343,9 @@ function buildListingSnapshot(productId, product, listingCase, variantParentProd
   ) || safeHttpUrl(
     platformImagePlan.easyStore && platformImagePlan.easyStore.imageUrls && platformImagePlan.easyStore.imageUrls[0]
   ) || safeHttpUrl(normalDescriptionImageUrls[0]);
-  const descriptionImageUrls = normalizeUrls([
-    descriptionHeroImageUrl,
-    ...normalDescriptionImageUrls.filter((url) => url !== descriptionHeroImageUrl),
-    ...physicalImageUrls
-  ], 10);
+  const descriptionImageUrls = executionRevision === R8_EXECUTION_REVISION
+    ? completeDescriptionImages(platformImagePlan, descriptionHeroImageUrl, physicalImageUrls)
+    : normalizeUrls([descriptionHeroImageUrl, ...normalDescriptionImageUrls, ...physicalImageUrls], 10);
   const momoSpecialPromotionImageUrl = platformImagePlan.momo.promotionImageReady
     ? platformImagePlan.momo.promotionImageUrl : '';
   const descriptionHtml = appendShopDescriptionImages(productDescriptionToSafeHtml(description), descriptionImageUrls);
@@ -3328,6 +3393,8 @@ function buildListingSnapshot(productId, product, listingCase, variantParentProd
     physicalImagePolicy: {
       preserveOriginal: true,
       customerFacingDerivative: 'watermark-only',
+      combineAllOriginalsInOrder: true,
+      watermarkOpacity: 0.13,
       labelText: '柚子樂器｜實體圖',
       aiEditingForbidden: true,
       placement: 'description-only-after-completed-images-before-fixed-notices-and-final-promos',
@@ -3336,7 +3403,14 @@ function buildListingSnapshot(productId, product, listingCase, variantParentProd
       storedCount: physicalImageUrls.length
     },
     existingPlatformListingIds,
-    productVideos: [...(product.productVideos || []), ...(listingCase.productVideos || [])]
+    productVideos: [
+      ...(product.productVideos || []), ...(listingCase.productVideos || []),
+      ...(executionRevision === R8_EXECUTION_REVISION ? variantGroupVariants.filter((row) => row.productId !== productId).flatMap((row) => {
+        const child = variantGroupContextEntry(variantGroupContext, row.productId);
+        return [...(child.product?.productVideos || []), ...(child.listingCase?.productVideos || [])]
+          .filter(Boolean).map((video) => ({ ...video, sourceSku: row.sku, sourceProductId: row.productId }));
+      }) : [])
+    ]
       .filter((row, index, rows) => row && (row.originalUrl || row.url)
         && rows.findIndex((other) => other && (other.originalUrl || other.url) === (row.originalUrl || row.url)) === index),
     platformImagePlan,
@@ -3358,7 +3432,9 @@ function buildListingSnapshot(productId, product, listingCase, variantParentProd
     packageHeightCm: numberOrNull(listingCase.packageHeightCm),
     packageWeightKg: numberOrNull(listingCase.packageWeightKg),
     shippingDecision: clean(listingCase.shippingDecision),
-    automationPolicy: listingAutomationPolicy(),
+    executionRevision,
+    videoAction: clean(listingCase.videoAction),
+    automationPolicy: listingAutomationPolicy(executionRevision),
     contentPolicy: {
       standardVersion: RICH_CONTENT_STANDARD_VERSION,
       titleOrder: ['brand', 'model', 'product-type', 'important-spec-or-material'],
@@ -3827,6 +3903,7 @@ function platformQueueFingerprint(platform, snapshot) {
     productId: snapshot.productId,
     sku: snapshot.sku,
     workflowPurpose: snapshot.workflowPurpose,
+    ...(usesR8(snapshot) ? { videoAction: snapshot.videoAction, productVideos: snapshot.productVideos } : {}),
     listingIntent: snapshot.listingIntent,
     listingIntentPolicy: snapshot.listingIntentPolicy,
     listingChangeInstructions: snapshot.listingChangeInstructions,
@@ -4184,13 +4261,37 @@ async function recoverEasyStoreCreateBySku(snapshot, token) {
   return null;
 }
 
-async function updateEasyStoreParentContent(snapshot, productId, token) {
+function easyStoreBodyWithRetainedVideos(snapshot, existing) {
+  const next = clean(snapshot.bodyHtml);
+  if (!usesR8(snapshot) || (snapshot.videoAction && snapshot.videoAction !== 'preserve')) return next;
+  const original = existing?.body_html;
+  if (typeof original !== 'string') throw new Error('尚未讀得官網原商品介紹，為保留原影片已停止更新。');
+  const videos = original.match(/<iframe\b[^>]*>[\s\S]*?<\/iframe>|<video\b[^>]*>[\s\S]*?<\/video>|<a\b[^>]*href=["'][^"']*(?:youtube\.com|youtu\.be)[^"']*["'][^>]*>[\s\S]*?<\/a>/gi) || [];
+  const missing = [...new Set(videos.filter((block) => !next.includes(block)))];
+  const remaining = videos.reduce((text, block) => text.replace(block, ''), original);
+  if (/<(?:iframe|video|embed|object)\b|(?:youtube\.com|youtu\.be)\//i.test(remaining)
+    || missing.some((block) => /<script\b|\son\w+\s*=|javascript:/i.test(block))) {
+    throw new Error('官網原影片格式無法完整保留，請核對原商品影片與連結後續作。');
+  }
+  return missing.join('') + next;
+}
+
+function easyStoreExistingProductBody(snapshot, existing) {
+  const body = buildEasyStoreProductBody(snapshot, false).product;
+  const body_html = easyStoreBodyWithRetainedVideos(snapshot, existing);
+  if (usesR8(snapshot) && snapshot.workflowPurpose === DESCRIPTION_MEDIA_REFRESH_PURPOSE) {
+    return { product: { body_html, images: body.images } };
+  }
+  return { product: { ...body, body_html } };
+}
+
+async function updateEasyStoreParentContent(snapshot, productId, token, existing) {
   await easyStoreRequest(`/products/${encodeURIComponent(productId)}.json`, token, {
     method: 'PUT',
     body: {
       product: {
         description: clean(snapshot.description),
-        body_html: clean(snapshot.bodyHtml)
+        body_html: easyStoreBodyWithRetainedVideos(snapshot, existing)
       }
     }
   });
@@ -4213,7 +4314,7 @@ async function addEasyStoreVariant(snapshot, product, token) {
     await easyStoreRequest(`/products/${encodeURIComponent(productId)}/variants.json`, token, {
       method: 'PUT', body: { variants: [{ id: existingInParent.variantId, ...variantTemplate }] }
     });
-    await updateEasyStoreParentContent(snapshot, productId, token);
+    await updateEasyStoreParentContent(snapshot, productId, token, existingInParent.product);
     return { action: 'variant-updated', productId, variantIds: [existingInParent.variantId], parentContentMerged: true };
   }
 
@@ -4263,7 +4364,7 @@ async function addEasyStoreVariant(snapshot, product, token) {
       imageWarning = `；細項已建立，但圖片未能加入父商品：${clean(error && error.message).slice(0, 240)}`;
     }
   }
-  await updateEasyStoreParentContent(snapshot, productId, token);
+  await updateEasyStoreParentContent(snapshot, productId, token, beforeProduct);
   return { action: 'variant-created', productId, variantIds: [variantId], recoveredAfterUncertainResponse: Boolean(optionError), imageWarning, parentContentMerged: true };
 }
 
@@ -4460,8 +4561,12 @@ async function upsertEasyStoreProduct(snapshot, product, token) {
     }
   } else {
     await easyStoreRequest(`/products/${encodeURIComponent(productId)}.json`, token, {
-      method: 'PUT', body: buildEasyStoreProductBody(snapshot, false)
+      method: 'PUT', body: easyStoreExistingProductBody(snapshot, existing.product)
     });
+    if (usesR8(snapshot) && snapshot.workflowPurpose === DESCRIPTION_MEDIA_REFRESH_PURPOSE) {
+      if (grouped) await bindAndVerifyEasyStoreVariantImages(snapshot, productId, token, snapshot.variantGroupVariants);
+      return { action, productId, variantIds };
+    }
     if (grouped) {
       variantIds = await syncEasyStoreVariantGroup(snapshot, productId, token);
       return { action, productId, variantIds };
@@ -4798,7 +4903,7 @@ function overallPublishStatus(platforms) {
   const states = Object.values(platforms).map((row) => clean(row && row.status));
   if (states.some((status) => status === 'failed')) return 'partial-failed';
   if (states.some((status) => status === 'missing-fields')) return 'needs-input';
-  if (states.some((status) => ['awaiting-store-agent', 'waiting-easystore-sync', 'action-required', 'already-queued'].includes(status))) return 'submitted';
+  if (states.some((status) => isReviewStatus(status) || ['awaiting-store-agent', 'waiting-easystore-sync', 'action-required', 'already-queued', 'submitted'].includes(status))) return 'submitted';
   return states.length ? 'completed' : 'no-platform';
 }
 
@@ -4837,10 +4942,10 @@ function collectImageUrls(value, imageContext = false, result = [], visited = ne
 function frozenSourceImageUrls(snapshot) {
   const plan = snapshot && snapshot.platformImagePlan && typeof snapshot.platformImagePlan === 'object'
     ? snapshot.platformImagePlan : {};
-  const values = [];
+  const values = (plan.sourceMediaAllocation?.items || []).map((row) => row.sourceImageUrl);
   (Array.isArray(plan.roleAssignments) ? plan.roleAssignments : []).forEach((row) => values.push(row && row.sourceImageUrl));
   (Array.isArray(plan.imageReferenceCases) ? plan.imageReferenceCases : []).forEach((row) => {
-    values.push(row && row.representativeSourceImageUrl);
+    values.push(row && row.representativeSourceImageUrl, ...(row?.physicalOriginalImageUrls || []));
     (Array.isArray(row && row.sourceImageUrls) ? row.sourceImageUrls : []).forEach((url) => values.push(url));
   });
   return new Set(normalizeUrls(values, 1000));
@@ -4872,7 +4977,8 @@ function validatePlatformImageEvidence(stage, snapshot, verification) {
       appliedImageUrls,
       officialImageUrls,
       imageEvidenceComplete: false,
-      skippedAfterPreflight: true
+      skippedAfterPreflight: !usesR8(snapshot),
+      buyerPagePending: usesR8(snapshot)
     };
   }
   if (appliedImageUrls.some((url) => sourceUrls.has(url))) reasons.push('applied-image-evidence-contains-frozen-source');
@@ -4914,6 +5020,9 @@ function validatePlatformStageVerification(stage, snapshot, verification) {
   })) : [];
   if (!['easystore', 'shopee', 'coupang', 'momo'].includes(name)) reasons.push('unsupported-stage');
   if (!clean(observed.listingId || observed.productId)) reasons.push('missing-listing-id');
+  const mappedIds = snapshot?.existingPlatformListingIds?.[name === 'easystore' ? 'easyStore' : name];
+  if (usesR8(snapshot) && mappedIds?.length && (mappedIds.length !== 1
+    || clean(mappedIds[0]) !== clean(observed.listingId || observed.productId))) reasons.push('listing-id-mismatch');
   if (!expectedSku || observedSku !== expectedSku) reasons.push('sku-mismatch');
   if (!grouped && expectedPrice !== null && observedPrice !== expectedPrice) reasons.push('price-mismatch');
   if (!grouped && expectedStock !== null && observedStock !== expectedStock) reasons.push('stock-mismatch');
@@ -4939,11 +5048,15 @@ function validatePlatformStageVerification(stage, snapshot, verification) {
     const actual = observedByVariantSku.get(sku);
     if (!plannedImageUrl) reasons.push(`variant-image-plan-missing:${sku}`);
     if (!actual) {
-      if (addVariant) reasons.push(`variant-sku-missing:${sku}`);
+      reasons.push(`variant-sku-missing:${sku}`);
       return;
     }
     if (!actual.imageUrl) reasons.push(`variant-image-missing:${sku}`);
     else if (sourceUrls.has(actual.imageUrl)) reasons.push(`variant-image-frozen-source:${sku}`);
+    else if (actual.imageUrl !== plannedImageUrl
+      && expectedVariantImages.some((other) => safeHttpUrl(other.imageUrl) === actual.imageUrl)) {
+      reasons.push(`variant-image-sku-mismatch:${sku}`);
+    }
   });
   if (name === 'shopee' && snapshot && snapshot.shopeeAdvancedDescription) {
     const advancedEvidence = observed.advancedDescriptionEvidence && typeof observed.advancedDescriptionEvidence === 'object'
@@ -4971,7 +5084,7 @@ function validatePlatformStageVerification(stage, snapshot, verification) {
   }
   const observedStatus = clean(observed.status);
   if (!observedStatus) reasons.push('missing-status');
-  else if (['draft', 'unpublished', 'inactive', 'failed', 'rejected', 'error', '暫存', '草稿', '未上架', '未發布', '未發佈'].includes(observedStatus.toLowerCase())) reasons.push('not-submitted-or-published');
+  else if (['draft', 'queued', 'pending', 'processing', 'unpublished', 'inactive', 'failed', 'rejected', 'error', '暫存', '草稿', '未上架', '未發布', '未發佈'].includes(observedStatus.toLowerCase())) reasons.push('not-submitted-or-published');
   if (observed.platformListMatched !== true && observed.officialCatalogMatched !== true) reasons.push('no-official-list-match');
   const imageVerification = validatePlatformImageEvidence(name, snapshot || {}, observed);
   reasons.push(...imageVerification.reasons);
@@ -5130,6 +5243,7 @@ function validateQueuedStageReceipt(job, queueRecord) {
   if (!PLATFORM_QUEUE_RECEIPT_STATUSES.has(clean(record.status).toLowerCase())) reasons.push('queue-status-not-verified');
   const receipt = record.verificationReceipt && typeof record.verificationReceipt === 'object' ? record.verificationReceipt : {};
   if (clean(receipt.stage) && clean(receipt.stage).toLowerCase() !== stage) reasons.push('receipt-stage-mismatch');
+  if (isReviewStatus(record.status) && !isReviewStatus(receipt.status)) reasons.push('queue-still-under-review');
   const verification = validatePlatformStageVerification(stage, currentJob.preparedSnapshot || {}, receipt);
   reasons.push(...verification.reasons);
   return { verified: reasons.length === 0, reasons: Array.from(new Set(reasons)), stage, receipt: verification.receipt };
@@ -5142,6 +5256,9 @@ function preparedImageReferenceCases(snapshot) {
     productId: clean(row && row.productId),
     sku: clean(row && row.sku),
     sourceImageUrls: normalizeUrls(row && row.sourceImageUrls, 20),
+    excludedSources: row?.excludedSources || [],
+    physicalOriginalImageUrls: normalizeUrls(row?.physicalOriginalImageUrls, 20),
+    physicalImageUrls: normalizeUrls(row?.physicalImageUrls, 20),
     representativeSourceImageUrl: safeHttpUrl(row && row.representativeSourceImageUrl),
     representativeCompletedImageUrl: safeHttpUrl(row && row.representativeCompletedImageUrl)
   })).filter((row) => row.productId);
@@ -5159,53 +5276,97 @@ function centralCompletedImageUpdate(snapshot, productId, productRecord = {}) {
   const references = preparedImageReferenceCases(snapshot);
   const reference = references.find((row) => row.productId === clean(productId)) || {};
   const representativeUrl = safeHttpUrl(reference.representativeCompletedImageUrl);
-  const representativeRow = rows.find((row) => safeHttpUrl(row.url) === representativeUrl && cleanRepresentativeRoleRow(row));
-  const cleanRow = rows.find((row) => row.roles.includes('cleanMain') && cleanRepresentativeRoleRow(row))
-    || rows.find((row) => row.roles.includes('variantRepresentative') && cleanRepresentativeRoleRow(row));
-  const existingUrl = safeHttpUrl(productRecord && productRecord.imageUrl);
-  const imageUrl = representativeRow ? representativeRow.url : cleanRow ? cleanRow.url : completedUrls.includes(existingUrl) ? existingUrl : '';
-  if (!imageUrl) return {};
+  const matches = rows.filter((row) => cleanRepresentativeRoleRow(row)
+    && (!representativeUrl || safeHttpUrl(row.url) === representativeUrl)
+    && (!reference.representativeSourceImageUrl || row.sourceImageUrl === reference.representativeSourceImageUrl));
+  const cleanRow = matches.find((row) => row.roles.includes('variantRepresentative')) || matches[0];
+  if (!cleanRow) return {};
+  const cleanMainUrl = safeHttpUrl(cleanRow.url);
+  const internalIdentificationImageUrl = safeHttpUrl(cleanRow.internalIdentificationImageUrl);
+  const imageUrl = internalIdentificationImageUrl || cleanMainUrl;
+  const gallery = usesR8(snapshot) ? rows.filter((row) => !row.roles.some((role) =>
+    ['brandedHero', 'storefrontPortrait'].includes(role))).map((row) => row.url) : completedUrls;
+  const imageUrls = normalizeUrls([imageUrl, cleanMainUrl, ...gallery], 100);
+  // Keep the previous files available in the existing archive, never as visible variant photos.
+  const previous = ['archivedProductImageUrls', 'imageUrl', 'imageUrls', 'parentImageUrls', 'variantImageUrls']
+    .flatMap((key) => productRecord[key] || []);
   return {
-    imageUrl,
-    imageUrls: [imageUrl].concat(completedUrls.filter((url) => url !== imageUrl)),
+    imageUrl, imageUrls, cleanMainUrl, internalIdentificationImageUrl,
+    archivedProductImageUrls: normalizeUrls(previous, previous.length).filter((url) => !imageUrls.includes(url)),
     completedListingImageUrls: completedUrls
   };
 }
 
-function completedVariantRecords(productRecord, completedBySku, fallbackUpdate, frozenSources) {
-  const variants = Array.isArray(productRecord && productRecord.variants) ? productRecord.variants : null;
-  if (!variants) return null;
-  return variants.map((variant) => {
+function completedVariantRecords(productRecord, completedBySku) {
+  if (!Array.isArray(productRecord?.variants)) return null;
+  return productRecord.variants.map((variant) => {
     if (!variant || typeof variant !== 'object') return variant;
-    const matched = completedBySku.get(normalizeSku(variant.sku || variant.internalSku || variant.code));
-    const hasFrozenImage = collectImageUrls(variant, false).some((url) => frozenSources.has(url));
-    const update = matched || (hasFrozenImage ? fallbackUpdate : null);
-    if (!update || !safeHttpUrl(update.imageUrl)) return variant;
-    const next = { ...variant };
-    ['imageUrl', 'image', 'picture', 'photo', 'thumbnail'].forEach((key) => {
-      if (Object.prototype.hasOwnProperty.call(next, key) || matched || hasFrozenImage) next[key] = update.imageUrl;
+    const update = completedBySku.get(normalizeSku(variant.sku || variant.internalSku || variant.code));
+    // A shared source photo never establishes ownership. Leave unclassified siblings untouched.
+    if (!update?.imageUrl) return variant;
+    const next = { ...variant, imageUrl: update.imageUrl, imageUrls: update.imageUrls.slice() };
+    ['image', 'picture', 'photo', 'thumbnail'].forEach((key) => {
+      if (typeof next[key] === 'string') next[key] = update.imageUrl;
     });
-    ['imageUrls', 'images', 'photos', 'gallery'].forEach((key) => {
+    ['images', 'photos', 'gallery', 'parentImageUrls'].forEach((key) => {
       if (Array.isArray(next[key])) next[key] = update.imageUrls.slice();
     });
+    if (Array.isArray(next.variantImageUrls)) next.variantImageUrls = [update.imageUrl];
     return next;
   });
+}
+
+function activeProductImageUrls(record) {
+  // Source provenance, preserved originals and thumbnails of videos are not storefront image references.
+  const { archivedProductImageUrls, physicalOriginalImageUrls, productVideos, ...active } = record;
+  return collectImageUrls(active, false);
+}
+
+function sourceImageMappings(snapshot, reference, update) {
+  const rows = snapshot.platformImagePlan.roleAssignments || [];
+  return reference.sourceImageUrls.map((sourceImageUrl) => {
+    const matching = rows.filter((row) => row.productId === reference.productId && row.sourceImageUrl === sourceImageUrl);
+    const exclusion = reference.excludedSources.find((row) => row.sourceImageUrl === sourceImageUrl);
+    const urls = matching.map((row) => row.url);
+    return {
+      sourceImageUrl,
+      completedImageUrls: urls,
+      internalImageUrls: update.imageUrls.filter((url) => urls.includes(url)),
+      descriptionImageUrls: (snapshot.descriptionImageUrls || []).filter((url) => urls.includes(url)),
+      excludedReason: clean(exclusion?.reason)
+    };
+  });
+}
+
+function centralGalleryMatches(record, expected) {
+  return safeHttpUrl(record.imageUrl) === expected.imageUrl
+    && sameOrderedStrings(record.imageUrls, expected.imageUrls)
+    && sameOrderedStrings(record.parentImageUrls, expected.imageUrls)
+    && sameOrderedStrings(record.variantImageUrls, [expected.imageUrl])
+    && sameOrderedStrings(record.completedListingImageUrls, expected.completedListingImageUrls)
+    && !expected.imageUrls.some((url) => (record.archivedProductImageUrls || []).includes(url));
 }
 
 async function syncPreparedCentralImagesBeforePublish(db, snapshot, actor = '固定四通路流程 v3') {
   const references = preparedImageReferenceCases(snapshot);
   if (!references.length) throw new Error('完成圖快照沒有可回寫的中央商品。');
+  if (new Set(references.map((ref) => ref.productId)).size !== references.length
+    || new Set(references.map((ref) => normalizeSku(ref.sku)).filter(Boolean)).size !== references.length) {
+    throw new Error('每個細項必須對應唯一的中央商品與完整貨號。');
+  }
   const documents = await Promise.all(references.map(async (reference) => {
     const productRef = db.collection(PRODUCT_COLLECTION).doc(reference.productId);
     const caseRef = db.collection(LISTING_CASE_COLLECTION).doc(reference.productId);
     const productSnap = await productRef.get();
     if (!productSnap.exists) throw new Error(`${reference.sku || reference.productId}的中央商品已不存在。`);
     const productRecord = productSnap.data() || {};
+    const sku = normalizeSku(productRecord.internalSku || productRecord.sku);
+    if (sku !== normalizeSku(reference.sku)) throw new Error(reference.sku + ' 的中央貨號不一致，尚未寫入圖片。');
     const update = centralCompletedImageUpdate(snapshot, reference.productId, productRecord);
     if (!safeHttpUrl(update.imageUrl) || !normalizeUrls(update.imageUrls, 100).length) {
       throw new Error(`${reference.sku || reference.productId}缺少可回寫的 cleanMain／variantRepresentative 完成圖。`);
     }
-    return { reference, productRef, caseRef, productRecord, update };
+    return { reference, productRef, caseRef, productRecord, update, updateTime: productSnap.updateTime };
   }));
   const frozenSources = frozenSourceImageUrls(snapshot);
   const completedBySku = new Map(documents.map((row) => [normalizeSku(row.reference.sku), row.update]).filter((row) => row[0]));
@@ -5213,12 +5374,14 @@ async function syncPreparedCentralImagesBeforePublish(db, snapshot, actor = '固
   documents.forEach((row) => {
     const imageUrls = normalizeUrls(row.update.imageUrls, 100);
     if (imageUrls.some((url) => frozenSources.has(url))) throw new Error(`${row.reference.sku || row.reference.productId}的中央商品完成圖仍包含來源原圖。`);
-    const variants = completedVariantRecords(row.productRecord, completedBySku, row.update, frozenSources);
+    const variants = completedVariantRecords(row.productRecord, completedBySku);
     const productUpdate = {
       imageUrl: row.update.imageUrl,
       imageUrls,
-      parentImageUrls: [],
-      variantImageUrls: [],
+      parentImageUrls: imageUrls,
+      variantImageUrls: [row.update.imageUrl],
+      internalIdentificationImageUrl: row.update.internalIdentificationImageUrl,
+      archivedProductImageUrls: row.update.archivedProductImageUrls,
       completedListingImageUrls: normalizeUrls(row.update.completedListingImageUrls || imageUrls, 100),
       imageSource: 'localized-clean-main',
       completedListingImagesUpdatedAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -5226,13 +5389,20 @@ async function syncPreparedCentralImagesBeforePublish(db, snapshot, actor = '固
       updatedBy: actor
     };
     if (variants) productUpdate.variants = variants;
-    batch.set(row.productRef, productUpdate, { merge: true });
+    if (activeProductImageUrls({ ...row.productRecord, ...productUpdate }).some((url) => frozenSources.has(url))) {
+      throw new Error(row.reference.sku + ' 尚有未分配的來源圖，請按完整貨號核對。');
+    }
+    // Reject concurrent stock/price edits instead of overwriting a stale variants array.
+    if (row.updateTime) batch.update(row.productRef, productUpdate, { lastUpdateTime: row.updateTime });
+    else batch.set(row.productRef, productUpdate, { merge: true });
     batch.set(row.caseRef, {
       centralImageReferenceVerification: {
-        status: 'verified', cleanMainUrl: row.update.imageUrl, imageUrls,
+        status: 'pending-readback', cleanMainUrl: row.update.cleanMainUrl, imageUrls,
+        sourceImageMappings: sourceImageMappings(snapshot, row.reference, row.update),
+        internalIdentificationImageUrl: row.update.internalIdentificationImageUrl,
         representativeSourceImageUrl: row.reference.representativeSourceImageUrl || '',
         representativeCompletedImageUrl: row.reference.representativeCompletedImageUrl || '',
-        verifiedAt: admin.firestore.FieldValue.serverTimestamp()
+        verifiedAt: null
       },
       sourceImageRetentionPolicy: {
         mode: 'retain-source-binaries-fast-validation', sourceBinaryCleanupRequired: false,
@@ -5248,17 +5418,83 @@ async function syncPreparedCentralImagesBeforePublish(db, snapshot, actor = '固
     const caseRecord = caseSnap.exists ? caseSnap.data() || {} : {};
     const central = caseRecord.centralImageReferenceVerification && typeof caseRecord.centralImageReferenceVerification === 'object'
       ? caseRecord.centralImageReferenceVerification : {};
-    const productImages = collectImageUrls(productRecord, false);
-    if (safeHttpUrl(productRecord.imageUrl) !== safeHttpUrl(row.update.imageUrl)
-      || !productImages.includes(safeHttpUrl(row.update.imageUrl))
-      || productImages.some((url) => frozenSources.has(url))
-      || clean(central.status).toLowerCase() !== 'verified'
-      || safeHttpUrl(central.cleanMainUrl) !== safeHttpUrl(row.update.imageUrl)) {
+    const mismatchedVariant = (Array.isArray(productRecord.variants) ? productRecord.variants : []).some((variant) => {
+      const expected = completedBySku.get(normalizeSku(variant?.sku || variant?.internalSku || variant?.code));
+      return expected && (safeHttpUrl(variant.imageUrl) !== expected.imageUrl || !sameOrderedStrings(variant.imageUrls, expected.imageUrls));
+    });
+    if (!centralGalleryMatches(productRecord, row.update) || mismatchedVariant
+      || normalizeSku(productRecord.internalSku || productRecord.sku) !== normalizeSku(row.reference.sku)
+      || activeProductImageUrls(productRecord).some((url) => frozenSources.has(url))
+      || clean(central.status).toLowerCase() !== 'pending-readback'
+      || listingSnapshotFingerprint(central.sourceImageMappings) !== listingSnapshotFingerprint(sourceImageMappings(snapshot, row.reference, row.update))
+      || !sameOrderedStrings(central.imageUrls, row.update.imageUrls)
+      || safeHttpUrl(central.cleanMainUrl) !== row.update.cleanMainUrl) {
       throw new Error(`${row.reference.sku || row.reference.productId}的繁體完成圖回寫後重讀不一致，尚未操作任何平台。`);
     }
     return { productId: row.reference.productId, sku: row.reference.sku, imageUrl: row.update.imageUrl, imageUrls: normalizeUrls(row.update.imageUrls, 100) };
   }));
+  const confirmed = db.batch();
+  documents.forEach((row) => confirmed.set(row.caseRef, {
+    centralImageReferenceVerification: { status: 'verified', verifiedAt: admin.firestore.FieldValue.serverTimestamp() }
+  }, { merge: true }));
+  await confirmed.commit();
   return { verified: true, products: verified };
+}
+
+// A seller's submission receipt cannot attest to how the buyer's page renders.
+function buyerPageProblems(snapshot, platform, state, evidence = state?.buyerPageEvidence) {
+  const reasons = [];
+  const receipt = state?.receipt || {};
+  if (!listingStageSelected(snapshot, platform)) reasons.push('unselected-stage');
+  if (state?.status !== 'verified' || isReviewStatus(receipt.status)) reasons.push('official-list-not-live');
+  if (!evidence || typeof evidence !== 'object') return [...reasons, 'buyer-page-pending'];
+  if (!clean(receipt.listingId) || clean(receipt.listingId) !== clean(evidence.listingId)) reasons.push('buyer-page-listing-id-mismatch');
+  if (!safeHttpUrl(evidence.url)) reasons.push('buyer-page-url-missing');
+  const expected = new Set([normalizeSku(snapshot.sku),
+    ...preparedImageReferenceCases(snapshot).map((row) => normalizeSku(row.sku)),
+    ...(snapshot.variantGroupVariants || []).map((row) => normalizeSku(row.sku))].filter(Boolean));
+  const actual = Array.isArray(evidence.skus) ? evidence.skus.map(normalizeSku) : [];
+  if (!expected.size || actual.length !== expected.size || [...expected].some((sku) => !actual.includes(sku))) {
+    reasons.push('buyer-page-sku-mismatch');
+  }
+  if (evidence.galleryVerified !== true || evidence.variantsVerified !== true || evidence.descriptionVerified !== true) {
+    reasons.push('buyer-page-images-not-verified');
+  }
+  const videoStatus = clean(evidence.videoStatus);
+  const expectedVideoStatus = snapshot.videoAction === 'preserve' ? 'preserved'
+    : snapshot.productVideos?.length ? 'verified' : 'not-applicable';
+  if (videoStatus !== expectedVideoStatus && videoStatus !== 'verified') reasons.push('buyer-page-video-status-mismatch');
+  return reasons;
+}
+
+async function recordBuyerPageEvidence(db, jobId, platform, verification, actor) {
+  const jobRef = db.collection(JOB_COLLECTION).doc(jobId);
+  await db.runTransaction(async (transaction) => {
+    const jobSnap = await transaction.get(jobRef);
+    if (!jobSnap.exists) throw new HttpsError('not-found', '找不到這筆上架工作。');
+    const job = jobSnap.data() || {};
+    const snapshot = job.preparedSnapshot;
+    if (!usesR8(snapshot) || clean(job.workflowVersion) !== LISTING_WORKFLOW_ID
+      || ['superseded', 'completed'].includes(job.currentStage) || !listingStageSelected(snapshot, platform)) {
+      throw new HttpsError('failed-precondition', '請使用本次所選通路的有效上架工作。');
+    }
+    const state = job.stages?.[platform];
+    const reasons = buyerPageProblems(snapshot, platform, state, verification || {});
+    if (reasons.length) throw new HttpsError('failed-precondition', '買家頁核對未通過：' + reasons.join('、'));
+    const refs = preparedImageReferenceCases(snapshot).map((row) => db.collection(LISTING_CASE_COLLECTION).doc(row.productId));
+    const cases = await Promise.all(refs.map((ref) => transaction.get(ref)));
+    if (!cases.length || cases.some((row) => !row.exists || (
+      row.id === job.productId && row.data()?.publishState?.jobId && row.data().publishState.jobId !== jobId
+    ))) throw new HttpsError('failed-precondition', '原案件不存在或已切換工作，未寫入買家頁核對。');
+    const evidence = {
+      jobId, listingId: clean(verification.listingId), url: safeHttpUrl(verification.url),
+      skus: verification.skus.map(normalizeSku), galleryVerified: true, variantsVerified: true, descriptionVerified: true,
+      videoStatus: clean(verification.videoStatus), checkedBy: actor, checkedAt: admin.firestore.FieldValue.serverTimestamp()
+    };
+    transaction.set(jobRef, { stages: { [platform]: { buyerPageEvidence: evidence } } }, { merge: true });
+    refs.forEach((ref) => transaction.set(ref, { buyerPageEvidence: { [platform]: evidence } }, { merge: true }));
+  });
+  return finalizeListingJobIfReady(db, jobId, actor);
 }
 
 function validateAllPlatformImageReceipts(snapshot, stages) {
@@ -5272,30 +5508,38 @@ function validateAllPlatformImageReceipts(snapshot, stages) {
     if (clean(state.status).toLowerCase() !== 'verified') reasons.push(`${stage}:stage-not-verified`);
     const verification = validatePlatformStageVerification(stage, snapshot || {}, receipt);
     receipts[stage] = verification.receipt;
+    if (usesR8(snapshot)) reasons.push(...buyerPageProblems(snapshot, stage, state).map((reason) => stage + ':' + reason));
     verification.reasons.forEach((reason) => reasons.push(`${stage}:${reason}`));
   });
   return { verified: reasons.length === 0, reasons: Array.from(new Set(reasons)), receipts };
 }
 
 function validateListingVideoCompletion(snapshot, records) {
+  // 'preserve' still requires the separate per-platform buyer page readback.
+  if (usesR8(snapshot) && snapshot.videoAction === 'preserve') return { verified: true, reasons: [] };
   const pending = [];
   for (const source of (snapshot.productVideos || [])) {
     const sourceUrl = source.originalUrl || source.url;
-    const candidates = (records || []).flatMap((record) => [
+    const sourceProductId = source.sourceProductId || snapshot.productId;
+    const candidates = (records || []).filter((record) => !usesR8(snapshot) || !sourceProductId || record.productId === sourceProductId)
+      .flatMap((record) => [
       ...((record.productRecord || {}).productVideos || []),
       ...((record.caseRecord || {}).productVideos || [])
     ]).filter((video) => (video.originalUrl || video.url) === sourceUrl);
     const complete = candidates.some((video) => {
-      const sku = clean(snapshot.sku);
-      const numbered = (value) => clean(value).includes(`編號 ${sku}`) || clean(value).includes(`編號：${sku}`) || clean(value).includes(`編號${sku}`);
+      const sku = clean(source.sourceSku || snapshot.sku);
+      const numbered = (value) => sku && Array.from(clean(value).matchAll(/編號\s*[：:]?\s*([\w.-]+)/gi))
+        .some((match) => normalizeSku(match[1]) === normalizeSku(sku));
       return video.youtubeStatus === 'published' && clean(video.youtubeVideoId)
+        && (!source.youtubeVideoId || clean(source.youtubeVideoId) === clean(video.youtubeVideoId))
         && numbered(video.youtubeTitle) && numbered(video.youtubeDescription)
         && safeHttpUrl(video.youtubeProductUrl) && clean(video.youtubeDescription).includes(video.youtubeProductUrl)
         && video.youtubeMetadataVerified === true
         && video.youtubeThumbnailStatus === 'verified' && safeHttpUrl(video.youtubeThumbnailUrl)
         && listingTargetPlatforms(snapshot).every((platform) => {
           const receipt = (video.platformVideoResults || {})[platform] || {};
-          return receipt.status === 'verified' && receipt.verifiedAt && (receipt.url || receipt.youtubeVideoId || receipt.sha256);
+          return receipt.status === 'verified' && receipt.verifiedAt && (receipt.url || receipt.youtubeVideoId || receipt.sha256)
+            && (platform === 'shopee' || !receipt.youtubeVideoId || clean(receipt.youtubeVideoId) === clean(video.youtubeVideoId));
         });
     });
     if (!complete) pending.push(`video-pending:${source.fileName || sourceUrl}`);
@@ -5327,13 +5571,40 @@ function validateCompletionImageReferences(snapshot, records, stages = null) {
     const central = caseRecord.centralImageReferenceVerification && typeof caseRecord.centralImageReferenceVerification === 'object'
       ? caseRecord.centralImageReferenceVerification : {};
     const centralUrl = safeHttpUrl(central.cleanMainUrl);
-    const productImages = collectImageUrls(productRecord, false).slice(0, 1000);
+    const productImages = activeProductImageUrls(productRecord);
+    const expected = centralCompletedImageUpdate(snapshot, reference.productId, productRecord);
+    if (usesR8(snapshot) && (!expected.imageUrl || !centralGalleryMatches(productRecord, expected)
+      || !sameOrderedStrings(central.imageUrls, expected.imageUrls)
+      || normalizeSku(productRecord.internalSku || productRecord.sku) !== normalizeSku(reference.sku))) {
+      reasons.push(reference.productId + ':central-gallery-mismatch');
+    }
+    if (usesR8(snapshot) && expected.imageUrl) {
+      const mappings = sourceImageMappings(snapshot, reference, expected);
+      if (listingSnapshotFingerprint(central.sourceImageMappings) !== listingSnapshotFingerprint(mappings)
+        || mappings.some((row) => !row.excludedReason && (!row.internalImageUrls.length || !row.descriptionImageUrls.length))) {
+        reasons.push(reference.productId + ':source-image-mapping-mismatch');
+      }
+      if (plan.sourceMediaAllocation) {
+        if (!sameOrderedStrings(caseRecord.selectedReferenceImageUrls, reference.sourceImageUrls)
+          || (reference.productId === snapshot.productId && (
+            caseRecord.sourceMediaAllocation?.snapshotId !== plan.inputSnapshotId
+            || listingSnapshotFingerprint(caseRecord.sourceMediaAllocation?.items) !== listingSnapshotFingerprint(plan.sourceMediaAllocation.items)
+          ))) reasons.push(reference.productId + ':source-media-allocation-changed');
+      }
+      if (reference.physicalOriginalImageUrls.length
+        && (!sameOrderedStrings(caseRecord.physicalImageSourceMapping?.originalImageUrls, reference.physicalOriginalImageUrls)
+          || !sameOrderedStrings(reference.physicalImageUrls, [caseRecord.physicalImageSourceMapping?.completedUrl])
+          || !reference.physicalImageUrls.every((url) => snapshot.descriptionImageUrls?.includes(url)))) {
+        reasons.push(reference.productId + ':physical-image-mapping-mismatch');
+      }
+    }
     if (productImages.some((url) => frozenSources.has(url))) reasons.push(`${reference.productId}:central-or-variant-image-still-frozen-source`);
     if (centralUrl && frozenSources.has(centralUrl)) reasons.push(`${reference.productId}:central-verification-still-frozen-source`);
     if (clean(central.status).toLowerCase() !== 'verified') reasons.push(`${reference.productId}:central-image-not-verified`);
     const centralRows = roleRowsFor(reference.productId, centralUrl, '');
     if (!centralUrl || !centralRows.some(isCleanRole)) reasons.push(`${reference.productId}:central-image-not-clean-role-output`);
-    if (!centralUrl || safeHttpUrl(productRecord.imageUrl) !== centralUrl || !productImages.includes(centralUrl)) {
+    if (!centralUrl || safeHttpUrl(productRecord.imageUrl) !== (expected.internalIdentificationImageUrl || centralUrl)
+      || !productImages.includes(centralUrl) || (expected.cleanMainUrl && centralUrl !== expected.cleanMainUrl)) {
       reasons.push(`${reference.productId}:central-product-image-reference-mismatch`);
     }
     if (reference.representativeSourceImageUrl) {
@@ -5570,7 +5841,9 @@ async function applyVerifiedQueueReceipt(db, queueId, queueRecord, dependencies 
     };
     const platforms = {
       ...(latest.platforms || {}),
-      [stage]: { status: 'completed', message: `${stage === 'momo' ? 'MOMO' : '酷澎'} 已由正式清單核對完成。` }
+      [stage]: isReviewStatus(verification.receipt.status)
+        ? { status: 'pending-review', message: '已送審，請勿重送。' }
+        : { status: 'completed', message: `${stage === 'momo' ? 'MOMO' : '酷澎'} 已由正式清單核對完成。` }
     };
     const currentStage = deriveListingCurrentStage(stages);
     const status = currentStage === 'finalizing' ? 'running' : overallPublishStatus(platforms);
@@ -5606,7 +5879,7 @@ async function applyVerifiedQueueReceipt(db, queueId, queueRecord, dependencies 
     jobId,
     clean(dependencies.actor) || '固定四通路 queue receipt'
   );
-  if (['completed', 'already-completed', 'blocked-image-reference-verification'].includes(clean(finalized && finalized.status))) return finalized;
+  if (['completed', 'already-completed', 'pending-review', 'blocked-image-reference-verification'].includes(clean(finalized && finalized.status))) return finalized;
   return {
     status: `${initialVerification.stage}-verified`, jobId,
     currentStage: updatedJob.currentStage, stages: updatedJob.stages
@@ -5634,7 +5907,8 @@ function activeV3JobReuseBlockers(candidate, productId, listingCase) {
   if (Number(policy.version) !== LISTING_AUTOMATION_POLICY_VERSION
     || clean(policy.workflowId) !== LISTING_WORKFLOW_ID
     || !sameOrderedStrings(policy.platformExecutionPlan && policy.platformExecutionPlan.order, PLATFORM_EXECUTION_ORDER)
-    || JSON.stringify(compactObject(policy)) !== JSON.stringify(compactObject(listingAutomationPolicy()))) {
+    || (listingSnapshotFingerprint(policy) !== listingSnapshotFingerprint(listingAutomationPolicy(snapshot.executionRevision))
+      && (usesR8(snapshot) || usesR8(frozen) || listingSnapshotFingerprint(policy) !== R7_POLICY_FINGERPRINT))) {
     reasons.push('automation-policy-mismatch');
   }
   if (!snapshot || !Object.keys(snapshot).length) reasons.push('missing-prepared-snapshot');
@@ -5712,6 +5986,8 @@ function codexAutoPublishInputFingerprint(listingCase) {
     workflowVersion: clean(handoff.workflowVersion),
     snapshotId: clean(frozen.snapshotId),
     frozenInputFingerprint: frozenInputSnapshotFingerprint(frozen),
+    sourceMediaAllocation: listingCase.sourceMediaAllocation || null,
+    videoAction: clean(listingCase.videoAction),
     generatedListingImages: Array.isArray(listingCase && listingCase.generatedListingImages)
       ? listingCase.generatedListingImages : [],
     listingImageUrls: normalizeUrls(listingCase && listingCase.listingImageUrls, 20),
@@ -5764,6 +6040,9 @@ async function publishProductListingCaseHandler(request) {
     const productId = clean(request && request.data && request.data.productId);
     if (!productId || productId.length > 200 || productId.includes('/')) throw new HttpsError('invalid-argument', '商品 ID 格式不正確。');
     const db = admin.firestore();
+    if (request.data.action === 'assign-source-media') {
+      return require('./listingSourceMedia').assignSourceMedia(db, productId, request.data.allocation);
+    }
     const productRef = db.collection(PRODUCT_COLLECTION).doc(productId);
     const caseRef = db.collection(LISTING_CASE_COLLECTION).doc(productId);
     const [productSnap, caseSnap] = await Promise.all([productRef.get(), caseRef.get()]);
@@ -5771,6 +6050,10 @@ async function publishProductListingCaseHandler(request) {
     if (!caseSnap.exists) throw new HttpsError('failed-precondition', '請先儲存商品上架資料。');
     const product = productSnap.data() || {};
     let listingCase = caseSnap.data() || {};
+    if (listingCase.codexHandoff?.preflightSnapshot?.sourceMediaPlan) {
+      // Reject a pending, stale or incomplete allocation before superseding any valid job.
+      await loadFinalPreparedMediaSnapshot(db, productId, listingCase);
+    }
     const priorJobId = clean(request && request.data && request.data.jobId)
       || clean(listingCase.publishState && listingCase.publishState.jobId);
     let reusableJob = null;
@@ -6053,10 +6336,14 @@ async function publishProductListingCaseHandler(request) {
         });
         const latestPlatforms = latest.platforms && typeof latest.platforms === 'object' ? latest.platforms : {};
         PLATFORM_EXECUTION_ORDER.forEach((stage) => {
-          if (listingStageExplicitlyVerified(stages, stage)) platforms[stage] = { ...(latestPlatforms[stage] || {}), status: 'completed' };
+          if (listingStageExplicitlyVerified(stages, stage)) {
+            const underReview = isReviewStatus(stages[stage]?.receipt?.status);
+            platforms[stage] = { ...(latestPlatforms[stage] || {}), status: underReview ? 'pending-review' : 'completed' };
+          }
         });
         currentStage = deriveListingCurrentStage(stages);
         status = overallPublishStatus(platforms);
+        if (usesR8(snapshot) && status === 'completed') status = 'submitted';
         platformsForStorage = summarizePlatformsForStorage(platforms);
         transaction.set(jobRef, {
           status, platforms: platformsForStorage, currentStage, stages,
@@ -6132,6 +6419,7 @@ async function finalizeListingJobIfReady(db, jobId, actor) {
   let waitingStages = null;
   let waitingCurrentStage = '';
   let imageReferenceBlockers = [];
+  let pendingReviewPlatforms = [];
   let alreadyCompleted = false;
   await db.runTransaction(async (transaction) => {
     const latestSnap = await transaction.get(jobRef);
@@ -6148,6 +6436,14 @@ async function finalizeListingJobIfReady(db, jobId, actor) {
       waitingCurrentStage = deriveListingCurrentStage(stages);
       return;
     }
+    pendingReviewPlatforms = listingTargetPlatforms(snapshot).filter((stage) => isReviewStatus(stages[stage]?.receipt?.status));
+    if (pendingReviewPlatforms.length) {
+      transaction.set(jobRef, {
+        status: 'pending-review', currentStage: 'finalizing', pendingReviewPlatforms,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp()
+      }, { merge: true });
+      return;
+    }
     const imageDocuments = await Promise.all(imageDocumentRefs.map(async (reference) => {
       const [caseSnap, productSnap] = await Promise.all([
         transaction.get(reference.caseRef), transaction.get(reference.productRef)
@@ -6161,11 +6457,15 @@ async function finalizeListingJobIfReady(db, jobId, actor) {
     const referenceVerification = validateCompletionImageReferences(snapshot, imageDocuments, stages);
     if (!referenceVerification.verified) {
       imageReferenceBlockers = referenceVerification.reasons;
+      transaction.set(jobRef, {
+        status: 'needs-input', currentStage: 'finalizing', imageReferenceBlockers, pendingReviewPlatforms: [],
+        updatedAt: admin.firestore.FieldValue.serverTimestamp()
+      }, { merge: true });
       return;
     }
     completedStages = stages;
     transaction.set(jobRef, {
-      status: 'completed', currentStage: 'completed', stages,
+      status: 'completed', currentStage: 'completed', stages, imageReferenceBlockers: [], pendingReviewPlatforms: [],
       transitionToken: '', updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       finishedAt: admin.firestore.FieldValue.serverTimestamp()
     }, { merge: true });
@@ -6186,11 +6486,10 @@ async function finalizeListingJobIfReady(db, jobId, actor) {
       }, { merge: true });
     });
   });
+  if (pendingReviewPlatforms.length) {
+    return { status: 'pending-review', jobId, productId, currentStage: 'finalizing', pendingReviewPlatforms };
+  }
   if (imageReferenceBlockers.length) {
-    await jobRef.set({
-      status: 'needs-input', currentStage: 'finalizing', imageReferenceBlockers,
-      updatedAt: admin.firestore.FieldValue.serverTimestamp()
-    }, { merge: true });
     return { status: 'blocked-image-reference-verification', jobId, currentStage: 'finalizing', reasons: imageReferenceBlockers };
   }
   if (!completedStages) {
@@ -6263,7 +6562,9 @@ async function finalizeVerifiedShopeeStage(db, jobId, verification, actor) {
     stages.shopee = { ...(stages.shopee || {}), status: 'verified', receipt: verification.receipt };
     const platforms = {
       ...(latest.platforms || {}),
-      shopee: { status: 'completed', message: '蝦皮已由 EasyStore 官方通路清單核對完成。' }
+      shopee: isReviewStatus(verification.receipt.status)
+        ? { status: 'pending-review', message: '已送審，請勿重送。' }
+        : { status: 'completed', message: '蝦皮已由 EasyStore 官方通路清單核對完成。' }
     };
     const currentStage = deriveListingCurrentStage(stages);
     updatedJob = { ...latest, currentStage, stages, platforms: summarizePlatformsForStorage(platforms) };
@@ -6410,6 +6711,12 @@ function registerProductListingPublish(target) {
     const jobId = clean(request && request.data && request.data.jobId);
     const requestedStage = clean(request && request.data && request.data.stage).toLowerCase();
     if (!jobId || jobId.length > 200 || jobId.includes('/')) throw new HttpsError('invalid-argument', '上架工作編號格式不正確。');
+    if (requestedStage === 'buyer-page') {
+      const actor = clean(request.auth?.token?.email) || '管理者';
+      const platform = clean(request.data.platform);
+      const result = await recordBuyerPageEvidence(admin.firestore(), jobId, platform, request.data.verification, actor);
+      return { ok: true, verifiedStage: requestedStage, platform, ...result };
+    }
     if (requestedStage !== 'shopee') throw new HttpsError('invalid-argument', '只有蝦皮正式清單核對可由這支 callable 送出；酷澎與 MOMO 只接受同一 queue worker 的 verified receipt。');
     const db = admin.firestore();
     const jobRef = db.collection(JOB_COLLECTION).doc(jobId);
@@ -6472,6 +6779,7 @@ module.exports = {
     richContentLifecycle,
     buildListingSnapshot,
     buildEasyStoreProductBody,
+    easyStoreExistingProductBody,
     momoProductName,
     momoShortFeaturePlan,
     normalizeMomoAttributes,
@@ -6527,6 +6835,10 @@ module.exports = {
     listingBatchFailurePayload,
     listingRootStageNeedsResume,
     validateAllPlatformImageReceipts,
+    buyerPageProblems,
+    recordBuyerPageEvidence,
+    sourceImageMappings,
+    completeDescriptionImages,
     centralCompletedImageUpdate,
     completedVariantRecords,
     syncPreparedCentralImagesBeforePublish,

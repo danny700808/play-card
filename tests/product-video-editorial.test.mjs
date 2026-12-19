@@ -10,7 +10,7 @@ for(const e of examples){assert.ok(e.title.length<=100);assert.equal(e.title.spl
 assert.ok(s.includes("youtubeMetadataVersion:'youtube-introduction-v1-20261001',youtubeTitle:"));assert.match(examples[0].description,/#小提琴弱音器/);assert.match(examples[1].description,/#木吉他/);assert.doesNotMatch(examples[1].description,/小提琴/);
 const start=s.indexOf('  function productMediaResumePlan('),end=s.indexOf('\n  async function ',start);vm.runInContext(s.slice(start,end),ctx);
 const row={physicalImageUrls:['a','b','c','d'],physicalOriginalImageUrls:['oa','ob','oc','od'],physicalImagePlatformResults:{shopee:{status:'completed',sourceImageUrls:['a']}},productVideos:[]};const plan=ctx.productMediaResumePlan(row);assert.equal(plan[1].allPhysicalImageUrls.length,4);assert.equal(plan[1].physicalImageUrls.length,3);
-const prompt=ctx.productMediaBatchPrompt([{productId:'test',mediaQueueKinds:[],mediaResumePlan:plan}],'test');for(const text of ['youtube-introduction-v1-20261001','尚未發布的舊紀錄','已發布影片維持原youtubeVideoId','physical-collage-v1-20261001','不新增文字'])assert.ok(prompt.includes(text),text);
+const prompt=ctx.productMediaBatchPrompt([{productId:'test',mediaQueueKinds:[],mediaResumePlan:plan}],'test');for(const text of ['youtube-introduction-v1-20261001','尚未發布的舊紀錄','已發布影片維持原youtubeVideoId','physical-collage-watermark-v2-20261030','不透明度0.13','同一 videoId 的 YouTube Studio 及公開頁'])assert.ok(prompt.includes(text),text);
 const single=s.slice(s.indexOf('  function productListingCodexHandoffPrompt('),s.indexOf('  function productListingCodexActivationPrompt('));assert.ok(single.includes('productVideoYoutubeEditorialPolicy(),'));
 
 console.log('YouTube editorial metadata and physical-photo resume checks passed');

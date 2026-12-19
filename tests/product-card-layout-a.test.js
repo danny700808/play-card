@@ -66,7 +66,11 @@ test('editing store price fans out on user input, not when opening a product',()
 });
 test('inline listing reads the case without rebuilding product images or nesting forms',()=>{
  assert.ok(source.includes('ensureInlineProductListing();'));
- assert.ok(source.includes('if(!inline&&completedProductImageUrls(row).length)'));
+ const start=source.indexOf('async function openProductListingCase(');
+ const end=source.indexOf('function validateProductListingHtml(',start);
+ assert.ok(start>=0&&end>start);
+ assert.doesNotMatch(source.slice(start,end),/syncCompletedListingImagesToProduct\(/);
+ assert.ok(source.includes('await syncCompletedListingImagesToProduct(id,completedCase)'));
  assert.ok(source.includes("form.dataset.inline='1'"));
  assert.ok(source.includes('byId(\'productInlineListing\')!==requestedHost'));
  assert.ok(source.includes('replacement.replaceWith(oldEditor)'));

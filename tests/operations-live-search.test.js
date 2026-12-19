@@ -600,8 +600,8 @@ test('listing case supports manager-only image processing and a truthful actual 
   assert.match(completedImageSync, /COLLECTIONS\.products/);
   assert.match(completedImageSync, /imageUrl:images\[0\]/);
   assert.match(completedImageSync, /imageUrls:images/);
-  assert.match(completedImageSync, /parentImageUrls:\[\]/);
-  assert.match(completedImageSync, /variantImageUrls:\[\]/);
+  assert.match(completedImageSync, /parentImageUrls:images/);
+  assert.match(completedImageSync, /variantImageUrls:\[primary\]/);
   assert.doesNotMatch(completedImageSync, /referenceImageUrls:\[\]/);
   assert.doesNotMatch(completedImageSync, /selectedReferenceImageUrls:\[\]/);
   assert.doesNotMatch(completedImageSync, /referenceImagesCleared:true/);
