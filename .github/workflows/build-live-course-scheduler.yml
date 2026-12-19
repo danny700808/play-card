@@ -12,6 +12,7 @@ on:
       - "operations-course-inline.js"
       - "operations-course-inline-template.html"
       - "operations-course-inline-runtime.js"
+      - "tests/calendar-taipei-day.test.cjs"
       - "operations-phase1.js"
       - "portal.html"
       - "operations-hub.html"
@@ -41,6 +42,9 @@ jobs:
 
       - name: Verify automatic calendar startup
         run: node tests/course-calendar-startup.test.js
+
+      - name: Verify Taipei calendar entry, navigation, and midnight rollover
+        run: node --test tests/calendar-taipei-day.test.cjs
 
       - name: Verify pricing catalog survives calendar and student changes
         run: node --test tests/schedule-catalog-refresh.test.cjs tests/schedule-slot-lazy.test.cjs tests/calendar-student-details.test.cjs
@@ -111,7 +115,6 @@ jobs:
           if (!runtime.includes('nextByStudent=new Map()')) throw new Error('Shared next-event index is missing');
           if (!runtime.includes('data-tuition-receipt-url') || !runtime.includes('function openTuitionReceipt')) throw new Error('Student tuition receipt viewing is missing');
           if (runtime.includes('for(var offset=0;offset<=180;offset++){var found=')) throw new Error('Per-student 180-day scan is still enabled');
-          if (!runtime.includes("if(data.view==='calendar'){state.currentDate=todayKey()")) throw new Error('Course calendar does not reset to today');
 
           if (!operations.includes('data-action="overview-current-month"')) throw new Error('Direct current-month button is missing');
           if (!operations.includes("if(action==='overview-current-month')")) throw new Error('Direct current-month action is missing');
