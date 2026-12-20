@@ -319,8 +319,12 @@ for(const department of ['shared','academy','store']){
  if(department==='store'){
   assert.match(page,/專職及工讀生獎勵[^<]*500.*外聘老師獎勵[^<]*120/);
   assert.match(page,/49,620/);
+  const rewardRow=page.match(/<tr class="ops-expense-master-row"><td><div class="ops-expense-item-main"><b>獎金支出<\/b>.*?<\/tr>/)[0];
+  assert.doesNotMatch(rewardRow,/NT\$/);
+  assert.match(rewardRow,/<input class="ops-input ops-expense-amount-input" type="number" [^>]*aria-label="獎金支出本月分攤或扣除" value="620" [^>]*disabled readonly>/);
  }
 }
 payrollWindow.__setRewards([]);
 assert.match(payrollWindow.__testRenderExpenses(),/data-action="store-reward-detail"/);
+assert.match(payrollWindow.__testRenderExpenses(),/aria-label="獎金支出本月分攤或扣除" value="0"/);
 console.log('Store gross bonus scope, posting date, zero month and department tests passed');

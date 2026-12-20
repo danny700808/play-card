@@ -2216,13 +2216,17 @@ function queueInventorySyncInTransaction(tx,productId,sku,stock,reason){const re
   function rewardSubtotal(rows,group){
     return sum(rows.filter(r=>r.sourceType==='reward'&&(!group||r.group===group)),r=>r.amount);
   }
+  function expenseAmountInput(plan,periodManaged=false){
+    return '<input class="ops-input ops-expense-amount-input" type="number" min="0" step="1" inputmode="numeric" aria-label="'+attr(plan.category)+'本月分攤或扣除" value="'+attr(plan.amount)+'" data-expense-plan-amount data-id="'+attr(plan.id)+'" data-category="'+attr(plan.category)+'" data-mode="'+attr(plan.mode)+'" data-manual-amount="'+attr(plan.manualAmount)+'" data-original="'+attr(plan.amount)+'" data-note="'+attr(plan.note)+'" '+(plan.systemManaged||periodManaged?'disabled readonly':'')+'>'+(periodManaged?'<small class="ops-expense-cell-note">期間總額請按「修改」設定</small>':'');
+  }
   function storeRewardMasterRow(rows){
     const failed=rewardReport?.error;
-    const line=group=>rewardGroupLabel(group)+' '+money(rewardSubtotal(rows,group));
+    const line=group=>rewardGroupLabel(group)+' '+formatNumber(rewardSubtotal(rows,group))+' 元';
     const note=failed?'獎金尚未核對，請更新資料':line('employees')+' · '+line('teachers');
+    const input=expenseAmountInput({id:'system-store-rewards',category:STORE_REWARD_CATEGORY,amount:failed?'':rewardSubtotal(rows),mode:'automatic',manualAmount:0,note,systemManaged:true});
     return '<tr class="ops-expense-master-row"><td><div class="ops-expense-item-main"><b>獎金支出</b><small>'+escapeHtml(note)+'</small></div></td>'+
-      '<td class="num"><strong>'+(failed?'待核對':money(rewardSubtotal(rows)))+'</strong></td>'+
-      '<td><span class="ops-expense-carry-badge">依登記日自動帶入</span><small class="ops-expense-cell-note">獎金全額列支，扣款不抵減</small></td>'+
+      '<td class="num">'+input+'</td>'+
+      '<td><span class="ops-expense-carry-badge manual">依登記日自動帶入</span><small class="ops-expense-cell-note">獎金全額列支，扣款不抵減</small></td>'+
       '<td>'+(failed?'待核對':'自動核算')+'</td><td><button type="button" class="ops-button soft small" data-action="'+(failed?'refresh':'store-reward-detail')+'">'+(failed?'重新讀取':'查看明細')+'</button></td></tr>';
   }
   function openStoreRewards(){
@@ -7827,7 +7831,7 @@ executionPolicy:{workflowVersion:PRODUCT_LISTING_WORKFLOW_VERSION,imageStandardV
       const source=plan.sourceMonth?plan.sourceMonth.replace('-','/'):'',periodManaged=plan.mode==='bimonthly'||plan.mode==='annual',periodText=plan.periodStartMonth&&plan.periodEndMonth?plan.periodStartMonth.replace('-','/')+' ～ '+plan.periodEndMonth.replace('-','/'):'',status=plan.systemManaged?'已由新系統核算':!plan.amount?'本月為 0':plan.mode==='monthly'?(plan.changedThisMonth?'本月起使用此金額':'自 '+source+' 沿用'):plan.mode==='bimonthly'?'兩月帳單的本月分攤額':plan.mode==='annual'?'年度費用的本月分攤額':'只計入本月';
       const legacyPayroll=!plan.systemManaged&&['薪資','勞保公司負擔','健保公司負擔','勞退公司提繳','職災保險'].includes(plan.category),displayCategory=plan.category+(legacyPayroll&&plan.amount?'（原手動項目）':'');
       const periodNote=periodManaged&&periodText?(plan.mode==='annual'?'年度總額 '+money(plan.periodTotal)+'｜':'帳單總額 '+money(plan.periodTotal)+'｜')+periodText:'',itemNote=plan.systemManaged?plan.note:(periodNote||plan.note||(plan.category==='電費'?'本期 '+expensePeriodEditorInfo(null,null,month,'bimonthly').startMonth+' ～ '+expensePeriodEditorInfo(null,null,month,'bimonthly').endMonth+'｜填帳單總額，兩月各半':plan.custom?'自訂項目':'預設支出類別')),legacyNote=plan.manualAmount>0?'另含既有資料 '+money(plan.manualAmount):'';
-      const input='<input class="ops-input ops-expense-amount-input" type="number" min="0" step="1" inputmode="numeric" aria-label="'+attr(plan.category)+'本月分攤或扣除" value="'+attr(plan.amount)+'" data-expense-plan-amount data-id="'+attr(plan.id)+'" data-category="'+attr(plan.category)+'" data-mode="'+attr(plan.mode)+'" data-manual-amount="'+attr(plan.manualAmount)+'" data-original="'+attr(plan.amount)+'" data-note="'+attr(plan.note)+'" '+(plan.systemManaged||periodManaged?'disabled readonly':'')+'>'+(periodManaged?'<small class="ops-expense-cell-note">期間總額請按「修改」設定</small>':'');
+      const input=expenseAmountInput(plan,periodManaged);
       const operation=plan.systemManaged?'<a class="ops-button soft small" href="'+(plan.category==='工讀生薪資'?'data-center.html?module=parttime':'salary-admin.html')+'">查看明細</a>':'<button class="ops-button soft small" type="button" data-action="expense-plan-edit" data-id="'+attr(plan.id)+'" data-category="'+attr(plan.category)+'" data-manual-amount="'+attr(plan.manualAmount)+'">修改</button>';
       return '<tr class="ops-expense-master-row'+(!plan.amount&&!plan.systemManaged&&plan.category!=='電費'?' ops-expense-zero':'')+'"><td><div class="ops-expense-item-main"><b>'+escapeHtml(displayCategory)+'</b><small>'+escapeHtml(legacyPayroll&&plan.amount?'人員歸屬待確認；保留原金額':itemNote)+'</small></div></td><td class="num">'+input+'</td><td><span class="ops-expense-carry-badge '+(plan.mode==='monthly'?'':'manual')+'">'+escapeHtml(expenseAllocationLabel(plan.mode))+'</span><small class="ops-expense-cell-note">'+(plan.mode==='automatic'?'薪資依出勤；投保費排除星期一':plan.mode==='actual'?'依實際出勤日計入':'排除星期一後分攤')+'</small></td><td><b>'+escapeHtml(status)+'</b>'+(legacyNote?'<small class="ops-expense-cell-note">'+escapeHtml(legacyNote)+'</small>':'')+'</td><td>'+operation+'</td></tr>';
     }).join('');
