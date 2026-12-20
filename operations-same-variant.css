@@ -1,0 +1,20 @@
+#yz-deal{box-sizing:border-box;max-width:96vw;width:930px;max-height:92dvh;border:0;padding:0;border-radius:18px;color:#183c32;background:white;box-shadow:0 24px 95px #092f3244;font:15px/1.5 system-ui,"Microsoft JhengHei",sans-serif}
+#yz-deal::backdrop{background:#081e2380}
+#yz-deal :is(header,footer,.yz-bar){display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+#yz-deal header,#yz-deal footer{position:sticky;background:#fff;z-index:1;padding:15px 24px;border-block:1px solid #e1ebe6}
+#yz-deal header{top:0}#yz-deal footer{bottom:0}#yz-deal h2{margin:3px 0 0;font-size:23px}
+#yz-deal section{padding:18px 24px 5px}#yz-deal .yz-bar{margin:12px 0}
+#yz-deal .yz-rule{display:grid;grid-template-columns:1.2fr 1fr 1fr 1.35fr;gap:12px;background:#f0f7f2;padding:16px;border-radius:14px}
+#yz-deal label{display:block;font-weight:650;font-size:14px}
+#yz-deal :is(input:not([type=checkbox]),select,textarea,button){box-sizing:border-box;background:white;border:1px solid #cbdad4;color:#163f34;border-radius:9px;padding:9px;font:inherit;min-height:40px}
+#yz-deal label :is(input:not([type=checkbox]),textarea,select){width:100%;margin-top:4px}
+#yz-deal :is(button,summary,select){cursor:pointer}#yz-deal button:hover{border-color:#087057}#yz-deal button[type=submit]{background:#086451;color:#fff;padding-inline:16px;font-weight:700}
+#yz-deal button:disabled{opacity:.5}#yz-deal button[hidden]{display:none}
+#yz-deal small,#yz-deal p,#yz-deal [data-when]{display:block;color:#567268;font-size:13px}
+#yz-deal [type=checkbox]{width:18px;height:18px;accent-color:#086451;vertical-align:middle}
+#yz-deal a{margin-right:auto;color:#07604c}#yz-deal .yz-scroll{max-height:34vh;overflow:auto;border:1px solid #dce8e3;border-radius:10px}
+#yz-deal table{border-collapse:collapse;width:100%;font-size:14px;min-width:580px}
+#yz-deal :is(th,td){text-align:right;padding:10px;border-bottom:1px solid #e6eee8;white-space:nowrap}
+#yz-deal th{position:sticky;top:0;background:#f0f6f2}#yz-deal :is(td,th):first-child{text-align:left;white-space:normal}
+#yz-deal .yz-ok{color:#00744e}#yz-deal .yz-hold,#yz-deal [data-msg]{color:#95420a}
+@media(max-width:720px){#yz-deal .yz-rule{grid-template-columns:1fr 1fr;padding:9px;gap:8px}#yz-deal :is(header,footer,section){padding:12px}#yz-deal footer a{font-size:12px}#yz-deal footer{gap:5px}#yz-deal button[type=submit]{padding:8px}#yz-deal .yz-rule label:first-child,#yz-deal .yz-rule label:last-child{grid-column:span 2}}
