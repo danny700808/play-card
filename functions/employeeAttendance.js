@@ -3,6 +3,7 @@ const crypto=require('node:crypto');
 const {HttpsError}=require('firebase-functions/v2/https');
 const {createScheduleComputer,localDateKey,timeText,minutes,clean,truthy}=require('./employeeAttendanceSchedule');
 const {accountStatus,isManager}=require('./employeeAuth');
+const nextDay=require('./nextDayPunches');
 const COMPANY_IP='125.229.190.123';
 const SOURCE='employee-attendance-reminder-v1';
 const URL='https://danny700808.github.io/play-card/login.html?next=dashboard.html';
@@ -37,13 +38,21 @@ function reminderPlans(info,now){
   return rows;
 }
 function createEmployeeAttendance({db,FieldValue,now=()=>new Date()}){
+  async function ownedRows(col,employeeId,read){
+    const chunks=await Promise.all(['employeeId','員工ID','userId'].map(key=>read(db.collection(col).where(key,'==',employeeId))));
+    return [...new Map(chunks.flatMap(s=>s.docs).map(d=>[d.id,{__id:d.id,...d.data()}])).values()];
+  }
+  async function morningPlan(info,employeeId,at){
+    if(!nextDay.due(info.date,at)||!info.schedules.some(s=>!s.hasClockIn||!s.hasClockOut))return null;
+    const requests=await ownedRows('clockCorrections',employeeId,q=>q.get());
+    return nextDay.plan(info,at,requests);
+  }
   async function snapshot(employeeId,templates,tx){
     const read=query=>tx?tx.get(query):query.get();
     const result={};
     await Promise.all(collections.map(async col=>{
       if(col==='scheduleTemplates'){result[col]=templates||(await read(db.collection(col))).docs.map(d=>({__id:d.id,...d.data()}));return;}
-      const chunks=await Promise.all(['employeeId','員工ID','userId'].map(key=>read(db.collection(col).where(key,'==',employeeId))));
-      result[col]=[...new Map(chunks.flatMap(s=>s.docs).map(d=>[d.id,{__id:d.id,...d.data()}])).values()];
+      result[col]=await ownedRows(col,employeeId,read);
     }));
     return result;
   }
@@ -82,26 +91,35 @@ function createEmployeeAttendance({db,FieldValue,now=()=>new Date()}){
     if(!config.exists||config.data().enabled!==true)return {ok:true,enabled:false,planned:0,queued:0};
     const employees=(await db.collection('employees').get()).docs.map(d=>({__id:d.id,...d.data()})).filter(r=>active(r)&&!isManager(r,'employees'));
     const templates=(await db.collection('scheduleTemplates').get()).docs.map(d=>({__id:d.id,...d.data()}));
-    let planned=0,queued=0;const missingLine=[],errors=[];
+    let planned=0,queued=0,nextDayPlanned=0;const missingLine=[],errors=[];
     const today=localDateKey(at),dates=[today,new Date(Date.parse(today+'T00:00:00Z')-86400000).toISOString().slice(0,10),new Date(Date.parse(today+'T00:00:00Z')+86400000).toISOString().slice(0,10)];
     for(const employee of employees){
       const employeeId=idOf(employee),line=clean(employee.lineUserId||employee['LINE User ID']);
       try{
         const computer=createScheduleComputer(await snapshot(employeeId,templates),at);
-        const plans=(await Promise.all(dates.map(date=>computer.day(employee,date)))).flatMap(info=>reminderPlans(info,at));
+        const days=await Promise.all(dates.map(date=>computer.day(employee,date)));
+        const plans=days.flatMap(info=>reminderPlans(info,at));
+        if(nextDay.due(days[1].date,at)&&nextDay.canNotify(employee)){
+          const morning=await morningPlan(days[1],employeeId,at);
+          if(morning){plans.push(morning);nextDayPlanned++;}
+        }
         planned+=plans.length;if(!plans.length)continue;
         if(!line||employee.lineNotifyEnabled===false||employee.lineNotifyEnabled==='否'){missingLine.push(employeeId);continue;}
         if(dryRun)continue;
         for(const plan of plans){
           const queueId='employee-clock-'+hash(employeeId+'|'+plan.date+'|'+plan.scheduleKey+'|'+plan.kind),ref=db.collection('notificationQueue').doc(queueId);
-          const title=plan.kind==='in'?'上班打卡提醒':plan.kind==='out'?'下班打卡提醒':'下班打卡再次提醒';
-          const body=(employee.name||employee['姓名']||'')+'，'+(plan.kind==='in'?'今天 '+plan.startTime+' 上班，還有 10 分鐘。\n上班打卡請連接公司 Wi-Fi。':plan.kind==='out'?'已到 '+plan.endTime+' 下班時間，請記得打下班卡。':'下班已過一小時，尚未看到下班打卡，請記得完成。')+'\n開啟出勤：'+URL;
-          const created=await db.runTransaction(async tx=>{if((await tx.get(ref)).exists)return false;tx.create(ref,{queueId,status:'待發送',channel:'line',emailFallbackEnabled:false,targetEmployeeId:employeeId,targetLineUserId:line,targetName:employee.name||'',targetRole:'employee',title,body,message:body,source:SOURCE,eventKey:'clock.'+plan.kind,attendanceReminder:plan,expiresAt:new Date(plan.due+5*60000).toISOString(),createdAt:FieldValue.serverTimestamp()});return true;});
+          const notice=plan.kind==='next-day'?nextDay.notification(employee,plan,URL):shiftNotice(employee,plan);
+          const created=await db.runTransaction(async tx=>{if((await tx.get(ref)).exists)return false;tx.create(ref,{queueId,status:'待發送',channel:'line',emailFallbackEnabled:false,targetEmployeeId:employeeId,targetLineUserId:line,targetName:employee.name||'',targetRole:'employee',...notice,source:SOURCE,eventKey:'clock.'+plan.kind,attendanceReminder:plan,expiresAt:new Date(plan.due+5*60000).toISOString(),createdAt:FieldValue.serverTimestamp()});return true;});
           if(created)queued++;
         }
       }catch(e){errors.push({employeeId,message:e.message});}
     }
-    return {ok:errors.length===0,enabled:true,planned,queued,missingLine,errors};
+    return {ok:errors.length===0,enabled:true,planned,queued,nextDayPlanned,missingLine,errors};
+  }
+  function shiftNotice(employee,plan){
+    const title=plan.kind==='in'?'上班打卡提醒':plan.kind==='out'?'下班打卡提醒':'下班打卡再次提醒';
+    const body=(employee.name||employee['姓名']||'')+'，'+(plan.kind==='in'?'今天 '+plan.startTime+' 上班，還有 10 分鐘。\n上班打卡請連接公司 Wi-Fi。':plan.kind==='out'?'已到 '+plan.endTime+' 下班時間，請記得打下班卡。':'下班已過一小時，尚未看到下班打卡，請記得完成。')+'\n開啟出勤：'+URL;
+    return {title,body,message:body};
   }
   async function stillNeeded(row){
     if(row.source!==SOURCE)return true;
@@ -111,8 +129,22 @@ function createEmployeeAttendance({db,FieldValue,now=()=>new Date()}){
     let employee=doc.exists?{__id:doc.id,...doc.data()}:null;
     if(!employee){const q=await db.collection('employees').where('employeeId','==',row.targetEmployeeId).limit(1).get();if(!q.empty)employee={__id:q.docs[0].id,...q.docs[0].data()};}
     if(!employee||!active(employee)||employee.lineNotifyEnabled===false||employee.lineNotifyEnabled==='否'||clean(employee.lineUserId||employee['LINE User ID'])!==row.targetLineUserId)return false;
-    const info=await createScheduleComputer(await snapshot(row.targetEmployeeId),now()).day(employee,row.attendanceReminder.date);
-    return reminderPlans(info,now()).some(p=>p.kind===row.attendanceReminder.kind&&p.scheduleKey===row.attendanceReminder.scheduleKey);
+    const at=now(),info=await createScheduleComputer(await snapshot(row.targetEmployeeId),at).day(employee,row.attendanceReminder.date);
+    if(row.attendanceReminder.kind==='next-day'){
+      if(!nextDay.canNotify(employee)||idOf(employee)!==row.targetEmployeeId)return false;
+      const bindings=await Promise.all(['employees','admins'].flatMap(col=>['lineUserId','LINE User ID'].map(async key=>{
+        const snapshot=await db.collection(col).where(key,'==',row.targetLineUserId).limit(2).get();
+        return snapshot.docs.some(d=>col!=='employees'||d.id!==employee.__id);
+      })));
+      if(bindings.some(Boolean))return false;
+      const fresh=await morningPlan(info,row.targetEmployeeId,at);
+      if(!fresh||!nextDay.due(info.date,now()))return false;
+      // The queue processor uses this same in-memory row for the actual push.
+      // A last-minute correction can clear just one punch from the message.
+      Object.assign(row,nextDay.notification(employee,fresh,URL),{attendanceReminder:fresh});
+      return true;
+    }
+    return reminderPlans(info,at).some(p=>p.kind===row.attendanceReminder.kind&&p.scheduleKey===row.attendanceReminder.scheduleKey);
   }
   return {clock,run,stillNeeded,snapshot};
 }

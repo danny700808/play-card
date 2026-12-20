@@ -3,6 +3,10 @@ name: Deploy Employee Attendance
 on:
   workflow_dispatch:
     inputs:
+      reminders_only:
+        description: Deploy and check the attendance reminder scheduler and delivery guards only
+        type: boolean
+        default: false
       hourly_rates_only:
         description: Deploy effective hourly rates for attendance and approved hours
         type: boolean
@@ -55,7 +59,7 @@ jobs:
         run: |
           node --check functions/index.js
           node --check functions/employeeAttendance.js
-          node --test tests/employee-attendance-server.test.cjs tests/private-data-backend.test.cjs tests/parttime-shift-confirmation.test.cjs
+          node --test tests/employee-attendance-server.test.cjs tests/next-day-punches.test.cjs tests/private-data-backend.test.cjs tests/parttime-shift-confirmation.test.cjs
       - name: Prepare existing Firebase runtime settings
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_YOUZI_C1B74 }}
@@ -95,8 +99,13 @@ jobs:
         env:
           GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/youzi-internal-workspace.json
         run: firebase deploy --project youzi-c1b74 --non-interactive --force --only functions:employeeSelfService,functions:refreshConfirmedShiftHours
+      - name: Deploy only attendance reminders and delivery guards
+        if: inputs.reminders_only && !inputs.shift_hours_only && !inputs.hourly_rates_only
+        env:
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/youzi-internal-workspace.json
+        run: firebase deploy --project youzi-c1b74 --non-interactive --only functions:employeeAttendanceReminders,functions:sendNotificationQueueOnCreate,functions:flushNotificationQueue
       - name: Deploy attendance services and delivery guards
-        if: ${{ !inputs.shift_hours_only && !inputs.hourly_rates_only }}
+        if: ${{ !inputs.reminders_only && !inputs.shift_hours_only && !inputs.hourly_rates_only }}
         env:
           GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/youzi-internal-workspace.json
         run: firebase deploy --project youzi-c1b74 --non-interactive --force --only functions:employeeSelfService,functions:employeeAttendanceReminders,functions:sendNotificationQueueOnCreate,functions:flushNotificationQueue
@@ -113,6 +122,32 @@ jobs:
           for(const [region,names] of [['asia-east1',['employeeSelfService','employeeAttendanceReminders',...(shifts?['refreshConfirmedShiftHours']:[])]],['us-central1',shifts?['employeeSelfService']:['employeeSelfService','sendNotificationQueueOnCreate','flushNotificationQueue']]])for(const name of names){
             const {data}=await client.request({url:`https://cloudfunctions.googleapis.com/v2/projects/youzi-c1b74/locations/${region}/functions/${name}`});if(data.state!=='ACTIVE')throw Error(name+' not active');console.log(name,region,data.state,data.updateTime);
           }})().catch(e=>{console.error(e.message);process.exitCode=1;});
+          NODE
+      - name: Verify scheduler and preview the next morning without sending
+        if: inputs.reminders_only && !inputs.shift_hours_only && !inputs.hourly_rates_only
+        working-directory: functions
+        env:
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/youzi-internal-workspace.json
+        run: |
+          node <<'NODE'
+          const admin=require('firebase-admin');
+          const {GoogleAuth}=require('google-auth-library');
+          const {createEmployeeAttendance}=require('./employeeAttendance');
+          const {localDateKey}=require('./employeeAttendanceSchedule');
+          (async()=>{
+            const projectId='youzi-c1b74';
+            const app=admin.initializeApp({projectId});
+            try {
+              const at=new Date(Date.parse(localDateKey(new Date())+'T10:00:00+08:00')+86400000);
+              const r=await createEmployeeAttendance({db:app.firestore()}).run({dryRun:true,at});
+              console.log('Morning preview',JSON.stringify({date:localDateKey(at),enabled:r.enabled,nextDayPlanned:r.nextDayPlanned,queued:r.queued,errors:r.errors?.length}));
+              if(!r.ok||!r.enabled||r.queued!==0)throw Error('Reminder preview failed or reminders disabled');
+              const client=await new GoogleAuth({scopes:['https://www.googleapis.com/auth/cloud-platform']}).getClient();
+              const {data}=await client.request({url:'https://cloudscheduler.googleapis.com/v1/projects/'+projectId+'/locations/asia-east1/jobs/firebase-schedule-employeeAttendanceReminders-asia-east1'});
+              console.log('Attendance scheduler',data.state,data.schedule,data.timeZone);
+              if(data.state!=='ENABLED'||data.timeZone!=='Asia/Taipei')throw Error('Attendance scheduler inactive or wrong timezone');
+            } finally {await app.delete();}
+          })().catch(e=>{console.error(e.message);process.exitCode=1;});
           NODE
       - name: Remove temporary credentials
         if: always()
