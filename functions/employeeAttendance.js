@@ -37,7 +37,7 @@ function reminderPlans(info,now){
   }
   return rows;
 }
-function createEmployeeAttendance({db,FieldValue,now=()=>new Date()}){
+function createEmployeeAttendance({db,FieldValue,now=()=>new Date(),sendMorning}){
   async function ownedRows(col,employeeId,read){
     const chunks=await Promise.all(['employeeId','員工ID','userId'].map(key=>read(db.collection(col).where(key,'==',employeeId))));
     return [...new Map(chunks.flatMap(s=>s.docs).map(d=>[d.id,{__id:d.id,...d.data()}])).values()];
@@ -79,6 +79,33 @@ function createEmployeeAttendance({db,FieldValue,now=()=>new Date()}){
     });
     return {ok:true,recordId,clockTime,lateMinutes:late,earlyLeaveMinutes:early,message:action+'成功'+(late?'，遲到 '+late+' 分鐘':early?'，早退 '+early+' 分鐘':''),usedSchedule:s};
   }
+  // A private receipt is shared across scheduler retries. Never store the LINE
+  // ID, employee name or text in the receipt or put the reminder in a second queue.
+  async function deliverMorning(employeeId,line,plan){
+    const ref=db.collection('employeePunchReminders').doc(hash(employeeId+'|'+plan.date));
+    const row={source:SOURCE,attendanceReminder:plan,targetEmployeeId:employeeId,targetLineUserId:line,
+      expiresAt:new Date(plan.due+5*60000).toISOString()};
+    if(!await stillNeeded(row))return false;
+    const fingerprint=hash(JSON.stringify([line,row.lineText]));
+    const claim=await db.runTransaction(async tx=>{
+      const previous=(await tx.get(ref)).data(),started=now().getTime();
+      if(previous&&(previous.status==='sent'||previous.fingerprint!==fingerprint||
+        (previous.status==='sending'&&started-previous.started<60000)))return null;
+      const receipt={date:plan.date,key:previous?.key||crypto.randomUUID(),fingerprint,started,status:'sending'};
+      tx.set(ref,receipt);return receipt;
+    });
+    if(!claim)return false;
+    if(!nextDay.due(plan.date,now()))return false;
+    const push=sendMorning||require('./employeeExtraLine').push;
+    const status=await push(line,row.lineText,claim.key);
+    await db.runTransaction(async tx=>{
+      const current=(await tx.get(ref)).data();
+      if(current?.key!==claim.key||current.status==='sent'||(current.started!==claim.started&&status!=='sent'))return;
+      tx.update(ref,{status,updatedAt:FieldValue.serverTimestamp()});
+    });
+    if(status!=='sent')throw Error('LINE 打卡提醒尚未確認送出');
+    return true;
+  }
   async function run(options={}){
     const {dryRun=false,at=now()}=options;
     // Use the existing Taipei clock job, independently of LINE reminder settings.
@@ -91,7 +118,7 @@ function createEmployeeAttendance({db,FieldValue,now=()=>new Date()}){
     if(!config.exists||config.data().enabled!==true)return {ok:true,enabled:false,planned:0,queued:0};
     const employees=(await db.collection('employees').get()).docs.map(d=>({__id:d.id,...d.data()})).filter(r=>active(r)&&!isManager(r,'employees'));
     const templates=(await db.collection('scheduleTemplates').get()).docs.map(d=>({__id:d.id,...d.data()}));
-    let planned=0,queued=0,nextDayPlanned=0;const missingLine=[],errors=[];
+    let planned=0,queued=0,nextDayPlanned=0,nextDaySent=0;const missingLine=[],errors=[];
     const today=localDateKey(at),dates=[today,new Date(Date.parse(today+'T00:00:00Z')-86400000).toISOString().slice(0,10),new Date(Date.parse(today+'T00:00:00Z')+86400000).toISOString().slice(0,10)];
     for(const employee of employees){
       const employeeId=idOf(employee),line=clean(employee.lineUserId||employee['LINE User ID']);
@@ -107,14 +134,18 @@ function createEmployeeAttendance({db,FieldValue,now=()=>new Date()}){
         if(!line||employee.lineNotifyEnabled===false||employee.lineNotifyEnabled==='否'){missingLine.push(employeeId);continue;}
         if(dryRun)continue;
         for(const plan of plans){
+          if(plan.kind==='next-day'){
+            if((!options.at||sendMorning)&&await deliverMorning(employeeId,line,plan))nextDaySent++;
+            continue;
+          }
           const queueId='employee-clock-'+hash(employeeId+'|'+plan.date+'|'+plan.scheduleKey+'|'+plan.kind),ref=db.collection('notificationQueue').doc(queueId);
-          const notice=plan.kind==='next-day'?nextDay.notification(employee,plan,URL):shiftNotice(employee,plan);
+          const notice=shiftNotice(employee,plan);
           const created=await db.runTransaction(async tx=>{if((await tx.get(ref)).exists)return false;tx.create(ref,{queueId,status:'待發送',channel:'line',emailFallbackEnabled:false,targetEmployeeId:employeeId,targetLineUserId:line,targetName:employee.name||'',targetRole:'employee',...notice,source:SOURCE,eventKey:'clock.'+plan.kind,attendanceReminder:plan,expiresAt:new Date(plan.due+5*60000).toISOString(),createdAt:FieldValue.serverTimestamp()});return true;});
           if(created)queued++;
         }
       }catch(e){errors.push({employeeId,message:e.message});}
     }
-    return {ok:errors.length===0,enabled:true,planned,queued,nextDayPlanned,missingLine,errors};
+    return {ok:errors.length===0,enabled:true,planned,queued,nextDayPlanned,nextDaySent,missingLine,errors};
   }
   function shiftNotice(employee,plan){
     const title=plan.kind==='in'?'上班打卡提醒':plan.kind==='out'?'下班打卡提醒':'下班打卡再次提醒';
@@ -139,7 +170,6 @@ function createEmployeeAttendance({db,FieldValue,now=()=>new Date()}){
       if(bindings.some(Boolean))return false;
       const fresh=await morningPlan(info,row.targetEmployeeId,at);
       if(!fresh||!nextDay.due(info.date,now()))return false;
-      // The queue processor uses this same in-memory row for the actual push.
       // A last-minute correction can clear just one punch from the message.
       Object.assign(row,nextDay.notification(employee,fresh,URL),{attendanceReminder:fresh});
       return true;

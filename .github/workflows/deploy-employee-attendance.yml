@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       reminders_only:
-        description: Deploy and check the attendance reminder scheduler and delivery guards only
+        description: Deploy and check only the attendance reminder scheduler
         type: boolean
         default: false
       hourly_rates_only:
@@ -99,17 +99,20 @@ jobs:
         env:
           GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/youzi-internal-workspace.json
         run: firebase deploy --project youzi-c1b74 --non-interactive --force --only functions:employeeSelfService,functions:refreshConfirmedShiftHours
-      - name: Deploy only attendance reminders and delivery guards
+      - name: Deploy only the attendance reminder scheduler
         if: inputs.reminders_only && !inputs.shift_hours_only && !inputs.hourly_rates_only
         env:
           GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/youzi-internal-workspace.json
-        run: firebase deploy --project youzi-c1b74 --non-interactive --only functions:employeeAttendanceReminders,functions:sendNotificationQueueOnCreate,functions:flushNotificationQueue
+        run: |
+          node -e "if(!require('fs').readFileSync('functions/.env','utf8').match(/^LINE_CHANNEL_ACCESS_TOKEN=\x22[^\x22]+\x22/m))throw Error('LINE runtime setting missing')"
+          firebase deploy --project youzi-c1b74 --non-interactive --only functions:employeeAttendanceReminders
       - name: Deploy attendance services and delivery guards
         if: ${{ !inputs.reminders_only && !inputs.shift_hours_only && !inputs.hourly_rates_only }}
         env:
           GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/youzi-internal-workspace.json
         run: firebase deploy --project youzi-c1b74 --non-interactive --force --only functions:employeeSelfService,functions:employeeAttendanceReminders,functions:sendNotificationQueueOnCreate,functions:flushNotificationQueue
       - name: Verify deployed services
+        if: ${{ !inputs.reminders_only || inputs.shift_hours_only || inputs.hourly_rates_only }}
         working-directory: functions
         env:
           SHIFT_HOURS: ${{ inputs.shift_hours_only || inputs.hourly_rates_only }}
@@ -140,9 +143,12 @@ jobs:
             try {
               const at=new Date(Date.parse(localDateKey(new Date())+'T10:00:00+08:00')+86400000);
               const r=await createEmployeeAttendance({db:app.firestore()}).run({dryRun:true,at});
-              console.log('Morning preview',JSON.stringify({date:localDateKey(at),enabled:r.enabled,nextDayPlanned:r.nextDayPlanned,queued:r.queued,errors:r.errors?.length}));
-              if(!r.ok||!r.enabled||r.queued!==0)throw Error('Reminder preview failed or reminders disabled');
+              console.log('Morning preview',JSON.stringify({date:localDateKey(at),enabled:r.enabled,nextDayPlanned:r.nextDayPlanned,sent:r.nextDaySent,queued:r.queued,errors:r.errors?.length}));
+              if(!r.ok||!r.enabled||r.queued!==0||r.nextDaySent!==0)throw Error('Reminder preview failed or reminders disabled');
               const client=await new GoogleAuth({scopes:['https://www.googleapis.com/auth/cloud-platform']}).getClient();
+              const active=await client.request({url:'https://cloudfunctions.googleapis.com/v2/projects/'+projectId+'/locations/asia-east1/functions/employeeAttendanceReminders'});
+              if(active.data.state!=='ACTIVE')throw Error('Reminder scheduler function inactive');
+              console.log('Attendance service',active.data.state,active.data.updateTime);
               const {data}=await client.request({url:'https://cloudscheduler.googleapis.com/v1/projects/'+projectId+'/locations/asia-east1/jobs/firebase-schedule-employeeAttendanceReminders-asia-east1'});
               console.log('Attendance scheduler',data.state,data.schedule,data.timeZone);
               if(data.state!=='ENABLED'||data.timeZone!=='Asia/Taipei')throw Error('Attendance scheduler inactive or wrong timezone');
