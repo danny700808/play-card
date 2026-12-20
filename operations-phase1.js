@@ -208,7 +208,7 @@
   };
   // 後端最長執行 30 分鐘；瀏覽器多留 1 分鐘接收後端的最終成功／失敗回應。
   const EASYSTORE_CATALOG_CLIENT_TIMEOUT_MS = 31 * 60 * 1000;
-  const DASHBOARD_CACHE_KEY = 'youzi_ops_dashboard_overview_v14_shared_payroll';
+  const DASHBOARD_CACHE_KEY = 'youzi_ops_dashboard_overview_v15_store_rewards';
   const DASHBOARD_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
   const FAST_STATE_DB_NAME = 'youzi-operations-fast-start';
   const FAST_STATE_STORE = 'snapshots';
@@ -977,6 +977,7 @@ const DEFAULT_PLATFORM_FEE_SETTINGS = {
     const previousRange=state.overviewRange;
     try{
       state.overviewRange='today';
+      if(!rewardReport||rewardReport.loading||rewardReport.error||rewardReport.key!==rewardScope('overview')?.key)return;
       const payload={
         savedAt:Date.now(),
         loadedAt:state.loadedAt?state.loadedAt.toISOString():new Date().toISOString(),
@@ -1471,6 +1472,7 @@ async function loadPlatformLocalAgent(){
     if(global.YouziInvoiceTest)return loadInvoiceCounter();
     if(isCompactMobile()&&(location.hash||'').split('?')[0]==='#customers')return loadCustomersOnly(silent);
     if(state.loading) return;
+    if(!silent)rewardReport=null;
     state.loading=true; clearAlert();
     if(!silent) html('opsContent',loadingHtml('正在讀取營運資料…')+'<p id="opsLoadProgress" role="status" style="text-align:center;padding:0 20px">正在讀取營運設定，完成後會顯示各項資料進度。</p>');
     state.diagnostics=[];
@@ -1861,6 +1863,7 @@ function queueInventorySyncInTransaction(tx,productId,sku,stock,reason){const re
     if(orderToggle)orderToggle.setAttribute('aria-expanded',orderGroup&&orderGroup.classList.contains('open')?'true':'false');
     const content=byId('opsContent'); if(!content) return;
     if(global.YouziFinancialPrivacy&&!global.YouziFinancialPrivacy.guardView(state.view,content,render))return;
+    if(!['overview','expenses'].includes(state.view))rewardReport=null;
     content.classList.toggle('ops-course-content',courseViewActive);
     if(courseViewActive){
       const courseView=courseWorkspaceView(state.view);
@@ -1875,10 +1878,12 @@ function queueInventorySyncInTransaction(tx,productId,sku,stock,reason){const re
     if(state.view==='course-announcements'&&global.YouziTeacherAnnouncements){global.YouziTeacherAnnouncements.mount(content);return;}
     if(state.view==='shipping'&&global.YouziShipping){global.YouziShipping.mount(content);return;}
     if(state.loading && !state.loadedAt){ content.innerHTML=loadingHtml(); return; }
+    if(!prepareRewards(content))return;
     const renderers={overview:renderOverviewV7,products:renderProducts,media:renderProductMediaWorkspace,sales:renderSalesV7,customers:renderCustomersV6,receivables:renderReceivablesV5,expenses:renderOperatingExpensesPage,purchases:renderPurchases,'purchase-entry':renderPurchaseEntry,stocktake:renderStocktakeWorkspace,rentals:renderRentals,sync:renderSync,connection:renderConnection};
     const oldEditor=byId('opsProductEditor'),oldMaster=byId('productForm'),oldListing=byId('productListingCaseForm');
     const preserveEditor=state.view==='products'&&oldEditor&&oldMaster&&(oldMaster.dataset.id||'__new__')===state.productEditId&&(productEditorHasUnsavedChanges()||(oldListing&&oldListing.dataset.inline==='1'&&oldListing.dataset.dirty==='1')||(productImageCollectionSession&&productImageCollectionSession.active));
-    content.innerHTML=(renderers[state.view]||renderOverview)();
+    const rewardWarning=rewardReport?.error?'<div class="ops-callout" role="alert"><b>獎金支出讀取失敗，以下支出與淨利尚未包含獎金。</b> <button class="ops-button soft small" data-action="refresh">更新資料</button></div>':'';
+    content.innerHTML=rewardWarning+(renderers[state.view]||renderOverview)();
     if(preserveEditor){const replacement=byId('opsProductEditor');if(replacement)replacement.replaceWith(oldEditor);}
     enhanceMobileNumberInputs(content);
     if(global.YouziFinancialPrivacy)global.YouziFinancialPrivacy.protect(content);
@@ -2155,11 +2160,88 @@ function queueInventorySyncInTransaction(tx,productId,sku,stock,reason){const re
     const meta=operatingExpenseDepartmentMeta(key);
     return automaticPayrollLedger(bounds.start,bounds.end).filter(function(row){return row.department===key;}).map(function(row){return Object.assign({},row,{department:key,departmentLabel:meta.label,departmentShortLabel:meta.shortLabel});});
   }
+  const STORE_REWARD_CATEGORY='獎金支出';
+  const rewardGroupLabel=group=>group==='teachers'?'外聘老師獎勵':'專職及工讀生獎勵';
+  let rewardReport=null;
+  function rewardScope(view){
+    const bounds=view==='expenses'?operatingExpenseMonthBounds(operatingExpenseMonthKey()):overviewBounds();
+    if(!bounds.start||!bounds.end||bounds.start>bounds.end)return null;
+    const start=dateText(bounds.start),end=dateText(bounds.end);
+    return {start,end,key:view+'|'+start+'|'+end};
+  }
+  // No personnel or reward details are persisted in the operations browser cache.
+  function prepareRewards(content){
+    const view=state.view;
+    if(view!=='overview'&&view!=='expenses'){rewardReport=null;return true;}
+    const scope=rewardScope(view);
+    if(!scope){rewardReport=null;return true;}
+    if(rewardReport?.key!==scope.key){
+      const current=rewardReport={key:scope.key,rows:[],loading:true,error:false};
+      Promise.resolve().then(async function(){
+        const verified=await requireOperationsReadAuth();
+        const fn=global.firebase.app().functions((global.APP_CONFIG&&global.APP_CONFIG.FUNCTION_REGION)||'asia-east1').httpsCallable('personalWorkspace',{timeout:45000});
+        const response=await fn({action:'extras-report',start:scope.start,end:scope.end,expectedEmployeeId:verified.claims?.employeeId});
+        if(!response.data?.ok||!Array.isArray(response.data.rows))throw new Error('獎金資料不完整');
+        current.rows=response.data.rows;
+      }).catch(function(){current.error=true;}).finally(function(){
+        current.loading=false;
+        if(rewardReport===current&&view===state.view){
+          renderKeepingViewport();
+          if(view==='overview'&&!current.error)saveDashboardCache();
+        }
+      });
+    }
+    if(rewardReport.loading){content.innerHTML=loadingHtml('正在核對獎金支出…');return false;}
+    return true;
+  }
+  function refreshStoreRewards(){
+    if(!['expenses','overview'].includes(state.view)||rewardReport?.loading||state.loading)return;
+    if(queryAll('[data-expense-plan-amount]').some(i=>!i.disabled&&Number(i.value)!==Number(i.dataset.original))||
+       byId('opsDrawer')?.classList.contains('open')){
+      showAlert('獎金可能有異動，完成目前操作後請按「更新資料」核對。','warning');return;
+    }
+    rewardReport=null;
+    renderKeepingViewport();
+  }
+  function storeRewardLedger(key,start,end){
+    if(key!=='store'||!rewardReport||rewardReport.error)return [];
+    const startKey=dateText(start),endKey=dateText(end);
+    const rows=rewardReport.rows.filter(r=>r.date>=startKey&&r.date<=endKey).map(r=>({
+      dateKey:r.date,expenseMonth:r.date.slice(0,7),paymentDateKey:r.date,amount:r.amount,
+      sourceType:'reward',category:STORE_REWARD_CATEGORY,allocationMode:'actual',sourceId:r.id,
+      group:r.group,name:r.name,reason:r.note,note:[rewardGroupLabel(r.group),r.name,r.note].filter(Boolean).join('｜')
+    }));
+    return tagOperatingExpenseRows(rows,key);
+  }
+  function rewardSubtotal(rows,group){
+    return sum(rows.filter(r=>r.sourceType==='reward'&&(!group||r.group===group)),r=>r.amount);
+  }
+  function storeRewardMasterRow(rows){
+    const failed=rewardReport?.error;
+    const line=group=>rewardGroupLabel(group)+' '+money(rewardSubtotal(rows,group));
+    const note=failed?'獎金尚未核對，請更新資料':line('employees')+' · '+line('teachers');
+    return '<tr class="ops-expense-master-row"><td><div class="ops-expense-item-main"><b>獎金支出</b><small>'+escapeHtml(note)+'</small></div></td>'+
+      '<td class="num"><strong>'+(failed?'待核對':money(rewardSubtotal(rows)))+'</strong></td>'+
+      '<td><span class="ops-expense-carry-badge">依登記日自動帶入</span><small class="ops-expense-cell-note">獎金全額列支，扣款不抵減</small></td>'+
+      '<td>'+(failed?'待核對':'自動核算')+'</td><td><button type="button" class="ops-button soft small" data-action="'+(failed?'refresh':'store-reward-detail')+'">'+(failed?'重新讀取':'查看明細')+'</button></td></tr>';
+  }
+  function openStoreRewards(){
+    const bounds=operatingExpenseMonthBounds(operatingExpenseMonthKey());
+    const rows=storeRewardLedger('store',bounds.start,bounds.end);
+    const groups=['employees','teachers'].map(function(group){
+      const items=rows.filter(r=>r.group===group);
+      const body=items.map(r=>'<tr><td>'+escapeHtml(r.dateKey)+'</td><td>'+escapeHtml(r.name)+'</td><td>'+escapeHtml(r.reason)+'</td><td class="num">'+money(r.amount)+'</td></tr>').join('');
+      return '<h3>'+rewardGroupLabel(group)+'　'+money(rewardSubtotal(rows,group))+'</h3>'+
+       (body?'<div class="ops-table-wrap"><table class="ops-table"><thead><tr><th>日期</th><th>人員</th><th>事由</th><th class="num">獎金</th></tr></thead><tbody>'+body+'</tbody></table></div>':'<p>本月尚無獎金。</p>');
+    }).join('');
+    openDrawer('尚品樂器行｜獎金支出',bounds.label+'合計 '+money(rewardSubtotal(rows))+'，不含扣款及課堂拆帳。',groups+
+      '<div class="ops-drawer-footer"><a class="ops-button soft" href="employee-extras.html">獎金與額外扣款</a><a class="ops-button soft" href="portal.html#course-teachers">老師薪資</a><button class="ops-button ghost" type="button" data-action="drawer-close">關閉</button></div>');
+  }
   function operatingExpenseLedgerForDepartmentBounds(key,bounds){
     if(!bounds||!bounds.start||!bounds.end)return [];
     const now=endOfDay(new Date()),end=bounds.includeFuture?bounds.end:(bounds.end>now?now:bounds.end);if(bounds.start>end)return [];
     const base=tagOperatingExpenseRows(operatingExpenseEngine().buildLedger({settings:operatingExpenseSettingsForDepartment(key),expenses:operatingExpenseRecordsForDepartment(key),start:bounds.start,end:end}),key),automatic=automaticPayrollRowsForDepartment(key,{start:bounds.start,end:end}),automaticKeys=new Set(automatic.map(function(row){return row.category+'|'+row.expenseMonth;})),managed=new Set(['薪資','勞保公司負擔','健保公司負擔','勞退公司提繳','職災保險']);
-    return base.filter(function(row){return !managed.has(row.category)||!automaticKeys.has(row.category+'|'+row.expenseMonth);}).concat(automatic.map(function(row){return Object.assign({},row,{componentCategory:row.category,category:payrollExpenseGroup(row),note:row.category+'｜'+row.note});})).sort(function(a,b){return a.dateKey.localeCompare(b.dateKey)||a.category.localeCompare(b.category)||a.sourceId.localeCompare(b.sourceId);});
+    return base.filter(function(row){return !managed.has(row.category)||!automaticKeys.has(row.category+'|'+row.expenseMonth);}).concat(storeRewardLedger(key,bounds.start,end),automatic.map(function(row){return Object.assign({},row,{componentCategory:row.category,category:payrollExpenseGroup(row),note:row.category+'｜'+row.note});})).sort(function(a,b){return a.dateKey.localeCompare(b.dateKey)||a.category.localeCompare(b.category)||a.sourceId.localeCompare(b.sourceId);});
   }
   function operatingExpenseLedgerForBounds(bounds){
     return operatingExpenseLedgerForDepartmentBounds('store',bounds).concat(operatingExpenseLedgerForDepartmentBounds('academy',bounds),operatingExpenseLedgerForDepartmentBounds('shared',bounds));
@@ -7699,7 +7781,7 @@ executionPolicy:{workflowVersion:PRODUCT_LISTING_WORKFLOW_VERSION,imageStandardV
     return '<div class="ops-expense-rule-notice"><b>分攤規則：先選費用週期，再依涵蓋月份分到每天</b><p>每月固定費用分攤到當月；兩月帳單分攤到實際使用的兩個月份；年度費用分攤到連續 12 個月。兩月帳單先平均分成兩個月（多出的 1 元歸第一個月），再分到各月非星期一日期；年度費用依整段期間非星期一日期分攤。每日除不盡的餘數放在第一個非星期一日期。單月支出只計入指定月份。</p></div>';
   }
   function expenseAllocationLabel(mode){return mode==='automatic'?'依薪資資料自動帶入':mode==='monthly'?'每月固定／當月分攤':mode==='bimonthly'?'兩個月一期／跨兩月分攤':mode==='annual'?'每年一次／分攤 12 個月':'單月支出／只扣本月';}
-  function expenseSourceLabel(row){return row.sourceType==='payroll'?'薪資／投保設定自動帶入':row.sourceType==='recurring'?'支出主表':'既有支出紀錄';}
+  function expenseSourceLabel(row){return row.sourceType==='reward'?rewardGroupLabel(row.group):row.sourceType==='payroll'?'薪資／投保設定自動帶入':row.sourceType==='recurring'?'支出主表':'既有支出紀錄';}
   function operatingExpenseMonthKey(){
     const current=todayDateKey().slice(0,7),value=clean(state.operatingExpenseMonth);
     state.operatingExpenseMonth=/^\d{4}-(0[1-9]|1[0-2])$/.test(value)&&value>='2026-07'?value:(current<'2026-07'?'2026-07':current);
@@ -7731,7 +7813,7 @@ executionPolicy:{workflowVersion:PRODUCT_LISTING_WORKFLOW_VERSION,imageStandardV
     return '<section class="ops-card"><div class="ops-card-head"><div><h2>'+escapeHtml(bounds.label)+'｜全部支出合計</h2><p>尚品＋凱立＋共同支出；共同費用只計一次。</p></div><strong>'+money(total)+'</strong></div><div class="ops-expense-summary-grid">'+groups.map(function(group){return '<div><span>'+escapeHtml(group.meta.label)+'</span><b>'+money(group.total)+'</b></div>';}).join('')+'</div><details><summary>查看全部支出項目</summary><div class="ops-table-wrap"><table class="ops-table"><thead><tr><th>部門</th><th>項目</th><th class="num">本月金額</th></tr></thead><tbody>'+detail+'</tbody><tfoot><tr><th colspan="2">全部合計</th><th class="num">'+money(total)+'</th></tr></tfoot></table></div></details></section>';
   }
   function renderOperatingExpensesPage(){
-    const department=operatingExpenseDepartmentKey(),departmentMeta=operatingExpenseDepartmentMeta(department),departmentSettings=operatingExpenseSettingsForDepartment(department),month=operatingExpenseMonthKey(),bounds=operatingExpenseMonthBounds(month),rows=operatingExpenseLedgerForDepartmentBounds(department,{start:bounds.start,end:bounds.end,includeFuture:true}),total=sum(rows,function(row){return row.amount;}),fixedTotal=sum(rows.filter(function(row){return row.sourceType==='recurring';}),function(row){return row.amount;}),payrollTotal=sum(rows.filter(function(row){return row.sourceType==='payroll';}),function(row){return row.amount;}),manualTotal=total-fixedTotal-payrollTotal,masterRows=operatingExpenseMasterRows(month,rows,departmentSettings);
+    const department=operatingExpenseDepartmentKey(),departmentMeta=operatingExpenseDepartmentMeta(department),departmentSettings=operatingExpenseSettingsForDepartment(department),month=operatingExpenseMonthKey(),bounds=operatingExpenseMonthBounds(month),rows=operatingExpenseLedgerForDepartmentBounds(department,{start:bounds.start,end:bounds.end,includeFuture:true}),total=sum(rows,function(row){return row.amount;}),fixedTotal=sum(rows.filter(function(row){return row.sourceType==='recurring';}),function(row){return row.amount;}),payrollTotal=sum(rows.filter(function(row){return row.sourceType==='payroll';}),function(row){return row.amount;}),rewardTotal=rewardSubtotal(rows),manualTotal=total-fixedTotal-payrollTotal-rewardTotal,masterRows=operatingExpenseMasterRows(month,rows,departmentSettings);
     const parts=month.split('-').map(Number),days=new Date(parts[0],parts[1],0).getDate(),byDay=new Map();let operatingDays=0;
     rows.forEach(function(row){if(!byDay.has(row.dateKey))byDay.set(row.dateKey,[]);byDay.get(row.dateKey).push(row);});
     const daily=[];
@@ -7749,10 +7831,10 @@ executionPolicy:{workflowVersion:PRODUCT_LISTING_WORKFLOW_VERSION,imageStandardV
       const operation=plan.systemManaged?'<a class="ops-button soft small" href="'+(plan.category==='工讀生薪資'?'data-center.html?module=parttime':'salary-admin.html')+'">查看明細</a>':'<button class="ops-button soft small" type="button" data-action="expense-plan-edit" data-id="'+attr(plan.id)+'" data-category="'+attr(plan.category)+'" data-manual-amount="'+attr(plan.manualAmount)+'">修改</button>';
       return '<tr class="ops-expense-master-row'+(!plan.amount&&!plan.systemManaged&&plan.category!=='電費'?' ops-expense-zero':'')+'"><td><div class="ops-expense-item-main"><b>'+escapeHtml(displayCategory)+'</b><small>'+escapeHtml(legacyPayroll&&plan.amount?'人員歸屬待確認；保留原金額':itemNote)+'</small></div></td><td class="num">'+input+'</td><td><span class="ops-expense-carry-badge '+(plan.mode==='monthly'?'':'manual')+'">'+escapeHtml(expenseAllocationLabel(plan.mode))+'</span><small class="ops-expense-cell-note">'+(plan.mode==='automatic'?'薪資依出勤；投保費排除星期一':plan.mode==='actual'?'依實際出勤日計入':'排除星期一後分攤')+'</small></td><td><b>'+escapeHtml(status)+'</b>'+(legacyNote?'<small class="ops-expense-cell-note">'+escapeHtml(legacyNote)+'</small>':'')+'</td><td>'+operation+'</td></tr>';
     }).join('');
-    const masterTable='<label class="ops-expense-zero-toggle"><input type="checkbox" data-action="expense-show-zero"> 顯示零元項目</label><form id="operatingExpenseMonthForm" data-month="'+attr(month)+'"><div class="ops-table-wrap"><table class="ops-table ops-expense-master-table"><thead><tr><th>支出項目</th><th class="num">本月分攤／扣除</th><th>費用週期與分攤方式</th><th>本月狀態</th><th>操作</th></tr></thead><tbody>'+tableRows+'</tbody></table></div><div class="ops-expense-table-footer"><small>每月固定與單月支出可直接改本月金額；兩月、年度費用請按「修改」設定總額與涵蓋期間。</small><div><button class="ops-button ghost" type="button" data-action="expense-custom-new">＋ 增加其他支出項目</button><button class="ops-button primary" type="submit">儲存本月金額</button></div></div></form>';
+    const masterTable='<label class="ops-expense-zero-toggle"><input type="checkbox" data-action="expense-show-zero"> 顯示零元項目</label><form id="operatingExpenseMonthForm" data-month="'+attr(month)+'"><div class="ops-table-wrap"><table class="ops-table ops-expense-master-table"><thead><tr><th>支出項目</th><th class="num">本月分攤／扣除</th><th>費用週期與分攤方式</th><th>本月狀態</th><th>操作</th></tr></thead><tbody>'+(department==='store'?storeRewardMasterRow(rows):'')+tableRows+'</tbody></table></div><div class="ops-expense-table-footer"><small>每月固定與單月支出可直接改本月金額；兩月、年度費用請按「修改」設定總額與涵蓋期間。</small><div><button class="ops-button ghost" type="button" data-action="expense-custom-new">＋ 增加其他支出項目</button><button class="ops-button primary" type="submit">儲存本月金額</button></div></div></form>';
     return '<div class="ops-expenses-compact">'+operatingExpenseAllSummaryHtml(month,bounds)+operatingExpenseDepartmentTabsHtml()
       +'<section class="ops-card ops-expense-month-card"><div class="ops-expense-month-toolbar"><button class="ops-button ghost" type="button" data-action="expense-month-shift" data-step="-1">上一月</button><label><span>查詢月份</span><input class="ops-input" id="operatingExpenseMonth" type="month" min="2026-07" value="'+attr(month)+'"></label><button class="ops-button ghost" type="button" data-action="expense-month-shift" data-step="1">下一月</button><button class="ops-button soft" type="button" data-action="expense-current-month">本月</button><button class="ops-button ghost" type="button" data-action="refresh">更新資料</button><a class="ops-button ghost" href="data-center.html?module=parttime">工讀薪資明細</a><a class="ops-button ghost" href="salary-admin.html">專職／投保設定</a></div></section>'
-      +'<div class="ops-kpi-grid ops-expense-page-kpis">'+kpi(departmentMeta.shortLabel+'本月支出',money(total),departmentMeta.label+'本月合計','支')+kpi('主表設定',money(fixedTotal),'手動設定的每月與單次支出','表')+kpi('薪資與投保',money(payrollTotal),'由新系統自動核算，不重複扣款','人')+(manualTotal?kpi('其他既有紀錄',money(manualTotal),'過去已登錄的資料仍保留','舊'):'')+'</div>'
+      +'<div class="ops-kpi-grid ops-expense-page-kpis">'+kpi(departmentMeta.shortLabel+'本月支出',money(total),departmentMeta.label+'本月合計','支')+kpi('主表設定',money(fixedTotal),'手動設定的每月與單次支出','表')+kpi('薪資與投保',money(payrollTotal),'由新系統自動核算，不重複扣款','人')+(department==='store'?kpi('獎金支出',rewardReport?.error?'待核對':money(rewardTotal),'員工及外聘老師獎勵全額','獎'):'')+(manualTotal?kpi('其他既有紀錄',money(manualTotal),'過去已登錄的資料仍保留','舊'):'')+'</div>'
       +'<section class="ops-card ops-expense-master-card"><div class="ops-card-head"><div><h2>'+escapeHtml(departmentMeta.label)+'｜'+escapeHtml(bounds.label)+'支出主表</h2><p>目前只編輯'+escapeHtml(departmentMeta.shortLabel)+'；金額依所選月份計算。</p></div></div>'+masterTable+'<div class="ops-callout ops-expense-no-double-count">商品進貨成本、平台費、發票稅與老師課堂拆帳已在各營運毛利中計算，這裡不會重複扣除。</div></section>'
       +'<details class="ops-card ops-expense-details"><summary>每日扣除明細</summary><div class="ops-card-head"><div><h2>'+escapeHtml(departmentMeta.label)+'｜'+escapeHtml(bounds.label)+'每日扣除明細</h2><p>每月、兩月與年度費用都依涵蓋月份分攤，星期一為 0 元；單次實際支出仍保留真正發生日。</p></div></div><div class="ops-table-wrap"><table class="ops-table ops-expense-daily-table"><thead><tr><th>日期</th><th>當日支出項目</th><th class="num">當日扣除</th></tr></thead><tbody>'+daily.join('')+'</tbody></table></div></details><details class="ops-card ops-expense-details"><summary>分攤規則</summary>'+operatingExpenseRuleNoticeHtml()+'</details></div>';
   }
@@ -7873,6 +7955,7 @@ executionPolicy:{workflowVersion:PRODUCT_LISTING_WORKFLOW_VERSION,imageStandardV
   }
   async function saveCustomOperatingExpensePlan(form){
     const data=new FormData(form),month=clean(form.dataset.month),category=clean(data.get('category')),amount=numberOrNull(data.get('amount')),mode=operatingExpenseEngine().normalizeExpenseMode(data.get('allocationMode')),settings=operatingExpenseSettingsForDepartment(operatingExpenseDepartmentKey());
+    if(operatingExpenseDepartmentKey()==='store'&&category===STORE_REWARD_CATEGORY)throw new Error('獎金支出已由系統自動帶入。');
     if(!category)throw new Error('請輸入支出項目名稱');if(amount==null||amount<0||amount!==Math.floor(amount))throw new Error('金額必須是 0 以上的整數');const duplicate=operatingExpenseEngine().EXPENSE_CATEGORIES.some(function(row){return lower(row.label)===lower(category);})||(settings.recurringRules||[]).some(function(row){return lower(row.category)===lower(category);});if(duplicate)throw new Error('這個項目已在主表中，請直接修改原項目的金額');
     const id='custom-'+uid('EXP'),payload=isPeriodExpenseMode(mode)?periodExpenseSettings(id,category,amount,clean(data.get('periodStartMonth')),clean(data.get('periodEndMonth')),data.get('note'),mode,settings,''):recurringSettingsWithAmount(id,category,amount,month,data.get('note'),mode,settings);
     await persistOperatingExpenseSettings(payload,month+'｜新增 '+category+'｜'+money(amount));closeDrawer();toast('支出項目已加入',category,'success');renderKeepingViewport();
@@ -9096,6 +9179,7 @@ async function finishPlatformOrderSync(task){
       state.operatingExpenseMonth=current<'2026-07'?'2026-07':current;
       return renderKeepingViewport();
     }
+    if(action==='store-reward-detail')return openStoreRewards();
     if(action==='operating-expense-detail') return openOperatingExpenseDetail();
     if(action==='operating-expense-page'){closeDrawer();location.hash='expenses';return;}
     if(action==='operating-expense-settings') return openOperatingExpenseSettings();
@@ -9213,6 +9297,11 @@ function rerenderKeepingFocus(id,value){
   }
 
   function bindEvents(){
+    if(global.BroadcastChannel){
+      const rewardChannel=new global.BroadcastChannel('youzi-store-rewards');
+      rewardChannel.onmessage=event=>{if(event.data==='updated')refreshStoreRewards();};
+    }
+    document.addEventListener('visibilitychange',function(){if(!document.hidden)refreshStoreRewards();});
     function preserveSearchKeyFocus(event){
       const button=event.target&&event.target.closest?event.target.closest('[data-action="mobile-key"],[data-action="pos-key"]'):null;
       if(button)event.preventDefault();

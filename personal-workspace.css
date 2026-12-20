@@ -41,3 +41,7 @@
     display:none;
   }
 }
+.extra-plus strong{color:#08745b}.extra-minus strong{color:#b74339}
+.extra-reason,.extra-note{overflow-wrap:anywhere;line-height:1.55;color:#476373;font-size:14px;margin:6px 0 0}
+#extrasSummary>.extra-plus,#extrasSummary>.extra-minus{padding:10px 0;border-bottom:1px solid #e1ebef}
+#extrasSummary .personal-row{padding:6px 0}

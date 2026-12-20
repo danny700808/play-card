@@ -38,6 +38,7 @@
     "pages": [
       "hr-payroll-settings-hub.html",
       "employee-admin.html",
+      "employee-extras.html",
       "application-admin.html",
       "application-notification-settings.html",
       "salary-admin.html",
@@ -353,6 +354,7 @@
     leaf('parttime-people','人員資料','employee-admin.html?type=parttime'),
     leaf('parttime-salary','薪資與投保','salary-admin.html?type=parttime'),
     leaf('parttime-settlement','薪資結算','data-center.html?module=parttime'),
+    leaf('parttime-extras','獎金與額外扣款','employee-extras.html'),
     leaf('parttime-schedule','班表','schedule-admin.html'),
     leaf('parttime-leave','假勤制度','leave-policy-admin.html'),
     leaf('parttime-check','出勤核對','attendance-flow-check.html'),

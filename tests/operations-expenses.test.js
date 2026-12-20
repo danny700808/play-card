@@ -117,7 +117,8 @@ assert.match(operationsHubSource,/href="#expenses" data-view="expenses"/,'左側
 assert.match(operationsHubSource,/>營運支出</,'左側選單必須明確標示營運支出');
 assert.match(formalPortalSource,/href="#expenses" data-view="expenses"/,'正式入口的左側選單也必須有營運支出');
 assert.match(formalPortalSource,/operations-expenses\.js\?v=20260801-operating-expenses-v6/,'正式入口必須先載入支出期間分攤新版程式');
-assert.match(formalPortalSource,/operations-phase1\.js\?v=20261104-expenses-total-period-v1/,'正式入口必須使用目前租賃續約收入流程主程式快取號');
+assert.match(formalPortalSource,/operations-phase1\.js\?v=\d{8}-[\w-]+/,'正式入口必須使用有版本的營運主程式');
+assert.equal(formalPortalSource.match(/operations-phase1\.js\?v=[\w-]+/)[0],operationsHubSource.match(/operations-phase1\.js\?v=[\w-]+/)[0]);
 assert.match(operationsSource,/expenses:renderOperatingExpensesPage/,'營運支出入口必須顯示獨立右側頁面');
 assert.match(operationsSource,/id="operatingExpenseMonth"/,'營運支出頁必須可以選擇查詢月份');
 assert.match(operationsSource,/data-action="expense-month-shift"/,'營運支出頁必須可以切換前後月份');
@@ -172,8 +173,8 @@ assert.ok(startupWindow.OperationsCenterV1,'支出模組即使暫時沒載入，
 const payrollWindow={document:startupDocument,matchMedia:()=>({matches:false}),YouziOperatingExpenses:expenses};
 payrollWindow.window=payrollWindow;
 const instrumentedOperationsSource=operationsSource.replace(
-  'global.OperationsCenterV1={init:init,reload:function(){return loadAll(false);},state:state};',
-  'global.__testPeriodEditor=expensePeriodEditorInfo;global.__testSummary=operatingExpenseAllSummaryHtml;global.__testRenderExpenses=renderOperatingExpensesPage;global.__testMasterRows=operatingExpenseMasterRows;global.__testNormalizeExpenses=normalizeOperatingExpenseSettings;global.__testExpenseLedger=operatingExpenseLedgerForBounds;global.__testAutomaticPayrollLedger=automaticPayrollLedger;global.__testPeriodExpenseSettings=periodExpenseSettings;global.OperationsCenterV1={init:init,reload:function(){return loadAll(false);},state:state};'
+  'global.OperationsCenterV1={',
+  'global.__testPeriodEditor=expensePeriodEditorInfo;global.__testSummary=operatingExpenseAllSummaryHtml;global.__testRenderExpenses=renderOperatingExpensesPage;global.__testMasterRows=operatingExpenseMasterRows;global.__testNormalizeExpenses=normalizeOperatingExpenseSettings;global.__testExpenseLedger=operatingExpenseLedgerForBounds;global.__testAutomaticPayrollLedger=automaticPayrollLedger;global.__testPeriodExpenseSettings=periodExpenseSettings;global.__setRewards=rows=>{rewardReport={rows};};global.OperationsCenterV1={'
 );
 vm.runInNewContext(instrumentedOperationsSource,{window:payrollWindow,document:startupDocument,console,Date,Map,Set,Promise,JSON,Math,Number,String,Array,Object,RegExp,Error,Intl,URL,Blob,FormData,setTimeout,clearTimeout});
 const payrollState=payrollWindow.OperationsCenterV1.state;
@@ -301,3 +302,25 @@ assert.match(rendered,/全部支出合計/);assert.match(rendered,/查看全部�
 const electricTr=rendered.match(/<tr class="ops-expense-master-row[^"]*"><td><div class="ops-expense-item-main"><b>電費<\/b>[\s\S]*?<\/tr>/)[0];
 assert.doesNotMatch(electricTr,/ops-expense-zero/);assert.match(electricTr,/2026-09 ～ 2026-10/);
 console.log('All-department sum and visible electricity row passed');
+
+const octoberBounds={start:new Date('2026-10-01T00:00:00'),end:new Date('2026-10-31T23:59:59'),includeFuture:true};
+payrollWindow.__setRewards([
+ {id:'r1',date:'2026-10-05',amount:500,group:'employees',name:'甲',note:'門市'},
+ {id:'r2',date:'2026-10-20',amount:120,group:'teachers',name:'乙',note:'課本'},
+ {id:'r3',date:'2026-11-01',amount:1000,group:'teachers',name:'乙',note:'次月'}
+]);
+const included=payrollWindow.__testExpenseLedger(octoberBounds);
+assert.equal(total(included),49620);
+assert.deepEqual(Array.from(included.filter(r=>r.sourceType==='reward'),r=>[r.dateKey,r.department,r.amount]),[['2026-10-05','store',500],['2026-10-20','store',120]]);
+for(const department of ['shared','academy','store']){
+ payrollState.operatingExpenseDepartment=department;
+ const page=payrollWindow.__testRenderExpenses();
+ assert.equal(page.includes('data-action="store-reward-detail"'),department==='store');
+ if(department==='store'){
+  assert.match(page,/專職及工讀生獎勵[^<]*500.*外聘老師獎勵[^<]*120/);
+  assert.match(page,/49,620/);
+ }
+}
+payrollWindow.__setRewards([]);
+assert.match(payrollWindow.__testRenderExpenses(),/data-action="store-reward-detail"/);
+console.log('Store gross bonus scope, posting date, zero month and department tests passed');

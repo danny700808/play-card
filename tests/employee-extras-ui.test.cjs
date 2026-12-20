@@ -1,0 +1,26 @@
+'use strict';
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs');
+const {JSDOM}=require('jsdom');
+const {database}=require('./helpers/security-fixtures.cjs');
+const {createPersonalWorkspace}=require('../functions/personalWorkspace');
+test('management entry uses one independent record per confirmation and escapes notes',async()=>{
+ const dom=new JSDOM(fs.readFileSync('employee-extras.html','utf8'),{url:'https://example.test/employee-extras.html',runScripts:'outside-only'});
+ const w=dom.window,d=w.document,el=id=>d.getElementById(id);
+ const f=database({'admins/m':{email:'m@example.test'},'employees/doc':{employeeId:'p',identityType:'parttime',name:'小安'}});
+ const service=createPersonalWorkspace(f);
+ w.requireLogin=()=>({id:'m'});w.ensureHrSession=async()=>{};
+ w.YZProtectedData={call:(_,args)=>service.handle(args,{auth:{token:{manager:true,employee:true,email:'m@example.test',employeeId:'m'}}})};
+ await w.eval(fs.readFileSync('employee-extras.js','utf8'));
+ assert.equal(el('person').options.length,2);
+ const submit=el('add').onsubmit.bind(el('add'),{preventDefault(){}});
+ el('person').value='doc';el('reason').value='<em>課本獎金</em>';el('amount').value='500';
+ w.confirm=()=>false;await submit();assert.equal(f.rows.size,2);
+ w.confirm=()=>true;await Promise.all([submit(),submit()]);assert.equal(f.rows.size,3);
+ assert.equal(d.querySelectorAll('#records em').length,0);
+ assert.match(el('records').textContent,/課本獎金/);
+ d.querySelector('input[value="deduction"]').click();
+ el('person').value='doc';el('reason').value='代購';el('amount').value='100';
+ await submit();assert.equal(f.rows.size,4);assert.match(el('totals').textContent,/獎金 500 元.*額外扣款 100 元/);
+ assert.equal(d.querySelectorAll('.entry').length,2);
+ dom.window.close();
+});

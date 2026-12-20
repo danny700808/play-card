@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-Hant"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>獎金與額外扣款</title>
+<link rel="stylesheet" href="internal-workspace.css?v=20261124-mobile-tree">
+<style>
+*{box-sizing:border-box}body{margin:0;color:#233f53;background:#f3f6fa;font:16px/1.55 system-ui,"Microsoft JhengHei",sans-serif}
+main.extras{width:min(940px,96%);margin:20px auto 88px}section{background:white;border:1px solid #d9e4ea;padding:clamp(15px,3vw,28px);border-radius:16px;margin:16px 0}
+h1,h2{font-size:23px;margin:0}h2{font-size:20px}p{margin:6px 0 14px;color:#4d6779}
+form{display:grid;gap:18px;grid-template-columns:1fr 1fr}label{font-weight:600;min-width:0}
+input,select,button{font:inherit;border:1px solid #bfced8;background:white;border-radius:9px;color:inherit;min-height:46px;padding:9px 12px}
+label>input,label>select{display:block;margin-top:5px;width:100%;min-width:0}button{cursor:pointer;font-weight:650}button:disabled{opacity:.6;cursor:wait}
+.types,.submit{display:flex;gap:10px;align-items:center;grid-column:1/-1;flex-wrap:wrap}
+.types label{flex:1;display:flex;align-items:center;justify-content:center;gap:8px;border-radius:10px;padding:11px 0;border:1px solid #ccdae0;cursor:pointer}
+.types input{width:17px;min-height:17px;margin:0;accent-color:currentColor}
+.plus{color:#08735c}.minus,#message.error{color:#af372f}
+.types .plus:has(:checked){border-color:#08735c;background:#e6f6ef}.types .minus:has(:checked){border-color:#af372f;background:#fff1ef}
+#save{color:white;background:#08735c;border:none;min-width:156px}#save.fee{background:#af372f}
+.submit{justify-content:flex-end}#message{flex:1;font-weight:600;color:#08735c;margin:0;min-width:150px}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:10px}header h2{margin-right:auto}
+.entry{display:grid;grid-template-columns:135px 1fr 1.6fr 110px;gap:14px;padding:15px 0;border-top:1px solid #dee6eb;overflow-wrap:anywhere}
+.entry strong{text-align:right}a{color:#135e75}#totals{margin:18px 0}#month{max-width:100%}
+@media(max-width:650px){form{grid-template-columns:1fr}.entry{grid-template-columns:1fr auto;gap:4px}.entry span:nth-child(3){grid-row:2}.entry strong{grid-row:2;grid-column:2}header h2{width:100%}.submit button{width:100%}}
+</style></head>
+<body><main class="extras">
+<section><h1>獎金與額外扣款</h1>
+<p>確認後，本人可在手機「增減」查看。獎金全額列入尚品樂器行支出，額外扣款另列，兩者都不更動薪資。</p>
+<form id="add">
+<div class="types" role="radiogroup" aria-label="項目">
+<label class="plus"><input type="radio" name="type" value="reward" checked>＋ 獎金</label>
+<label class="minus"><input type="radio" name="type" value="deduction">－ 額外扣款</label></div>
+<label>人員<select id="person" required><option value="">請選擇專職人員或工讀生</option></select></label>
+<label>日期<input id="date" type="date" required></label>
+<label>事由<input id="reason" required maxlength="200" placeholder="例如，課本銷售獎金"></label>
+<label>金額（元）<input id="amount" type="number" inputmode="numeric" required min="1" max="1000000" step="1" placeholder="只填正整數"></label>
+<div class="submit"><p role="status" id="message">正在讀取名單…</p><button id="save" disabled>確認獎金</button></div>
+</form></section>
+<section><header><h2>增減紀錄</h2><input type="month" id="month" aria-label="查詢月份"><button id="refresh" type="button">更新紀錄</button></header>
+<p id="totals" aria-live="polite"></p><div id="records"></div></section>
+<a href="settings.html#parttime">返回工讀生管理</a>　<a href="portal.html#expenses">查看營運支出</a></main>
+<script src="config.js?v=20260919-taiwan-storage-v3"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore-compat.js"></script>
+<script src="firebase-client.js?v=20261101-protected-clock-v1"></script>
+<script src="app.js?v=20261121-manager-home"></script><script src="operations-manager-auth.js?v=20261121-manager-home"></script>
+<script src="hr-session.js?v=20261031-1"></script>
+<script src="internal-workspace-routes.js?v=20261220-extras1"></script>
+<script src="internal-workspace.js?v=20261031-mobile1"></script>
+<script src="employee-extras.js?v=20261220-extras1"></script>
+</body></html>

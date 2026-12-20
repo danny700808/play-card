@@ -4,7 +4,7 @@
  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const money=n=>'$'+Number(n||0).toLocaleString('zh-TW'),today=()=>new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Taipei'});
  const params=new URLSearchParams(location.search);let preview=false,realPreview=false,state=null,tab='attendance',generation=0,previewLoad=0,attendanceMonth=today().slice(0,7),salaryMonth=today().slice(0,7);
- const icons={schedule:'▦',attendance:'◷',salary:'＄',rental:'⌂',more:'☰'};
+ const icons={schedule:'▦',attendance:'◷',salary:'＄',extras:'±',rental:'⌂',more:'☰'};
  const features={clock:['打卡','clock.html'],history:['打卡紀錄','clock.html?view=history'],hours:['填寫工時','parttime.html'],leave:['請假','leave.html'],temporary:['補登／臨時出勤','temporary-attendance.html'],announcement:['公告','announcements.html'],task:['待辦','task.html'],routine:['定期事項','routine.html'],training:['教育訓練','training.html'],forms:['表單與證明','forms-hub.html'],notification:['通知設定','profile.html']};
  async function showParttimeIdentityNotice(){
   if(state.user.identityType!=='parttime')return;
@@ -72,7 +72,7 @@
   if(!model.tabs(state.capabilities).some(([key])=>key===next))return;
   if(!preview)try{await verifyIdentity(state.user.id);}catch(e){status(e.message,true);body('<a class="personal-btn full" href="login.html?next=dashboard.html">重新登入</a>');return;}
   window.PersonalPreviewFrame?.close();tab=next;generation++;status('');nav();if(!preview)saveUser(state.user);
-  if(tab==='attendance')return attendance();if(tab==='salary')return salary();if(tab==='more')return more();
+  if(tab==='attendance')return attendance();if(tab==='salary')return salary();if(tab==='extras')return extras();if(tab==='more')return more();
   if(tab==='schedule'||tab==='rental')return rolePanel(tab==='schedule'?'teacher':'renter');
  }
  function monthInput(id,value){return '<div class="personal-month"><label for="'+id+'">月份</label><input id="'+id+'" type="month" value="'+esc(value)+'"></div>';}
@@ -93,6 +93,26 @@
   const recent=results[1];if(recent.status==='fulfilled'&&recent.value?.ok!==false){const rows=Array.isArray(recent.value)?recent.value:recent.value?.rows||[];state.clockRows=rows;EmployeeAttendanceView.mount($('recentAttendance'),rows,{readonly:preview,userId:state.user.id,api:(action,payload)=>api(action,payload),onChanged:()=>attendance(),onLeave:openAttendanceLeave});}else $('recentAttendance').textContent='紀錄讀取失敗，請重新查詢。';
  }
 
+ let extrasMonth=today().slice(0,7);
+ async function extras(){
+  const version=generation,month=extrasMonth;
+  body(card('獎金與額外扣款',monthInput('extrasMonth',month)+'<div id="extrasSummary" aria-live="polite">讀取中…</div>')+card('本月紀錄','<div id="extrasList"></div>'));
+  $('extrasMonth').onchange=e=>{if(!e.target.value)return;extrasMonth=e.target.value;generation++;extras();};
+  try{
+   const result=preview?await managerRead('preview-extras',{employeeDocId:$('previewPerson').value,month}):await call('extras-month',{month});
+   if(version!==generation)return;
+   const entries=result.rows;
+   const total=kind=>entries.reduce((n,r)=>n+(r.type===kind?r.amount:0),0);
+   const plus=total('reward'),minus=total('deduction');
+   const signed=v=>(v<0?'−':v>0?'+':'')+money(Math.abs(v));
+   $('extrasSummary').innerHTML='<div class="extra-plus">'+row('獎金',signed(plus))+'</div><div class="extra-minus">'+row('額外扣款',signed(-minus))+'</div>'+
+    row('增減合計',signed(plus-minus))+'<p class="extra-note">額外項目獨立列示，不併入薪資頁的預估實領。</p>';
+   $('extrasList').innerHTML=entries.map(r=>{
+    const reward=r.type==='reward';
+    return '<article class="personal-day-record '+(reward?'extra-plus':'extra-minus')+'">'+row(r.date+'　'+(reward?'獎金':'額外扣款'),signed(reward?r.amount:-r.amount))+'<div class="extra-reason">'+esc(r.note)+'</div></article>';
+   }).join('')||'本月沒有獎金或額外扣款。';
+  }catch(e){if(version===generation)$('extrasSummary').textContent=e.message||'增減紀錄讀取失敗，請重新查詢。';}
+ }
  async function monthSalary(){return preview?managerRead('preview-month',{employeeDocId:$('previewPerson').value,month:salaryMonth}):call('payroll-month',{month:salaryMonth});}
  const displayMoney=value=>value===null||value===undefined?'待確認':money(value);
  async function salary(){
