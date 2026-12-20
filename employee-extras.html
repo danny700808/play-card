@@ -21,10 +21,18 @@ header{display:flex;flex-wrap:wrap;align-items:center;gap:10px}header h2{margin-
 .entry{display:grid;grid-template-columns:135px 1fr 1.6fr 110px;gap:14px;padding:15px 0;border-top:1px solid #dee6eb;overflow-wrap:anywhere}
 .entry strong{text-align:right}a{color:#135e75}#totals{margin:18px 0}#month{max-width:100%}
 @media(max-width:650px){form{grid-template-columns:1fr}.entry{grid-template-columns:1fr auto;gap:4px}.entry span:nth-child(3){grid-row:2}.entry strong{grid-row:2;grid-column:2}header h2{width:100%}.submit button{width:100%}}
+.delivery{display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:8px;grid-column:1/-1;font-size:14px;color:#556b78}
+.delivery button{min-height:38px;padding:6px 12px;color:#08735c;border-color:#8ac3b1}
+.delivery .warning{color:#90462f}.delivery .accepted{color:#08735c}
+#lineDialog{color:#233f53;width:min(430px,94%);max-height:90dvh;border:none;border-radius:16px;padding:22px}
+#lineDialog::backdrop{background:#122d4280}
+#linePreview{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;padding:14px;border-radius:12px;background:#eff8f4}
+#lineDialog footer{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+#lineSend{background:#08735c;border-color:#08735c;color:#fff}
 </style></head>
 <body><main class="extras">
 <section><h1>獎金與額外扣款</h1>
-<p>確認後，工讀生可在手機「薪資 → 額外項目」查看，專職人員可在「增減」查看。獎金全額列入尚品樂器行支出，額外扣款另列，不更動薪資結算。</p>
+<p>確認登記後，系統會透過 LINE 將這筆的日期、事由和金額傳給本人。工讀生可在手機「薪資 → 額外項目」查看，專職人員可在「增減」查看。獎金全額列入尚品樂器行支出，額外扣款另列，不更動薪資結算。</p>
 <form id="add">
 <div class="types" role="radiogroup" aria-label="項目">
 <label class="plus"><input type="radio" name="type" value="reward" checked>＋ 獎金</label>
@@ -38,6 +46,12 @@ header{display:flex;flex-wrap:wrap;align-items:center;gap:10px}header h2{margin-
 <section><header><h2>增減紀錄</h2><input type="month" id="month" aria-label="查詢月份"><button id="refresh" type="button">更新紀錄</button></header>
 <p id="totals" aria-live="polite"></p><div id="records"></div></section>
 <a href="settings.html#parttime">返回工讀生管理</a>　<a href="portal.html#expenses">查看營運支出</a></main>
+<dialog id="lineDialog" aria-labelledby="lineTitle">
+<h2 id="lineTitle">確認 LINE 通知</h2>
+<pre id="linePreview"></pre>
+<p>只傳送這筆通知，不會再次登記或改變金額。</p>
+<footer><button type="button" id="lineCancel">取消</button><button type="button" id="lineSend">確認傳送 LINE</button></footer>
+</dialog>
 <script src="config.js?v=20260919-taiwan-storage-v3"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script>
@@ -47,5 +61,5 @@ header{display:flex;flex-wrap:wrap;align-items:center;gap:10px}header h2{margin-
 <script src="hr-session.js?v=20261031-1"></script>
 <script src="internal-workspace-routes.js?v=20261220-extras1"></script>
 <script src="internal-workspace.js?v=20261031-mobile1"></script>
-<script src="employee-extras.js?v=20261220-pay2"></script>
+<script src="employee-extras.js?v=20261220-line1"></script>
 </body></html>

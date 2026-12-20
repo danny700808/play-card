@@ -1,0 +1,33 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs');
+const {JSDOM}=require('jsdom');
+const {database}=require('./helpers/security-fixtures.cjs');
+const {createPersonalWorkspace}=require('../functions/personalWorkspace');
+test('admin can confirm an old notification once, cancel its preview, and see delivery on new deductions',async t=>{
+ const dom=new JSDOM(fs.readFileSync('employee-extras.html','utf8'),{url:'https://example.test/employee-extras.html',runScripts:'outside-only'});
+ t.after(()=>dom.window.close());
+ const w=dom.window,d=w.document,el=id=>d.getElementById(id);
+ const date=new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Taipei'});
+ const f=database({'admins/m':{email:'m@example.test'},'employees/doc':{employeeId:'p',identityType:'parttime',name:'小安',lineUserId:'U'+'a'.repeat(32)},
+ 'employeeExtraEntries/sample1234567890':{active:true,employeeId:'p',employeeDocId:'doc',name:'小安',identityType:'parttime',date,month:date.slice(0,7),type:'reward',amount:500,note:'<b>獎金</b>'}});
+ const messages=[];
+ const service=createPersonalWorkspace({...f,sendExtraLine:async(to,msg)=>{messages.push(msg);return 'sent';}});
+ w.requireLogin=()=>({id:'m'});w.ensureHrSession=async()=>{};
+ w.YZProtectedData={call:(_,args)=>service.handle(args,{auth:{token:{manager:true,employee:true,email:'m@example.test',employeeId:'m'}}})};
+ const dialog=el('lineDialog');dialog.showModal=()=>{dialog.open=true;};dialog.close=()=>{dialog.open=false;dialog.onclose();};
+ await w.eval(fs.readFileSync('employee-extras.js','utf8'));
+ const open=()=>d.querySelector('.delivery button').click();
+ open();assert.equal(dialog.open,true);assert.equal(el('linePreview').children.length,0);
+ el('lineCancel').click();assert.equal(messages.length,0);
+ open();const shown=el('linePreview').textContent;
+ await Promise.all([el('lineSend').onclick(),el('lineSend').onclick()]);
+ assert.deepEqual(messages,[shown]);assert.equal(f.rows.size,3);
+ assert.match(el('records').textContent,/LINE 已送出/);assert.equal(d.querySelector('.delivery button'),null);
+ d.querySelector('input[value="deduction"]').click();
+ el('person').value='doc';el('reason').value='課本';el('amount').value='300';
+ let notice;w.confirm=text=>{notice=text;return true;};
+ await el('add').onsubmit({preventDefault(){}});
+ assert.match(notice,/LINE.*小安本人/);assert.match(messages[1],/額外扣款通知.*－300 元/s);
+ assert.match(el('message').textContent,/LINE 已送出/);assert.equal(f.rows.size,4);assert.equal(messages.length,2);
+ await el('refresh').onclick();assert.equal(messages.length,2);
+});
