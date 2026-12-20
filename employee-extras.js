@@ -63,7 +63,7 @@
   const type=form.elements.type.value,note=el('reason').value.trim(),date=el('date').value,amount=el('amount').valueAsNumber;
   if(!note){message('請填寫事由。',true);return;}
   const kind=type==='reward'?'獎金 ＋':'額外扣款 −';
-  if(!confirm([p.name+'（'+p.identityLabel+'）',date+'　'+kind+money(amount),note,'確認後會顯示在本人的「增減」，不會更動薪資。'].join('\n')))return;
+  if(!confirm([p.name+'（'+p.identityLabel+'）',date+'　'+kind+money(amount),note,p.identityType==='parttime'?'確認後會顯示在本人的「薪資 → 額外項目」，不會更動薪資結算。':'確認後會顯示在本人的「增減」，不會更動薪資。'].join('\n')))return;
   const entry={employeeDocId:p.id,employeeId:p.employeeId,date,type,amount,note},key=JSON.stringify(entry);
   if(pending?.key!==key)pending={key,requestId:crypto.randomUUID()};
   lock(true);message('正在儲存…');

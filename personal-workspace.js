@@ -65,11 +65,11 @@
  function body(html){$('personalBody').innerHTML=html;bindActions();}
  function nav(){
   $('personalName').textContent=state.user.name;$('personalRole').textContent=state.user.identityType==='external'?'音樂老師':state.user.identityLabel;
-  $('personalTabs').innerHTML=model.tabs(state.capabilities).map(([key,label])=>'<button type="button" class="personal-tab '+(tab===key?'active':'')+'" aria-current="'+(tab===key?'page':'false')+'" data-tab="'+key+'"><b aria-hidden="true">'+icons[key]+'</b>'+label+'</button>').join('');
+  $('personalTabs').innerHTML=model.tabs(state.capabilities,state.user.identityType).map(([key,label])=>'<button type="button" class="personal-tab '+(tab===key?'active':'')+'" aria-current="'+(tab===key?'page':'false')+'" data-tab="'+key+'"><b aria-hidden="true">'+icons[key]+'</b>'+label+'</button>').join('');
   document.querySelectorAll('[data-tab]').forEach(el=>el.addEventListener('click',()=>selectTab(el.dataset.tab)));
  }
  async function selectTab(next){
-  if(!model.tabs(state.capabilities).some(([key])=>key===next))return;
+  if(!model.tabs(state.capabilities,state.user.identityType).some(([key])=>key===next))return;
   if(!preview)try{await verifyIdentity(state.user.id);}catch(e){status(e.message,true);body('<a class="personal-btn full" href="login.html?next=dashboard.html">重新登入</a>');return;}
   window.PersonalPreviewFrame?.close();tab=next;generation++;status('');nav();if(!preview)saveUser(state.user);
   if(tab==='attendance')return attendance();if(tab==='salary')return salary();if(tab==='extras')return extras();if(tab==='more')return more();
@@ -99,7 +99,7 @@
   body(card('獎金與額外扣款',monthInput('extrasMonth',month)+'<div id="extrasSummary" aria-live="polite">讀取中…</div>')+card('本月紀錄','<div id="extrasList"></div>'));
   $('extrasMonth').onchange=e=>{if(!e.target.value)return;extrasMonth=e.target.value;generation++;extras();};
   try{
-   const result=preview?await managerRead('preview-extras',{employeeDocId:$('previewPerson').value,month}):await call('extras-month',{month});
+   const result=await extraMonthData(month);
    if(version!==generation)return;
    const entries=result.rows;
    const total=kind=>entries.reduce((n,r)=>n+(r.type===kind?r.amount:0),0);
@@ -115,7 +115,63 @@
  }
  async function monthSalary(){return preview?managerRead('preview-month',{employeeDocId:$('previewPerson').value,month:salaryMonth}):call('payroll-month',{month:salaryMonth});}
  const displayMoney=value=>value===null||value===undefined?'待確認':money(value);
+ function extraMonthData(month){
+  return preview?managerRead('preview-extras',{employeeDocId:$('previewPerson').value,month}):call('extras-month',{month});
+ }
+ function parttimeBreakdown(pay,entries){
+  const signed=value=>Number.isFinite(value)?(value>0?'+':value<0?'−':'')+money(Math.abs(value)):'待確認';
+  const charge=value=>Number.isFinite(value)?signed(-value):'待確認';
+  const details=(title,value,content,tone='')=>'<details class="pt-item '+tone+'"><summary><span>'+title+'</span><strong>'+esc(value)+'</strong></summary><div class="pt-lines">'+content+'</div></details>';
+  const group=(title,value,items)=>'<section class="pt-group"><h3>'+title+'<strong>'+esc(value)+'</strong></h3><div class="pt-items">'+items+'</div></section>';
+  const noHours=pay?.hasData===false;
+  const payNet=noHours?0:pay?.net;
+  const bonus=entries?.filter(r=>r.type==='reward'),fees=entries?.filter(r=>r.type==='deduction');
+  const sum=rows=>rows?.reduce((n,r)=>n+r.amount,0);
+  const delta=entries?sum(bonus)-sum(fees):null;
+  // net already includes insurance and attendance. This combined figure is display-only.
+  const total=Number.isFinite(payNet)&&Number.isFinite(delta)?payNet+delta:null;
+  const missing=[!pay&&'薪資',!entries&&'額外項目'].filter(Boolean);
+  const caption=missing.length?'資料尚未載入完整':noHours?(entries.length?'本月尚無工時，僅計額外項目':'本月尚無工時或額外項目'):
+   total===null?'薪資尚未核定，合計暫不顯示':'預估實領薪資 ＋ 獎金 － 額外扣款';
+  const hero='<section class="pt-total"><span>本月合計</span><strong>'+esc(displayMoney(total))+'</strong><small>'+caption+'</small></section>';
+  const warning=missing.length?'<div class="pt-warning" role="alert">'+missing.join('、')+'讀取失敗。<button type="button" id="reloadSalary">重新讀取</button></div>':'';
+  let wages='',extras='';
+  if(pay){
+   const hours=pay.rows||[],insurance=pay.insurance||{};
+   const time=pay.hours??hours.reduce((n,r)=>n+Number(r.hours),0);
+   const line=r=>row(r.date.slice(5).replace('-','/')+'　'+r.hours+' 小時',displayMoney(r.grossPay));
+   const dates=hours.slice(0,3).map(line).join('')+(hours.length>3?'<details class="pt-remaining"><summary>展開其餘 '+(hours.length-3)+' 筆</summary>'+hours.slice(3).map(line).join('')+'</details>':'');
+   const work='<div id="salaryHours"><p>時薪 '+esc(displayMoney(pay.rate))+'，本月共 '+esc(time.toLocaleString('zh-TW',{maximumFractionDigits:2}))+' 小時</p>'+(dates||'本月尚無工時紀錄。')+'</div>';
+   const deductions=noHours?'本月尚無薪資扣款紀錄。':row('勞保自付',charge(insurance.labor))+row('健保自付',charge(insurance.health))+row('勞退自提',charge(insurance.retirement))+row('出勤扣款',charge(pay.lateDeduction));
+   wages=group('預估實領薪資',displayMoney(payNet),details('工時薪資',displayMoney(noHours?0:pay.gross),work)+details('薪資扣款',charge(noHours?0:pay.deduction),deductions,'pt-minus'));
+  }
+  if(entries){
+   const section=(title,rows,sign)=>details(title,signed(sign*sum(rows)),rows.map(r=>'<div class="pt-event"><time datetime="'+esc(r.date)+'">'+esc(r.date.slice(5).replace('-','/'))+'</time><span>'+esc(r.note)+'</span><strong>'+signed(sign*r.amount)+'</strong></div>').join('')||'本月沒有'+title+'。',sign>0?'pt-plus':'pt-minus');
+   extras=group('額外項目',signed(delta),section('獎金',bonus,1)+section('額外扣款',fees,-1));
+  }
+  return hero+warning+wages+extras;
+ }
+ async function parttimeSalary(){
+  const version=generation,month=salaryMonth;
+  body('<div class="pt-salary"><div class="pt-toolbar"><h2>薪資</h2><div class="pt-select"><button id="payPrev" type="button" aria-label="上一月">‹</button><input id="salaryMonth" aria-label="薪資月份" type="month" min="2000-01" max="2099-12" value="'+esc(month)+'"><button id="payNext" type="button" aria-label="下一月">›</button></div></div><div id="salaryInfo" aria-live="polite"><div class="pt-total">正在讀取本月合計…</div></div></div>');
+  function change(next){
+   if(!/^20\d\d-(0[1-9]|1[0-2])$/.test(next)){$('salaryMonth').value=month;return;}
+   salaryMonth=next;generation++;parttimeSalary();
+  }
+  const [year,m]=month.split('-').map(Number);
+  $('payPrev').disabled=month==='2000-01';$('payNext').disabled=month==='2099-12';
+  $('payPrev').onclick=()=>change(new Date(Date.UTC(year,m-2,1)).toISOString().slice(0,7));
+  $('payNext').onclick=()=>change(new Date(Date.UTC(year,m,1)).toISOString().slice(0,7));
+  $('salaryMonth').onchange=e=>change(e.target.value);
+  const [salaryResult,extraResult]=await Promise.allSettled([monthSalary(),extraMonthData(month)]);
+  if(version!==generation)return;
+  const pay=salaryResult.value,entries=extraResult.value?.rows;
+  const valid=Array.isArray(entries)&&entries.every(r=>r&&typeof r.date==='string'&&r.date.slice(0,7)===month&&['reward','deduction'].includes(r.type)&&Number.isSafeInteger(r.amount)&&r.amount>0);
+  $('salaryInfo').innerHTML=parttimeBreakdown(pay&&typeof pay.hasData==='boolean'&&(!pay.month||pay.month===month)?pay:null,valid?entries:null);
+  if($('reloadSalary'))$('reloadSalary').onclick=()=>change(month);
+ }
  async function salary(){
+  if(state.user.identityType==='parttime')return parttimeSalary();
   body(card('薪資',monthInput('salaryMonth',salaryMonth)+'<div id="salaryInfo">讀取中…</div>')+card('每日明細','<div id="salaryHours">讀取中…</div>'));
   $('salaryMonth').addEventListener('change',event=>{if(!event.target.value)return;salaryMonth=event.target.value;generation++;salary();});
   const version=generation;try{const result=await monthSalary();if(version!==generation)return;state.salary=result;
