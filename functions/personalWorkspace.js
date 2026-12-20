@@ -60,7 +60,14 @@ function createPersonalWorkspace({db,auth,FieldValue,findPortalAccount,issuePort
   }
   let {account,user}=await employee(request);
   if(clean(data.expectedEmployeeId)&&clean(data.expectedEmployeeId)!==user.employeeId)throw new HttpsError('permission-denied','帳號已切換，請重新開啟工作台。');
-  if(['preview-roster','preview','preview-month','teacher-read','preview-role-read','preview-employee-read'].includes(action)){
+  if(['extras-admin','extras-add','extras-report'].includes(action)){
+   if(request.auth.token.manager!==true||!user.isManagerAccount)throw new HttpsError('permission-denied','僅管理者可操作。');
+   const extras=require('./employeeExtras');
+   if(action==='extras-add')return extras.add(db,FieldValue,user,data);
+   if(action==='extras-report')return extras.report(db,data.start,data.end);
+   return extras.adminMonth(db,clean(data.month));
+  }
+  if(['preview-roster','preview','preview-month','preview-extras','teacher-read','preview-role-read','preview-employee-read'].includes(action)){
    if(request.auth.token.manager!==true||!user.isManagerAccount)throw new HttpsError('permission-denied','僅管理者可檢視員工畫面。');
    if(action==='preview-roster'){
     const snapshot=await db.collection('employees').get();
@@ -88,6 +95,7 @@ function createPersonalWorkspace({db,auth,FieldValue,findPortalAccount,issuePort
    const linked=await findPortalAccount(role,user.email);if(!linked)throw new HttpsError('permission-denied','尚未連結此身分。');
    return portalRoleRead(role,role==='renter'?linked.renterId:linked.targetId,clean(data.method),data.payload||{});
   }
+  if(action==='extras-month'||action==='preview-extras')return require('./employeeExtras').ownMonth(db,account,user,clean(data.month));
   if(action==='payroll-month'||action==='preview-month')return require('./personalPayroll').monthData(db,account,user,clean(data.month));
   if(action==='open-role'){
    const role=clean(data.role);if(!['teacher','renter'].includes(role))throw new HttpsError('invalid-argument','不支援的功能。');
