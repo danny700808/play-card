@@ -18,7 +18,7 @@ function reviewedProfilePatch(requestRow,current,docId){
  }
  return patch;
 }
-function createPersonalWorkspace({db,auth,FieldValue,findPortalAccount,issuePortalSession,requirePortalSession,teacherRoster,teacherRead,portalRoleRead}){
+function createPersonalWorkspace({db,auth,FieldValue,sendExtraLine,findPortalAccount,issuePortalSession,requirePortalSession,teacherRoster,teacherRead,portalRoleRead}){
  async function employee(request){
   const token=request?.auth?.token;
   if(token?.employee!==true)throw new HttpsError('unauthenticated','請先登入。');
@@ -60,10 +60,11 @@ function createPersonalWorkspace({db,auth,FieldValue,findPortalAccount,issuePort
   }
   let {account,user}=await employee(request);
   if(clean(data.expectedEmployeeId)&&clean(data.expectedEmployeeId)!==user.employeeId)throw new HttpsError('permission-denied','帳號已切換，請重新開啟工作台。');
-  if(['extras-admin','extras-add','extras-report'].includes(action)){
+  if(['extras-admin','extras-add','extras-notify','extras-report'].includes(action)){
    if(request.auth.token.manager!==true||!user.isManagerAccount)throw new HttpsError('permission-denied','僅管理者可操作。');
    const extras=require('./employeeExtras');
-   if(action==='extras-add')return extras.add(db,FieldValue,user,data);
+   if(action==='extras-add')return extras.add(db,FieldValue,user,data,sendExtraLine);
+   if(action==='extras-notify')return extras.notify(db,FieldValue,user,data,sendExtraLine);
    if(action==='extras-report')return extras.report(db,data.start,data.end);
    return extras.adminMonth(db,clean(data.month));
   }

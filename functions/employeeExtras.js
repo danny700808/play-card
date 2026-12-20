@@ -2,6 +2,7 @@
 const {HttpsError}=require('firebase-functions/v2/https');
 const {normalizeUser,accountStatus}=require('./employeeAuth');
 const COLLECTION='employeeExtraEntries';
+const line=require('./employeeExtraLine');
 const clean=v=>String(v??'').trim();
 function validDate(value){
   return /^20\d\d-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(value)
@@ -30,11 +31,11 @@ async function adminMonth(db,month){
   return {ok:true,people:people.docs.map(d=>eligible(d.data(),d.id)).filter(Boolean),
     rows:entries.docs.flatMap(d=>{
       const r=d.data();
-      return r.active===true?[{...details(r),employeeDocId:r.employeeDocId,name:r.name,identityType:r.identityType}]:[];
+      return r.active===true?[{...details(r),employeeDocId:r.employeeDocId,name:r.name,identityType:r.identityType,...line.adminFields(d.id,r)}]:[];
     }).sort(newest)};
 }
 // These records are separate from wages, insurance, tax, and transfer batches.
-async function add(db,FieldValue,manager,data){
+async function add(db,FieldValue,manager,data,send){
   const id=clean(data.requestId),employeeDocId=clean(data.employeeDocId),date=clean(data.date),
     type=clean(data.type),note=clean(data.note),amount=data.amount;
   validate(/^[a-zA-Z0-9_-]{16,96}$/.test(id),'請重新開啟表單。');
@@ -45,20 +46,30 @@ async function add(db,FieldValue,manager,data){
   validate(Number.isSafeInteger(amount)&&amount>0&&amount<=1000000,'請輸入 1 至 1,000,000 的整數金額。');
   const ref=db.collection(COLLECTION).doc(id);
   const entry={employeeDocId,employeeId:clean(data.employeeId),type,date,amount,note,createdBy:manager.employeeId};
-  return db.runTransaction(async tx=>{
+  const result=await db.runTransaction(async tx=>{
     const old=await tx.get(ref);
     if(old.exists){
       const saved=old.data();
       if(!Object.keys(entry).every(k=>entry[k]===saved[k]))throw new HttpsError('already-exists','這次操作已處理，請重新查詢。');
-      return {ok:true,duplicate:true};
+      return {ok:true,duplicate:true,lineStatus:line.statusOf(saved)};
     }
     const doc=await tx.get(db.collection('employees').doc(employeeDocId));
     const person=doc.exists&&eligible(doc.data(),doc.id);
     if(!person||person.employeeId!==entry.employeeId)throw new HttpsError('failed-precondition','人員已異動，請更新名單。');
     tx.create(ref,{...entry,month:date.slice(0,7),active:true,name:person.name,identityType:person.identityType,
-      createdAt:FieldValue.serverTimestamp()});
-    return {ok:true,duplicate:false};
+      lineNotice:{status:'pending'},createdAt:FieldValue.serverTimestamp()});
+    return {name:person.name};
   });
+  if(result.duplicate)return result;
+  // A provider outage cannot undo a committed entry or cause a second expense.
+  const lineStatus=await line.notify(db,FieldValue,manager,ref,{...entry,name:result.name},eligible,send).catch(()=>'uncertain');
+  return {ok:true,duplicate:false,lineStatus};
+}
+async function notify(db,FieldValue,manager,data,send){
+  const id=clean(data.requestId);
+  validate(/^[a-zA-Z0-9_-]{16,96}$/.test(id),'請更新紀錄。');
+  const lineStatus=await line.notify(db,FieldValue,manager,db.collection(COLLECTION).doc(id),data,eligible,send);
+  return {ok:true,lineStatus};
 }
 function rewards(staff,mirror,portal,teacherNames,start,end){
   const rows=[],teachers=new Map();
@@ -93,4 +104,4 @@ async function report(db,start,end){
   const teacherNames=new Map(names.docs.map(d=>{const r=d.data().source||{};return [clean(r.id)||d.id,clean(r.name||r.teacherName)];}));
   return {ok:true,rows:rewards(staff,mirror,portal,teacherNames,start,end)};
 }
-module.exports={ownMonth,adminMonth,add,report,rewards};
+module.exports={ownMonth,adminMonth,add,notify,report,rewards};
