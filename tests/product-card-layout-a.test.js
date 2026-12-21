@@ -18,10 +18,21 @@ test('A leaves missing images empty rather than inventing a cover',()=>{
  assert.ok(html.includes('無圖'));
  assert.ok(!html.includes('<img '));
 });
-test('compact desktop catalogue uses five columns without changing mobile rules',()=>{
+test('mobile inventory fits three image cards per row and opens platform details at full width',()=>{
+ const css=fs.readFileSync(require('node:path').join(__dirname,'../operations-catalog-layout-a.css'),'utf8');
+ const start=css.indexOf('@media(max-width:780px){');
+ assert.ok(start>=0);
+ const mobile=css.slice(start,css.indexOf('\n}',start));
+ assert.match(mobile,/--inventory-image-size:clamp\(108px,33vw,148px\)/);
+ assert.match(mobile,/#productSearchResults>\.ops-products-grid\{grid-template-columns:repeat\(3,minmax\(0,1fr\)\)!important/);
+ assert.match(mobile,/\.ops-product-card-layout-a\{[^}]*grid-template-columns:minmax\(0,1fr\)!important/);
+ assert.match(mobile,/\.ops-product-image-grid\{[^}]*width:100%!important[^}]*aspect-ratio:1/);
+ assert.match(mobile,/\.ops-product-card-layout-a:has\(>\.ops-platform-disclosure\[aria-expanded=true\]\)\{[^}]*grid-column:1\/-1/);
+ assert.ok(!mobile.includes('.ops-product-text-list'));
+});
+test('compact desktop catalogue uses five columns',()=>{
  const css=fs.readFileSync(require('node:path').join(__dirname,'../operations-catalog-layout-a.css'),'utf8');
  const desktop=css.slice(css.indexOf('@media(min-width:1024px)'));
- assert.match(css,/--inventory-image-size:clamp\(108px,33vw,148px\)/);
  assert.match(css,/ops-product-media-main img\{max-height:268px;object-fit:contain/);
  assert.ok(desktop.startsWith('@media(min-width:1024px)'));
  assert.match(desktop,/\.ops-products-grid\{grid-template-columns:repeat\(5,minmax\(0,1fr\)\)/);
@@ -50,6 +61,9 @@ test('editor A hides unwanted fields without losing their saved values',()=>{
  for(const label of ['品牌','型號','國際條碼／GTIN','分類','狀態','備註','共同網路售價'])assert.ok(!html.includes('<label>'+label+'</label>'));
  assert.ok(!html.includes('重新套用到三平台'));
  assert.match(html,/官網（EasyStore）售價/);
+ for(const key of ['easyStore','shopee','momo','coupang']){
+  assert.ok(html.includes('data-platform-price="'+key+'"'),key+' price field missing from rendered editor');
+ }
  assert.match(html,/蝦皮售價.*name="shopeePrice"[^>]*value="1710"/);
  assert.doesNotMatch(html,/opsPriceReceipts|ops-price-chip|已查驗/);
  assert.ok(html.includes('value="1580"')&&html.includes('value="1680"')&&html.includes('value="1600"'));

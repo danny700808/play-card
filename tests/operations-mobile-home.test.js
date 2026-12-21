@@ -128,9 +128,8 @@ test('course management stays in the operations shell and POS price is editable 
 test('product editor shares the first online price while preserving platform overrides', () => {
   const source = read('operations-phase1.js');
   assert.match(source, /name="sharedOnlinePrice"/);
-  assert.match(source, /data-platform-price="easyStore"/);
-  assert.match(source, /data-platform-price="momo"/);
-  assert.match(source, /data-platform-price="coupang"/);
+  // product-card-layout-a.test.js checks each generated data-platform-price in the rendered form.
+  assert.match(source, /queryAll\('\[data-platform-price\]',form\)/);
   assert.match(source, /function applySharedOnlinePrice/);
   assert.match(source, /data-price-override/);
   assert.match(source, /platformPriceOverrides:platformPriceOverrides/);
