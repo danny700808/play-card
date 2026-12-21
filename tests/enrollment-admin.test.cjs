@@ -56,7 +56,7 @@ test('room recommendation respects subject, teacher changes, drafts and manual o
 
 test('native form loads all course image assets from its own asset directory and private data collections are not client allowlisted',()=>{
  const html=fs.readFileSync('enrollment.html','utf8'),js=fs.readFileSync('enrollment-assets/app.js','utf8');
- assert.match(html,/src="enrollment-assets\/app.js\?v=20261219-line-return-1"/);assert.match(js,/document.currentScript/);assert(!html.includes('lineDialog'));assert.match(html,/id="accessPanel"/);
+ assert.match(html,/src="enrollment-assets\/app.js\?v=20261221-course-link-1"/);assert.match(js,/document.currentScript/);assert(!html.includes('lineDialog'));assert.match(html,/id="accessPanel"/);
  for(let n=1;n<=23;n++)assert(fs.existsSync('enrollment-assets/assets/course-'+String(n).padStart(2,'0')+'.jpg'));
  const rules=fs.readFileSync('firestore.rules','utf8');assert(!/onlineEnrollment/.test(rules));assert.match(rules,/match \/\{document=\*\*\} \{\s+allow read, write: if false;/);
  const routes=require('../internal-workspace-routes');assert.deepEqual(routes.pageContext('/enrollment-admin.html','','').map(n=>n.id),['root','enrollment','online-enrollment']);
@@ -248,4 +248,151 @@ test('a LINE return to a new tab matches only its own proof, survives an interru
    assert(w.localStorage.getItem(prefix+'other'));
   }finally{w.close();}
  }
+});
+
+require('node:test').describe('course links on the public enrollment form',()=>{
+ const page='https://danny700808.github.io/play-card/enrollment.html';
+ const context='youzi.enrollment.pending.v1';
+ const html=fs.readFileSync('enrollment.html','utf8');
+ const script=fs.readFileSync('enrollment-assets/app.js','utf8');
+ const courses=[
+  {id:23,subjectId:'band',name:'樂團教學',image:'assets/course-23.jpg',options:[{id:'band',name:'團體班',price:'1000',lessons:1}]},
+  {id:1,subjectId:'piano',name:'古典鋼琴',image:'assets/course-01.jpg',options:[
+   {id:'single',name:'單人班',price:'2800～3000',lessons:4},{id:'duo',name:'雙人班',price:'3600～3800',lessons:4}]}
+ ];
+ function setup(t,query,{pending,catalog=()=>courses,status=()=>({})}={}){
+  const dom=new JSDOM(html,{url:page+query,runScripts:'outside-only'});
+  const w=dom.window,$=id=>w.document.getElementById(id),calls=[];
+  t.after(()=>w.close());
+  w.scrollTo=()=>{};
+  w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+  w.HTMLDialogElement.prototype.close=function(){this.open=false;};
+  if(pending)w.sessionStorage.setItem(context,JSON.stringify({...pending,expiresAt:Date.now()+600000}));
+  w.fetch=async(url,opts)=>{
+   const action=JSON.parse(opts.body).action||'catalog';
+   calls.push(action);
+   let result;
+   if(action==='catalog')result={courses:await catalog()};
+   else if(action==='status')result=await status();
+   else if(action==='returnInfo')result={code:'12345678',returnKey:'other',used:false,expiresAt:Date.now()+600000};
+   else throw Error('Unexpected request '+action);
+   return {ok:true,json:async()=>({ok:true,...result})};
+  };
+  w.eval(script);
+  return {w,$,calls,state:w.YouziEnrollment.state};
+ }
+
+ test('a single current plan opens time selection with the catalog fee and no implicit submission',async t=>{
+  const {w,$,calls,state}=setup(t,'?courseId=23&ref=fees&optionId=single&price=1');
+  assert.equal(await w.catalogReady,true);
+  assert.equal(state.step,2);
+  assert.equal(state.plan.id,'band');
+  assert.match($('selectedCourse').textContent,/樂團教學.*團體班.*1,000／1 堂/);
+  assert.equal(state.times.length,0);
+  assert.equal($('nextButton').disabled,true);
+  assert.equal($('consent').checked,false);
+  assert.equal($('courseDialog').open,false);
+  assert.deepEqual(calls,['status','catalog']);
+  assert.equal(w.sessionStorage.length,0);
+  assert.equal(w.location.search,'?ref=fees&optionId=single&price=1');
+  $('changeCourse').click();
+  assert.equal(state.step,1);
+  w.document.querySelector('[data-course="1"]').click();
+  assert.equal($('dialogTitle').textContent,'古典鋼琴');
+ });
+
+ test('a course with several plans opens the existing chooser and can be dismissed without replay',async t=>{
+  const {w,$,state}=setup(t,'?courseId=1&optionId=duo');
+  await w.catalogReady;
+  assert.equal($('courseDialog').open,true);
+  assert.equal($('dialogTitle').textContent,'古典鋼琴');
+  assert.equal(state.course,null);
+  assert.equal($('classOptions').querySelectorAll('input').length,2);
+  assert.match($('priceNote').textContent,/2,800.*3,000/);
+  $('courseDialog').close();
+  await w.YouziEnrollment.boot();
+  assert.equal($('courseDialog').open,false);
+  w.document.querySelector('[data-course="1"]').click();
+  $('classOptions').querySelector('[value="duo"]').click();
+  $('chooseCourse').click();
+  assert.equal(state.step,2);
+  assert.equal(state.plan.id,'duo');
+  assert.equal($('secondPhone').required,true);
+  $('studentName').value='測試學員';
+  $('secondName').value='第二位';
+  $('changeCourse').click();
+  w.document.querySelector('[data-course="23"]').click();
+  $('chooseCourse').click();
+  assert.equal($('studentName').value,'測試學員');
+  assert.equal($('secondName').value,'');
+  assert.equal($('secondPhone').disabled,true);
+ });
+
+ test('missing, malformed, duplicate, unavailable or ambiguous course IDs stay on the course list',async t=>{
+  for(const query of ['','?courseId=','?courseId=0','?courseId=-1','?courseId=01','?courseId=1.0','?courseId=1e0',
+   '?courseId=+1','?courseId=1x','?courseId=9007199254740992','?courseId=1&courseId=1','?courseId=1&courseId=23','?courseId=99','?courseId=23']){
+   const {w,$,state}=setup(t,query,{catalog:()=>[...courses,courses[0]]});
+   assert.equal(await w.catalogReady,true,query);
+   assert.equal(state.step,1,query);
+   assert.equal(state.course,null,query);
+   assert.equal($('courseDialog').open,false,query);
+   assert.equal($('step1').hidden,false,query);
+   assert.equal(w.location.search,'',query);
+  }
+ });
+
+ test('a failed catalog fetch can retry the original link once',async t=>{
+  let count=0;
+  const {w,$,state}=setup(t,'?courseId=23',{catalog:()=>++count===1?[]:courses});
+  assert.equal(await w.catalogReady,false);
+  assert.equal(w.location.search,'?courseId=23');
+  $('retryCatalog').click();
+  assert.equal(await w.catalogReady,true);
+  assert.equal(state.step,2);
+  assert.equal(w.location.search,'');
+ });
+
+ test('an existing form takes priority, even if LINE was cancelled',async t=>{
+  const form={courseId:23,optionId:'band',date:'2000-01-01',time:'13:00',name:'測試學員',note:'留下備註'};
+  for(const suffix of ['','#enrollmentError=cancelled']){
+   const {w,$,state}=setup(t,'?courseId=1'+suffix,{pending:{form}});
+   await w.catalogReady;
+   assert.equal(state.course.id,23);
+   assert.equal($('studentName').value,form.name);
+   assert.equal($('note').value,form.note);
+   assert.equal($('courseDialog').open,false);
+   assert.equal(w.location.href,page);
+   assert.equal($('consent').checked,false);
+  }
+ });
+
+ test('LINE ticket and cancellation screens take priority and discard the course intent',async t=>{
+  const ticket=setup(t,'?courseId=23#enrollmentTicket='+'a'.repeat(43));
+  await ticket.w.catalogReady;
+  assert.deepEqual(ticket.calls,['returnInfo']);
+  assert.equal(ticket.$('returnCode').textContent,'12345678');
+  assert.equal(ticket.w.location.href,page);
+  const {w,$,state}=setup(t,'?courseId=1#enrollmentError=cancelled');
+  await w.catalogReady;
+  assert.equal($('accessPanel').hidden,false);
+  $('returnToForm').click();
+  await w.catalogReady;
+  assert.equal(state.step,1);
+  assert.equal($('courseDialog').open,false);
+ });
+
+ test('a delayed initial load cannot reopen the course link over a newer LINE return',async t=>{
+  let release;
+  const {w,$}=setup(t,'?courseId=1',{status:()=>new Promise(resolve=>{release=resolve;})});
+  const initial=w.catalogReady;
+  w.history.replaceState(null,'',w.location.href+'#enrollmentTicket='+'b'.repeat(43));
+  w.dispatchEvent(new w.HashChangeEvent('hashchange'));
+  await w.catalogReady;
+  release({});
+  await initial;
+  assert.equal($('courseDialog').open,false);
+  assert.equal($('accessPanel').hidden,false);
+  assert.equal($('returnPanel').hidden,false);
+  assert.equal($('returnCode').textContent,'12345678');
+ });
 });

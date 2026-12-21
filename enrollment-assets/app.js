@@ -60,11 +60,28 @@ function planHint(){
  $('priceNote').textContent=feeNote(draftCourse,draftPlan);$('priceNote').hidden=!$('priceNote').textContent;
  $('classHint').textContent=draftPlan.id==='duo'?'雙人班請自行找好同伴，教室不配對。':'';$('classHint').hidden=!$('classHint').textContent;
 }
-$('chooseCourse').onclick=()=>{
- const wasDuo=state.plan?.id==='duo';if(state.course?.id!==draftCourse.id)resetTrialPreferences();state.course=draftCourse;state.plan=draftPlan;
+function selectCourse(course,plan){
+ const wasDuo=state.plan?.id==='duo';if(state.course?.id!==course.id)resetTrialPreferences();state.course=course;state.plan=plan;
  if(wasDuo&&state.plan.id!=='duo'){ $('secondName').value=''; $('secondPhone').value=''; }
- resetConsent();closeDialog('courseDialog');renderCatalog();go(2);
-};
+ resetConsent();renderCatalog();go(2);
+}
+$('chooseCourse').onclick=()=>{closeDialog('courseDialog');selectCourse(draftCourse,draftPlan);};
+function takeCourseId(){
+ const url=new URL(location.href),ids=url.searchParams.getAll('courseId');
+ if(!ids.length)return null;
+ url.searchParams.delete('courseId');
+ history.replaceState(history.state,'',url.pathname+url.search+url.hash);
+ const id=Number(ids[0]);
+ return ids.length===1&&Number.isSafeInteger(id)&&id>0&&String(id)===ids[0]?id:null;
+}
+function openLinkedCourse(id){
+ if(id===null)return;
+ const matches=courses.filter(c=>c.id===id);
+ if(matches.length!==1)return;
+ const course=matches[0];
+ if(course.options.length===1)selectCourse(course,course.options[0]);
+ else openCourse(id);
+}
 function renderSelected(){if(!state.course)return;
  const duo=state.plan.id==='duo',note=feeNote(state.course,state.plan);
  $('selectedCourse').innerHTML=`<img src="${state.course.image}" alt="${esc(state.course.name)}"><div><h2>${esc(state.course.name)}</h2><p>${esc(state.plan.name)} · NT$ ${money(state.plan.price)}／${state.plan.lessons} 堂</p>${duo?'<p>雙人班請自行找好同伴，教室不配對。</p>':''}${note?`<p class="price-note">${esc(note)}</p>`:''}<button type="button" class="text-button" id="changeCourse">更換課程或班別</button></div>`;
@@ -445,7 +462,10 @@ function restoreForm(p){
  for(const [field,key] of Object.entries({studentName:'name',secondName:'secondName',phone:'phone',secondPhone:'secondPhone',email:'email',note:'note'}))$(field).value=f[key]||'';
  state.times=state.times.filter(key=>{const [date,time]=key.split(' ');return slotsFor(date).includes(time);});renderCatalog();go(state.times.length&&(plan.id!=='duo'||f.secondPhone)?3:2);return true;
 }
+let bootSequence=0;
 async function boot(){
+ const attempt=++bootSequence;
+ if($('courseDialog').open)closeDialog('courseDialog');
  unlockNavigation();clearTimeout(returnTimer);$('resumePanel').hidden=true;
  access('正在載入報名表','請稍候…');
  const fragment=new URLSearchParams(location.hash.slice(1)),pending=readContext();
@@ -454,6 +474,8 @@ async function boot(){
  else if(incoming)cacheReturn(incoming);
  if(location.hash)history.replaceState(null,'',location.pathname+location.search);
  const ticket=error?null:(incoming||pendingReturn()||pending?.ticket);
+ // A LINE return, receipt or saved form always takes priority over a course link.
+ if(ticket||pending?.submitted||pending?.form||fragment.has('enrollmentError')||fragment.has('enrollmentTicket'))takeCourseId();
  try{
   if(ticket)return await receiveTicket(ticket,pending);
   if(!error&&pending?.submitted){
@@ -470,19 +492,22 @@ async function boot(){
     if(result.receiptId){finishReceipt(result,pending);return true;}
    }catch(e){$('submitError').textContent=e.message;}
   }
-  const status=await request('status');freeTrialCourses.clear();
+  const status=await request('status');
+  if(attempt!==bootSequence)return false;
+  freeTrialCourses.clear();
   for(const course of Array.isArray(status.freeTrialEligibleCourses)?status.freeTrialEligibleCourses:[]){if(Number.isInteger(course?.courseId)&&typeof course.subjectId==='string')freeTrialCourses.set(course.courseId,course);}
   $('accessPanel').hidden=true;go(1);
-  const loaded=await loadCatalog();if(!loaded)return false;
+  const loaded=await loadCatalog();if(!loaded||attempt!==bootSequence)return false;
   if(pending?.form){
    restoreForm(pending);showResume(pending);
    if(error)$('submitError').textContent=error==='cancelled'?'已取消 LINE 授權，報名尚未送出。你可以修改資料或重新綁定。':'LINE 授權已逾時，請重新勾選同意並綁定。';
   }else if(error){
    access('LINE 授權未完成','請回到原本填表的分頁，重新勾選同意並連接 LINE。');
    $('returnToForm').hidden=false;$('returnToForm').textContent='開啟報名表';
-  }
+  }else openLinkedCourse(takeCourseId());
   return true;
  }catch(e){
+  if(attempt!==bootSequence)return false;
   access(ticket||pending?.submitted?'暫時無法確認報名結果':'無法載入報名表',e.message,true);
   if(ticket||pending?.submitted)$('retryAccess').textContent='重新查詢';
   return false;
