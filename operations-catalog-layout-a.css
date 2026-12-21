@@ -298,13 +298,30 @@
   #productSearchResults .ops-product-platform-status i{font-size:11px!important;white-space:normal!important;overflow-wrap:anywhere!important}
 }
 
-.ops-platform-disclosure,.ops-inventory-search-dock{display:none}
+.ops-platform-disclosure,#productSearchAgain,#managerMobileNav>#productSearchAgain,#productSearchDialog:not([open]){display:none}
+#productSearchDialog{
+  position:fixed;inset:clamp(36px,14vh,130px) 0 auto;margin:0 auto;padding:0 16px 16px;
+  width:min(440px,calc(100% - 24px));box-sizing:border-box;border:0;border-radius:16px;
+  background:#fff;color:#153d32;box-shadow:0 12px 48px #123e3133;
+}
+#productSearchDialog::backdrop{background:#0b211e66}
+#productSearchDialog>div{display:flex;align-items:center;justify-content:space-between;min-height:52px;font-size:17px}
+#productSearchDialog button{min-height:44px;min-width:44px;cursor:pointer;border:0;font:inherit}
+#productSearchDialog [data-action="product-search-close"]{margin-right:-10px;color:#386456;background:transparent;font-size:26px}
+#productDockForm{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+#productDockForm>button{padding:0 16px;border-radius:10px;font-size:16px;font-weight:700;color:#fff;background:#18694f}
+#productDockSearch{width:100%;min-width:0;box-sizing:border-box;border-radius:10px;padding:8px}
+#productDockSearch:focus-visible{outline:3px solid #75b897;outline-offset:1px}
 @media(max-width:780px){
-  .ops-inventory-search-dock{display:block;position:fixed;z-index:35;left:max(10px,env(safe-area-inset-left));right:max(10px,env(safe-area-inset-right));bottom:calc(var(--keyboard-inset,0px) + max(8px,env(safe-area-inset-bottom)));filter:drop-shadow(0 2px 6px #163b3229)}
-  .ops-inventory-search-dock input{width:100%;box-sizing:border-box;border-radius:12px}
-  .ops-product-section{padding-bottom:calc(64px + env(safe-area-inset-bottom))}
+  #managerMobileNav:has(>#productSearchAgain){grid-template-columns:1fr 1fr 1.2fr;gap:5px;padding-inline:max(8px,env(safe-area-inset-left)) max(8px,env(safe-area-inset-right))}
+  #managerMobileNav:has(>#productSearchAgain)>:is(button,a){padding-inline:2px;font-size:clamp(13px,3.6vw,15px)}
+  #managerMobileNav>#productSearchAgain{display:flex;background:#e8f6ee;color:#115b43;border-color:#89bda5}
+  /* Keep the shortcut available when this view runs without the manager bar. */
+  #opsContent>#productSearchAgain{display:block;position:fixed;bottom:max(8px,env(safe-area-inset-bottom));right:12px;z-index:35;min-height:44px;padding:0 16px;border:0;border-radius:10px;background:#18694f;color:white;font:600 15px system-ui,sans-serif}
+  #opsContent:has(>#productSearchAgain) .ops-product-section{padding-bottom:calc(64px + env(safe-area-inset-bottom))!important}
   #productSearchResults{scroll-margin-top:64px}
-  .ops-inventory-search-dock>#productDockSearch,
+  #productSearchResults:focus-visible{outline:2px solid #75b897;outline-offset:2px}
+  #productDockForm>#productDockSearch,
   .ops-approved-product-search>#opsApprovedProductSearch,
   .ops-product-section>.ops-product-toolbar>#productSearch{
     font-size:16px;min-height:44px;border:2px solid #28775b;background:#effaf3;color:#123e31;

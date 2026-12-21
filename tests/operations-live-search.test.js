@@ -356,6 +356,56 @@ test('switching product searches skips the old editor prompt and POS clears the 
   assert.match(cart, /input\.focus\(\)/);
 });
 
+test('mobile search again uses an explicit submit outside the live input map', () => {
+  const html = Function(functionBody(engine, 'productSearchDialogHtml'))();
+  assert.match(html, /aria-haspopup="dialog"[^>]*>再次搜尋<\/button>/);
+  assert.match(html, /<form id="productDockForm"[^>]*><input id="productDockSearch".*<button type="submit">搜尋<\/button>/);
+  assert.doesNotMatch(functionBody(engine, 'bindEvents'), /productDockSearch\s*:/);
+  assert.match(functionBody(engine, 'handleSubmit'), /form.id==='productDockForm'\)return submitProductSearchAgain/);
+  assert.doesNotMatch(functionBody(engine, 'renderLiveSearchResults'), /productDockSearch|scrollIntoView/);
+});
+
+test('search again leaves composing text and declined edits alone, then jumps to committed results', () => {
+  const submit = Function('byId', 'state', 'productImageCollectionSession', 'closeProductEditorForListChange',
+    'cancelLiveSearchRender', 'renderLiveSearchResults', 'PRODUCT_PAGE_SIZE', 'global',
+    functionBody(engine, 'submitProductSearchAgain'));
+  const state = {productSearch:'吉他', productVisible:96, productSeries:'21', productFilter:'low', productDisplayMode:'text'};
+  const calls = [];
+  const nodes = {
+    productSearchDialog:{open:true, close(){this.open=false;}},
+    productSearch:{value:'吉他'},
+    productDockSearch:{value:' 5000913 ', dataset:{opsImeComposing:'1'}},
+    productSearchResults:{isConnected:true, focus(){calls.push('focus');}, scrollIntoView({block}){calls.push(block);}}
+  };
+  function run(allow, session = null) {
+    submit(id=>nodes[id], state, session, skip=>{
+      assert.ok(!skip);
+      calls.push('confirm');
+      return allow;
+    }, id=>calls.push('cancel '+id), id=>calls.push('render '+id), 24, {requestAnimationFrame:fn=>fn()});
+  }
+  run(true);
+  assert.equal(nodes.productSearchDialog.open, true);
+  assert.deepEqual(calls, []);
+  delete nodes.productDockSearch.dataset.opsImeComposing;
+  run(false);
+  assert.deepEqual(calls, ['confirm']);
+  assert.equal(state.productSearch, '吉他');
+  assert.equal(nodes.productSearch.value, '吉他');
+  nodes.productSearchDialog.open=true;
+  calls.length=0;
+  run(true);
+  assert.deepEqual(calls, ['confirm','cancel productSearch','render productSearch','focus','start']);
+  assert.equal(nodes.productSearch.value, '5000913');
+  assert.deepEqual(state, {productSearch:'5000913', productVisible:24, productSeries:'all', productFilter:'all', productDisplayMode:'text'});
+  nodes.productSearchDialog.open=true;
+  nodes.productDockSearch.value='';
+  calls.length=0;
+  run(false, {active:true});
+  assert.deepEqual(calls, ['cancel productSearch','render productSearch','focus','start']);
+  assert.equal(state.productSearch, '');
+});
+
 test('keypad value logic handles 1, 12, backspace, clear and a middle caret', () => {
   const fakeDocument = { activeElement: null };
   const selection = Function('document', 'input', functionBody(engine, 'searchInputSelection')).bind(null, fakeDocument);

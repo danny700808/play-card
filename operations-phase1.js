@@ -1862,6 +1862,8 @@ function queueInventorySyncInTransaction(tx,productId,sku,stock,reason){const re
     if(orderGroup){orderGroup.classList.toggle('active',orderViewActive);if(orderViewActive)orderGroup.classList.add('open');}
     if(orderToggle)orderToggle.setAttribute('aria-expanded',orderGroup&&orderGroup.classList.contains('open')?'true':'false');
     const content=byId('opsContent'); if(!content) return;
+    // The product shortcut moves outside opsContent while the manager bar is present.
+    byId('productSearchAgain')?.remove();
     if(global.YouziFinancialPrivacy&&!global.YouziFinancialPrivacy.guardView(state.view,content,render))return;
     if(!['overview','expenses'].includes(state.view))rewardReport=null;
     content.classList.toggle('ops-course-content',courseViewActive);
@@ -3503,6 +3505,43 @@ function renderOverviewV7(){
     global.setTimeout(function(){global.location.href=threadUrl;},100);
   }
 
+  function productSearchDialogHtml(){
+    return '<button type="button" id="productSearchAgain" data-action="product-search-again" aria-haspopup="dialog" aria-controls="productSearchDialog">再次搜尋</button>'
+      +'<dialog id="productSearchDialog" aria-labelledby="productSearchTitle">'
+      +'<div><strong id="productSearchTitle">再次搜尋</strong><button type="button" data-action="product-search-close" aria-label="關閉搜尋">×</button></div>'
+      +'<form id="productDockForm" role="search"><input id="productDockSearch" type="search" inputmode="search" enterkeyhint="search" aria-label="搜尋商品名稱或貨號" placeholder="商品名稱或貨號" autocomplete="off" autocapitalize="off" spellcheck="false" autofocus>'
+      +'<button type="submit">搜尋</button></form></dialog>';
+  }
+  function openProductSearchDialog(){
+    const dialog=byId('productSearchDialog'),input=byId('productDockSearch');
+    if(!dialog||!input||dialog.open)return;
+    delete input.dataset.opsImeComposing;
+    input.value=state.productSearch;
+    dialog.showModal();
+    input.focus({preventScroll:true});
+    input.select();
+  }
+  function submitProductSearchAgain(){
+    const dialog=byId('productSearchDialog'),input=byId('productDockSearch'),search=byId('productSearch');
+    if(!dialog||!dialog.open||!input||!search||input.dataset.opsImeComposing)return;
+    const term=input.value.trim();
+    dialog.close();
+    // An active photo collection still needs its editor, even while browsing results.
+    if(!productImageCollectionSession?.active&&!closeProductEditorForListChange())return;
+    cancelLiveSearchRender('productSearch');
+    state.productSeries='all';
+    state.productFilter='all';
+    state.productVisible=PRODUCT_PAGE_SIZE;
+    state.productSearch=term;
+    search.value=term;
+    renderLiveSearchResults('productSearch');
+    const results=byId('productSearchResults');
+    global.requestAnimationFrame(function(){
+      if(!results||!results.isConnected)return;
+      results.focus({preventScroll:true});
+      results.scrollIntoView({block:'start',behavior:'instant'});
+    });
+  }
   function renderProducts(){
     const inventoryValue=sum(state.catalog,function(p){return p.inventoryValue||0;});
     const editingProduct=state.productEditId&&state.productEditId!=='__new__'?catalogById(state.productEditId):null;
@@ -3510,7 +3549,7 @@ function renderOverviewV7(){
     const previewHtml=renderProductPreviewModal();
     const recentCount=state.catalog.filter(function(p){return !(p.internal&&p.internal.productArchived)&&productAppearsInRecentListing(p);}).length,queueCount=productListingQueueRows().length+productMediaQueueRows().length;
     const productSortHtml='<select class="ops-select ops-product-sort-select" id="productSort"><option value="sku">排序：SKU 預設</option><option value="missing-variant-image"'+(state.productSort==='missing-variant-image'?' selected':'')+'>官網缺細項圖優先</option><option value="price"'+(state.productSort==='price'?' selected':'')+'>依價格</option><option value="stock"'+(state.productSort==='stock'?' selected':'')+'>依數量</option><option value="ready-to-list"'+(state.productSort==='ready-to-list'?' selected':'')+'>有庫存未上架</option></select>';
-    return '<section class="ops-card ops-product-section"><div class="ops-product-title-row"><div class="ops-product-title-group"><h2>商品庫存</h2><div class="ops-product-title-stat">成本總額：<b>'+money(inventoryValue)+'</b></div></div><div class="ops-card-actions"><button class="ops-button primary" data-action="product-new">新增商品</button><button type="button" class="ops-button soft" data-action="same-variant-deals">官網多件優惠</button><button class="ops-button soft" data-action="product-listing-queue-open">待網路上架商品'+(queueCount?'（'+formatNumber(queueCount)+'）':'')+'</button><button class="ops-button soft '+(state.productRecentOnly?'active':'')+'" data-action="product-recent">新增未上架'+(recentCount?'（'+formatNumber(recentCount)+'）':'')+'</button><button class="ops-button soft" data-action="product-archived-toggle">'+(state.productArchivedOnly?'返回商品清單':'查看已下架')+'</button><button class="ops-button soft" data-action="product-platform-audit">檢測全部網路商品</button><button type="button" class="ops-button soft" data-action="product-shopee-compare">蝦皮價量比對</button></div></div>'+productSeriesTabs()+'<div class="ops-product-toolbar"><input class="ops-input" id="productSearch" type="search" inputmode="search" autocomplete="off" autocapitalize="off" enterkeyhint="search" spellcheck="false" aria-label="搜尋商品名稱或貨號" placeholder="搜尋商品名稱或貨號（SKU）" value="'+attr(state.productSearch)+'">'+productSortHtml+displayModeToggleHtml('product-display-mode',state.productDisplayMode,'商品顯示方式')+'</div>'+mobileSearchPadHtml('productSearch')+editorHtml+'<div id="productSearchResults">'+productSearchResultsHtml()+'</div></section><div class="ops-inventory-search-dock"><input id="productDockSearch" type="search" placeholder="搜尋商品名稱或貨號（SKU）" aria-label="搜尋商品名稱或貨號" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" value="'+attr(state.productSearch)+'"></div>'+previewHtml;
+    return '<section class="ops-card ops-product-section"><div class="ops-product-title-row"><div class="ops-product-title-group"><h2>商品庫存</h2><div class="ops-product-title-stat">成本總額：<b>'+money(inventoryValue)+'</b></div></div><div class="ops-card-actions"><button class="ops-button primary" data-action="product-new">新增商品</button><button type="button" class="ops-button soft" data-action="same-variant-deals">官網多件優惠</button><button class="ops-button soft" data-action="product-listing-queue-open">待網路上架商品'+(queueCount?'（'+formatNumber(queueCount)+'）':'')+'</button><button class="ops-button soft '+(state.productRecentOnly?'active':'')+'" data-action="product-recent">新增未上架'+(recentCount?'（'+formatNumber(recentCount)+'）':'')+'</button><button class="ops-button soft" data-action="product-archived-toggle">'+(state.productArchivedOnly?'返回商品清單':'查看已下架')+'</button><button class="ops-button soft" data-action="product-platform-audit">檢測全部網路商品</button><button type="button" class="ops-button soft" data-action="product-shopee-compare">蝦皮價量比對</button></div></div>'+productSeriesTabs()+'<div class="ops-product-toolbar"><input class="ops-input" id="productSearch" type="search" inputmode="search" autocomplete="off" autocapitalize="off" enterkeyhint="search" spellcheck="false" aria-label="搜尋商品名稱或貨號" placeholder="搜尋商品名稱或貨號（SKU）" value="'+attr(state.productSearch)+'">'+productSortHtml+displayModeToggleHtml('product-display-mode',state.productDisplayMode,'商品顯示方式')+'</div>'+mobileSearchPadHtml('productSearch')+editorHtml+'<div id="productSearchResults" tabindex="-1">'+productSearchResultsHtml()+'</div></section>'+productSearchDialogHtml()+previewHtml;
   }
 
   function estimateFifoCostForProduct(p,qty){if(!p||!p.internal)return 0;try{return consumeFifo(p.internal,qty).costTotal;}catch(err){return qty*Number(p.averageCost||0);}}
@@ -4221,9 +4260,6 @@ function renderSalesV5(){
     if(inputId==='posSearch')return replaceLiveSearchHtml('posSearchResults',posSearchResultsHtml());
     if(inputId==='productSearch'){
       const updated=replaceLiveSearchHtml('productSearchResults',productSearchResultsHtml());
-      const dock=byId('productDockSearch');
-      if(dock && dock.value!==state.productSearch && !dock.dataset.opsImeComposing)dock.value=state.productSearch;
-      if(updated && dock && document.activeElement===dock)byId('productSearchResults').scrollIntoView({block:'start'});
       if(updated){loadVisibleProductMediaPresence();markSearchSeriesAll('product-series');const lowButton=query('[data-action="product-low-stock"]');if(lowButton)lowButton.classList.remove('active');}
       return updated;
     }
@@ -4695,6 +4731,8 @@ function ensureSalesClock(){
 }
 
   function bindViewSpecific(){
+    const again=byId('productSearchAgain');
+    if(again)byId('managerMobileNav')?.prepend(again);
     watchEditorPrices();
     ensureInlineProductListing();
     loadVisibleProductMediaPresence();
@@ -8855,6 +8893,8 @@ async function finishPlatformOrderSync(task){
   }
 
   function handleAction(action,el){
+    if(action==='product-search-again')return openProductSearchDialog();
+    if(action==='product-search-close')return byId('productSearchDialog').close();
     if(action==='product-shopee-compare')return openShopeeCompare();
     if(action==='invoice-proof')return openInvoiceProof(el.dataset.id,el.dataset.format);
     if(action==='invoice-test-amount')return openSaleEdit(el.dataset.id,true);
@@ -9199,6 +9239,7 @@ async function finishPlatformOrderSync(task){
     if(action==='confirm-import') return importProducts();
   }
   async function handleSubmit(form){
+    if(form.id==='productDockForm')return submitProductSearchAgain();
     const isPayment=['checkoutFormInline','desktopCheckoutReviewForm','receivablePaymentForm','preorderPaymentForm','preorderFulfillmentForm'].includes(form.id);
     if(isPayment&&state.processingPayment)return;
     if(isPayment)state.processingPayment=true;
@@ -9351,20 +9392,8 @@ function rerenderKeepingFocus(id,value){
     });
     document.addEventListener('dragend',function(){queryAll('.ops-listing-variant-picker-option.is-dragging,.ops-listing-variant-item.is-drag-over').forEach(function(row){row.classList.remove('is-dragging','is-drag-over');});});
     document.addEventListener('submit',function(event){const form=event.target.closest('form'); if(!form)return; event.preventDefault();handleSubmit(form);});
-    function positionProductSearchDock(){
-      const input=byId('productDockSearch'),viewport=global.visualViewport;
-      if(!input||!viewport)return;
-      const inset=document.activeElement===input?Math.max(0,global.innerHeight-viewport.height-viewport.offsetTop):0;
-      input.parentElement.style.setProperty('--keyboard-inset',inset+'px');
-    }
-    if(global.visualViewport){
-      global.visualViewport.addEventListener('resize',positionProductSearchDock);
-      global.visualViewport.addEventListener('scroll',positionProductSearchDock);
-      document.addEventListener('focusin',positionProductSearchDock);
-    }
     const opsSearchStateMap={
       productSearch:'productSearch',
-      productDockSearch:'productSearch',
       mediaSearch:'mediaSearch',
       posSearch:'posSearch',
       posMemberSearch:'posMemberSearch',
@@ -9385,13 +9414,11 @@ function rerenderKeepingFocus(id,value){
       const key=opsSearchStateMap[input.id];
       if(!key)return;
       const nextValue=input.value;
-      if(input.id==='productSearch'||input.id==='productDockSearch'){
+      if(input.id==='productSearch'){
         if(!closeProductEditorForListChange(true)){
           input.value=state[key];
           return;
         }
-        const other=byId(input.id==='productSearch'?'productDockSearch':'productSearch');
-        if(other)other.value=nextValue;
         state.productSeries='all';
         state.productFilter='all';
         state.productVisible=PRODUCT_PAGE_SIZE;
@@ -9399,12 +9426,13 @@ function rerenderKeepingFocus(id,value){
       state[key]=nextValue;
       if(input.id==='purchaseEntrySearch')state.purchaseEntrySeries='all';
       if(input.id==='stocktakeSearch')state.stocktakeSeries='all';
-      scheduleLiveSearchRender(input.id==='productDockSearch'?'productSearch':input.id,state[key],false);
+      scheduleLiveSearchRender(input.id,state[key],false);
     }
     document.addEventListener('compositionstart',function(event){
-      if(isOpsSearchInput(event.target)) event.target.dataset.opsImeComposing='1';
+      if(isOpsSearchInput(event.target)||event.target.id==='productDockSearch') event.target.dataset.opsImeComposing='1';
     },true);
     document.addEventListener('compositionend',function(event){
+      if(event.target.id==='productDockSearch'){delete event.target.dataset.opsImeComposing;return;}
       if(!isOpsSearchInput(event.target)) return;
       const input=event.target;
       delete input.dataset.opsImeComposing;
@@ -9416,7 +9444,7 @@ function rerenderKeepingFocus(id,value){
     document.addEventListener('keydown',function(event){
       if(event.key!=='Enter'||!isOpsSearchInput(event.target))return;
       if(event.isComposing||event.keyCode===229||event.target.dataset.opsImeComposing==='1')return;
-      scheduleLiveSearchRender(event.target.id==='productDockSearch'?'productSearch':event.target.id,event.target.value,true);
+      scheduleLiveSearchRender(event.target.id,event.target.value,true);
     },true);
     document.addEventListener('input',function(event){
       if(event.target.matches('#checkoutFormInline [name="invoiceCarrier"],#checkoutFormInline [name="invoiceDonation"]')){state.invoiceDelivery||={};state.invoiceDelivery[event.target.name==='invoiceCarrier'?'carrier':'donation']=event.target.value;}
@@ -9598,7 +9626,16 @@ function rerenderKeepingFocus(id,value){
       group.classList.toggle('open');
       courseMenuToggle.setAttribute('aria-expanded',group.classList.contains('open')?'true':'false');
     });
-    document.addEventListener('keydown',function(event){if(event.key==='Escape'){const form=byId('productListingCaseForm');if(productImageCollectionSession&&productImageCollectionSession.active){event.preventDefault();stopProductImageCollection(form).catch(function(error){toast('無法停止收圖',errorMessage(error),'error');});return;}closeDrawer();closeConfirm(false);closeMobileMenu();if((state.productPreviewImages||[]).length){state.productPreviewImages=[];state.productPreviewIndex=0;renderKeepingViewport();}}});
+    document.addEventListener('keydown',function(event){
+      if(event.key!=='Escape')return;
+      const dialog=byId('productSearchDialog');
+      if(dialog?.open){
+        if(!event.isComposing&&event.keyCode!==229){event.preventDefault();dialog.close();}
+        return;
+      }
+      const form=byId('productListingCaseForm');if(productImageCollectionSession&&productImageCollectionSession.active){event.preventDefault();stopProductImageCollection(form).catch(function(error){toast('無法停止收圖',errorMessage(error),'error');});return;}closeDrawer();closeConfirm(false);closeMobileMenu();
+      if((state.productPreviewImages||[]).length){state.productPreviewImages=[];state.productPreviewIndex=0;renderKeepingViewport();}
+    });
   }
   function openMobileMenu(){ const sidebar=byId('opsSidebar'); if(!sidebar)return; sidebar.classList.add('open'); let overlay=query('.ops-mobile-overlay'); if(!overlay){overlay=document.createElement('div');overlay.className='ops-mobile-overlay';overlay.addEventListener('click',closeMobileMenu);document.body.appendChild(overlay);} overlay.classList.add('open'); }
   function closeMobileMenu(){ const sidebar=byId('opsSidebar'); if(sidebar)sidebar.classList.remove('open'); const overlay=query('.ops-mobile-overlay'); if(overlay)overlay.classList.remove('open'); }
