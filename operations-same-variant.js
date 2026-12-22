@@ -12,6 +12,9 @@
   }
   function quote(price,cost,c){
     if(!Number.isSafeInteger(price)||price<1)return {hold:'售價待核對'};
+    // An existing campaign outside the band is left untouched, even on renewal.
+    if(price<150)return {hold:'未滿 150 元，不做優惠',skip:true};
+    if(price>2000)return {hold:'改查 5 款加價購',skip:true};
     if(!Number.isFinite(cost)||cost<=0)return {hold:'成本待核對'};
     const net=price*85, cents=Math.ceil(cost*100-1e-7);
     if(net<=cents)return {hold:'未達保本'};
@@ -50,10 +53,11 @@
       <label>套用範圍<select name="scope"><option value="new">2026/12/19 起的新品</option><option value="all">全店符合條件的規格</option></select></label>
       </div><p data-hint></p>
       <label class="yz-auto"><input name="automatic" type="checkbox">定期同步新品及規則變動</label>
+      <p>官網同款多件優惠限單價 150～2,000 元，含兩端。未滿 150 元排除，超過 2,000 元另查 5 款合適的加價購品。這裡只同步官網多件優惠，不會建立加購活動或改動其他平台。</p>
       <p>每天 09:00、15:00、21:00 由本機 Codex 分批處理，需保持電腦開機、Codex 運作及 EasyStore 登入。關閉同步或排除貨號會停止後續更新，已生效活動仍依原期限執行。</p>
       <details><summary>排除指定貨號</summary><label>完整貨號，用空格或逗號分隔<textarea name="exclude" rows="2"></textarea></label></details>
       <div class="yz-bar"><strong data-count></strong><input type="search" name="search" placeholder="搜尋貨號或商品名稱" aria-label="搜尋優惠商品"></div>
-      <div class="yz-scroll"><table><thead><tr><th>商品及規格</th><th>單價</th><th>2 件合計</th><th>3 件合計</th><th>官網核對</th></tr></thead><tbody></tbody></table></div>
+      <div class="yz-scroll"><table><thead><tr><th>商品及規格</th><th>首件</th><th>第 2 件加付</th><th>第 3 件加付</th><th>2 件合計</th><th>3 件合計</th><th>官網核對</th></tr></thead><tbody></tbody></table></div>
       <div class="yz-bar"><span data-when></span><button type="button" data-more>顯示更多</button></div>
       <p>首件照原價，表內為試算，只有按下儲存並確認後才會排入同步。單次最多 8 款。只更新同款組合價，庫存不足時需等補貨。已有加價購、跨規格優惠、價格不一致或資料不完整的品項會留待核對。既有活動不自動展期。</p>
       <div data-msg role="status"></div></section>
@@ -89,7 +93,7 @@
       find('[data-more]').hidden=rows.length<=max;
       for(const {x,sku,q,state,live,same} of rows.slice(0,max)){
         const r=tbody.insertRow(),a=r.insertCell();a.textContent=x.internalName;const sub=document.createElement('small');sub.textContent=sku;a.append(sub);
-        for(const amount of [x.easyStorePrice,q.total2,q.total3])r.insertCell().textContent=money(amount);
+        for(const amount of [x.easyStorePrice,q.b,q.d,q.total2,q.total3])r.insertCell().textContent=money(amount);
         const tag=r.insertCell();tag.textContent=state;tag.className=state==='已核對'?'yz-ok':'yz-hold';
         if(live){const detail=document.createElement('small');detail.textContent=(same?'':'上次 '+money(live.total2)+'／'+money(live.total3)+' ・ ')+live.end;tag.append(detail)}
       }

@@ -1,5 +1,13 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const {quote,initial,validate,summarize}=require('../operations-same-variant.js');
+test('V3 website price band is inclusive, independent of scope, cost and previous offers',()=>{
+ for(const scope of ['new','all'])for(const price of [40,149,150,2000,2001,2350,2650,3000,3001]){
+   const x={internalSku:'SKU-1',platformListingStatus:{easyStore:{variantId:'83173679',status:'active'}},easyStorePrice:price,latestPurchaseCost:45,averageCost:50};
+   const row=summarize(x,{...initial,scope},{sku:'SKU-1'});
+   if(price<150||price>2000){assert.equal(row.skip,true);assert.equal(row.total2,undefined)}
+   else assert.deepEqual(row,quote(price,50,initial));
+ }
+});
 test('published reference, all three new products and exact rounding',()=>{
  for(const [p,c,a,b] of [[940,605,1812,2661],[680,250,1245,1771],[1000,400,1842,2631],[400,210,755,1094]]){
   let r=quote(p,c,initial);assert.deepEqual([r.total2,r.total3],[a,b]);

@@ -17,4 +17,4 @@ python scripts/check-storefront-english.py published.json Music-/storefront-lang
 
 - 確認正式網站正在載入的版本已包含譯文。以買家身分開啟原商品頁，切換「中 → EN → 中」，含手機畫面及產品列表。逐款核對實際選項、售價、庫存、文字與影片連結。確認圖片未更換，繁中能還原。檢查器無缺漏仍需看實際畫面。頁面標題和可見文字依既有切換器顯示，不另建商品或獨立網址。
 - 完整上架時，按照每個完整貨號重開「商品資訊」，核對商品卡、編輯主圖、細項圖片首張。使用本色商品去背純白方圖及確定隨附的配件，與 momo 的乾淨圖原則一致。列表直接可辨，點開看細節，四邊不裁切，保留原字。圖太小、無圖、錯款或載入失敗需修正再驗。
-- r11 官網 buyer-page 回條的 verification 在實看通過後填 englishTextVerified、languageSwitchVerified。全通路完整上架一併寫入 whiteMainVerifiedSkus，逐款列出已通過的完整 SKU。漏譯、前台仍顯示上一版、缺圖或無法驗證，須保留待驗原因及原案件。只補內部圖片時不改官網，單獨記錄逐款圖片驗收。
+- 自 r11 起，官網 buyer-page 回條的 verification 在實看通過後填 englishTextVerified、languageSwitchVerified。全通路完整上架一併寫入 whiteMainVerifiedSkus，逐款列出已通過的完整 SKU。漏譯、前台仍顯示上一版、缺圖或無法驗證，須保留待驗原因及原案件。只補內部圖片時不改官網，單獨記錄逐款圖片驗收。

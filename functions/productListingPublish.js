@@ -8,6 +8,7 @@ const crypto = require('crypto');
 const shopeeTaxonomy = require('./shopeeMusicTaxonomy');
 const listingBrandCreative = require('./listingBrandCreative');
 const listingExecutionPolicy = require('./listingExecutionPolicy');
+const promotions = require('./listingPromotions');
 const { verifyShopeeDescriptionImages } = require('./listingImagePreflight');
 
 const EASYSTORE_ACCESS_TOKEN = defineSecret('EASYSTORE_ACCESS_TOKEN');
@@ -25,12 +26,14 @@ const R8_EXECUTION_REVISION = 'youzi-v3-execution-2026-12-19-r8';
 const R9_EXECUTION_REVISION = 'youzi-v3-execution-2026-12-19-r9';
 const R10_EXECUTION_REVISION = 'youzi-v3-execution-2026-12-19-r10';
 const R11_EXECUTION_REVISION = 'youzi-v3-execution-2026-12-19-r11';
+const R12_EXECUTION_REVISION = promotions.revision;
+const R11_POLICY_FINGERPRINT = '4a3b3fb794e6655f5a50dce2c794df8f3e35a97d89f4202ea1974cf2dbf39999';
 const R10_POLICY_FINGERPRINT = '8a4807ee6bd329cade8eabd475308a00fff893c1a4288bc27cc1028ef006484b';
 const R9_POLICY_FINGERPRINT = '4ef52057b9c3277689b94b08bd1232286b67dc7412380fd02f4b1d8d089f912c';
 // Recorded against the actual r8 policy, before updating listingExecutionPolicy.
 const R8_POLICY_FINGERPRINT = 'b6a22a98739a1490418fcf3983731864ad300da6cc3986c74ec9d7987e576f7c';
 function usesR9(snapshot) {
-  return [R9_EXECUTION_REVISION, R10_EXECUTION_REVISION, R11_EXECUTION_REVISION].includes(snapshot?.executionRevision);
+  return [R9_EXECUTION_REVISION, R10_EXECUTION_REVISION, R11_EXECUTION_REVISION, R12_EXECUTION_REVISION].includes(snapshot?.executionRevision);
 }
 // Keep the exact previous immutable policy resumable without granting a blanket version exemption.
 const R7_POLICY_FINGERPRINT = 'f33b740a6e65dd1c9a9462d4b266c73d989b56ab5a7e90acba42ce59599209ca';
@@ -3333,12 +3336,22 @@ function buildVariantGroupRows(productId, product, listingCase, finalizedMediaSn
       barcode: clean(variantProduct.barcode || variantCase.barcode),
       stock: Math.max(0, Math.round(numberOrNull(variantProduct.currentStock) ?? numberOrNull(variantCase.stockSnapshot) ?? 0)),
       costPrice: numberOrNull(variantProduct.latestPurchaseCost || variantProduct.averageCost),
+      ...promotionInputs(variantProduct, variantCase, finalizedMediaSnapshot, listingCase),
       storePrice: numberOrNull(variantProduct.storePrice || variantProduct.originalSalePrice),
       easyStorePrice: variantPriceForPlatform(variantProduct, variantCase, 'easyStore'),
       momoPrice: variantPriceForPlatform(variantProduct, variantCase, 'momo'),
       coupangPrice: variantPriceForPlatform(variantProduct, variantCase, 'coupang')
     };
   });
+}
+
+function promotionInputs(product, variantCase, media, rootCase) {
+  const revision = clean(media?.executionRevision || rootCase?.codexHandoff?.preflightSnapshot?.executionRevision);
+  if (revision !== R12_EXECUTION_REVISION) return {};
+  return {
+    promotionCost: promotions.cost(product),
+    shopeePrice: numberOrNull(product.shopeePrice) ?? numberOrNull(variantCase.priceSnapshot?.shopee)
+  };
 }
 
 function buildListingSnapshot(productId, product, listingCase, variantParentProduct = null, variantParentListingCase = null, finalizedMediaSnapshot = null, variantGroupContext = null) {
@@ -3427,7 +3440,7 @@ function buildListingSnapshot(productId, product, listingCase, variantParentProd
     listingChangeInstructions: clean(listingCase.listingChangeInstructions),
     listingMode,
     brandCreativeStyleAssignment,
-    ...([R10_EXECUTION_REVISION, R11_EXECUTION_REVISION].includes(executionRevision) ? {
+    ...([R10_EXECUTION_REVISION, R11_EXECUTION_REVISION, R12_EXECUTION_REVISION].includes(executionRevision) ? {
       commercialDirection: listingBrandCreative.directionForStyle(brandCreativeStyleAssignment.styleId),
       preserveNativeMarkings: true
     } : {}),
@@ -3505,6 +3518,7 @@ function buildListingSnapshot(productId, product, listingCase, variantParentProd
     shippingDecision: clean(listingCase.shippingDecision),
     executionRevision,
     videoAction: clean(listingCase.videoAction),
+    ...promotionInputs(product, listingCase, finalizedMediaSnapshot, listingCase),
     automationPolicy: listingAutomationPolicy(executionRevision),
     contentPolicy: {
       standardVersion: RICH_CONTENT_STANDARD_VERSION,
@@ -5544,7 +5558,8 @@ function buyerPageProblems(snapshot, platform, state, evidence = state?.buyerPag
     if (evidence.fixedNoticesVerified !== true) reasons.push('buyer-page-fixed-notices-unverified');
     if (evidence.warrantyFieldVerified !== true) reasons.push('buyer-page-warranty-field-unverified');
   }
-  if (platform === 'easyStore' && snapshot.executionRevision === R11_EXECUTION_REVISION) {
+  reasons.push(...promotions.problems(snapshot, platform, expected, evidence.promotions));
+  if (platform === 'easyStore' && [R11_EXECUTION_REVISION, R12_EXECUTION_REVISION].includes(snapshot.executionRevision)) {
     if (evidence.englishTextVerified !== true) reasons.push('buyer-page-english-text-unverified');
     if (evidence.languageSwitchVerified !== true) reasons.push('buyer-page-language-switch-unverified');
     if (normalizeListingTargetScope(snapshot.listingTargetScope) === 'all') {
@@ -5584,7 +5599,8 @@ async function recordBuyerPageEvidence(db, jobId, platform, verification, actor)
       jobId, listingId: clean(verification.listingId), url: safeHttpUrl(verification.url),
       skus: verification.skus.map(normalizeSku), galleryVerified: true, variantsVerified: true, descriptionVerified: true,
       ...(usesR9(snapshot) ? { fixedNoticesVerified: true, warrantyFieldVerified: true } : {}),
-      ...(platform === 'easyStore' && snapshot.executionRevision === R11_EXECUTION_REVISION ? {
+      ...(promotions.required(snapshot) ? {promotions:promotions.receipt(verification.promotions)} : {}),
+      ...(platform === 'easyStore' && [R11_EXECUTION_REVISION, R12_EXECUTION_REVISION].includes(snapshot.executionRevision) ? {
         englishTextVerified: true, languageSwitchVerified: true,
         ...(normalizeListingTargetScope(snapshot.listingTargetScope) === 'all'
           ? {whiteMainVerifiedSkus: verification.whiteMainVerifiedSkus.map(normalizeSku)} : {})
@@ -6008,6 +6024,8 @@ function activeV3JobReuseBlockers(candidate, productId, listingCase) {
     || clean(policy.workflowId) !== LISTING_WORKFLOW_ID
     || !sameOrderedStrings(policy.platformExecutionPlan && policy.platformExecutionPlan.order, PLATFORM_EXECUTION_ORDER)
     || (listingSnapshotFingerprint(policy) !== listingSnapshotFingerprint(listingAutomationPolicy(snapshot.executionRevision))
+      && !(snapshot.executionRevision === R11_EXECUTION_REVISION && frozen?.executionRevision === R11_EXECUTION_REVISION
+        && listingSnapshotFingerprint(policy) === R11_POLICY_FINGERPRINT)
       && !(snapshot.executionRevision === R10_EXECUTION_REVISION && frozen?.executionRevision === R10_EXECUTION_REVISION
         && listingSnapshotFingerprint(policy) === R10_POLICY_FINGERPRINT)
       && !(snapshot.executionRevision === R9_EXECUTION_REVISION && frozen?.executionRevision === R9_EXECUTION_REVISION

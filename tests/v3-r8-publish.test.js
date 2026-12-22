@@ -113,6 +113,37 @@ test('over-capacity descriptions must combine two complete same-SKU photos witho
 const state = {status:'verified',receipt:{listingId:'M2',status:'active'}};
 const evidence = {listingId:'M2',url:url('listing'),skus:[sku,other],galleryVerified:true,
   fixedNoticesVerified:true,warrantyFieldVerified:true,descriptionVerified:true,variantsVerified:true,videoStatus:'not-applicable'};
+test('r12 records only checked promotions per SKU and preserves previous or limited jobs', async()=>{
+ const rev=require('../functions/listingPromotions');
+ const current={...snapshot,executionRevision:rev.revision,listingIntent:'create-group',momoPrice:680,promotionCost:250,
+   variantGroupVariants:[{sku:other,momoPrice:40,promotionCost:10}]};
+ const offer={sku,price:680,kind:'multi',status:'verified',total2:1245,total3:1771,activityIds:['A','B'],
+   buyerVerified:true,sellerVerified:true,sameVariantVerified:true};
+ const excluded={sku:other,price:40,kind:'excluded',status:'not-applicable'};
+ const ok={...evidence,promotions:[offer,excluded]};
+ const check=(rows, data=current)=>h.buyerPageProblems(data,'momo',state,{...evidence,promotions:rows});
+ assert.deepEqual(check(ok.promotions),[]);
+ assert.deepEqual(check(undefined),['promotion-sku-mismatch']);
+ for(const patch of [{total2:1244},{total3:1770},{price:40},{status:'scheduled'},{buyerVerified:false},
+   {sameVariantVerified:false},{activityIds:[]},{sellerVerified:false},{sku:other},{kind:'excluded'}])
+   assert.ok(check([{...offer,...patch},excluded]).length);
+ for(const patch of [{listingIntent:'update-existing'},{workflowPurpose:'refresh-description-media'},
+   {executionRevision:'youzi-v3-execution-2026-12-19-r11'}])assert.deepEqual(check(undefined,{...current,...patch}),[]);
+ for(const listingIntent of ['add-variant','merge-existing','create-single'])assert.ok(check(undefined,{...current,listingIntent}).length);
+ const stages=h.initialListingStages(current);
+ stages.momo=structuredClone(state);
+ const job={workflowVersion,productId:'one',preparedSnapshot:current,stages,currentStage:'finalizing'};
+ const entries={'opsSyncJobs/j':job,'opsProductListingCases/one':{},'opsProductListingCases/two':{}};
+ const db=mockDb(entries);
+ await assert.rejects(h.recordBuyerPageEvidence(db,'j','momo',evidence,'manager'),/promotion-sku-mismatch/);
+ await h.recordBuyerPageEvidence(db,'j','momo',ok,'manager');
+ for(const id of ['one','two']){
+   const saved=entries['opsProductListingCases/'+id].buyerPageEvidence.momo;
+   assert.deepEqual(check(saved.promotions),[]);assert.equal(saved.promotions[0].total3,1771);
+ }
+ assert.deepEqual(check(job.stages.momo.buyerPageEvidence.promotions),[]);
+});
+
 test('buyer page evidence covers the complete SKU set and same listing and video action', () => {
   const problems = (patch, data = snapshot) => h.buyerPageProblems(data,'momo',state,{...evidence,...patch});
   assert.deepEqual(problems({}),[]);
