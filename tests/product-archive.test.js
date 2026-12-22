@@ -12,7 +12,7 @@ test('archive and restore persist only archive metadata, never stock, prices or 
 });
 test('normal and archived views separate results while retaining search behavior',()=>{
  const rows=[{sku:'A',internal:{productArchived:false}},{sku:'B',internal:{productArchived:true}}];
- const state={productSearch:'',productSeries:'all',productFilter:'all',productSort:'sku'};
+ const state={productSearch:'',productSeries:'all',productFilter:'all',productSort:'sku-asc'};
  const start=source.indexOf('  function productFiltered(){'),end=source.indexOf('\n  function ',start+10);
  const filter=vm.runInNewContext(source.slice(start,end)+';productFiltered',{state,lower:x=>x,clean:x=>x,hasListingSku:()=>true,catalogRowsInSkuOrder:()=>rows,compareCatalogSku:(a,b)=>a.sku.localeCompare(b.sku),catalogMatchesSearch:(p,s)=>p.sku===s});
  assert.equal(filter()[0].sku,'A');assert.equal(filter().length,1);

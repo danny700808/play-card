@@ -198,7 +198,7 @@ test("EasyStore 官網既有細項圖會自動出現在細項小框", () => {
   assert.match(operationsSource, /automaticUrls,source\.referenceImageUrls/);
   assert.match(operationsSource, /imageUrls:automatic\.url\?\[automatic\.url\]:\[\]/);
   assert.match(operationsSource, /function productNeedsEasyStoreVariantImage/);
-  assert.match(operationsSource, /官網缺細項圖優先/);
+  assert.doesNotMatch(operationsSource, /官網缺細項圖優先/);
   assert.match(operationsSource, /官網細項圖待補/);
 });
 

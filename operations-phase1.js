@@ -373,7 +373,8 @@ const DEFAULT_PLATFORM_FEE_SETTINGS = {
     productFilter:'all',
     productRecentOnly:false,
     productArchivedOnly:false,
-    productSort:'sku',
+    productSort:'sku-asc',
+    productRecentSort:'created',
     productDisplayMode:'image',
     productSeries:'all',
     productEditId:'',
@@ -2853,19 +2854,12 @@ function renderOverviewV7(){
   function productAppearsInRecentListing(p){
     return !!(p&&p.initialized&&hasListingSku(p.sku)&&!clean(p.sku).startsWith('0')&&productNeedsRecentListingWork(p));
   }
-  function productHasNoListingButHasStock(p){
-    return Number(p&&p.currentStock||0)>0&&!productHasPlatformListing(p);
-  }
   function productNeedsEasyStoreVariantImage(p){
     return !!(p&&p.matchedOnline&&Number(p.easyStoreProductVariantCount||0)>1&&!normalizeProductResearchSourceUrls(p.variantImageUrls).length);
   }
-  function productPriceForSort(p){
-    const onlinePrice=numberOrNull(p&&p.onlinePrice);
-    if(onlinePrice!=null) return onlinePrice;
-    return numberOrNull(p&&p.storePrice);
-  }
   function productFiltered(){
-    const term=lower(state.productSearch); let rows=catalogRowsInSkuOrder().filter(function(p){
+    const term=lower(state.productSearch);
+    const rows=catalogRowsInSkuOrder().filter(function(p){
       if(!hasListingSku(p.sku))return false;
       if(!!(p.internal&&p.internal.productArchived)!==!!state.productArchivedOnly)return false;
       if(state.productSeries!=='all'&&!clean(p.sku).startsWith(state.productSeries))return false;
@@ -2880,34 +2874,17 @@ function renderOverviewV7(){
       if(state.productFilter==='negative'&&p.currentStock>=0)return false;
       return true;
     });
-    if(state.productRecentOnly){
-      rows=rows.slice().sort(function(a,b){return productCreatedTime(b)-productCreatedTime(a)||compareCatalogSku(a,b);});
-      return rows;
-    }
-    if(state.productSort==='price'){
-      rows=rows.slice().sort(function(a,b){
-        const aPrice=productPriceForSort(a),bPrice=productPriceForSort(b);
-        return (aPrice==null?Number.MAX_SAFE_INTEGER:aPrice)-(bPrice==null?Number.MAX_SAFE_INTEGER:bPrice)||compareCatalogSku(a,b);
-      });
-    }else if(state.productSort==='stock'){
-      rows=rows.slice().sort(function(a,b){
-        const aStock=numberOrNull(a&&a.currentStock)||Number.MIN_SAFE_INTEGER,bStock=numberOrNull(b&&b.currentStock)||Number.MIN_SAFE_INTEGER;
-        return bStock-aStock||compareCatalogSku(a,b);
-      });
-    }else if(state.productSort==='ready-to-list'){
-      rows=rows.slice().sort(function(a,b){
-        const aPriority=productHasNoListingButHasStock(a)?0:1,bPriority=productHasNoListingButHasStock(b)?0:1;
-        if(aPriority!==bPriority) return aPriority-bPriority;
-        return compareCatalogSku(a,b);
-      });
-    }else if(state.productSort==='missing-variant-image'){
-      rows=rows.slice().sort(function(a,b){
-        const aPriority=productNeedsEasyStoreVariantImage(a)?0:1,bPriority=productNeedsEasyStoreVariantImage(b)?0:1;
-        if(aPriority!==bPriority) return aPriority-bPriority;
-        return compareCatalogSku(a,b);
-      });
-    }
-    return rows;
+    const sort=state.productRecentOnly?state.productRecentSort:state.productSort;
+    if(sort==='created')return rows.sort(function(a,b){return productCreatedTime(b)-productCreatedTime(a)||compareCatalogSku(a,b);});
+    // filter() returns a new array. Keep the shared catalog index in ascending order.
+    return sort==='sku-desc'?rows.reverse():rows;
+  }
+  function productSortSelectHtml(){
+    const sort=state.productRecentOnly?state.productRecentSort:state.productSort;
+    return '<select class="ops-select ops-product-sort-select" id="productSort" aria-label="商品排序">'+
+      (sort==='created'?'<option value="created" selected disabled hidden>最新建立優先</option>':'')+
+      '<option value="sku-asc"'+(sort==='sku-asc'?' selected':'')+'>貨號由小到大</option>'+
+      '<option value="sku-desc"'+(sort==='sku-desc'?' selected':'')+'>貨號由大到小</option></select>';
   }
   // A catalog-only caption follows one verified SKU and photo, never a shared gallery.
   function catalogPhotoSpecHtml(p,url){
@@ -3548,8 +3525,7 @@ function renderOverviewV7(){
     const editorHtml=state.productEditId?productFormHtml(editingProduct):'';
     const previewHtml=renderProductPreviewModal();
     const recentCount=state.catalog.filter(function(p){return !(p.internal&&p.internal.productArchived)&&productAppearsInRecentListing(p);}).length,queueCount=productListingQueueRows().length+productMediaQueueRows().length;
-    const productSortHtml='<select class="ops-select ops-product-sort-select" id="productSort"><option value="sku">排序：SKU 預設</option><option value="missing-variant-image"'+(state.productSort==='missing-variant-image'?' selected':'')+'>官網缺細項圖優先</option><option value="price"'+(state.productSort==='price'?' selected':'')+'>依價格</option><option value="stock"'+(state.productSort==='stock'?' selected':'')+'>依數量</option><option value="ready-to-list"'+(state.productSort==='ready-to-list'?' selected':'')+'>有庫存未上架</option></select>';
-    return '<section class="ops-card ops-product-section"><div class="ops-product-title-row"><div class="ops-product-title-group"><h2>商品庫存</h2><div class="ops-product-title-stat">成本總額：<b>'+money(inventoryValue)+'</b></div></div><div class="ops-card-actions"><button class="ops-button primary" data-action="product-new">新增商品</button><button type="button" class="ops-button soft" data-action="same-variant-deals">官網多件優惠</button><button class="ops-button soft" data-action="product-listing-queue-open">待網路上架商品'+(queueCount?'（'+formatNumber(queueCount)+'）':'')+'</button><button class="ops-button soft '+(state.productRecentOnly?'active':'')+'" data-action="product-recent">新增未上架'+(recentCount?'（'+formatNumber(recentCount)+'）':'')+'</button><button class="ops-button soft" data-action="product-archived-toggle">'+(state.productArchivedOnly?'返回商品清單':'查看已下架')+'</button><button class="ops-button soft" data-action="product-platform-audit">檢測全部網路商品</button><button type="button" class="ops-button soft" data-action="product-shopee-compare">蝦皮價量比對</button></div></div>'+productSeriesTabs()+'<div class="ops-product-toolbar"><input class="ops-input" id="productSearch" type="search" inputmode="search" autocomplete="off" autocapitalize="off" enterkeyhint="search" spellcheck="false" aria-label="搜尋商品名稱或貨號" placeholder="搜尋商品名稱或貨號（SKU）" value="'+attr(state.productSearch)+'">'+productSortHtml+displayModeToggleHtml('product-display-mode',state.productDisplayMode,'商品顯示方式')+'</div>'+mobileSearchPadHtml('productSearch')+editorHtml+'<div id="productSearchResults" tabindex="-1">'+productSearchResultsHtml()+'</div></section>'+productSearchDialogHtml()+previewHtml;
+    return '<section class="ops-card ops-product-section"><div class="ops-product-title-row"><div class="ops-product-title-group"><h2>商品庫存</h2><div class="ops-product-title-stat">成本總額：<b>'+money(inventoryValue)+'</b></div></div><div class="ops-card-actions"><button class="ops-button primary" data-action="product-new">新增商品</button><button type="button" class="ops-button soft" data-action="same-variant-deals">官網多件優惠</button><button class="ops-button soft" data-action="product-listing-queue-open">待網路上架商品'+(queueCount?'（'+formatNumber(queueCount)+'）':'')+'</button><button class="ops-button soft '+(state.productRecentOnly?'active':'')+'" data-action="product-recent">新增未上架'+(recentCount?'（'+formatNumber(recentCount)+'）':'')+'</button><button class="ops-button soft" data-action="product-archived-toggle">'+(state.productArchivedOnly?'返回商品清單':'查看已下架')+'</button><button class="ops-button soft" data-action="product-platform-audit">檢測全部網路商品</button><button type="button" class="ops-button soft" data-action="product-shopee-compare">蝦皮價量比對</button></div></div>'+productSeriesTabs()+'<div class="ops-product-toolbar"><input class="ops-input" id="productSearch" type="search" inputmode="search" autocomplete="off" autocapitalize="off" enterkeyhint="search" spellcheck="false" aria-label="搜尋商品名稱或貨號" placeholder="搜尋商品名稱或貨號（SKU）" value="'+attr(state.productSearch)+'">'+productSortSelectHtml()+displayModeToggleHtml('product-display-mode',state.productDisplayMode,'商品顯示方式')+'</div>'+mobileSearchPadHtml('productSearch')+editorHtml+'<div id="productSearchResults" tabindex="-1">'+productSearchResultsHtml()+'</div></section>'+productSearchDialogHtml()+previewHtml;
   }
 
   function estimateFifoCostForProduct(p,qty){if(!p||!p.internal)return 0;try{return consumeFifo(p.internal,qty).costTotal;}catch(err){return qty*Number(p.averageCost||0);}}
@@ -9043,6 +9019,7 @@ async function finishPlatformOrderSync(task){
     }
     if(action==='product-recent'){
       if(!closeProductEditorForListChange())return;
+      state.productRecentSort='created';
       state.productArchivedOnly=false;state.productRecentOnly=!state.productRecentOnly;if(!state.productRecentOnly)state.productMergeSelection=[];state.productSeries='all';state.productFilter='all';state.productSearch='';state.productVisible=PRODUCT_PAGE_SIZE;return renderKeepingViewport();
     }
     if(action==='product-inline-media-start'){
@@ -9560,8 +9537,11 @@ function rerenderKeepingFocus(id,value){
         state.productFilter=event.target.value;state.productSeries='all';state.productSearch='';state.productVisible=PRODUCT_PAGE_SIZE;render();
       }
       else if(event.target.id==='productSort'){
-        if(!closeProductEditorForListChange()){event.target.value=state.productSort;return;}
-        state.productSort=event.target.value;render();
+        const key=state.productRecentOnly?'productRecentSort':'productSort';
+        if(!closeProductEditorForListChange()){event.target.value=state[key];return;}
+        state[key]=event.target.value;
+        state.productVisible=PRODUCT_PAGE_SIZE;
+        renderKeepingViewport();
       }
       else if(event.target.id==='purchaseEntrySort'){state.purchaseEntrySort=event.target.value;renderKeepingViewport();}
       else if(event.target.matches('[data-purchase-entry-qty]')){const item=state.purchaseEntryCart[Number(event.target.dataset.purchaseEntryQty)];if(item)item.qty=Math.max(1,Math.round(Number(event.target.value||1)));renderKeepingViewport();}

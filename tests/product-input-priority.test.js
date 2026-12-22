@@ -21,7 +21,47 @@ test('Enter bypasses the pause while POS keeps its existing 240ms delay',()=>{
 });
 test('recent-listing search checks platform status only for matching SKUs across 6000 products',()=>{
   const rows=Array.from({length:6000},(_,i)=>({sku:String(100000+i),currentStock:1,internal:{}}));let checked=0,compared=0;
-  const ctx={state:{productSearch:'105999',productSeries:'all',productFilter:'all',productRecentOnly:true},lower:s=>String(s).toLowerCase(),clean:s=>String(s),catalogRowsInSkuOrder:()=>rows,hasListingSku:()=>true,catalogMatchesSearch:(p,s)=>p.sku.includes(s),productAppearsInRecentListing:()=>{checked++;return true;},productCreatedTime:()=>0,compareCatalogSku:(a,b)=>{compared++;return a.sku.localeCompare(b.sku);}};
+  const ctx={state:{productSearch:'105999',productSeries:'all',productFilter:'all',productRecentOnly:true,productRecentSort:'created'},lower:s=>String(s).toLowerCase(),clean:s=>String(s),catalogRowsInSkuOrder:()=>rows,hasListingSku:()=>true,catalogMatchesSearch:(p,s)=>p.sku.includes(s),productAppearsInRecentListing:()=>{checked++;return true;},productCreatedTime:()=>0,compareCatalogSku:(a,b)=>{compared++;return a.sku.localeCompare(b.sku);}};
   vm.createContext(ctx);vm.runInContext(code('productFiltered'),ctx);assert.equal(ctx.productFiltered()[0].sku,'105999');assert.equal(checked,1);
-  ctx.state.productRecentOnly=false;ctx.state.productSearch='';ctx.state.productSort='sku';assert.deepEqual(Array.from(ctx.productFiltered(),p=>p.sku),rows.map(p=>p.sku));assert.equal(compared,0,'cached SKU order must not be sorted again');
+  ctx.state.productRecentOnly=false;ctx.state.productSearch='';ctx.state.productSort='sku-asc';assert.deepEqual(Array.from(ctx.productFiltered(),p=>p.sku),rows.map(p=>p.sku));assert.equal(compared,0,'cached SKU order must not be sorted again');
+});
+
+test('inventory direction applies to the full filtered list before paging without reversing the catalog index',()=>{
+  const state={productSeries:'all',productSearch:'',productFilter:'all',productSort:'sku-asc',productVisible:24,matchingStats:{central:32}};
+  const indexed=['500-10','500-2','0007','500',...Array.from({length:28},(_,i)=>String(510+i))].map(sku=>({sku}));
+  const ctx={state,clean:x=>String(x||'').trim(),lower:x=>x.toLowerCase(),hasListingSku:()=>true,
+    catalogRowsInSkuOrder:()=>indexed,catalogMatchesSearch:(p,q)=>p.sku.includes(q),
+    productCard:p=>'['+p.sku+']',productTextRow:p=>'['+p.sku+']'};
+  vm.createContext(ctx);
+  vm.runInContext(['compareCatalogSku','productFiltered','productSortSelectHtml','productSearchResultsHtml'].map(code).join('\n'),ctx);
+  Object.freeze(indexed.sort(ctx.compareCatalogSku));
+  const skus=()=>Array.from(ctx.productFiltered(),p=>p.sku);
+  assert.deepEqual(skus().slice(0,4),['0007','500','500-2','500-10']);
+  assert.equal(ctx.productSortSelectHtml().match(/<option /g).length,2);
+  assert.match(ctx.productSortSelectHtml(),/selected>貨號由小到大/);
+  state.productSort='sku-desc';
+  assert.match(ctx.productSortSelectHtml(),/selected>貨號由大到小/);
+  assert.match(ctx.productSearchResultsHtml(),/\[537\].*\[514\]<\/div>.*load-more-products/);
+  state.productVisible=48;
+  state.productDisplayMode='text';
+  assert.match(ctx.productSearchResultsHtml(),/\[537\].*\[500-10\]\[500-2\]\[500\]\[0007\]<\/div>$/);
+  state.productSearch='500';
+  assert.deepEqual(skus(),['500-10','500-2','500']);
+  state.productSort='sku-asc';
+  assert.deepEqual(skus(),['500','500-2','500-10']);
+});
+
+test('newly unlisted products keep date order until an explicit SKU choice, independent of the main catalog',()=>{
+  const state={productRecentOnly:true,productRecentSort:'created',productSort:'sku-desc',productSeries:'all',productSearch:''};
+  const ctx={state,lower:x=>x,hasListingSku:()=>true,productAppearsInRecentListing:()=>true,productCreatedTime:p=>p.created,
+    catalogRowsInSkuOrder:()=>[{sku:'10',created:2},{sku:'11',created:1},{sku:'12',created:3}]};
+  vm.createContext(ctx);
+  vm.runInContext(['productFiltered','productSortSelectHtml'].map(code).join('\n'),ctx);
+  const skus=()=>Array.from(ctx.productFiltered(),p=>p.sku);
+  assert.deepEqual(skus(),['12','10','11']);
+  assert.match(ctx.productSortSelectHtml(),/selected disabled hidden>最新建立優先/);
+  state.productRecentSort='sku-asc';
+  assert.deepEqual(skus(),['10','11','12']);
+  state.productRecentOnly=false;
+  assert.deepEqual(skus(),['12','11','10']);
 });
