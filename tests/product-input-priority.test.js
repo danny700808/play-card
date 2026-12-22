@@ -49,6 +49,13 @@ test('inventory direction applies to the full filtered list before paging withou
   assert.deepEqual(skus(),['500-10','500-2','500']);
   state.productSort='sku-asc';
   assert.deepEqual(skus(),['500','500-2','500-10']);
+  const mixed=['琴譜','500-10','0007','500-2','A12','500'].map(sku=>({sku})).sort(ctx.compareCatalogSku);
+  ctx.catalogRowsInSkuOrder=()=>Object.freeze(mixed);
+  state.productSearch='';
+  assert.deepEqual(skus().slice(0,4),['0007','500','500-2','500-10']);
+  state.productSort='sku-desc';
+  assert.deepEqual(skus().slice(0,4),['500-10','500-2','500','0007']);
+  assert.deepEqual(new Set(skus().slice(4)),new Set(['琴譜','A12']));
 });
 
 test('newly unlisted products keep date order until an explicit SKU choice, independent of the main catalog',()=>{

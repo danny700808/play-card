@@ -2877,7 +2877,14 @@ function renderOverviewV7(){
     const sort=state.productRecentOnly?state.productRecentSort:state.productSort;
     if(sort==='created')return rows.sort(function(a,b){return productCreatedTime(b)-productCreatedTime(a)||compareCatalogSku(a,b);});
     // filter() returns a new array. Keep the shared catalog index in ascending order.
-    return sort==='sku-desc'?rows.reverse():rows;
+    if(sort==='sku-desc')rows.reverse();
+    // Legacy entries can have a book title in the SKU field. Keep those after numbered items.
+    const numbered=[],other=[];
+    for(const row of rows){
+      if(/^\s*[0-9０-９]/.test(row.sku))numbered.push(row);
+      else other.push(row);
+    }
+    return numbered.concat(other);
   }
   function productSortSelectHtml(){
     const sort=state.productRecentOnly?state.productRecentSort:state.productSort;
