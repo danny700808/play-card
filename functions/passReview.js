@@ -35,13 +35,17 @@ function scopeHistory(payload,person,state,range) {
   const {reviewFrom:from,reviewThrough:through}=range;
   const within=d=>typeof d==='string' && d>=from && d<=through;
   const requests=new Set((state?.requests||[]).filter(r=>['pending','photo','returned'].includes(r.status)).map(r=>r.periodId));
-  const recent=payload.lessons.filter(l=>within(l.date));
+  // Carry the explicit, approved correction through the date filter. An
+  // ordinary historical lesson remains private, even in the same period.
+  const restored=r=>r.passRestored===true && validDate(r.date,through);
+  const recent=payload.lessons.filter(l=>within(l.date)||restored(l)&&
+    l.teacherId===person.teacherId&&(!l.studentId||l.studentId===person.studentId));
   const linked=new Set(recent.map(l=>l.periodId));
   const periods=payload.periods.filter(p=>p.studentId===person.studentId && p.teacherId===person.teacherId &&
     (within(p.startDate)||linked.has(p.id)||requests.has(p.id)||
      (p.transactions||[]).some(t=>within(t.date)&&t.active!==false&&t.type!=='refund'))).map(p=>({
       ...p,spansBoundary:!!p.startDate&&p.startDate<from,
-      transactions:(p.transactions||[]).filter(t=>within(t.date))
+      transactions:(p.transactions||[]).filter(t=>within(t.date)||restored(t))
     }));
   const ids=new Set(periods.map(p=>p.id));
   const subjects=new Set(periods.map(p=>p.subjectId));
@@ -96,11 +100,28 @@ function createPassReview({db,hash,today,nowText,roster,bindings,history,prepare
   }
   async function detail(person,state,id=''){
     const {teacherId,studentId}=person;
-    const range=reviewWindow(today());
+    const pending=state?.requests?.find(r=>r.kind==='report'&&r.status==='pending'&&(!id||r.id===id));
+    const range=pending&&state.reviewFrom&&state.reviewThrough
+      ? {reviewFrom:state.reviewFrom,reviewThrough:state.reviewThrough} : reviewWindow(today());
     const photo=id && state?.requests?.find(r=>r.id===id&&r.hasPhoto);
     const [payload,bound,image]=await Promise.all([
       history(teacherId,studentId,range.reviewFrom),bindings([studentId]),photo?photos.doc(photo.id).get():null]);
-    return {...header(),row:view(person,state,bound.has(studentId)),history:scopeHistory(payload,person,state,range),photoData:image?.data()?.photoData||''};
+    const shown=scopeHistory(payload,person,state,range);
+    const row=view(person,state,bound.has(studentId));
+    let previewHistory;
+    if(pending&&!pending.plan.warnings.length&&liveTeacher(teacherId,policy)){
+      let fresh;
+      try{fresh=correction.report({...pending,confirmed:true},shown,fail,payload);}
+      catch(error){if(error.code!=='invalid-argument')throw error;}
+      if(fresh&&correction.historyKey(shown,hash)===pending.historyKey&&
+          require('node:util').isDeepStrictEqual(fresh.plan,pending.plan)){
+        previewHistory=correction.previewCard(shown,pending);
+      }else{
+        const r=row.requests.find(item=>item.id===pending.id);
+        r.plan={...r.plan,warnings:['上課證已有變動，請退回老師重新核對。']};
+      }
+    }
+    return {...header(),row,history:shown,...(previewHistory?{previewHistory}:{}),photoData:image?.data()?.photoData||''};
   }
   function save(tx,ref,state,actor,action,request){
     const version=state.version+1;
@@ -154,7 +175,7 @@ function createPassReview({db,hash,today,nowText,roster,bindings,history,prepare
     if(action==='report'){
       const historyKey=correction.historyKey(payload,hash);
       if(historyKey!==data.historyKey||data.reviewThrough!==range.reviewThrough||data.reviewFrom!==range.reviewFrom)conflict();
-      const proposed=correction.report(data,payload,fail);
+      const proposed=correction.report(data,payload,fail,raw);
       const updated=await db.runTransaction(async tx=>{
         const old=(await tx.get(ref)).data()||{teacherId,studentId,version:0,requests:[]};
         if(old.teacherId!==teacherId||old.studentId!==studentId||old.version!==data.version||today()!==range.reviewThrough||
@@ -266,7 +287,7 @@ function createPassReview({db,hash,today,nowText,roster,bindings,history,prepare
         const person=people.find(p=>p.teacherId===teacherId&&p.studentId===studentId);
         if(!person)denied();
         const h=scopeHistory(raw,person,original,{reviewFrom,reviewThrough});
-        const fresh=correction.report({...submitted,confirmed:true},h,fail);
+        const fresh=correction.report({...submitted,confirmed:true},h,fail,raw);
         if(correction.historyKey(h,hash)!==submitted.historyKey||fresh.plan.warnings.length||
            !require('node:util').isDeepStrictEqual(fresh.plan,submitted.plan))conflict();
         guard={version,person,request:submitted,history:h,managerId};

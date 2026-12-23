@@ -17,18 +17,22 @@
     const owned = row => !row.studentId || row.studentId === student.id;
     const within = day => day && (!history.reviewFrom || day >= history.reviewFrom) &&
       (!history.reviewThrough || day <= history.reviewThrough);
+    // Only an approved card entry (or its manager preview) can precede the
+    // review window. Regular older attendance remains outside this view.
+    const onCard = row => within(row.date) || (row.passRestored === true && row.date &&
+      (!history.reviewThrough || row.date <= history.reviewThrough));
     const groups = new Map();
     for (const period of history.periods.filter(owned)) {
       const subjectId = subjectKey(period);
       if (!groups.has(subjectId)) groups.set(subjectId, []);
       groups.get(subjectId).push({
         ...period, subjectId,
-        transactions: (period.transactions || []).filter(t => within(t.date) && t.active !== false &&
+        transactions: (period.transactions || []).filter(t => onCard(t) && t.active !== false &&
           t.type !== 'refund' && (!t.status || t.status === 'confirmed')),
         soloLessons: (period.soloLessons || []).filter(l => within(l.date))
       });
     }
-    const lessons = history.lessons.filter(l => owned(l) && within(l.date) && l.active !== false);
+    const lessons = history.lessons.filter(l => owned(l) && onCard(l) && l.active !== false);
     const view = doc.createDocumentFragment();
     for (const [subjectId, periods] of groups) {
       // Only move the printed ledger into the dialog. The family subject picker,

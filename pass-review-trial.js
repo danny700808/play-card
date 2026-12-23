@@ -28,7 +28,7 @@
       return keys.get(key);
     }
     const own = r=>(!r.teacherId||r.teacherId===row.teacherId) && (!r.studentId||r.studentId===row.studentId);
-    const within = l=>own(l) && l.date>=h.reviewFrom && l.date<=h.reviewThrough;
+    const within = l=>own(l) && (l.date>=h.reviewFrom || l.passRestored===true) && l.date<=h.reviewThrough;
     for(const p of h.periods.filter(own)){
       const entry=group(p.subjectId,p.subjectName);
       entry.periods.push(p);

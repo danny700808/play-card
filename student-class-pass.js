@@ -45,7 +45,12 @@
         parts[start].push({...r,slotUnits:Math.min(1,n)});
       }
     }
-    const rest = valid.filter(r => !(r.correction && r.slotNo));
+    // Keep fixed make-up slots; on a reconciled card sort the other rows by
+    // lesson date, even when a late check-in was entered on a different day.
+    let rest = valid.filter(r => !(r.correction && r.slotNo));
+    if (period.passReordered || rest.some(r => r.passRestored)) {
+      rest = rest.map(r => r.late ? {...r, attendanceRecordedAt:''} : r);
+    }
     const ordinary = units.slots({...period,lessonCount:count-reserved.size,
       usedCount:Math.max(0,Number(period.usedCount||0) - valid.filter(r=>r.correction && r.slotNo && r.deducted!==false).reduce((sum,r)=>sum+units.units(r),0))},rest);
     let cursor = 0;

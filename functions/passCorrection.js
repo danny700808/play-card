@@ -22,7 +22,7 @@ function parseItem(item,through,fail){
       new Set(dates).size!==dates.length)fail('請核對筆數及日期，不能重複或晚於核對日。');
   return {type,dates:[...dates].sort(),unknown,n};
 }
-function report(data,history,fail){
+function report(data,history,fail,unfiltered=history){
   const fee=parseItem(data.fee,history.reviewThrough,fail),lesson=parseItem(data.lesson,history.reviewThrough,fail);
   const subjectId=typeof data.subjectId==='string'?data.subjectId.trim():'';
   const note=typeof data.note==='string'?data.note.trim():'';
@@ -39,7 +39,18 @@ function report(data,history,fail){
       plan.warnings.push('缺少可核對的完整期別，請教室先核實原上課證。');
     else {
       if(fee.n)fees(terms,fee,plan);
-      if(lesson.n)attendance(terms,history,lesson,plan);
+      if(lesson.n){
+        // The input accepts a known day before the six-month window. Check
+        // the private source rows before accepting it as a new lesson.
+        const termIds=new Set(unfiltered.periods.filter(p=>p.studentId===terms[0].studentId&&
+          p.teacherId===terms[0].teacherId&&p.subjectId===subjectId).map(p=>p.id));
+        const duplicate=lesson.type==='missing'&&lesson.dates.some(date=>
+          [...unfiltered.lessons,...(unfiltered.otherLessons||[])].some(l=>signed(l)&&l.date===date&&
+            (!l.studentId||l.studentId===terms[0].studentId)&&
+            (termIds.has(l.periodId)||(l.teacherId===terms[0].teacherId&&l.subjectId===subjectId))));
+        if(duplicate)plan.warnings.push('這一天已有簽到，請確認是否為同日第二堂。');
+        else attendance(terms,history,lesson,plan);
+      }
     }
   }
   return {kind:'report',subjectId,subjectName,fee,lesson,note,plan};
@@ -133,11 +144,12 @@ function applyCard(p,lessons,mark){
     const stamp=mark.fee.after;
     p.paidAmount=stamp===DUE?0:mark.fee.amount;
     p.outstandingAmount=stamp===DUE?mark.fee.amount:0;
-    p.transactions=stamp===DUE?[]:[{date:stamp===PAID?'':stamp,type:'historical',amount:mark.fee.amount}];
+    p.transactions=stamp===DUE?[]:[{date:stamp===PAID?'':stamp,type:'historical',amount:mark.fee.amount,passRestored:true}];
     if(stamp===DUE)p.passOfficeReview=true;
     if(stamp===PAID)p.passEarlierPayment=true;
   }
   if(!mark.lesson)return;
+  p.passReordered=true;
   const {added,removed}=mark.lesson;
   for(const date of removed){
     if(date===UNKNOWN)continue;
@@ -152,6 +164,23 @@ function applyCard(p,lessons,mark){
   }
   const earlier=added.filter(d=>d===UNKNOWN).length-removed.filter(d=>d===UNKNOWN).length;
   if(earlier)p.passEarlierLessons=earlier;
+}
+// Use the same card projection for a pending manager preview and the
+// official readback. The committed ledger already accounts for the delta.
+function previewCard(history,request){
+  const {changes,lessons:edits,warnings}=request.plan;
+  if(warnings.length)return null;
+  const rows=history.lessons.slice();
+  const periods=history.periods.map(period=>{
+    const fee=changes.find(c=>c.id===period.id),lesson=edits.find(c=>c.id===period.id);
+    if(!fee&&!lesson)return period;
+    const p={...period};
+    if(lesson)p.usedCount=lesson.after;
+    applyCard(p,rows,{studentId:p.studentId,teacherId:p.teacherId,subjectId:request.subjectId,fee,lesson});
+    return p;
+  });
+  return {...history,periods,lessons:rows.sort((a,b)=>String(a.date).localeCompare(String(b.date))||
+    String(a.startTime||'').localeCompare(String(b.startTime||'')))};
 }
 function familyCutoff(today){
   const [y,m,d]=today.split('-').map(Number);
@@ -189,4 +218,4 @@ function familyWindow(periods,lessons,today){
   }
   return visible;
 }
-module.exports={historyKey,report,applyCard,familyVisible,familyWindow,familyCutoff,UNKNOWN,PAID,DUE};
+module.exports={historyKey,report,applyCard,previewCard,familyVisible,familyWindow,familyCutoff,UNKNOWN,PAID,DUE};

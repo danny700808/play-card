@@ -4,6 +4,7 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE||'playwright');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path');
 const root=path.resolve(__dirname,'..');
+const {previewCard}=require('../functions/passCorrection');
 const request={id:'c02',amount:2800,subjectName:'鋼琴',periodId:'p2',periodNo:2,paidDate:'2026-10-06',
   status:'pending',version:8,createdAtText:'2026-12-19 09:30',note:'<img src=x onerror="window.unexpected=true">',hasPhoto:true};
 const first={studentName:'王小明',studentId:'s1',teacherId:'t1',teacherName:'陳老師',status:'pending',
@@ -24,7 +25,7 @@ const photoData='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1H
     const page=await browser.newPage({viewport:{width:390,height:800},isMobile:true});
     page.on('pageerror',e=>errors.push(e.message));
     page.setDefaultTimeout(4500);
-    let timeout=false,delay=false;
+    let timeout=false,delay=false,june=false,previewMode='full',approvedReads=0;
     await page.exposeFunction('mockReview',async(name,data)=>{
       assert.equal(name,'coursePortalPassReviewAdmin');
       if (data.action==='list') return {enabled:true,start:'2026-12-19',end:'2027-01-18',today:'2026-12-19',rows};
@@ -34,13 +35,23 @@ const photoData='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1H
         assert(row);
         if (row.studentId==='demo') {
           const approved=row.status==='done';
-          const periods=[1,2].map(i=>({id:'g'+i,subjectName:'木吉他',subjectId:'g',
-            studentId:'demo',teacherId:'t1',expectedAmount:2800,paidAmount:i===1||approved?2800:0,
-            outstandingAmount:i===1||approved?0:2800,periodNo:i,usedCount:i===1?2:approved?1:0,lessonCount:4,
-            transactions:i===1||approved?[{date:i===1?'2026-09-23':'2026-11-25',amount:2800}]:[]}));
-          const lessons=['2026-10-01','2026-11-06'].map((date,i)=>({date,periodId:'g1',status:'attended',late:!i}));
-          if(approved) lessons.push({date:'2026-12-16',status:'attended',periodId:'g2'});
-          return {row,history:{periods,lessons,reviewFrom:'2026-06-23',reviewThrough:'2026-12-23'}};
+          if (approved) approvedReads++;
+          function card(){
+            const periods=(june?[1]:[1,2]).map(i=>{
+              const paid=!june&&i===1;
+              return {id:'g'+i,subjectName:'木吉他',subjectId:'g',studentId:'demo',teacherId:'t1',
+                expectedAmount:2800,paidAmount:paid?2800:0,outstandingAmount:paid?0:2800,periodNo:i,
+                paymentState:june?'pending_review':'',usedCount:!june&&i===1?2:0,lessonCount:4,
+                transactions:paid?[{date:i===1?'2026-09-23':'2026-11-25',amount:2800}]:[]};
+            });
+            const lessons=june?[]:['2026-10-01','2026-11-06'].map((date,i)=>({date,periodId:'g1',status:'attended',late:!i}));
+            return {periods,lessons,reviewFrom:'2026-06-23',reviewThrough:'2026-12-23'};
+          }
+          const original=card();
+          const proposal=previewCard(original,row.requests[0]);
+          const previewHistory=!approved && previewMode!=='omit'?proposal:null;
+          if(previewHistory && previewMode==='clipped')previewHistory.lessons=[];
+          return {row,history:approved?proposal:original,previewHistory};
         }
         return {row,history,photoData:data.id?photoData:''};
       }
@@ -177,24 +188,32 @@ const photoData='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1H
     await page.click('.pra-refresh');
     await page.getByText('測試生',{exact:true}).waitFor();
     await width(390);await screenshot('admin-pilot-list');await open();
-    await dialog.locator('.pra-change').waitFor();
-    assert.match(await dialog.innerText(),/繳費少記 1 次/);
-    assert.match(await dialog.innerText(),/上課少記 1 堂/);
-    assert.match(await dialog.innerText(),/未繳 → 2026\/11\/25/);
-    assert.match(await dialog.innerText(),/0 → 1 堂/);
-    assert.equal(await dialog.locator('[data-mode=photo]').count(),0);
-    const check=dialog.locator('[name=confirmed]'),confirm=dialog.locator('.pra-decide button[type=submit]');
-    assert.ok(await confirm.isDisabled());
+    await dialog.locator('.pra-pass').waitFor();
+    assert.match(await dialog.innerText(),/繳費少記 1 次・11[/]25/);
+    assert.match(await dialog.innerText(),/上課少記 1 堂・12[/]16/);
+    assert.match(await dialog.innerText(),/核准後上課證/);
+    assert.match(await dialog.locator('.yc-paid').innerText(),/11月25日/);
+    assert.equal(await dialog.locator('.yc-img[alt="已收費"]').count(),1);
+    assert.match(await dialog.locator('tr.pra-changed .yc-day').innerText(),/12月16日/);
+    assert.match(await dialog.locator('.yc-progress').innerText(),/1[/]4/);
+    assert.equal(await dialog.locator('[data-mode=photo],[name=confirmed],textarea:visible').count(),0);
+    const confirm=dialog.locator('.pra-decide button[type=submit]');
+    assert.equal(await confirm.innerText(),'核准');
+    assert.ok(await confirm.isEnabled());
     for(const w of [320,390,700,1120])await width(w);
     await width(390);
-    await check.check();
+    await dialog.locator('[data-mode=reject]').click();
+    await dialog.locator('textarea').fill('請再核對實體章');
+    await screenshot('admin-reject');
+    await dialog.locator('[data-mode=approve]').click();
     await screenshot('admin-pilot-review');
     const previous=writes.length;
     await confirm.evaluate(b=>{b.click();b.click()});
     await dialog.locator('.pra-next').waitFor();
     assert.equal(writes.length,previous+1);
     assert.deepEqual(writes.at(-1),{action:'approve',id:'delta',version:1,reason:'',confirmed:true});
-    assert.match(await dialog.innerText(),/邀請家長綁定/);
+    assert.match(await dialog.innerText(),/已核准 · 待綁定/);
+    assert.equal(approvedReads,1);
     assert.match(await dialog.locator('.pra-pass').innerText(),/11月25日/);
     assert.match(await dialog.locator('.pra-pass').innerText(),/12月16日/);
     assert.equal(await dialog.locator('form,[data-pay-tuition]').count(),0);
@@ -211,8 +230,10 @@ const photoData='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1H
     delta.plan={changes:[],lessons:[],warnings:[]};
     await resubmit();
     assert.match(await dialog.innerText(),/核對無誤/);
-    assert.match(await dialog.innerText(),/沒有線上繳費或堂數異動/);
-    assert.equal(await check.count(),1);
+    assert.equal(await dialog.locator('.yc-term').count(),2);
+    assert.equal(await dialog.locator('.yc-img').count(),1);
+    assert.equal(await dialog.locator('.yc-day time').count(),2);
+    assert.equal(await confirm.count(),1);
     await close();
     delta.fee={type:'extra',unknown:1,dates:[]};
     delta.plan.warnings=['需核對 <img src=x>'];
@@ -230,6 +251,73 @@ const photoData='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1H
     await open();await dialog.locator('.pra-report').waitFor();
     assert.match(await dialog.innerText(),/請核實原收費章/);
     assert.equal(await dialog.locator('form').count(),0);
+    await close();
+    await page.click('[data-go=pending]');
+    june=true;
+    delta.fee={type:'same',unknown:0,dates:[]};
+    delta.lesson={type:'missing',unknown:0,dates:['2026-06-08']};
+    delta.plan={changes:[],warnings:[],lessons:[{id:'g1',number:1,before:0,after:1,capacity:4,added:['2026-06-08'],removed:[]}]};
+    delta.reason='';
+    for (previewMode of ['omit','clipped']){
+      await resubmit();
+      assert.match(await dialog.innerText(),/重新整理/);
+      assert.equal(await confirm.count(),0);
+      assert.equal(await dialog.locator('.yc-day time').count(),0);
+      assert.equal(await dialog.locator('[data-mode=reject]').count(),1);
+      await close();
+    }
+    previewMode='full';
+    const beforeRace=writes.length;
+    await resubmit();
+    delta.version++;
+    await confirm.click();
+    await page.getByText('申請已變動，未送出。請重新查看。',{exact:true}).waitFor();
+    assert.equal(writes.length,beforeRace);
+    await open(); await dialog.locator('.pra-report').waitFor();
+    delta.status=live.status='returned';
+    await dialog.locator('[data-mode=reject]').click();
+    await dialog.locator('textarea').fill('請老師核對');
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    assert.equal(await dialog.locator('textarea').inputValue(),'請老師核對');
+    await submit.click();
+    await page.getByText('目前沒有待審核的申請',{exact:true}).waitFor();
+    assert.equal(writes.length,beforeRace);
+    live.status=delta.status='pending';delta.version++;
+    await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+    await page.locator('[data-open]').waitFor();
+    await open(); await dialog.locator('.pra-report').waitFor();
+    assert.match(await dialog.innerText(),/上課少記 1 堂・6[/]8/);
+    assert.match(await dialog.innerText(),/核准後上課證/);
+    assert.match(await dialog.locator('.yc-mark').innerText(),/匯款待確認/);
+    assert.equal(await dialog.locator('.yc-img').count(),0);
+    assert.equal(await dialog.locator('.yc-day time').count(),1);
+    assert.equal(await dialog.locator('.yc-day time').getAttribute('datetime'),'2026-06-08');
+    assert.equal(await dialog.locator('tr.pra-changed .yc-sig').innerText(),'核對補登');
+    assert.equal(await dialog.locator('.yc-progress').innerText(),'已用 1/4 堂');
+    assert.equal(await dialog.locator('.pra-decide button:visible').count(),2);
+    for (const w of [320,390]) {
+      await width(w);
+      await screenshot('june8-preview-'+w);
+    }
+    await dialog.getByRole('button',{name:'退回修正'}).click();
+    await dialog.locator('textarea').fill('   ');
+    assert.ok(await submit.isDisabled());
+    await dialog.locator('textarea').fill('請再確認 6 月 8 日的紀錄');
+    await screenshot('june8-return');
+    await dialog.locator('[data-mode=approve]').click();
+    await confirm.click();
+    await dialog.locator('.pra-next').waitFor();
+    assert.equal(approvedReads,2);
+    assert.equal(writes.at(-1).reason,'');
+    assert.match(await dialog.innerText(),/最新上課證/);
+    assert.equal(await dialog.locator('.yc-day time').getAttribute('datetime'),'2026-06-08');
+    assert.equal(await dialog.locator('.yc-sig').first().innerText(),'核對補登');
+    assert.match(await dialog.locator('.yc-mark').innerText(),/匯款待確認/);
+    assert.equal(await dialog.locator('form').count(),0);
+    for (const w of [320,390]) {
+      await width(w);
+      await screenshot('june8-approved-'+w);
+    }
     await page.evaluate(()=>window.setManager(null));
     assert.equal(await page.locator('.pra-entry').count(),0);
     assert(!await page.evaluate(()=>window.unexpected));

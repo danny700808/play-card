@@ -122,7 +122,8 @@
     const reusable=id=>upcoming && upcoming.id===id && upcoming.owner===account() &&
       upcoming.expires>Date.now() && upcoming.version===rows.get(id)?.version;
     function warm(id) {
-      if(!id || !account() || document.hidden || reusable(id))return;
+      // An approval may replace the whole card while the roster is open.
+      if(live || !id || !account() || document.hidden || reusable(id))return;
       const slot={id,owner:account(),version:rows.get(id)?.version,expires:Date.now()+18000};
       upcoming=slot;
       slot.read=Promise.resolve().then(()=>api({action:'detail',studentId:id})).catch(()=>null);
@@ -196,8 +197,9 @@
         const caption = rehearsal ? '試用' : locked() ? '唯讀試用' :
           live && row?.status==='done' ? '已通過' : live && row?.status==='pending' ? '審核中' : label(row);
         btn.dataset.status = row?.status || '';
-        btn.innerHTML = '<span>核對課表</span><small>' + esc(caption) + ' ›</small>';
-        btn.setAttribute('aria-label', student.name + '，核對課表，' + caption);
+        const action = live && row?.status==='done' ? '上課證' : '核對課表';
+        btn.innerHTML = '<span>' + action + '</span><small>' + esc(caption) + ' ›</small>';
+        btn.setAttribute('aria-label', student.name + '，' + action + '，' + caption);
         binding.dataset.reviewLocked = row?.canInvite === false ? 'yes' : 'no';
       });
     }
@@ -304,6 +306,7 @@
         const detail = await readPass(student.id);
         if (seq !== sequence || owner !== account()) return;
         if (detail.row?.studentId !== student.id || !Array.isArray(detail.history?.periods) || !Array.isArray(detail.history.lessons)) throw Error('上課證資料不完整，請重新讀取。');
+        if(live && (detail.row.version??0)<(rows.get(student.id)?.version??0))throw Error('上課證已更新，請重新讀取。');
         day = detail.today || today();
         if (detail.readOnly === true) preview = true;
         context.row = detail.row;
@@ -327,33 +330,32 @@
     function reportSummary(request) {
       if(!request)return '';
       const lines=[];
-      if(request.subjectName)lines.push(request.subjectName);
       for(const [item,name,unit] of [[request.fee,'學費','次'],[request.lesson,'上課','堂']]){
         if(!item||item.type==='same')continue;
-        const dates=(item.dates||[]).map(displayDate);
+        const dates=(item.dates||[]).map(date=>date.replace(/^\d{4}-0?(\d+)-0?(\d+)$/,'$1/$2'));
         if(item.unknown)dates.push('找不到日期 '+item.unknown+' '+unit);
         lines.push(name+' · '+(item.type==='paper'?'實體證漏記':
           '線上'+(item.type==='extra'?'多記':'少記')+' '+((item.dates||[]).length+(item.unknown||0))+' '+unit+'（'+dates.join('、')+'）'));
       }
       if(request.fee?.type==='same'&&request.lesson?.type==='same')lines.push('核對無誤');
-      if(request.note)lines.push(request.note);
-      return lines.length?'<p class="pr-sent">'+esc(lines.join('\n'))+'</p>':'';
+      const summary=[request.subjectName,...lines].filter(Boolean).join('\n');
+      return (summary?'<p>'+esc(summary)+'</p>':'')+
+        (request.note?'<details><summary>補充說明</summary><p>'+esc(request.note)+'</p></details>':'');
     }
     function renderLive({row,history,historyKey}) {
       const done=row.status==='done',pending=row.status==='pending',returned=row.status==='returned';
-      const request=(row.requests||[]).slice().reverse().find(r=>r.kind==='report' &&
-        r.status===(done?'approved':row.status));
+      const request=(row.requests||[]).slice().reverse().find(r=>r.kind==='report' && r.status===row.status);
       const writable=['open','forgot','returned'].includes(row.status)&&!locked()&&!!historyKey;
-      const title=done?'核對已通過':pending?'等待教室審核':returned?'教室退回，請重新核對':'正式核對 · 近半年';
-      const intro=returned?'<p class="pr-returned">'+esc(request?.reason||'請核對後重新送出。')+'</p>':
-        pending?'<p>'+esc(feedback.pending)+'</p>':done?'<p>'+esc(row.bound?feedback.bound:
-          row.canInvite?feedback.done:'核對已通過，請重新讀取綁定狀態。')+'</p>':'';
+      const title=done?(row.bound?'核對已通過 · 已綁定':'核對已通過'):pending?'等待教室審核':returned?'教室退回，請重新核對':'正式核對 · 近半年';
+      const intro=returned?'<div class="pr-returned"><p>'+esc(request?.reason||'請核對後重新送出。')+'</p>'+reportSummary(request)+'</div>':
+        pending?'<section class="pr-sent"><strong>下方為原上課證，回報尚未寫入</strong>'+reportSummary(request)+'</section>':'';
+      const next=pending ? nextRow(row.studentId) : null;
       const controls=done&&row.canInvite&&!row.bound&&!locked()?button('invite','邀請家長綁定','pr-primary'):
-        pending?button('reload','更新審核進度','pr-link'):'';
-      show(row.studentName+' · 核對課表',title,intro+controls+
-        '<div class="prb-card"></div>'+reportSummary(request)+
+        pending?(next?button('next','核對下一位 · '+next.studentName,'pr-outline'):'')+button('reload','更新審核進度','pr-link'):'';
+      show(row.studentName+(done||pending?' · 上課證':' · 核對課表'),title,intro+
+        '<div class="prb-card"></div>'+controls+
         (writable?'<div class="pr-live-form"></div>':
-          (!done&&!pending?'<p>目前無法送審，請重新開啟上課證或聯絡教室。</p>':'')+back()));
+          (!done&&!pending?'<p>目前無法送審，請重新開啟上課證或聯絡教室。</p>':'')+(!done||queue?back():'')));
       global.PassReviewCard.render(find('.prb-card'),{student:asStudent(row),history});
       if(!writable)return;
       const value=item=>item?{type:item.type,dates:item.dates,unknown:item.unknown}:{type:'same',dates:[],unknown:0};
@@ -538,7 +540,11 @@
         day = response.today || today();
         context.row = response.row;
         saveRow(response.row);
-        if (fields.action === 'submit') {
+        if (live && fields.action === 'report') {
+          // Show the submitted differences beside the unchanged ledger. Only
+          // the server's subsequent approval detail supplies a corrected card.
+          renderLive(context);
+        } else if (fields.action === 'submit') {
           context.unpaid.delete(fields.periodId);
           context.history = {...context.history, periods:context.history.periods.map(p=>p.id===fields.periodId ?
             {...p, passPaymentPending:true, paymentState:'pending_review'} : p)};

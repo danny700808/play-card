@@ -212,6 +212,10 @@ dialog.pr-dialog.pr-compact {width:min(438px,calc(100vw - 24px))}
 .pr-results article.pr-returned {border-color:#eed5b9}
 .pr-results article span {font-size:14px;line-height:1.55}
 .pr-results article .btn {font-size:15px;min-height:44px;margin-top:4px}
-.pr-dialog .pr-sent {background:#f1f7f3;border-left:3px solid #7fa995;padding:10px 12px}
+.pr-dialog .pr-sent {background:#fff6e5;border-left:3px solid #bc852c;color:#774508;padding:10px 12px}
+.pr-dialog .pr-sent p,.pr-dialog .pr-returned p {color:inherit;line-height:1.5}
+.pr-dialog .pr-sent summary,.pr-dialog .pr-returned summary {cursor:pointer;padding:8px 0 0}
+.pr-results .pr-result-actions {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(124px,100%),1fr));gap:6px}
+.pr-results .pr-result-actions .btn {padding-inline:4px;white-space:normal}
 [data-panel="students"]:has(#teacherHistoryPanel:not([hidden])) .pr-results {display:none}
 .pr-results summary {cursor:pointer;font-size:14px;color:#235f4b;padding:9px 0}

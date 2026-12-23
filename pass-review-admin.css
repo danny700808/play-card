@@ -141,13 +141,18 @@ body:has(.pra dialog[open]){overflow:hidden}
   .pra-options button{padding-inline:5px;font-size:14px}
 }
 
-.pra .pra-report,.pra .pra-next,.pra .pra-change{margin:12px 0;padding:12px 14px;border-radius:12px}
-.pra .pra-report,.pra .pra-next{display:grid;gap:6px;background:var(--tint)}
-.pra .pra-next b,.pra .pra-change strong{color:var(--green)}
-.pra .pra-report .pra-note{margin:0;background:#fff}
-.pra .pra-change{border:1px solid var(--line)}
-.pra .pra-change ul{list-style:none;padding:0;margin:0}
-.pra .pra-change li{padding-top:8px;border-top:1px solid var(--line);margin-top:8px}
-.pra .pra-change li b{font-size:14px;color:var(--muted)}
+.pra dialog h2 small{display:inline-block;margin-left:10px;font-size:14px}
+.pra .pra-report{display:flex;gap:4px 12px;flex-wrap:wrap;align-items:baseline;background:var(--tint);padding:9px 12px;border-radius:10px;color:var(--green)}
+.pra .pra-report strong{font-size:16px}
+.pra .pra-card-title{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin:13px 0 8px;font-size:16px}
+.pra .pra-next{color:var(--green);font-weight:650;font-size:14px}
+.pra .yc-ledger tr.pra-changed :is(th,td){background-color:#dff3e9;color:#11563e}
+.pra .yc-ledger tr.pra-changed>:first-child{box-shadow:inset 3px 0 #228761}
+.pra .pra-pass .yc-progress.pra-changed{font-weight:700;color:var(--green)}
+.pra .pra-actions:not(:empty){position:sticky;bottom:0;padding:12px 0;background:white;margin:12px 0 -12px;border-top:1px solid var(--line)}
+.pra .pra-actions fieldset{border:0;padding:0}
+.pra .pra-actions .pra-decide .pra-options{margin-top:0}
+.pra .pra-actions .pra-options button{font-size:16px;min-height:46px}
 .pra .pra-options button:only-child{grid-column:1/-1}
-.pra .pra-choices .pra-error{color:#922f18}
+.pra .pra-choices .pra-error{color:#922f18;margin-bottom:10px}
+.pra .pra-pass+.pra-error{margin-top:10px;font-size:14px}

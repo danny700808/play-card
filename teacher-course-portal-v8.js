@@ -911,10 +911,12 @@
   }
 
   let reviewPanel, reviewAccount, reviewTeacher, lastReviewRead = 0, reviewTimer, reviewListPending, reviewShown = '';
-  let reviewPoll;
+  let reviewPoll,openHistoryStudent;
+  const reviewVersions=new Map();
   const reviewNotices=document.querySelectorAll('.pr-results');
   function clearPassPanel() {
     global.clearTimeout(reviewPoll);
+    reviewVersions.clear();
     const old=reviewPanel;
     reviewPanel=null;
     old?.close();
@@ -922,6 +924,13 @@
   }
   function updateReviewResults(panel,rows) {
     if(!passLive || panel!==reviewPanel || !Array.isArray(rows))return;
+    for(const row of rows){
+      // A course history that was already open may predate the approval.
+      const changed=reviewVersions.get(row.studentId)!==row.version;
+      reviewVersions.set(row.studentId,row.version);
+      if(changed && row.status==='done' && openHistoryStudent?.id===row.studentId &&
+        !document.getElementById('teacherHistoryPanel').hidden)mountTeacherHistory(openHistoryStudent);
+    }
     const decisions=rows.filter(row=>row.status==='done'||row.status==='returned');
     for(const box of reviewNotices) {
       const expanded=box.querySelector('details')?.open;
@@ -936,22 +945,25 @@
       }
       for(const row of decisions) {
         const returned=row.status==='returned',invite=!returned&&row.canInvite&&!row.bound;
-        const article=document.createElement('article'),heading=document.createElement('strong'),
-          description=document.createElement('span'),go=document.createElement('button');
+        const article=document.createElement('article'),heading=document.createElement('strong');
         if(returned)article.className='pr-returned';
         heading.textContent=row.studentName+' · '+(returned?'教室已退回':'核對已通過');
-        description.textContent=returned?'請查看教室說明，重新核對後再送審。':row.bound?'已完成綁定，不用再傳送連結。':
-          invite?'取得學生專屬連結後，請私訊家長完成綁定。':'請查看上課證。';
-        go.type='button';
-        go.className=invite?'btn primary':'btn';
-        go.textContent=invite?'邀請家長綁定':returned?'查看退回原因':'查看上課證';
-        go.onclick=()=>{
-          if(!passLive||panel!==passReview()||data.passReviewReadOnly)return;
-          const student={id:row.studentId,name:row.studentName};
-          if(invite)studentBindings()?.open(student);
-          else panel.open(student);
-        };
-        article.append(heading,description,go);
+        const actions=document.createElement('div');
+        actions.className='pr-result-actions';
+        const student={id:row.studentId,name:row.studentName};
+        function addAction(title,handler,primary=false){
+          const button=document.createElement('button');
+          button.type='button';
+          button.className=primary?'btn primary':'btn';
+          button.textContent=title;
+          button.onclick=()=>{
+            if(passLive && panel===passReview() && !data.passReviewReadOnly)handler();
+          };
+          actions.append(button);
+        }
+        addAction(returned?'查看退回原因':'查看上課證',()=>panel.open(student));
+        if(invite)addAction('邀請家長綁定',()=>studentBindings()?.open(student),true);
+        article.append(heading,actions);
         (bound.includes(row)?archive:box).append(article);
       }
       if(bound.length)box.append(archive);
@@ -1126,7 +1138,7 @@
       passAssets = Promise.all(files.map(file => new Promise((resolve,reject) => {
         const style = file.endsWith('.css');
         const node = document.createElement(style ? 'link' : 'script');
-        const url = file + '?v=20261223-family2';
+        const url = file + '?v=20261223-card3';
         if (style) { node.rel = 'stylesheet'; node.href = url; }
         else { node.async = false; node.src = url; }
         node.onload = resolve;
@@ -2923,7 +2935,7 @@ let inactivityChecked='';
       if (!student) return;
       document.getElementById('rosterList').hidden = true;
       document.getElementById('teacherHistoryPanel').hidden = false;
-      global.CourseHistoryView.mount(document.getElementById('teacherHistoryContent'), {studentId:student.id, name:student.name, token, call:invoke,teacherPass:true});
+      mountTeacherHistory(student);
       document.getElementById('teacherHistoryPanel').scrollIntoView({block:'start'});
       return;
     }
@@ -2992,7 +3004,12 @@ let inactivityChecked='';
     },{once:true});
   });
 
+  function mountTeacherHistory(student) {
+    openHistoryStudent=student;
+    global.CourseHistoryView.mount(document.getElementById('teacherHistoryContent'), {studentId:student.id, name:student.name, token, call:invoke,teacherPass:true});
+  }
   function closeHistory() {
+    openHistoryStudent=null;
     const panel=document.getElementById('teacherHistoryPanel');
     const host=document.getElementById('teacherHistoryContent');
     host.__courseHistoryMount=null;
