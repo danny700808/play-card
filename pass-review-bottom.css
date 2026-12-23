@@ -17,10 +17,12 @@
 .prb form .prb-note{display:block}
 .prb form textarea{resize:vertical;display:block;margin-top:6px;font-weight:400;line-height:1.5;min-height:128px}
 .prb-extra{background:#f1f6f1;border-radius:10px;padding:10px}
-.prb .prb-extra label span{min-width:64px}
-.prb .prb-extra input[type=date]{appearance:none;flex:1 1 auto;line-height:1.4}
-.prb .prb-date{gap:6px}
-.prb .prb-date em{font-style:normal}
+.prb .prb-extra label span{min-width:6em}
+.prb .prb-date,.prb .prb-ymd{display:grid;grid-template-columns:minmax(0,1fr);gap:7px}
+.prb .prb-date [data-date-label]{font-size:15px;line-height:1.45}
+.prb .prb-ymd select{min-height:44px;padding-block:6px}
+.prb .prb-ymd select:disabled{opacity:1;background:#e6eee8;color:#466353;-webkit-text-fill-color:#466353;cursor:default}
+.prb .prb-ymd select[name*=Year]{appearance:none;border-color:transparent;font-weight:700}
 .prb .prb-date+.prb-date{border-top:1px solid #cfdfd2;padding-top:12px}
 .prb .prb-date .prb-undated{min-height:44px;line-height:1.55;cursor:pointer}
 .prb .prb-date .prb-undated span{flex:1;min-width:0;text-wrap:balance}

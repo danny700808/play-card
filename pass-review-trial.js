@@ -160,9 +160,9 @@
     function summaryLine(kind,item,unit){
       if(item.type==='same')return '';
       const earlier=item.unknown && (item.unknown===item.n
-        ? `近半年紙本和線上紀錄相符，但累計仍差 ${item.unknown} ${unit}。`
-        : `另有 ${item.unknown} ${unit}已核對近半年紙本和線上紀錄，仍查不到日期。`);
-      return `<div class="prt-summary"><small>${kind}</small><b>${esc(item.label)}${item.n?' '+item.n+' '+unit:''}</b>
+        ? `近半年紙本和線上紀錄相符，仍找不到${item.type==='extra'?'多記':'少記'}的日期。`
+        : `另有 ${item.unknown} ${unit}已核對近半年紙本和線上紀錄，仍找不到日期。`);
+      return `<div class="prt-summary"><small>${kind}</small><b>${esc(item.label)}</b>
         ${item.dates.length?`<p>${esc(item.dates.map(date).join('、'))}</p>`:''}
         ${earlier?`<p>${esc(earlier)}差異可能在半年前，交由教室核對。</p>`:''}</div>`;
     }

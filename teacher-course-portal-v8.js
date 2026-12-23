@@ -1049,7 +1049,7 @@
       passAssets = Promise.all(files.map(file => new Promise((resolve,reject) => {
         const style = file.endsWith('.css');
         const node = document.createElement(style ? 'link' : 'script');
-        const url = file + '?v=20261223-card4';
+        const url = file + '?v=20261223-card5';
         if (style) { node.rel = 'stylesheet'; node.href = url; }
         else { node.async = false; node.src = url; }
         node.onload = resolve;
