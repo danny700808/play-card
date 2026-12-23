@@ -183,6 +183,7 @@ test('one invite shows three choices without personal data and passes the correc
     const {w,$,calls}=screen('a'.repeat(64));
     assert.equal($('choices').hidden,false);
     assert.equal($('choices').querySelectorAll('[data-mode]').length,3);
+    assert.equal($('choices').querySelector('[data-mode=both] small').textContent,'LINE 和 Email 都能登入，也都會收到通知');
     assert.equal(calls.length,0);
     assert.equal(w.document.querySelector('[name=phone]'),null);
     $('choices').querySelector('[data-mode='+mode+'] strong').click();

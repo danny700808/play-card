@@ -8,11 +8,16 @@ const { liveTeacher } = require('./passReview');
 const HOUR_MS = 60*60*1000;
 const BINDINGS = 'coursePortalStudentBindings';
 const INVITES = 'coursePortalStudentInvitations';
+const MAX_NAME_FAILURES = 3;
+const NAME_LOCK_MESSAGE = `學生姓名已輸入錯誤 ${MAX_NAME_FAILURES} 次，此邀請已鎖定。請向老師索取新的邀請。`;
+// Invitations issued under the previous limit may still be pending with 3 or 4 failures.
+const nameLocked = row => row?.status === 'locked' ||
+  (row?.status === 'pending' && Number(row.failedNames || 0) >= MAX_NAME_FAILURES);
 const clean = value => String(value ?? '').trim();
 const digest = raw => crypto.createHash('sha256').update(raw).digest('hex');
 const fail = message => { throw new HttpsError('failed-precondition',message); };
 const expired = () => fail('邀請已過期、已使用或已取消，請向老師索取新的邀請。');
-const available = row => row?.status === 'pending' && row.expiresAt?.toMillis() > Date.now();
+const available = row => row?.status === 'pending' && !nameLocked(row) && row.expiresAt?.toMillis() > Date.now();
 const full = () => fail('這位學生已綁定 3 人，請先取消一個綁定。');
 function members(studentId, groups) {
   const id = canonicalStudentId(studentId,groups);
@@ -42,6 +47,7 @@ async function checkInvite(db, raw) {
   if (!/^[a-f0-9]{64}$/.test(raw)) expired();
   const id = digest(raw);
   const snap = await db.collection(INVITES).doc(id).get();
+  if (nameLocked(snap.data())) fail(NAME_LOCK_MESSAGE);
   if (!available(snap.data())) expired();
   return {id,studentId:snap.data().studentId};
 }
@@ -176,4 +182,4 @@ async function rosterBindings({db,FieldValue,Timestamp,session,data,roster,group
     }
   });
 }
-module.exports = {rosterBindings,commitStudent,checkInvite,boundStudentIds};
+module.exports = {rosterBindings,commitStudent,checkInvite,boundStudentIds,MAX_NAME_FAILURES,NAME_LOCK_MESSAGE,nameLocked};

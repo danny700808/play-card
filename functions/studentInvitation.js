@@ -1,6 +1,6 @@
 'use strict';
 const {HttpsError} = require('firebase-functions/v2/https');
-const {checkInvite,commitStudent} = require('./studentRosterBindings');
+const {checkInvite,commitStudent,MAX_NAME_FAILURES,NAME_LOCK_MESSAGE,nameLocked} = require('./studentRosterBindings');
 
 const clean = value => typeof value === 'string' ? value.trim() : '';
 const valid = row => row?.status === 'pending' && row.expiresAt?.toMillis() > Date.now();
@@ -36,6 +36,7 @@ function createStudentInvitation(deps) {
     }
     const invitation=db.collection('coursePortalStudentInvitations').doc(inviteId);
     const row=(await invitation.get()).data();
+    if (nameLocked(row)) reject(NAME_LOCK_MESSAGE);
     if (!valid(row) || !row.teacherId || !row.studentId) expired();
     const targetId=row.studentId;
     const [student]=await mirrorProfilesByIds('students',[targetId]);
@@ -51,10 +52,11 @@ function createStudentInvitation(deps) {
     // Count failed guesses across browsers, including attempts via a different channel.
     const checked=await db.runTransaction(async tx=>{
       const current=(await tx.get(invitation)).data();
+      if (nameLocked(current)) return 'locked';
       if (!valid(current) || current.studentId!==targetId || current.teacherId!==row.teacherId) expired();
       const failed=Number(current.failedNames||0);
       if (!matches) {
-        const locked=failed+1>=5;
+        const locked=failed+1>=MAX_NAME_FAILURES;
         tx.update(invitation,{failedNames:failed+1,...(locked?{status:'locked',lockedAt:FieldValue.serverTimestamp()}:{})});
         return locked?'locked':'mismatch';
       }
@@ -65,7 +67,7 @@ function createStudentInvitation(deps) {
       }
       return 'ok';
     });
-    if (checked==='locked') reject('姓名核對已達五次上限，請向老師索取新的邀請。');
+    if (checked==='locked') reject(NAME_LOCK_MESSAGE);
     if (checked!=='ok') reject('學生姓名與邀請不符，請確認完整姓名。');
 
     const proof=hash(JSON.stringify([inviteId,targetId,mode,setupRef?.id||'',normalizeName(name),relationship,email]));

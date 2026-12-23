@@ -254,14 +254,42 @@ test('a parent verifies each child separately with the same login, even across t
     assert.equal((await h.call('detail')).count,1);
   }
 });
-test('wrong full name locks the same invitation across all choices after five failures',async()=>{
+test('third wrong name locks only this invitation, with one count across LINE, Email and both',async()=>{
   const h=await invited();
-  for(const mode of ['line','email','both','email','line']){
-    await assert.rejects(h.run({...h.params(mode),name:'小明'}),/姓名/);
+  const record=()=>h.data.get('coursePortalStudentInvitations/'+h.invite.key);
+  for(const [i,mode] of ['line','email','both'].entries()){
+    await assert.rejects(h.run({...h.params(mode),name:'小明'}),i===2?/3 次.*鎖定/:/姓名與邀請不符/);
+    assert.equal(record().failedNames,i+1);
+    assert.equal(record().status,i===2?'locked':'pending');
   }
-  await assert.rejects(h.run(h.params('email')),/過期/);
+  assert.ok(record().lockedAt);
+  for(const mode of ['line','email','both'])await assert.rejects(h.run(h.params(mode)),/已鎖定/);
+  assert.equal(h.bindings().length,0);
   assert.equal(h.mail.length,0);assert.equal(h.sessions.length,0);
   assert.equal((await h.call('detail')).invites.length,0);
+  const fresh=await h.call('invite');
+  await h.run(h.params('line',fresh));
+  assert.equal(h.bindings().length,1);
+});
+test('two typos still allow a correct name and a verification code typo is not a name error',async()=>{
+  const h=await invited('許小安'),req=h.params('both');
+  for(let i=0;i<2;i++)await assert.rejects(h.run({...req,name:'錯字'}),/姓名與邀請不符/);
+  const signed=h.verify(req,await h.run(req));
+  await assert.rejects(h.run({...signed,code:'1234'}),/不正確/);
+  assert.equal(h.data.get('coursePortalStudentInvitations/'+h.invite.key).failedNames,2);
+  await h.run(signed);
+  assert.equal(h.bindings().length,1);
+});
+test('an older pending invitation with three or four failures cannot be claimed even with a correct name',async()=>{
+  for(const failedNames of [3,4]){
+    const h=await invited();
+    h.data.get('coursePortalStudentInvitations/'+h.invite.key).failedNames=failedNames;
+    await assert.rejects(checkInvite(h.db,h.invite.raw),/已鎖定/);
+    for(const mode of ['line','email','both'])await assert.rejects(h.run(h.params(mode)),/已鎖定/);
+    await assert.rejects(h.commit('line',h.invite.key),/過期/);
+    assert.equal((await h.call('detail')).invites.length,0);
+    assert.equal(h.mail.length+h.sessions.length+h.bindings().length,0);
+  }
 });
 test('cannot skip LINE or email, reuse a code with another address, or claim a revoked invite',async()=>{
   const h=await invited(),p=h.params('both');
