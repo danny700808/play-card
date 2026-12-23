@@ -23,7 +23,7 @@
   const binding = row => row.bound ? '已綁定' : invites(row) ? '待綁定' : row.canInvite ? '尚未綁定' : '尚未開放綁定';
   const hasPhoto = data => typeof data === 'string' && /^data:image\/(?:jpeg|png|webp);base64,[a-zA-Z0-9+/]+={0,2}$/.test(data);
 
-  function mount({root,api,preview=false}) {
+  function mount({root,api,preview=false,canTry=()=>false}) {
     if (!root || typeof api !== 'function') throw Error('上課證核對服務尚未就緒。');
     root.innerHTML = `<div class="pra">
       <div class="pra-heading">
@@ -31,6 +31,7 @@
         <button type="button" class="pra-refresh">${icon('refresh')}重新整理</button>
       </div>
       <div class="pra-period"></div>
+      <a class="prt-entry" hidden href="pass-review-admin.html?mode=teacher-preview">試用老師核對畫面 <span aria-hidden="true">→</span></a>
       <div class="pra-stats"></div>
       <p class="pra-notice" role="status"></p>
       <section class="pra-panel" hidden>
@@ -132,6 +133,7 @@
       list.replaceChildren();
       teacher.replaceChildren();
       panel.hidden = true;
+      $('.prt-entry').hidden = true;
       stats.replaceChildren();
       reload.disabled = true;
       $('.pra-period').replaceChildren();
@@ -146,7 +148,8 @@
           .sort((a,b)=>text(a[1]).localeCompare(text(b[1]),'zh-TW')).map(([id,name])=>
             `<option value="${esc(id)}">${esc(name)}</option>`).join('');
         teacher.value = teachers.has(teacherId) ? teacherId : '';
-        const phase = !data.enabled ? '提醒尚未啟用' : data.today<data.start ? '提醒尚未開始' : data.today>data.end ? '提醒已結束' : '提醒中';
+        $('.prt-entry').hidden = !canTry();
+        const phase = data.reminders===true ? '老師提醒中' : '老師提醒已關閉';
         $('.pra-period').innerHTML = `<span>提醒期間　${date(data.start)} – ${date(data.end)}</span><b>${preview?'試用資料 · ':''}${phase}</b>`;
         changeTab(tab);
         panel.hidden = false;
@@ -362,7 +365,9 @@
   }
 
   function start(root) {
-    let app, userId, unsubscribe, ended = false;
+    const trial = new URLSearchParams(global.location.search).get('mode')==='teacher-preview';
+    const next = 'pass-review-admin.html' + (trial?'?mode=teacher-preview':'');
+    let app, userId, unsubscribe, ended = false, owner = false;
     function stop() {
       if (ended) return;
       ended = true;
@@ -372,7 +377,15 @@
     }
     async function api(payload) {
       try {
-        const session = await global.YZManagerAuth.requireManagerSession({next:'pass-review-admin.html'});
+        const session = await global.YZManagerAuth.requireManagerSession({next});
+        // Use the authenticated owner claim or the existing primary manager email
+        // policy alone. Never rely on the locally cached employee or URL for access.
+        const claims = session.claims || {};
+        owner = claims.owner===true || claims.role==='owner' ||
+          global.YZManagerAuth.managerClaims?.({email:claims.email || session.user.email})===true;
+        if (trial && (!owner || !['list','detail'].includes(payload.action))) {
+          throw Error('請使用店主的管理者帳號進入試用。');
+        }
         if (!userId) {
           userId = session.user.uid;
           unsubscribe = session.auth.onAuthStateChanged(user=>{ if (user?.uid!==userId) stop(); });
@@ -392,7 +405,14 @@
         throw error;
       }
     }
-    app = mount({root,api});
+    if (trial) {
+      document.title='試用老師核對畫面｜柚子樂器';
+      // No approval controls or writable client are mounted on this route.
+      app = global.PassReviewTrial.mount({root, list:()=>api({action:'list'}),
+        detail:(teacherId,studentId)=>api({action:'detail',teacherId,studentId})});
+    } else {
+      app = mount({root,api,canTry:()=>owner});
+    }
     global.addEventListener('pagehide',stop,{once:true});
     global.addEventListener('pageshow',event=>{if(event.persisted) global.location.reload();});
     return app;
