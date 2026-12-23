@@ -1214,6 +1214,12 @@ async function sendLinePush(row) {
   const token = await getLineAccessToken();
   if (!token) throw new Error('缺少 LINE_CHANNEL_ACCESS_TOKEN，尚未設定 LINE Messaging API Channel access token。');
 
+  if(row.source==='student-message' && row.studentMessageId){
+    return require('./studentMessageLine').send({
+      db,row,to,token,getPrimaryManagerLineRecipient,baseUrl:webBaseUrl(),
+      media:require('./studentMessageMedia').createMessageMedia()
+    });
+  }
   const title = queueTitle(row);
   const body = queueBody(row);
   const directLineText = clean(row.lineText || row.lineMessage || row.lineBody);
@@ -1468,6 +1474,10 @@ async function processNotificationQueueDoc(docRef, row, options = {}) {
     });
     return { ok: true, sent: true, channel, queueId };
   } catch (err) {
+    if (row.source==='student-message' && err.studentMessageContinue===true) {
+      await markQueue(docRef,{status:'retry',lastError:''});
+      return {ok:true,queued:true,queueId};
+    }
     const emailFallback = channel === 'line' ? fallbackEmail(row, err) : null;
     if (emailFallback) {
       const fallbackRef = db.collection(QUEUE_COLLECTION).doc(`${queueId}-email-fallback`);
@@ -1513,12 +1523,14 @@ async function createNotificationQueue(row, writer) {
   return queueId;
 }
 
-async function queueManagerNotification({ title, body, source, contractId, applicationId }, writer) {
+async function queueManagerNotification({ title, body, source, contractId, applicationId, studentMessageId }, writer) {
   const managerLineUserId = await getPrimaryManagerLineUserId();
   if (managerLineUserId) {
     return await createNotificationQueue({
       channel: 'line',
       targetLineUserId: managerLineUserId,
+      ...(source==='student-message' && /^[a-f0-9]{64}$/.test(studentMessageId||'') ?
+        {studentMessageId,queueId:'student-message-'+studentMessageId} : {}),
       targetName: '柚子樂器主管',
       targetRole: 'manager',
       targetEmail: 'danny700808@gmail.com',

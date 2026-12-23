@@ -15399,10 +15399,17 @@ function registerCoursePortal(exportsObject, helpers = {}) {
   exportsObject.coursePortalAdminBonusRequests = callable(applications.inbox);
   exportsObject.coursePortalAdminApproveBonus = callable(applications.review);
   exportsObject.coursePortalStudentBindingAccounts = callable(studentBindingAccounts);
+  const messageMedia = require('./studentMessageMedia').createMessageMedia();
+  exportsObject.coursePortalMessageImage = onRequest({
+    region:'asia-east1',memory:'512MiB',concurrency:6,timeoutSeconds:45
+  },messageMedia.serve);
+  exportsObject.coursePortalMessageDraftCleanup = onSchedule({
+    region:'asia-east1',schedule:'every 6 hours',timeoutSeconds:120
+  },()=>require('./studentMessages').cleanupDrafts({db,media:messageMedia}));
   exportsObject.coursePortalStudentMessages = callable(require('./studentMessages').createStudentMessages({
-    db,FieldValue,requireSession,bindingsFor:activeStudentBindingsForSession,
+    db,FieldValue,media:messageMedia,requireSession,bindingsFor:activeStudentBindingsForSession,
     requireManager:helpers.requireManager,queueManager:helpers.queueManager,maskedEmail,portalBase:PORTAL_BASE
-  }),{region:'asia-east1'});
+  }),{region:'asia-east1',memory:'1GiB',concurrency:6});
   exportsObject.coursePortalUpdateStudentReminder = callable(updateStudentReminder);
   exportsObject.coursePortalAdminData = callable(async (data, request) => {
     assertAdminPin(request);

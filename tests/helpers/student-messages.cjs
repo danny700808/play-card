@@ -22,7 +22,19 @@ function fixture(){
     return {...col,where:query};
   };
   let clock=1797472800000;
-  const handler=createStudentMessages({db,FieldValue,now:()=>clock,portalBase:'https://portal.test',maskedEmail:mail=>mail?'t***@example.org':'',
+  const photos=new Map();
+  const media={
+    idFor:({owner,uploadId})=>require('node:crypto').createHash('sha256').update(owner+uploadId).digest('hex'),
+    async upload({owner,uploadId,image}){
+      const id=this.idFor({owner,uploadId});
+      if(photos.has(id)&&photos.get(id).image!==image)throw Error('圖片已更換');
+      photos.set(id,{owner,image});return {id};
+    },
+    async validate({owner,imageIds}){for(const key of imageIds)assert.equal(photos.get(key)?.owner,owner);},
+    async read({owner,imageId}){await this.validate({owner,imageIds:[imageId]});return {image:photos.get(imageId).image};},
+    async remove({owner,imageId}){if(photos.get(imageId)?.owner===owner)photos.delete(imageId);}
+  };
+  const handler=createStudentMessages({db,FieldValue,media,now:()=>clock,portalBase:'https://portal.test',maskedEmail:mail=>mail?'t***@example.org':'',
     requireManager:async req=>{if(req!=='valid')throw Object.assign(Error(),{httpStatus:403});return {uid:'manager'};},
     queueManager:async(row,tx)=>tx.create(db.collection('notificationQueue').doc(),row),
     requireSession:async(data,roles)=>{
@@ -32,7 +44,7 @@ function fixture(){
       throw Error('登入失效');
     },
     bindingsFor:async session=>(session.lineUserId?['mine','other']:['peer']).map(id=>({...rows.get(B+id),__id:id}))});
-  return {rows,queue:()=>all(Q),records:()=>all(M),later:()=>{clock+=16000;},
+  return {rows,db,media,photos,queue:()=>all(Q),records:()=>all(M),later:(ms=16000)=>{clock+=ms;},
     user:data=>handler({studentId:'a',sessionToken:'parent',action:'mine',...data},{}),
     manager:data=>handler({action:'inbox',...data},{rawRequest:'valid'})};
 }

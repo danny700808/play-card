@@ -2,6 +2,63 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {fixture,B,send,account}=require('./helpers/student-messages.cjs');
+const {cleanupDrafts}=require('../functions/studentMessages');
+const img=i=>'data:image/jpeg;base64,'+Buffer.from('photo-'+i).toString('base64');
+const upload=(i,extra={})=>({action:'upload',uploadId:i.toString(16).padStart(32,'0'),image:img(i),...extra});
+test('multi-photo send, direct reply and protected readback work only for the correct parties',async()=>{
+  const f=fixture(),ids=[];
+  for(let i=0;i<9;i++)ids.push((await f.user(upload(i))).id);
+  assert.equal(f.queue().length,0);
+  assert.equal((await f.user(upload(2))).id,ids[2]);
+  assert.equal(f.photos.size,9);
+  const payload={...send,topic:undefined,imageIds:ids};
+  await assert.rejects(f.user({...payload,sessionToken:'peer'}));
+  await assert.rejects(f.user({...payload,studentId:'b'}));
+  await assert.rejects(f.user({...payload,imageIds:[ids[0],ids[0]]}));
+  await assert.rejects(f.user({...payload,imageIds:[ids[0],'f'.repeat(64)]}));
+  assert.equal(f.records().length,0);
+  const {id}=await f.user(payload);
+  assert.equal((await f.user(payload)).id,id);
+  await assert.rejects(f.user({...payload,imageIds:ids.slice(1)}));
+  const [notice]=f.queue();
+  assert.equal(f.queue().length,1);
+  assert.equal(notice.studentMessageId,id);
+  assert.ok(notice.body.endsWith('student-messages-admin.html?id='+id));
+  assert.ok(![payload.body,ids[0],'測試甲','測試媽媽'].some(x=>JSON.stringify(notice).includes(x)));
+  const detail={action:'detail',id},pic={action:'image',id,imageId:ids[7]};
+  assert.deepEqual((await f.manager(detail)).item.imageIds,ids);
+  assert.deepEqual((await f.user()).items[0].imageIds,ids);
+  assert.equal((await f.user(pic)).image,img(7));
+  assert.equal((await f.manager({...pic,admin:true})).image,img(7));
+  for(const req of [detail,{...pic,admin:true},{...pic,studentId:'b'},{...pic,sessionToken:'peer'},
+    {...pic,imageId:'a'.repeat(64)},upload(8,{sessionToken:'bogus'}),upload(9,{image:'file://x'})])
+    await assert.rejects(f.user(req));
+  await f.manager({action:'reply',id,reply:'已核對'});
+  assert.equal((await f.manager(detail)).item.reply,'已核對');
+  f.rows.get(B+'mine').teacherInviteId='replacement';
+  await assert.rejects(f.user(pic));
+});
+test('photo-only messages, independent uploads and abandoned drafts',async()=>{
+  const f=fixture();
+  const {id:a}=await f.user(upload(1)),{id:b}=await f.user(upload(2)),{id:c}=await f.user(upload(3));
+  const picture={...send,body:'',topic:'留言',imageIds:[a]};
+  const {id}=await f.user(picture);
+  assert.equal((await f.user()).items[0].body,'');
+  assert.equal((await f.manager({action:'detail',id})).item.imageIds[0],a);
+  await assert.rejects(f.user({action:'image',id,imageId:b}));
+  f.later();
+  await assert.rejects(f.user({...picture,requestId:send.requestId+'9'}));
+  const col=f.db.collection('coursePortalStudentMessageImages');
+  // Pretend a stale cleanup query also included a committed and a recent upload.
+  const stale=await Promise.all([a,b,c].map(k=>col.doc(k).get()));
+  await col.doc(b).set({expiresAt:1},{merge:true});
+  const db={...f.db,collection:()=>({where:()=>({limit:()=>({get:async()=>({docs:stale})})})})};
+  const report=await cleanupDrafts({db,media:f.media,now:()=>2});
+  assert.equal(report.removed,1);
+  assert.equal(f.photos.has(b),false);
+  assert.equal(f.photos.has(c),true);
+  assert.equal((await f.user({action:'image',id,imageId:a})).image,img(1));
+});
 test('sender comes from an active binding and both roles reject forged identities',async()=>{
   const f=fixture();
   for(const payload of [{...send,studentId:'z'},{...send,sessionToken:'staff'},{...send,studentId:'b',sessionToken:'peer'},

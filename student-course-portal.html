@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="student-class-pass.css?v=20261219-solo-2">
   <link rel="stylesheet" href="student-pass-tabs.css?v=20261217-messages-1">
   <link rel="stylesheet" href="student-payment.css?v=20261217-3">
-  <link rel="stylesheet" href="student-messages.css?v=20261217-1">
+  <link rel="stylesheet" href="student-messages.css?v=20261224-images1">
 </head>
 <body class="clean-portal-ui student-parent-app">
   <main class="portal-shell">
@@ -83,18 +83,15 @@
         <form id="messageForm" class="msg-card">
           <h2><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M19 3H5a3 3 0 0 0-3 3v9a3 3 0 0 0 3 3h2v4l5-4h7a3 3 0 0 0 3-3V6a3 3 0 0 0-3-3Z"/><path d="M7 9h10M7 13h6"/></svg>留言給柚子樂器</h2>
           <div class="msg-row"><p id="messageSender" class="msg-muted">正在確認留言帳號…</p><button id="messageJump" type="button" hidden>查看回覆 ↓</button></div>
-          <fieldset class="msg-topics">
-            <legend>想詢問什麼？</legend>
-            <label><input type="radio" name="topic" value="沒收到通知" required><span>沒收到通知</span></label>
-            <label><input type="radio" name="topic" value="操作問題" required><span>操作問題</span></label>
-            <label><input type="radio" name="topic" value="課程與調課" required><span>課程與調課</span></label>
-            <label><input type="radio" name="topic" value="學費與繳款" required><span>學費與繳款</span></label>
-            <label><input type="radio" name="topic" value="帳號綁定" required><span>帳號綁定</span></label>
-            <label><input type="radio" name="topic" value="其他問題" required><span>其他問題</span></label>
-          </fieldset>
-          <div class="msg-row"><label for="messageText">問題描述</label><span class="msg-muted" id="messageLength">0 / 1000</span></div>
-          <textarea id="messageText" name="body" rows="4" maxlength="1000" required placeholder="例如，老師調課後，我沒有收到 LINE 提醒。"></textarea>
-          <p id="messageHint" class="msg-muted">門市人員會在這裡回覆您。請勿填寫密碼或驗證碼。</p>
+          <div class="msg-row"><label for="messageText">留言內容</label><span class="msg-muted" id="messageLength">0 / 1000</span></div>
+          <textarea id="messageText" name="body" rows="4" maxlength="1000" placeholder="請寫下您的問題，或直接貼上截圖。"></textarea>
+          <div class="msg-row">
+            <input id="messageFiles" type="file" accept="image/*" multiple hidden>
+            <button id="messagePick" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9" r="1.5"/><path d="m4 18 5-5 3 3 4-5 5 6"/></svg>加入圖片</button>
+            <span id="messagePhotos" class="msg-muted" role="status">可多選或分次加入</span>
+          </div>
+          <div class="msg-grid" id="messagePreviews"></div>
+          <p id="messageHint" class="msg-muted">門市人員會在這裡回覆您。請勿提供密碼或驗證碼。</p>
           <button type="submit" class="msg-primary" disabled>送出留言</button>
           <p class="msg-result" id="messageResult" role="status"></p>
         </form>
@@ -183,7 +180,7 @@
   <script src="student-attendance-feedback.js?v=20261223-family2"></script>
   <script src="student-class-pass.js?v=20261223-card3"></script>
   <script src="course-portal-common.js?v=20261009-duration-v1"></script>
-  <script src="student-messages.js?v=20261219-stop"></script>
+  <script src="student-messages.js?v=20261224-images1"></script>
   <script>
   (function () {
     const P = window.CoursePortal;

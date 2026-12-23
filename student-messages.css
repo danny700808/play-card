@@ -16,14 +16,23 @@
 .yz-messages .msg-row{display:flex;gap:8px;align-items:center;justify-content:space-between}
 .yz-messages p{margin:0;line-height:1.6}
 .yz-messages .msg-muted,.yz-messages .msg-progress{font-size:14px;color:#50695f;line-height:1.55}
-.yz-messages .msg-topics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;border:0;margin:3px 0 4px;padding:0}
-.yz-messages legend,.yz-messages label{font-size:16px;line-height:1.5;font-weight:700;margin:0;color:inherit}
-.yz-messages legend{padding:0 0 8px}
-.yz-messages .msg-topics label{position:relative;cursor:pointer}
-.yz-messages .msg-topics input{position:absolute;width:1px;height:1px;pointer-events:none;opacity:0;left:50%;top:50%;margin:0}
-.yz-messages .msg-topics span{display:flex;justify-content:center;align-items:center;min-height:42px;height:100%;font-size:clamp(13px,3.85vw,16px);font-weight:600;border-radius:9px;border:1px solid #c5d8ce;background:#fafcfb;letter-spacing:0}
-.yz-messages .msg-topics input:checked+span,.yz-messages .msg-filters [aria-pressed=true]{color:#11543b;background:#e1f3e9;border-color:#18715a;box-shadow:inset 0 0 0 1px #18715a;font-weight:750}
-.yz-messages .msg-topics input:focus-visible+span,.yz-messages textarea:focus-visible,.yz-messages button:focus-visible{outline:2px solid #29785c;outline-offset:2px}
+.yz-messages label{font-size:16px;line-height:1.5;font-weight:700;margin:0;color:inherit}
+.yz-messages #messagePick{display:inline-flex;align-items:center;gap:6px;padding:7px 10px;white-space:nowrap;background:#f1f8f4}
+.yz-messages #messagePhotos{text-align:right;text-wrap:balance}
+.yz-messages .msg-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(90px,30%),1fr));gap:8px}
+.yz-messages .msg-grid:empty{display:none}
+.yz-messages .msg-tile{position:relative;display:flex}
+.yz-messages .msg-photo{display:grid;place-items:center;width:100%;position:relative;overflow:hidden;aspect-ratio:1;background:#eff5f2;border:1px solid #d5e6dc;border-radius:10px;padding:0;font-size:13px}
+.yz-messages .msg-photo img{width:100%;height:100%;object-fit:contain;position:absolute;inset:0}
+.yz-messages .msg-tile .msg-remove{position:absolute;top:0;right:0;width:40px;height:40px;min-height:40px;background:none;padding:0 4px 5px 0;border:0;display:grid;justify-items:end;align-items:center}
+.yz-messages .msg-remove span{background:#122d25dd;color:white;border-radius:50%;border:1px solid white;display:grid;place-items:center;font:20px/1 sans-serif;width:26px;height:26px}
+.yz-messages .msg-file-error{color:#9d382a;background:#fff5f0;padding-top:25px;text-align:center}
+.yz-messages .msg-viewer{border:0;margin:auto;background:#14221ff5;color:white;padding:10px;border-radius:12px;max-width:96vw;max-height:94vh}
+.yz-messages .msg-viewer::backdrop{background:#09110fd9}
+.yz-messages .msg-viewer img{display:block;max-width:100%;max-height:75vh;object-fit:contain;margin:auto}
+.yz-messages .msg-viewer button{padding:5px 12px;min-height:42px;display:block;margin:10px 0 0 auto}
+.yz-messages .msg-filters [aria-pressed=true]{color:#11543b;background:#e1f3e9;border-color:#18715a;box-shadow:inset 0 0 0 1px #18715a;font-weight:750}
+.yz-messages textarea:focus-visible,.yz-messages button:focus-visible{outline:2px solid #29785c;outline-offset:2px}
 .yz-messages textarea{width:100%;height:auto;resize:vertical;border:1px solid #adcbba;border-radius:10px;font-size:16px;color:#173a2d;font-weight:400;background:white;padding:10px 12px;display:block;scroll-margin-block:72px 110px}
 .yz-messages textarea::placeholder{color:#6d7f77}
 .yz-messages .msg-history{margin-top:14px}
@@ -43,7 +52,7 @@
 .yz-messages .msg-filters{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0}
 .msg-admin .msg-primary{width:max-content;max-width:100%;justify-self:end}
 .msg-admin .msg-list{margin-top:14px}
-@media(max-width:360px){.yz-messages .msg-card{padding:12px}.yz-messages .msg-topics{gap:5px}}
+@media(max-width:360px){.yz-messages .msg-card{padding:12px}}
 @media(min-width:700px){.msg-admin .msg-card{padding:22px}.msg-admin .yz-messages{padding-top:24px}}
 .yz-messages #messageJump{min-height:38px;padding:5px 6px;color:#16634b;background:#f1f8f4;border:1px solid #cadfd3;font-size:14px;white-space:nowrap}
 .yz-messages .msg-history{scroll-margin-top:14px}
