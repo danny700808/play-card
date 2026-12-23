@@ -165,12 +165,21 @@
     savedDocumentAvailable(row){
       return !!(row.documentReady&&!row.stale&&!row.handlingChanged&&!['cancelled','review'].includes(row.stage));
     },
+    websiteOriginal(row){
+      return row.platform==='EasyStore'&&row.channel==='官網'&&!!row.websiteReprintReceipt;
+    },
+    websiteStatus(row){
+      if(row.stale)return '官網待更新';
+      return ({pending:'官網未出貨',partial:'官網部分出貨',shipped:'官網已出貨',cancelled:'官網已取消'})[row.stage]||'官網待核對';
+    },
     wasPrinted(row){
+      if(model.websiteOriginal(row))return true;
       if(row.platform==='EasyStore' && row.channel==='官網' && row.stage==='partial' && !row.handled)return false;
       return Number(row.printCount)>0 || ['printed','print_requested','shipped'].includes(row.handlingAction) || row.stage==='shipped' ||
         (row.platform==='EasyStore' && row.channel==='蝦皮' && row.handlingAction==='processed' && (!!row.tracking || row.handlingSource==='副機送印' || row.canDownload));
     },
     documentActionLabel(row){
+      if(row.channel==='官網'&&model.wasPrinted(row))return '補印原貨運單';
       if(model.wasPrinted(row))return '再次列印貨運單';
       if(row.channel==='蝦皮'&&row.handled&&row.handlingAction==='processed')return '補印貨運單';
       if(row.documentReady||row.handlingAction==='acquired')return '列印貨運單';
@@ -178,18 +187,20 @@
       return '取得貨運單';
     },
     isHandled(row){
-      return !!row.handled&&!['acquired','arranged'].includes(row.handlingAction);
+      return model.websiteOriginal(row)||!!row.handled&&!['acquired','arranged'].includes(row.handlingAction);
     },
     visibleInQueue(row,now=Date.now()){
       if(row.recentWebsitePrint && row.channel==='官網' && row.stage==='shipped')return now-Date.parse(row.handledAt)<86400000;
       if(['shipped','cancelled'].includes(row.stage))return false;
+      // Retention for a submitted original awaiting reconciliation is owned by the host.
+      if(model.websiteOriginal(row))return true;
       if(!model.isHandled(row)||row.handlingAction==='reopen')return true;
       if(model.deadlineExpired(row,now))return false;
       const completed=Date.parse(row.handledAt);
       return Number.isFinite(completed)&&now-completed<86400000;
     },
     deadlineExpired(row,now=Date.now()){
-      if(row.recentWebsitePrint)return false;
+      if(row.recentWebsitePrint||model.websiteOriginal(row))return false;
       const parsed=model.parseShippingDeadline(String(row.shippingDeadlineText||''),row.shippingDeadlineVerifiedAt,/EasyStore.*蝦皮/.test(row.shippingDeadlineSource||''));
       const at=Date.parse(row.shippingDeadlineAt||parsed?.at||''),precision=row.shippingDeadlinePrecision||parsed?.precision;
       if(!row.shippingDeadlineSource||!Number.isFinite(at)||!['date','minute'].includes(precision))return false;
@@ -197,6 +208,10 @@
     },
     status(row){
       if(row.handlingChanged)return '資料有變，需核對';
+      if(row.platform==='EasyStore'&&row.channel==='官網'){
+        if(model.websiteOriginal(row)||row.recentWebsitePrint||row.handlingAction==='print_requested'||row.handlingAction==='printed'||Number(row.printCount)>0&&model.wasPrinted(row))return '已送印';
+        if(row.stage==='shipped'||row.handlingAction==='shipped')return '送印待確認';
+      }
       if(row.handled)return labels[row.handlingAction]||'已處理';
       if(row.stage==='review')return '需核對';
       return row.stage==='partial'?'未處理 · 部分待出貨':'未處理';

@@ -19,6 +19,11 @@ def clean(value):
     return ' '.join(str(value or '').split())
 
 
+def postal_binding(row):
+    return hashlib.sha256(json.dumps({k:row.get(k) for k in ('key','orderNo','recipient','phone','address','items')},
+        ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+
+
 def build(row):
     vendor = row.get('platform')=='MOMO' and row.get('channel')=='MOMO' and row.get('documentType')=='momo-address-v1' and row.get('shippingMethod')=='vendor'
     if vendor:
@@ -141,8 +146,6 @@ def build(row):
         put(102, 96, '託運單號由承運商提供' if vendor else '郵件條碼由郵局交寄時提供', 8)
     c.save()
     writer = PdfWriter(); writer.append(PdfReader(io.BytesIO(output.getvalue())))
-    binding = hashlib.sha256(json.dumps({k:row.get(k) for k in ('key','orderNo','recipient','phone','address','items')},
-        ensure_ascii=False, sort_keys=True).encode()).hexdigest()
     writer.add_metadata({'/YouziProfile':'momo-address-v1' if vendor else PROFILE, '/YouziOrderKey':row['key'],
-                         '/YouziOrderNo':row['orderNo'], '/YouziPostalBinding':binding})
+                         '/YouziOrderNo':row['orderNo'], '/YouziPostalBinding':postal_binding(row)})
     result=io.BytesIO(); writer.write(result); return result.getvalue()

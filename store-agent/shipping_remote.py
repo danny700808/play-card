@@ -26,7 +26,7 @@ def packing_snapshot(workbench):
         "key platform channel orderNo externalId date stage status recipient phone address "
         "pickupStore note carrier carrierCode shippingMethod documentType deliveryMethod deliveryMethodSource deliveryMethodVerifiedAt deliveryMethodNote tracking items canCreate canDownload blockReason "
         "documentReady documentKinds canSelectMomoItems savedOriginalTracking canLookupShopeeOriginal momoTwoBoxes canSelectMomoBoxes stale jobError handled handlingAction handlingSource "
-        "handledAt printCount recentWebsitePrint handlingChanged paidAmount paidCurrency paidAmountStatus paidAmountNote "
+        "handledAt printCount recentWebsitePrint websiteReprintReceipt handlingChanged paidAmount paidCurrency paidAmountStatus paidAmountNote "
         "payableAmount paidAmountSource paidAmountScope paidScopeKey invoiceBuyerAmount "
         "shippingDeadlineText shippingDeadlineAt shippingDeadlinePrecision shippingDeadlineSource shippingDeadlineVerifiedAt shippingDeadlineNote"
     ).split()
@@ -35,7 +35,8 @@ def packing_snapshot(workbench):
         if not public_visible(row):
             continue
         rows.append({k: row[k] for k in fields if k in row})
-    return {"localShopeePrintEvent":bool(payload.get("localShopeePrintEvent")), "pendingReceipts":payload.get("pendingReceipts", []), "orders": rows, "updated": payload.get("updated"), "days": 3, "queuePolicy":POLICY,
+    return {"localShopeePrintEvent":bool(payload.get("localShopeePrintEvent")), "pendingReceipts":payload.get("pendingReceipts", []),
+            "dismissedReceipts":payload.get("dismissedReceipts", []), "orders": rows, "updated": payload.get("updated"), "days": 3, "queuePolicy":POLICY,
             "errors": payload.get("errors", {}), "connectors": []}
 
 
@@ -52,6 +53,16 @@ def execute(workbench, command, body):
     current = next((r for r in packing_snapshot(workbench)["orders"] if r["key"] == key),None)
     if current is None or (current.get("recentWebsitePrint") and (command != "document-link" or body.get("receipt"))):
         raise ShippingError("此訂單已不在待處理清單內；已送印的包裹只能取回原單。")
+    if current.get("websiteReprintReceipt"):
+        if command == "document-link" and not body.get("receipt"):
+            # The original postal PDF is already print-ready. Fetch once, with one fresh order check.
+            from shipping_es_fulfill import submitted_postal
+            saved = submitted_postal(workbench, key, fetch=True)
+            if not saved or saved[0] != current["websiteReprintReceipt"]:
+                raise ShippingError("原寄件單已變更，請重新讀取訂單。")
+            return {}, {"label":{"mime":"application/pdf","base64":base64.b64encode(saved[1]).decode("ascii")}}
+        if command != "handling" or body.get("action") == "reopen":
+            raise ShippingError("此包裹已送印，只能補印原寄件單。")
     if command in ("preview", "process"):
         options = body.get("options") or {}
         if any(k not in ("carrier", "outboundShippingPlaceCode", "returnCenterCode") for k in options):

@@ -245,6 +245,83 @@ test('processed web order reuses original without a second fulfillment',async()=
   assert.deepEqual(h.calls.map(c=>c.path),['/api/document-link']);
   assert.deepEqual(Object.keys(h.calls[0].body),['key']);
 });
+function archivedWebsite(){
+  const h=harness({channel:'官網',saved:true});
+  Object.assign(h.row,{orderNo:'#TEST-123',tracking:'',handled:true,handlingAction:'print_requested',
+    printCount:1,handledAt:new Date().toISOString(),websiteReprintReceipt:'original'});
+  h.run(`activeWork='done';
+    saveReceipt({receipt:'original',key:row.key,orderNo:row.orderNo});
+    data.dismissedReceipts=['original'];render();`);
+  return h;
+}
+test('the archived pending postal label stays in processed history with two separate statuses and a reprint-only button',async()=>{
+  const h=archivedWebsite();
+  for(const id of ['orders','detail']){
+    assert.match(h.element(id).innerHTML,/已送印/);
+    assert.match(h.element(id).innerHTML,/官網未出貨 · 已封存/);
+    assert.doesNotMatch(h.element(id).innerHTML,/官網已出貨/);
+  }
+  assert.match(h.element('detail').innerHTML,/id="showProvidedDocument"[^>]*>補印原貨運單/);
+  assert.doesNotMatch(h.element('detail').innerHTML,/id="reopen"|data-shipment-line|id="prepare"|id="parcelTracking"/);
+  assert.equal(h.run('batchEligible(row)'),false);
+  assert.equal(h.run('Object.keys(receipts()).length'),0);
+  assert.equal(h.run('Object.keys(localReceipts()).length'),0);
+  assert.equal(h.calls.length,0);
+  await h.run('printOrder(row)');
+  assert.equal(h.prints.length,1);
+  assert.deepEqual(h.calls.map(c=>[c.path,Object.keys(c.body)]),[['/api/document-link',['key']]]);
+  assert.equal(h.row.stage,'pending');
+  assert.match(h.element('notice').textContent,/官網出貨狀態未變更/);
+  assert.equal(h.run('Object.keys(receipts()).length'),0);
+});
+test('pending receipt never resubmits through reprint or packing, even without older handling flags',async()=>{
+  for(const command of ['printOrder(row)','printPacking(row)']){
+    const h=archivedWebsite();
+    Object.assign(h.row,{handled:false,handlingAction:'',printCount:0});
+    h.run(`data.dismissedReceipts=[];data.pendingReceipts=[{receipt:'original',key:row.key,orderNo:row.orderNo}];render();`);
+    assert.equal(h.run('batchEligible(row)'),false);
+    await h.run(command);
+    assert.equal(h.prints.length,1);
+    assert.deepEqual(h.calls.map(c=>[c.path,Object.keys(c.body)]),[['/api/document-link',['key']]]);
+    assert.equal(h.run('Object.keys(receipts()).length'),1);
+  }
+});
+test('an invalid original or unavailable PDF never falls back to a new order or a print',async()=>{
+  for(const changes of [{stale:true},{handlingChanged:true},{documentReady:false},{stage:'cancelled'},{stage:'review'}]){
+    const h=archivedWebsite();
+    Object.assign(h.row,changes);
+    await h.run('printOrder(row)');
+    assert.equal(h.prints.length,0);assert.equal(h.calls.length,0);
+  }
+  const h=archivedWebsite();
+  h.run("window.ShippingTransport.api=async(path,body)=>{if(path==='/api/document-link'&&!body.receipt)throw Error('資料已變更');throw Error('unexpected');}");
+  assert.match((await h.run('printOrder(row)')).error,/資料已變更/);
+  assert.equal(h.prints.length,0);
+});
+test('only explicit dismissals hide retry copies across browsers, and an orphan receipt still requires confirmation',async()=>{
+  const h=harness({channel:'官網'});
+  h.run(`for(const receipt of ['one','two','three','four','offline'])saveReceipt({receipt,key:row.key,orderNo:row.orderNo});
+    data.pendingReceipts=[{receipt:'three',key:row.key,orderNo:row.orderNo}];
+    data.dismissedReceipts=['one','two','three','four'];render();
+    window.confirm=()=>false;`);
+  assert.equal(h.run("Object.keys(receipts()).join()"),'offline');
+  assert.equal(h.run("Object.keys(localReceipts()).join()"),'offline');
+  await h.element('button').onclick();
+  assert.equal(h.calls.length,0);
+  await assert.rejects(h.run("reconcileShipment({receipt:'three'})"),/已封存/);
+  assert.equal(h.calls.length,0);
+  h.run('window.confirm=()=>true');
+  await h.element('button').onclick();
+  assert.equal(h.calls.filter(c=>c.path==='/api/es-print-sync').length,1);
+  assert.equal(h.prints.length,0);
+});
+test('a recent completed website label distinguishes successful shipping from submitted printing',()=>{
+  const h=archivedWebsite();
+  Object.assign(h.row,{stage:'shipped',websiteReprintReceipt:undefined,recentWebsitePrint:true});
+  h.run('render()');
+  assert.match(h.element('detail').innerHTML,/已送印.*官網已出貨/);
+  assert.doesNotMatch(h.element('detail').innerHTML,/官網未出貨|已封存/);
+});
 test('when original is missing, a reprint rejects a new shipment',async()=>{
   const h=harness();Object.assign(h.row,{handled:true,handlingAction:'print_requested'});
   await h.run('printOrder(row)');

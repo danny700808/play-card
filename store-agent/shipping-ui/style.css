@@ -83,3 +83,9 @@ main{margin:0;max-width:none}.embedded main{padding:0 2px 16px}.embedded header 
 @media(prefers-reduced-motion:reduce){.print-button-progress.running::after{animation:none;transform:none}.print-button-fill{transition:none}}
 
 .momo-parcel-item{display:flex;align-items:center;gap:.65rem;cursor:pointer}.momo-parcel-item input{width:1.2rem;height:1.2rem}.momo-parcel-item .item{flex:1}
+.order-states{display:flex;flex-direction:column;align-items:flex-end;gap:5px}
+.status.archived{background:#edf1f5;color:#425569}
+.detail-header>div:first-child{display:flex;flex-wrap:wrap;align-items:center;row-gap:6px}
+.detail-header .status.archived,.order-states .status.archived{white-space:normal}
+#esSyncRetries:not(:empty){display:flex;gap:8px;flex-wrap:wrap;margin:0 0 14px}
+#esSyncRetries button{color:#775629;background:#fff7e1;border:1px solid #dec892;font-size:15px}

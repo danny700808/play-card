@@ -27,6 +27,7 @@ from shipping_delivery import DeliveryBridge
 from shipping_deadlines import deadline_fields
 from shipping_momo_deadlines import lookup as lookup_momo_deadlines
 from shipping_es_delivery import selected_delivery
+from shipping_es_receipts import ensure_archive, dismissed_receipts, reconcile_receipts
 from shipping_payments import easystore_payment, coupang_payment, momo_payment
 from shipping_active_queue import POLICY, pending as queue_pending, visible as queue_visible, parsed_time, expired as queue_expired
 
@@ -309,6 +310,7 @@ class Workbench:
                 sku TEXT PRIMARY KEY, payload TEXT NOT NULL, updated TEXT NOT NULL)""")
             db.execute("CREATE TABLE IF NOT EXISTS momo_packing_groups (order_no TEXT, seq TEXT, parcel TEXT, PRIMARY KEY(order_no,seq))")
             db.execute('CREATE TABLE IF NOT EXISTS momo_two_boxes (order_no TEXT, item_seq TEXT, PRIMARY KEY(order_no,item_seq))')
+            ensure_archive(db)
             db.execute('CREATE TABLE IF NOT EXISTS packing_dismissals (order_key TEXT PRIMARY KEY, updated TEXT NOT NULL)')
         self.queue_path = self.data_dir / 'packing-active-queue.json'
         self.refresh_cursors = {}
@@ -387,6 +389,9 @@ class Workbench:
                 raise ShippingError("找不到這筆訂單，請重新讀取。")
             if action == "reopen" and row["stage"] in ("shipped", "cancelled"):
                 raise ShippingError("平台已確認出貨或取消，不能移回未處理；需要補印可直接重印。")
+            if action == "reopen" and row.get("channel") == "官網" and row.get("shippingMethod") == "postal":
+                from shipping_es_fulfill import guard_new_parcel
+                guard_new_parcel(self, key)
             if action == "acquired":
                 self.document(key)
             with self.connect() as db:
@@ -506,6 +511,15 @@ class Workbench:
                         raise ShippingError('未處理訂單尚未完整核對，已保留原清單。')
                     raw_orders[old['key']] = raw
                     rows.append(normalize_es(raw))
+                # Check even printed orders before the queue hides terminal rows.
+                # A frozen printed copy must not outlive an authoritative cancellation.
+                closed = reconcile_receipts(self, rows)
+                if closed:
+                    with self.lock:
+                        for key in closed:
+                            self.refresh_frozen.pop(key, None)
+                            self.rows.pop(key, None)
+                    rows = [r for r in rows if r["key"] not in closed]
                 return self.enrich_es_delivery(self.queue_candidates(rows), raw_orders, observations)
         raise ShippingError("EasyStore 超過 50 頁，未完整讀取。")
 
@@ -842,6 +856,17 @@ class Workbench:
                 row["handlingSource"] = handled["source"] if valid_handled else "平台"
                 row["handledAt"] = handled["updated"] if valid_handled else ""
                 row["printCount"] = handled["print_count"] if valid_handled else 0
+                if row.get("channel") == "官網" and row.get("shippingMethod") == "postal":
+                    from shipping_es_fulfill import submitted_postal
+                    try:
+                        saved = submitted_postal(self, row["key"])
+                    except ShippingError as exc:
+                        # Never substitute a generated job PDF for a missing or changed submitted original.
+                        row.update(documentReady=False, canCreate=False, canDownload=False, blockReason=str(exc))
+                    else:
+                        if saved:
+                            row.update(websiteReprintReceipt=saved[0], documentReady=True,
+                                       canCreate=False, canDownload=True, blockReason="")
                 # Platform shipment/cancellation is authoritative. A prior local
                 # reopen or print confirmation must not downgrade that status.
                 # Keep the local history/count intact for audit and reprints.
@@ -870,7 +895,8 @@ class Workbench:
                 rows.append(row)
             from shipping_es_fulfill import completed_parcels, pending_receipts
             rows.extend(completed_parcels(self, self.rows))
-            return {"localShopeePrintEvent":True, "pendingReceipts":pending_receipts(self), "orders": rows, "errors": self.errors, "updated": self.updated, "days": self.days, "queuePolicy":POLICY,
+            return {"localShopeePrintEvent":True, "pendingReceipts":pending_receipts(self),
+                    "dismissedReceipts":dismissed_receipts(self), "orders": rows, "errors": self.errors, "updated": self.updated, "days": self.days, "queuePolicy":POLICY,
                     "connectors": [
                         {"name": "酷澎", "status": "已接備貨與取單", "detail": "付款完成可確認備貨後取單；新出貨待實單驗收。"},
                         {"name": "MOMO", "status": "既有貨運單已驗證", "detail": "新出貨待實單驗收；部分 PDF 需輸入供應商統編。"},
@@ -948,6 +974,8 @@ class Workbench:
         options = dict(options or {})
         with self.lock:
             if key.startswith('EasyStore:'):
+                from shipping_es_fulfill import guard_new_parcel
+                guard_new_parcel(self, key)
                 row = self.fresh_es(key)
                 if row.get('shippingMethod') != 'postal' or not row['canCreate']:
                     raise ShippingError(row['blockReason'] or '此訂單需由原物流服務取得正式貨運單。')
@@ -1239,6 +1267,13 @@ class Workbench:
             return {"ok": True}
 
     def document(self, key, kind="label"):
+        if key in self.rows and self.rows[key].get("channel") == "官網" and self.rows[key].get("shippingMethod") == "postal":
+            from shipping_es_fulfill import submitted_postal
+            saved = submitted_postal(self, key, fetch=kind in ("label", "print"))
+            if saved:
+                if kind not in ("label", "print"):
+                    raise ShippingError("請開啟原寄件單 PDF 預覽。")
+                return saved[1], "application/pdf"
         if key not in self.rows and kind in ("label", "print"):
             from shipping_es_fulfill import completed_document
             original = completed_document(self, key)

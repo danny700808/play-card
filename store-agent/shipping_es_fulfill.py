@@ -5,6 +5,8 @@ import json
 import re
 import requests
 
+from shipping_es_receipts import archive, archived, pending_receipts
+
 
 def item_map(row):
     result = {}
@@ -21,9 +23,104 @@ def item_map(row):
     return result
 
 
+def _submitted(db, key):
+    # These tables are created lazily. A preflight alone is not proof of submission.
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='es_print_sync'").fetchone():
+        return []
+    return db.execute("SELECT receipt,payload,phase FROM es_print_sync "
+                      "WHERE order_key=? AND phase<>'done' LIMIT 2", (key,)).fetchall()
+
+
+def guard_new_parcel(w, key):
+    from shipping_core import ShippingError
+    with w.connect() as db:
+        if _submitted(db, key):
+            raise ShippingError("此訂單已有送印紀錄，請核對原包裹，勿重複建立出貨。")
+
+
+def _matches_full_postal(row, packed, body):
+    # Only a single full parcel can reuse the live order's packing footer.
+    if (row.get("platform") != "EasyStore" or row.get("channel") != "官網"
+            or row.get("stage") != "pending" or row.get("tracking") or row.get("stale")
+            or row.get("shippingMethod") != "postal" or row.get("documentType") != "postal-address-v1"
+            or not all(row.get(k) for k in ("orderNo","recipient","phone","address","items"))
+            or row["key"] != body["key"] or row["orderNo"] != body["orderNo"]):
+        return False
+    fields = ("platform","channel","key","orderNo","recipient","phone","address","carrier",
+              "tracking","shippingMethod","documentType","selectedDelivery","deliveryMethod")
+    if any(row.get(k) != packed.get(k) for k in fields):
+        return False
+    lines = body["lines"]
+    expected = {l["id"]:(l["sku"], l["total"], l["before"]) for l in lines}
+    if (len(lines) != len(expected) or item_map(row) != expected
+            or any(type(l["quantity"]) is not int or not 0 < l["quantity"] == l["before"] == l["total"]
+                   for l in lines)):
+        return False
+    def items(parcel):
+        return [[i.get(k) for k in ("id","sku","name","variant","quantity","properties")]
+                for i in parcel["items"]]
+    return items(row) == items(packed)
+
+
+def submitted_postal(w, key, *, fetch=False):
+    """Read the submitted label even when fulfillment failed. Never prepare or sync on this path."""
+    from shipping_core import ShippingError
+    with w.lock, w.connect() as db:
+        row = w.rows.get(key, {})
+        if row.get("channel") != "官網" or row.get("shippingMethod") != "postal":
+            return None
+        submissions = _submitted(db, key)
+        if not submissions:
+            return None
+        blocked = "無法核對原郵局寄件單或訂單已變更，請重新核對，尚未補印。"
+        if (len(submissions) != 1 or submissions[0]["phase"] not in ("ready","sent")
+                or "EasyStore" in w.errors or not w.queue_rows([row])
+                or not db.execute("SELECT 1 FROM sqlite_master WHERE name='es_packed_label'").fetchone()):
+            raise ShippingError(blocked)
+        receipt = submissions[0]["receipt"]
+        saved = db.execute("""
+            SELECT l.packed,l.pdf,p.payload FROM es_packed_label l
+            JOIN es_print_plan p ON p.receipt=l.receipt
+            JOIN handling h ON h.order_key=l.order_key
+            WHERE l.receipt=? AND l.order_key=? AND l.completed IS NULL AND l.created>?
+              AND h.binding=? AND h.action IN ('print_requested','printed') AND h.print_count>0
+              AND length(l.pdf) BETWEEN 1 AND 10000000
+        """, (receipt, key, int(time.time())-86400, w.handling_binding(row))).fetchone()
+        if not saved:
+            raise ShippingError(blocked)
+        try:
+            import io
+            from pypdf import PdfReader
+            from shipping_postal import postal_binding
+            body = json.loads(saved["payload"])
+            packed = json.loads(saved["packed"])
+            pdf = saved["pdf"]
+            if (body["receipt"] != receipt or body != json.loads(submissions[0]["payload"])
+                    or not _matches_full_postal(row, packed, body) or not pdf.startswith(b"%PDF-")):
+                raise ValueError()
+            meta = PdfReader(io.BytesIO(pdf)).metadata or {}
+            # Packing sets remaining=0. Restore the preflight values for the original PDF binding.
+            original = dict(packed, items=[dict(i, remaining=r.get("remaining"))
+                                           for i,r in zip(packed["items"], row["items"])])
+            if (meta.get("/YouziOrderKey") != key or meta.get("/YouziOrderNo") != row["orderNo"]
+                    or meta.get("/YouziProfile") != "postal-address-v1"
+                    or meta.get("/YouziPostalBinding") != postal_binding(original)):
+                raise ValueError()
+        except Exception:
+            raise ShippingError(blocked) from None
+        if fetch:
+            try:
+                if not _matches_full_postal(w.fresh_es(key), packed, body):
+                    raise ValueError()
+            except Exception:
+                raise ShippingError(blocked) from None
+        return receipt, pdf
+
+
 def prepare_parcel(w, body):
     """Read-only platform preflight. Render postal PDF from exactly the selected lines."""
     from shipping_core import ShippingError
+    guard_new_parcel(w, body["key"])
     row = w.fresh_es(body["key"])
     try:
         expected = {l["id"]:(l["sku"],l["total"],l["before"]) for l in body["lines"]}
@@ -63,7 +160,16 @@ def prepare_parcel(w, body):
         packed.update(documentType="postal-address-v1", tracking="")
     with w.connect() as db:
         db.execute("CREATE TABLE IF NOT EXISTS es_packed_label (receipt TEXT PRIMARY KEY, order_key TEXT, created INTEGER, completed INTEGER, packed TEXT, pdf BLOB)")
-        db.execute("DELETE FROM es_packed_label WHERE COALESCE(completed,created) < ?", (int(time.time())-86400,))
+        # Keep the usual 24h display window. Do not purge unresolved originals on
+        # the next preflight, but bound their local retention to a week.
+        now = int(time.time())
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='es_print_sync'").fetchone():
+            db.execute("""DELETE FROM es_packed_label WHERE COALESCE(completed,created) < ?
+                          AND (completed IS NOT NULL OR created < ? OR NOT EXISTS
+                            (SELECT 1 FROM es_print_sync s WHERE s.receipt=es_packed_label.receipt AND s.phase<>'done'))""",
+                       (now-86400,now-7*86400))
+        else:
+            db.execute("DELETE FROM es_packed_label WHERE COALESCE(completed,created) < ?", (now-86400,))
         db.execute("INSERT OR IGNORE INTO es_packed_label VALUES (?,?,?,NULL,?,?)",
                    (body["receipt"],body["key"],int(time.time()),json.dumps(packed),archive_pdf))
         if pdf is not None:
@@ -98,14 +204,6 @@ def completed_document(w, key):
         row = db.execute("SELECT pdf FROM es_packed_label WHERE order_key=? AND completed>? ORDER BY completed DESC, rowid DESC LIMIT 1",
                          (key,int(time.time())-86400)).fetchone()
         return row[0] if row else None
-
-
-def pending_receipts(w):
-    with w.connect() as db:
-        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='es_print_sync'").fetchone():
-            return []
-        return [json.loads(row["payload"]) for row in db.execute("SELECT payload FROM es_print_sync WHERE phase<>'done'")]
-
 
 
 def record_packing_submission(w, body):
@@ -146,12 +244,18 @@ def fulfill(w, body):
         raise ShippingError("送印紀錄識別錯誤。")
     with w.lock, w.connect() as db:
         db.execute("CREATE TABLE IF NOT EXISTS es_print_sync (receipt TEXT PRIMARY KEY, order_key TEXT, payload TEXT, phase TEXT)")
+        if archived(db, receipt):
+            raise ShippingError("這張送印紀錄已封存，不會再回寫官網或重新出貨。")
         saved = db.execute("SELECT * FROM es_print_sync WHERE receipt=?", (receipt,)).fetchone()
         if saved:
             if saved["order_key"] != key:
                 raise ShippingError("送印紀錄與訂單不符。")
             body = json.loads(saved["payload"])
         else:
+            # A second browser may have prepared its own plan before the
+            # first print was acknowledged. Never submit a competing parcel.
+            if _submitted(db, key):
+                raise ShippingError("已有這筆訂單的送印紀錄，請核對原包裹，未重複出貨。")
             if "lines" not in body:
                 raise ShippingError("找不到這次送印紀錄。")
             db.execute("CREATE TABLE IF NOT EXISTS es_print_plan (receipt TEXT PRIMARY KEY, payload TEXT NOT NULL)")
@@ -171,6 +275,13 @@ def fulfill(w, body):
         db.commit()
         record_packing_submission(w, body)
         fresh = w.fresh_es(key)
+        if (fresh["orderNo"] == body["orderNo"] and fresh["channel"] == "官網"
+                and fresh["stage"] == "cancelled"):
+            archive(db, receipt, key, "cancelled")
+            db.commit()
+            w.rows.pop(key, None)
+            w.save_queue()
+            raise ShippingError("官網訂單已取消，已封存送印紀錄，不再回寫出貨。")
         if fresh["orderNo"] != body["orderNo"] or fresh["channel"] != "官網" or fresh["stage"] not in ("pending","partial","shipped"):
             raise ShippingError("官網訂單狀態已變更。")
         lines = body["lines"]
@@ -215,6 +326,8 @@ def fulfill(w, body):
                 raise ShippingError("官網回應中斷，重試會先重讀訂單。") from None
             if response.status_code in (400,401,403,404,422,429):
                 db.execute("UPDATE es_print_sync SET phase='ready' WHERE receipt=?",(receipt,));db.commit()
+            if response.status_code == 403:
+                raise ShippingError("EasyStore 拒絕回寫出貨（HTTP 403），請核對訂單出貨讀寫權限。已送印，請勿重複列印。")
             if not 200 <= response.status_code < 300:
                 raise ShippingError("EasyStore 回覆 HTTP "+str(response.status_code)+"，請核對授權或出貨資料。")
             fresh=w.fresh_es(key)
