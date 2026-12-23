@@ -5640,6 +5640,12 @@ async function passInviteAllowed(teacherId,studentId,tx) {
   return snap.exists && (passReviewModule.liveTeacher(teacherId)
     ? passReviewModule.approvedReport(snap.data()) : passReviewModule.statusOf(snap.data())==='done');
 }
+function lessonFeedback(){
+  return require('./attendanceFeedback').create({
+    db,hash,base:PORTAL_BASE,nowText,today:currentTaipeiDay,stamp:()=>FieldValue.serverTimestamp(),allowed:passInviteAllowed,
+    fail:(message,code)=>{throw new HttpsError(code,message);}
+  });
+}
 async function passReviewRoster(teacherId) {
   const start=currentTaipeiDay();
   const bundle=await scheduleBundle(start,addDays(start,6),teacherId,teacherId?{teacherHome:true}:{adminDelta:true});
@@ -5685,6 +5691,10 @@ function passReviewService(){
 }
 async function teacherPortalData(data) {
   const session = await requireSession(data, ['teacher']);
+  if(data.attendanceFeedback===true){
+    if(mobilePreviewContext.current())throw new HttpsError('permission-denied','預覽無法操作家長回報。');
+    return lessonFeedback().run(data,session);
+  }
   if (data.passReview === true) {
     // Old pages can use a cached week. Answer their background check silently.
     if (!passReviewActive(session.teacherId)) {
@@ -7844,6 +7854,12 @@ async function checkoutBindings(tx,studentId) {
   return (await tx.get(db.collection('coursePortalStudentBindings').where('studentId','==',studentId))).docs;
 }
 
+async function pilotReceiptAllowed(row,tx) {
+  const teacher=eventTeacherId(row);
+  return require('./passReview').liveTeacher(teacher) && !!clean(row.studentId) &&
+    await passInviteAllowed(teacher,clean(row.studentId),tx);
+}
+
 async function submitCheckout(data,session) {
   const studentId=clean(data.studentId);
   const bindings=await activeStudentBindingsForSession(session);
@@ -7900,12 +7916,16 @@ async function reviewCheckout(data,preview) {
   const approve=data.action==='confirm';
   const note=clean(data.reviewNote).slice(0,300)||'請重新確認匯款資料並上傳清楚的圖片。';
   const paymentDate=currentTaipeiDay(), stamp=nowText();
+  // Keep the posting day on the ledger and on newly opened periods. The
+  // approved bank date belongs on the family's receipt and its accompanying text.
+  const pilot=approve && await pilotReceiptAllowed(preview);
+  const receiptDate=pilot && dateKey(preview.transferDate) || paymentDate;
   const receiptId='tuition-receipt-'+id+'-'+randomToken(6);
   const receiptNo='RCT-'+paymentDate.replace(/-/g,'')+'-'+hash(id).slice(0,6).toUpperCase();
   let saved;
   if (approve) {
     if (data.confirmedAmount!==expectedAmount) throw new HttpsError('invalid-argument','實收須與合計相符，金額不符請退回核對。');
-    const buffer=await renderTuitionReceiptPng({paymentDate,studentName,amount:expectedAmount});
+    const buffer=await renderTuitionReceiptPng({paymentDate:receiptDate,studentName,amount:expectedAmount});
     saved={...await saveTuitionReceiptImage(receiptId,buffer),bytes:buffer.length};
   }
   try {
@@ -7926,6 +7946,8 @@ async function reviewCheckout(data,preview) {
       }
       const ledger=await checkoutLedger(tx,row);
       const recipients=await checkoutBindings(tx,studentId);
+      if (row.transferDate!==preview.transferDate || row.studentName!==studentName ||
+          row.teacherId!==preview.teacherId || pilot!==await pilotReceiptAllowed(row,tx)) checkoutChanged();
       const {versionRef,version}=ledger;
       const source=ledger.source ? solo.base(ledger.source) : null;
       if (row.soloCreditApplied) tx.set(db.collection(TUITION_PERIODS).doc(row.prepaySourceId),
@@ -7962,11 +7984,13 @@ async function reviewCheckout(data,preview) {
       const periodIds=allocations.map(a=>a.periodId);
       for (const d of ledger.related) if (['payment_due','checkout_pending','needs_resubmission'].includes(d.data().status))
         tx.update(d.ref,{status:'externally_settled',active:false,settledAtText:stamp,updatedAt:time});
-      const recipientsCount=checkout.enqueue(tx,db,recipients,row,'confirmed',PORTAL_BASE,stamp,time,{id:receiptId,imageUrl:saved.imageUrl});
+      const recipientsCount=checkout.enqueue(tx,db,recipients,row,'confirmed',PORTAL_BASE,stamp,time,
+        {id:receiptId,imageUrl:saved.imageUrl,pilot,paymentDate:receiptDate});
       tx.create(db.collection(TUITION_RECEIPTS).doc(receiptId),{
         id:receiptId,receiptNo,active:true,source:'course-portal',status:'issued',renderStatus:'ready',studentId,studentName,
+        ...(pilot?{pilotReceipt:true}:{}),
         subjectId,subjectName,periodId:periodIds[0],periodIds,paymentRequestId:id,transactionId:transactionIds[0],transactionIds,
-        paymentDate,amount:expectedAmount,method:'轉帳',printWidthCm:15,printHeightCm:10,imageUrl:saved.imageUrl,
+        paymentDate:receiptDate,amount:expectedAmount,method:'轉帳',printWidthCm:15,printHeightCm:10,imageUrl:saved.imageUrl,
         imageStoragePath:saved.storagePath,imageContentType:'image/png',imageBytes:saved.bytes,renderedAt:time,
         lineDeliveryStatus:recipientsCount?'queued':'not_bound',lineRecipientCount:recipientsCount,lineQueuedAt:recipientsCount?time:null,
         createdAt:time,createdAtText:stamp,updatedAt:time});
@@ -8739,6 +8763,9 @@ async function loadPassHistory(data,session,forReview=false) {
   const earliest = candidates.map(row => dateKey(row.startDate || row.beginDate)).filter(Boolean).sort()[0];
   const eventFrom = forReview ? fromDate :
     !earliest || candidates.some(row => !dateKey(row.startDate || row.beginDate)) || earliest < COURSE_HISTORY_MIN_DATE ? COURSE_HISTORY_MIN_DATE : earliest;
+  // The normal two-term shortcut can skip older lessons in the open balance chain.
+  const familyFrom=pilotFamily?ownedPeriods.filter(p=>eventTeacherId(p)===pilot)
+    .map(p=>dateKey(p.startDate||p.beginDate)).filter(day=>day&&day<eventFrom).sort()[0]:'';
   const [rawPeriods, mirrorAttendance, portalAttendance, subjects, teachers, bundle, historyFixedCourses, historyTemporaryCourses,correctionSnapshot,reviewPayments] = await Promise.all([
     Promise.resolve(ownedPeriods),
     // The historical pass can have a pre-migration start or no period link.
@@ -8746,7 +8773,7 @@ async function loadPassHistory(data,session,forReview=false) {
     forReview || pilotFamily ? reviewAttendanceForStudent(studentId) :
       historyAttendanceForPeriods(ownedPeriods, studentId, fromDate),
     portalAttendanceForStudents([studentId]), mirrorRows('subjects'), mirrorRows('teachers'),
-    historyEventsForStudent(studentId, eventFrom, today,forReview),
+    historyEventsForStudent(studentId, familyFrom||eventFrom, today,forReview||pilotFamily),
     mirrorRows('fixedCourses'), studentTemporaryCourses(studentId),
     db.collection('coursePortalAttendanceCorrections').where('studentId', '==', studentId).get(),
     forReview&&ownedPeriods.some(p=>tuitionOutstandingAmount(p)>0)?tuitionPaymentRequestsForStudents([studentId]):null
@@ -8760,8 +8787,9 @@ async function loadPassHistory(data,session,forReview=false) {
   const periods = numberedHistoryPeriods.map(row => {
     const id = sourceId(row);
     const periodAliases = new Set([id, clean(row.sourcePaymentId), id.replace(/^period_/, '')].filter(Boolean));
-    if(forReview)for(const alias of periodAliases)reviewAliases.set(alias,id);
-    const linked = allAttendance.filter(item => periodAliases.has(clean(item.periodId || item.studentPayment || (forReview&&item.sourcePaymentId))));
+    const legacyLinks=forReview||(pilotFamily&&eventTeacherId(row)===pilot);
+    if(legacyLinks)for(const alias of periodAliases)reviewAliases.set(alias,id);
+    const linked = allAttendance.filter(item => periodAliases.has(clean(item.periodId || item.studentPayment || (legacyLinks&&item.sourcePaymentId))));
     const course = courses.find(item => courseSourceIds(item).includes(clean(row.sourceCourseId || row.courseId || row.fixedCourseId))) || courses.find(item => firstArray(item, ['studentPaymentIds', 'tuitionPeriodIds', 'paymentIds']).some(payment => periodAliases.has(clean(payment)))) || {};
     const subjectId = eventSubjectId(row) || eventSubjectId(linked[0] || {}) || eventSubjectId(course);
     const related = historyRelatedRows.filter(item => eventSubjectId(item) === subjectId);
@@ -8787,15 +8815,21 @@ async function loadPassHistory(data,session,forReview=false) {
       }))
     };
   }).filter(row => session.role !== 'teacher' || row.teacherId === session.teacherId);
+  function lessonPeriod(row){
+    const key=clean(row.periodId||row.studentPayment);
+    const alias=reviewAliases.get(key||clean(row.sourcePaymentId));
+    if(forReview)return alias||key;
+    return periods.find(p=>p.id===key||p.id.replace(/^period_/,'')===key)?.id||alias||key;
+  }
   const lessons = allAttendance.flatMap(row => attendanceAllocations(row).map(allocation => ({...row, ...allocation}))).filter(row => eventDate(row) && eventDate(row) <= today).map(row => ({
-    id: sourceId(row), periodId: forReview ? reviewAliases.get(clean(row.periodId||row.studentPayment||row.sourcePaymentId))||clean(row.periodId||row.studentPayment) :
-      (periods.find(period => period.id === clean(row.periodId || row.studentPayment) || period.id.replace(/^period_/, '') === clean(row.periodId || row.studentPayment)) || {}).id || clean(row.periodId || row.studentPayment), date: eventDate(row), startTime: eventStart(row),
+    id: sourceId(row), periodId: lessonPeriod(row), date: eventDate(row), startTime: eventStart(row),
     subjectId: eventSubjectId(row), teacherId: eventTeacherId(row), status: normalizeScheduleStatus(row.status || row.type), late: row.late === true, attendanceRecordedAt: row.late === true ? taipeiTimestamp(row.attendanceRecordedAtText || row.createdAt || row.createdAtText) : '',
     ...(row.soloLesson ? {soloLesson:row.soloLesson} : {}),
     lessonUnits: attendanceLessonUnits(row), durationMinutes: row.durationMinutes || 60,
     deducted: row.deducted !== false && !['leave','cancelled'].includes(normalizeScheduleStatus(row.status || row.type))
   }));
   for (const event of bundle.resourceEvents.filter(row => eventStudentIds(row).includes(studentId))) {
+    if(familyFrom&&event.date<eventFrom&&eventTeacherId(event)!==pilot)continue;
     const status = normalizeScheduleStatus(event.status);
     if (!['leave', 'absent'].includes(status)) continue;
     if (lessons.some(row => row.date === event.date && row.teacherId === event.teacherId && row.subjectId === event.subjectId && (!row.startTime || row.startTime === event.startTime))) continue;
@@ -8835,8 +8869,8 @@ async function loadPassHistory(data,session,forReview=false) {
   }
   // Apply the pilot's family window on both the pass and the expanded fee list.
   // Other teachers' subjects retain their existing visibility.
-  if(pilotFamily)selected=selected.filter(p=>p.teacherId!==pilot).concat(periods.filter(p=>
-    p.teacherId===pilot&&correctionRules.familyVisible(p,today)));
+  if(pilotFamily)selected=selected.filter(p=>p.teacherId!==pilot).concat(
+    correctionRules.familyWindow(periods.filter(p=>p.teacherId===pilot),lessons,today));
   // The teacher can read the state of an existing transfer for their own periods.
   // Never create bills or return bank details, submission fields or checkout actions.
   if (session.role === 'teacher' && data.studentPass === true && selected.some(p => p.outstandingAmount > 0)) {
@@ -8866,7 +8900,7 @@ async function loadPassHistory(data,session,forReview=false) {
       }
     }
   }
-  return { ok: true, minDate: COURSE_HISTORY_MIN_DATE, fromDate, periods: selected, ...(tuitionPayment ? { tuitionPayment } : {}),
+  return { ok: true, minDate: COURSE_HISTORY_MIN_DATE, fromDate, periods: selected, ...(pilotFamily ? {lessonFeedback:true} : {}), ...(tuitionPayment ? { tuitionPayment } : {}),
     ...(forReview ? {otherLessons:lessons.filter(l=>l.teacherId===session.teacherId &&
       !selected.some(p=>p.id===l.periodId)&&l.deducted!==false&&['attended','present','checked_in','normal','absent'].includes(l.status))} : {}),
     subjects: [...new Map(periods.map(row => [row.subjectId, { id: row.subjectId, name: row.subjectName }])).values()],
@@ -8950,6 +8984,11 @@ async function studentPortalContact(data) {
 }
 
 async function studentPortalData(data) {
+  if(data.section==='attendanceFeedback'){
+    const session=await requireSession(data,['student']);
+    if(mobilePreviewContext.current())throw new HttpsError('permission-denied','預覽無法操作上課回報。');
+    return lessonFeedback().run(data,session,await activeStudentBindingsForSession(session));
+  }
   if (data.section === 'overview') return studentPortalOverview(data);
   if (data.section === 'contact') return studentPortalContact(data);
   const session = await requireSession(data, ['student']);
@@ -11034,6 +11073,8 @@ async function applyTeacherAttendance(data, late, managerSession = null) {
     if (normalizeScheduleStatus(existingStatus.event && existingStatus.event.status) === 'attended') {
       throw new HttpsError('already-exists', '這堂課已經完成簽到。');
     }
+    const notifyLesson=await lessonFeedback().prepare(tx,{teacherId:session.teacherId,operationId,date:sourceDate,
+      event,students:attendanceRows.map(r=>r.studentId),attended:true,manager:!!managerSession});
     const writeSolo = event.soloLesson ? await prepareSoloTuition(tx,{
       studentId:attendanceRows[0].studentId, periodId:periodIds[attendanceRows[0].studentId],
       operationId, date:sourceDate, teacherId:session.teacherId, subjectId:event.subjectId,
@@ -11074,6 +11115,7 @@ async function applyTeacherAttendance(data, late, managerSession = null) {
       }
     });
     if (writeSolo) writeSolo();
+    notifyLesson?.();
     correctionRefs.forEach(item => tx.set(item.ref, { status: 'filled', replacementDate: sourceDate,
       replacementOperationId: operationId, replacementAttendanceId: hash([operationId, item.studentId].join('|')),
       filledAt: FieldValue.serverTimestamp() }, { merge: true }));
@@ -11660,7 +11702,10 @@ async function adminSetAttendance(data) {
     const prior = [];
     for (const ref of refs) prior.push(await tx.get(ref));
     const hadAttendance = prior.some(row => row.exists && row.data().status === 'attended') || originalByStudent.some(row => row && normalizeScheduleStatus(row.status) === 'attended');
+    const notifyLesson=await lessonFeedback().prepare(tx,{teacherId,operationId,date:sourceDate,event,
+      students:students.filter((_,index)=>prior[index].exists||originalByStudent[index]),attended:false});
     if (prior.some(s=>s.exists && s.data().soloLesson)) await reverseSoloTuition(tx,prior);
+    notifyLesson?.();
     refs.forEach((ref, index) => { if (!prior[index].exists && !originalByStudent[index]) return; tx.set(ref, {
       id: ref.id, operationId, active: false, status: 'cancelled', source: 'attendance-cancellation-approved',
       teacherId, studentId: students[index], studentIds: students, subjectId: clean(event.subjectId),
@@ -11742,7 +11787,10 @@ async function cancelTeacherAttendanceSameDay(session, resolved, reason) {
     if (normalizeScheduleStatus(currentStatus.event && currentStatus.event.status) !== 'attended') {
       throw new HttpsError('failed-precondition', '這堂課目前不是已簽到狀態，請重新整理。');
     }
+    const notifyLesson=await lessonFeedback().prepare(tx,{teacherId:session.teacherId,operationId,date:sourceDate,event,
+      students:snapshots.slice(5,5+attendanceRefs.length).map(s=>s.data()?.studentId),attended:false});
     if (currentStatus.event?.soloLesson) await reverseSoloTuition(tx,snapshots.slice(5,5+attendanceRefs.length));
+    notifyLesson?.();
     filledSlots.docs.forEach(slot => tx.set(slot.ref, { status: 'pending', replacementDate: '', replacementOperationId: '', replacementAttendanceId: '' }, { merge: true }));
     attendanceRefs.forEach((ref, index) => {
       const prior = snapshots[5 + index].exists ? snapshots[5 + index].data() || {} : {};
@@ -12112,12 +12160,100 @@ async function adminManageTuitionPeriod(data) {
   }));
 }
 
+// Reserve exactly one receipt with the new cash entry, including when a single
+// collection is split between multiple new periods. Never upload in a Firestore
+// retry callback. Only the invocation which committed the new money renders it.
+async function prepareDeskReceipt(tx,data,operationId,rows,profiles) {
+  const paid=rows.filter(item=>item.payments.length);
+  if (!paid.length || data.action || data.edit || data.linkExistingRefund || data.backfill || data.historical ||
+      data.imported || data.source || data.correction || mobilePreviewContext.current()) return null;
+  const {studentId,subjectId}=paid[0].row;
+  const teacherId=eventTeacherId(paid[0].row), method=paid[0].payments[0].method;
+  const paymentDate=currentTaipeiDay();
+  if (!['現金','轉帳','線上轉帳'].includes(method) || !studentId || !subjectId ||
+      rows.some(({row,payments})=>row.studentId!==studentId || row.subjectId!==subjectId ||
+        eventTeacherId(row)!==teacherId || row.status==='cancelled' || row.passPayment ||
+        payments.some(p=>p.date!==paymentDate || p.method!==method || p.type!=='payment' ||
+          /補登|補章|補錄|更正|歷史|舊帳|補印|移轉|匯入/.test(p.note))) ||
+      !await pilotReceiptAllowed({teacherId,studentId},tx)) return null;
+  const targets=(await checkoutBindings(tx,studentId)).filter(d=>checkout.receiptRecipient(d.data(),studentId));
+  if (!targets.length) return null;
+  const records=profiles || await mirrorProfilesByIds('students',[studentId]);
+  const studentName=clean(records.find(s=>sourceId(s)===studentId)?.name || paid[0].row.studentName);
+  if (!studentName) return null;
+  const id='tuition-receipt-desk-'+hash(operationId).slice(0,32);
+  const receiptNo='RCT-'+paymentDate.replace(/-/g,'')+'-'+hash(id).slice(0,6).toUpperCase();
+  const transactionIds=paid.map(item=>item.payments[0].id),periodIds=paid.map(item=>sourceId(item.row));
+  const allocations=paid.map(item=>item.payments[0].amount);
+  const time=FieldValue.serverTimestamp();
+  const receipt={id,receiptNo,active:true,status:'issued',source:'manager-ledger',renderStatus:'pending',pilotReceipt:true,
+    studentId,studentName,teacherId,subjectId,paymentDate,method,amount:allocations.reduce((s,n)=>s+cents(n),0)/100,
+    periodId:periodIds[0],periodIds,transactionId:transactionIds[0],transactionIds,printWidthCm:15,printHeightCm:10,
+    lineDeliveryStatus:'pending',createdAt:time,createdAtText:nowText(),updatedAt:time};
+  tx.create(db.collection(TUITION_RECEIPTS).doc(id),receipt);
+  return {receipt,allocations,targets:targets.map(d=>hash(d.id+'|'+notificationRecipientKey(d.data())))};
+}
+
+async function finishDeskReceipt({pendingReceipt,...result}) {
+  const {receipt,allocations,targets}=pendingReceipt;
+  const {id,receiptNo,studentId,transactionIds,periodIds}=receipt;
+  const ref=db.collection(TUITION_RECEIPTS).doc(id);
+  let image;
+  try {
+    const buffer=await renderTuitionReceiptPng(receipt);
+    image=await saveTuitionReceiptImage(id,buffer);
+    const link={receiptId:id,receiptNo,receiptImageUrl:image.imageUrl};
+    const posted=await db.runTransaction(async tx=>{
+      const current=(await tx.get(ref)).data();
+      if (!current?.active || current.status!=='issued' || current.renderStatus!=='pending') return false;
+      const refs=transactionIds.map(key=>db.collection(TUITION_TRANSACTIONS).doc(key));
+      for (const [i,entry] of refs.entries()) {
+        const row=(await tx.get(entry)).data();
+        if (!row?.active || row.status!=='confirmed' || row.type!=='payment' || row.source!=='manager-ledger' ||
+            row.studentId!==studentId || row.periodId!==periodIds[i] || row.date!==receipt.paymentDate ||
+            row.amount!==allocations[i] || row.method!==receipt.method || row.receiptId || row.updatedAt) {
+          tx.update(ref,{active:false,status:'voided',lineDeliveryStatus:'cancelled',updatedAt:FieldValue.serverTimestamp()});
+          return false;
+        }
+      }
+      const eligible=await pilotReceiptAllowed(receipt,tx);
+      const bindings=eligible?(await checkoutBindings(tx,studentId)).filter(d=>
+        targets.includes(hash(d.id+'|'+notificationRecipientKey(d.data())))):[];
+      const time=FieldValue.serverTimestamp();
+      const count=checkout.enqueue(tx,db,bindings,receipt,'confirmed',PORTAL_BASE,nowText(),time,
+        {id,desk:true,pilot:true,paymentDate:receipt.paymentDate,imageUrl:image.imageUrl,transactionId:transactionIds[0]});
+      for (const entry of refs) tx.update(entry,link);
+      tx.update(ref,{renderStatus:'ready',imageUrl:image.imageUrl,imageStoragePath:image.storagePath,
+        imageContentType:'image/png',imageBytes:buffer.length,renderedAt:time,updatedAt:time,
+        lineDeliveryStatus:count?'queued':'not_bound',lineRecipientCount:count,lineQueuedAt:count?time:null});
+      return {lineRecipientCount:count};
+    });
+    if (!posted) {
+      await storageRouting.deletePath(image.storagePath).catch(()=>null);
+      return result;
+    }
+    if (result.transaction) Object.assign(result.transaction,link);
+    return {...result,...posted,...link};
+  } catch (error) {
+    // The money already committed. A receipt failure must never prompt a second
+    // payment. A lost acknowledgement can also mean delivery was already queued.
+    console.error('[desk tuition receipt]',id,error);
+    await db.runTransaction(async tx=>{
+      const row=(await tx.get(ref)).data();
+      if (row?.active && row.renderStatus==='pending') tx.update(ref,{renderStatus:'failed',
+        lineDeliveryStatus:'failed',renderError:clean(error.message).slice(0,500),updatedAt:FieldValue.serverTimestamp()});
+    }).catch(()=>null);
+    return {...result,receiptId:id,receiptRenderError:'收費已入帳，請確認收據狀態，勿重複收費。'};
+  }
+}
+
 async function adminSaveTuitionPeriods(data) {
   if (data.action === 'delete-period' || data.action === 'correct-transaction') return adminManageTuitionPeriod(data);
   const input = Array.isArray(data.periods) ? data.periods : [];
   const operationId = clean(data.operationId);
   if (!/^[A-Za-z0-9_-]{1,160}$/.test(operationId) || !input.length || input.length > 24) throw new HttpsError('invalid-argument', '期別儲存資料不完整。');
-  const students = new Set((await mirrorRows('students')).map(sourceId));
+  const profiles = await mirrorRows('students');
+  const students = new Set(profiles.map(sourceId));
   const ids = new Set();
   const rows = input.map(raw => {
     const id = clean(raw.id);
@@ -12141,7 +12277,7 @@ async function adminSaveTuitionPeriods(data) {
     return { row, payments };
   });
   const versionRef = scheduleVersionRef();
-  return timeOperationStage('transaction',()=>db.runTransaction(async tx => {
+  const saved = await timeOperationStage('transaction',()=>db.runTransaction(async tx => {
     const refs = rows.map(item => db.collection(TUITION_PERIODS).doc(item.row.id));
     const studentIds = [...new Set(rows.map(item => item.row.studentId))];
     // Start and read the transaction sequentially. Parallel query streams can
@@ -12159,6 +12295,12 @@ async function adminSaveTuitionPeriods(data) {
     // Inactive mirror history is retained for audit, but cannot reserve a new period number.
     const bases = new Map(mirror.docs.filter(doc => doc.data().sourceActive !== false).map(doc => [sourceId(doc.data().source), doc.data().source]));
     const peers = mergePortalTuitionRows([...bases.values()], portalPeers.docs, []);
+    // Both desktop forms assign operation-scoped period/payment ids. A retry,
+    // edit, import, mixed batch or historical correction must not issue a notice.
+    const fresh=data.edit!==true && /^tuition_[a-z0-9]+_[a-z0-9]+$/.test(operationId) &&
+      rows.every(({row,payments},i)=>!existing[i].exists && !bases.has(row.id) &&
+        row.id===operationId+'_period_'+i && (!payments.length || payments[0].id===operationId+'_pay_'+i));
+    const pendingReceipt=fresh && await prepareDeskReceipt(tx,data,operationId,rows,profiles);
     const result = rows.map((item, index) => {
       const prior = existing[index].exists ? existing[index].data() : bases.get(item.row.id);
       if (selectedPlans.get(item.row.planId)?.deleted === true && (data.edit !== true || clean(prior?.planId) !== item.row.planId)) {
@@ -12207,8 +12349,9 @@ async function adminSaveTuitionPeriods(data) {
       return { id: item.row.id, duplicate: false };
     });
     tx.set(versionRef, { version: Number(version.exists && version.data().version || 0) + 1, updatedAt: FieldValue.serverTimestamp(), updatedBy: 'manager-tuition' }, { merge: true });
-    return { ok: true, periods: result };
+    return { ok: true, periods: result, ...(pendingReceipt?{pendingReceipt}:{}) };
   }));
+  return saved.pendingReceipt ? finishDeskReceipt(saved) : saved;
 }
 
 async function adminRecordTuitionTransaction(data) {
@@ -12226,7 +12369,7 @@ async function adminRecordTuitionTransaction(data) {
   const transactionRef = db.collection(TUITION_TRANSACTIONS).doc(incoming.id);
   const lockRef = db.collection('coursePortalTuitionLedgerLocks').doc(periodId);
   const versionRef = scheduleVersionRef();
-  return timeOperationStage('transaction',()=>db.runTransaction(async tx => {
+  const saved = await timeOperationStage('transaction',()=>db.runTransaction(async tx => {
     const [version,lock,mirror,portal,transactions,existing] = await timeOperationStage('ledger_reads',async()=>{
       // Keep transaction reads sequential so a conflict cannot leave streams
       // running outside the transaction retry handler.
@@ -12268,6 +12411,8 @@ async function adminRecordTuitionTransaction(data) {
       lessonPatch = {lessonAdjustments:adjustments.concat(additions),voidedLessonCount:Number(period.voidedLessonCount||0)+slots.length};
     }
     const record = Object.assign({}, incoming, backfill ? Object.assign({},prior,{lessonSlotNos:incoming.lessonSlotNos}) : {}, { periodId, studentId: clean(period.studentId), status: 'confirmed', active: true, source: 'manager-ledger' });
+    const pendingReceipt=!existing.exists && incoming.type==='payment' && /^tx_[a-z0-9]+_[a-z0-9]+$/.test(incoming.id) &&
+      await prepareDeskReceipt(tx,data,incoming.id,[{row:period,payments:[incoming]}]);
     if (lessonPatch) tx.set(periodRef, Object.assign({id:periodId,studentId:clean(period.studentId),active:true,updatedAt:FieldValue.serverTimestamp()},lessonPatch), {merge:true});
     if (backfill && importedPrior) {
       // Preserve the original money entry and absorb existing overlays exactly once.
@@ -12281,8 +12426,9 @@ async function adminRecordTuitionTransaction(data) {
     else tx.create(transactionRef, Object.assign({}, record, { createdAt: FieldValue.serverTimestamp() }));
     tx.set(lockRef, { revision: Number(lock.exists && lock.data().revision || 0) + 1, updatedAt: FieldValue.serverTimestamp() });
     tx.set(versionRef, { version: Number(version.exists && version.data().version || 0) + 1, updatedAt: FieldValue.serverTimestamp(), updatedBy: 'manager-ledger' }, { merge: true });
-    return Object.assign({ ok: true, transaction: record }, lessonPatch || {});
+    return Object.assign({ ok: true, transaction: record }, lessonPatch || {}, pendingReceipt?{pendingReceipt}:{});
   }));
+  return saved.pendingReceipt ? finishDeskReceipt(saved) : saved;
 }
 
 async function adminSaveTeacherSubjects(data) {
@@ -13181,6 +13327,18 @@ async function adminEnsureTuitionReceipt(data) {
   const paymentDate = dateKey(transaction.date || transaction.created || period.startDate) || currentTaipeiDay();
   const method = clean(transaction.method || transaction.payType || transaction.paymentMethod) || '既有繳費';
   const actualTransactionId = clean(transaction.id);
+  // The desktop may request a print before refreshing its local periods.
+  // A split collection already has a single original for the full amount.
+  const linkedId=clean(transaction.receiptId);
+  if (actualTransactionId && linkedId.startsWith('tuition-receipt-') && !linkedId.includes('/')) {
+    const linked=(await db.collection(TUITION_RECEIPTS).doc(linkedId).get()).data();
+    const index=(linked?.transactionIds || [linked?.transactionId]).indexOf(actualTransactionId);
+    if (linked?.pilotReceipt===true && linked.studentId===studentId && linked.active===true &&
+        linked.status==='issued' && index>=0 && (linked.periodIds || [linked.periodId])[index]===periodId &&
+        linked.renderStatus==='ready' && clean(linked.imageUrl)) {
+      return {ok:true,receiptId:linkedId,receiptNo:linked.receiptNo,receiptImageUrl:linked.imageUrl,created:false};
+    }
+  }
   const identity = `${periodId}|${actualTransactionId}|${transactionIndex}|${paymentDate}|${amount}|${method}`;
   const receiptId = `tuition-receipt-history-${hash(identity).slice(0, 24)}`;
   const receiptNo = `RCT-${paymentDate.replace(/-/g, '')}-${hash(identity).slice(0, 6).toUpperCase()}`;
@@ -13308,7 +13466,7 @@ async function adminTuitionPaymentAction(data) {
   const receiptId = `tuition-receipt-${transactionRef.id}`;
   const receiptRef = db.collection(TUITION_RECEIPTS).doc(receiptId);
   const receiptNo = `RCT-${paymentDate.replace(/-/g, '')}-${hash(transactionRef.id).slice(0, 6).toUpperCase()}`;
-  await db.runTransaction(async (tx) => {
+  const pilotTargets=await db.runTransaction(async (tx) => {
     const [requestSnapshot, periodSnapshot, transactionSnapshot] = await Promise.all([
       tx.get(requestRef),
       tx.get(periodRef),
@@ -13319,6 +13477,13 @@ async function adminTuitionPaymentAction(data) {
       throw new HttpsError('failed-precondition', '這筆學費已被其他人處理，請重新整理。');
     }
     if (periodSnapshot.data()?.passPayment) checkoutChanged();
+    if (transactionSnapshot.exists || requestRow.studentId!==previewRow.studentId ||
+        requestRow.teacherId!==previewRow.teacherId || requestRow.studentName!==previewRow.studentName ||
+        requestRow.transferDate!==previewRow.transferDate || requestRow.paymentMethod!==previewRow.paymentMethod ||
+        requestRow.submissionRevision!==previewRow.submissionRevision) checkoutChanged();
+    const recipients=await pilotReceiptAllowed(requestRow,tx)
+      ? (await checkoutBindings(tx,requestRow.studentId)).filter(d=>checkout.receiptRecipient(d.data(),requestRow.studentId))
+        .map(d=>hash(d.id+'|'+notificationRecipientKey(d.data()))) : null;
     if (!targetPeriodId && !periodSnapshot.exists) {
       const peers=await studentPaymentLedger(tx,requestRow.studentId);
       await requireAllDuesForAdvance(tx,requestRow.studentId,peers,[]);
@@ -13391,6 +13556,7 @@ async function adminTuitionPaymentAction(data) {
       receiptNo,
       active: true,
       source: 'course-portal',
+      ...(recipients!==null?{pilotReceipt:true}:{}),
       status: 'issued',
       renderStatus: 'pending',
       studentId: clean(requestRow.studentId),
@@ -13421,6 +13587,7 @@ async function adminTuitionPaymentAction(data) {
       reviewNote: '',
       updatedAt: FieldValue.serverTimestamp()
     }, { merge: true });
+    return recipients;
   });
   const methodText = paymentMethod === 'bank_transfer' ? '轉帳' : '現場繳費';
   const confirmedRow = Object.assign({}, previewRow, {
@@ -13483,7 +13650,16 @@ async function adminTuitionPaymentAction(data) {
     receiptImageUrl ? '收據如附圖，請留存。' : '收據已建立，如需補印請聯絡柚子樂器。',
     '查看數位上課證 '+PORTAL_BASE+'/student-course-portal.html?studentId='+encodeURIComponent(previewRow.studentId)
   ].join('\n');
-  const lineRecipientCount = await queueStudentTuitionNotice(
+  const lineRecipientCount = pilotTargets!==null ? await db.runTransaction(async tx=>{
+    const receipt=(await tx.get(receiptRef)).data();
+    if (!receiptImageUrl || receipt?.status!=='issued' || receipt.renderStatus!=='ready' ||
+        !receipt.active || !await pilotReceiptAllowed(confirmedRow,tx)) return 0;
+    const bindings=(await checkoutBindings(tx,confirmedRow.studentId)).filter(d=>
+      pilotTargets.includes(hash(d.id+'|'+notificationRecipientKey(d.data()))));
+    return checkout.enqueue(tx,db,bindings,{...confirmedRow,studentName:receipt.studentName},'confirmed',
+      PORTAL_BASE,nowText(),FieldValue.serverTimestamp(),
+      {id:receiptId,pilot:true,paymentDate,queueKey:transactionRef.id,imageUrl:receiptImageUrl});
+  }) : await queueStudentTuitionNotice(
     confirmedRow,
     remainingAmount > 0 ? '學費已部分入帳' : '學費已確認入帳',
     body,
@@ -13495,7 +13671,7 @@ async function adminTuitionPaymentAction(data) {
     }
   );
   await receiptRef.set({
-    lineDeliveryStatus: lineRecipientCount > 0 ? 'queued' : 'not_bound',
+    lineDeliveryStatus: lineRecipientCount > 0 ? 'queued' : receiptRenderError ? 'failed' : 'not_bound',
     lineRecipientCount,
     lineQueuedAt: lineRecipientCount > 0 ? FieldValue.serverTimestamp() : null,
     updatedAt: FieldValue.serverTimestamp()
@@ -13689,7 +13865,10 @@ async function adminAttendanceCancellationAction(data) {
     }
     const versionSnapshot = snapshots[1];
     assertScheduleWritable(versionSnapshot);
+    const notifyLesson=await lessonFeedback().prepare(tx,{teacherId:current.teacherId,operationId:current.operationId,
+      date:current.date,event:current,students:current.studentIds||[],attended:false});
     if (snapshots[2].data()?.event?.soloLesson) await reverseSoloTuition(tx,snapshots.slice(6));
+    notifyLesson?.();
     correctionSlots.forEach(slot => tx.set(db.collection('coursePortalAttendanceCorrections').doc(slot.id), { ...slot, createdAt: FieldValue.serverTimestamp() }));
     attendanceRefs.forEach((ref, index) => {
       const studentId = clean((requestRow.studentIds || []).find((candidate) =>
@@ -13797,6 +13976,11 @@ async function adminAttendanceCancellationAction(data) {
   });
   await queueTeacherAttendanceDecision({ ...requestRow, correctionSlots }, true, reviewNote);
   for (const slot of correctionSlots) {
+    if (require('./passReview').liveTeacher(requestRow.teacherId)) {
+      const id=hash([clean(requestRow.operationId),slot.studentId].join('|'));
+      const feedback=(await db.collection(require('./attendanceFeedback').CASES).doc(id).get()).data();
+      if(feedback?.attended===false && feedback.studentId===slot.studentId)continue;
+    }
     const bindings = await db.collection('coursePortalStudentBindings').where('studentId', '==', slot.studentId).where('status', '==', 'active').get();
     const seen = new Set();
     for (const doc of bindings.docs) {

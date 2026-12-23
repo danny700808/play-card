@@ -4,7 +4,8 @@ const { HttpsError } = require('firebase-functions/v2/https');
 const { canonicalStudentId } = require('./courseGroups');
 const { isApprovedActiveBinding, isBlockedBinding } = require('./courseLoginPolicy');
 const LIMIT = 3;
-const DAY = 86400000;
+const { liveTeacher } = require('./passReview');
+const HOUR_MS = 60*60*1000;
 const BINDINGS = 'coursePortalStudentBindings';
 const INVITES = 'coursePortalStudentInvitations';
 const clean = value => String(value ?? '').trim();
@@ -121,6 +122,8 @@ async function rosterBindings({db,FieldValue,Timestamp,session,data,roster,group
   }
   const student = rows.find(r => r.id === studentId);
   if (!student) throw new HttpsError('permission-denied','只能管理自己名單內的學生。');
+  // Only newly issued invitations in the pilot change. Existing links keep their stored deadlines.
+  const inviteHours = liveTeacher(teacherId) ? 48 : 24;
   const ids = members(studentId,groups);
   const readOnly = preview || ids.length !== 1 || !student.subjectIds?.length;
   if (action !== 'detail' && (readOnly || data.confirmed !== true)) {
@@ -132,7 +135,7 @@ async function rosterBindings({db,FieldValue,Timestamp,session,data,roster,group
     const [docs,snap,requests] = await Promise.all([byStudents(db,ids),invites.get(),readOnly||!review?[]:review.pending(teacherId)]);
     const linked = accounts(docs);
     const canInvite=!readOnly && (!passGate || await passGate(teacherId,studentId));
-    return {readOnly,canInvite,limit:LIMIT,count:linked.length,requests:requests.filter(req=>req.studentId===studentId),
+    return {readOnly,canInvite,inviteHours,limit:LIMIT,count:linked.length,requests:requests.filter(req=>req.studentId===studentId),
       accounts:linked.map(accessSummary),
       invites:activeInvites(snap).map(doc => ({key:doc.id,expires:doc.data().expiresAt.toMillis()}))};
   }
@@ -166,10 +169,10 @@ async function rosterBindings({db,FieldValue,Timestamp,session,data,roster,group
       if (action !== 'replace' && pending.length + linked.length >= LIMIT) fail('已有待使用的邀請，請重新產生或取消。');
       if (action === 'replace') revoke(selected);
       const raw = crypto.randomBytes(32).toString('hex');
-      const expires = Date.now()+DAY;
+      const expires = Date.now()+inviteHours*HOUR_MS;
       const ref = db.collection(INVITES).doc(digest(raw));
       tx.create(ref,{studentId,teacherId,status:'pending',createdAt:now,expiresAt:Timestamp.fromMillis(expires)});
-      return {ok:true,raw,expires,key:ref.id};
+      return {ok:true,raw,expires,inviteHours,key:ref.id};
     }
   });
 }

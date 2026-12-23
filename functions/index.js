@@ -1222,7 +1222,8 @@ async function sendLinePush(row) {
     const progress=(await db.collection('notificationQueue').doc(row.queueId).get()).data()||{};
     return require('./announcementImages').send({row:{...row,announcementImageBatchesSent:progress.announcementImageBatchesSent},to,token,text:text.slice(0,4900),checkpoint:count=>markQueue(db.collection('notificationQueue').doc(row.queueId),{announcementImageBatchesSent:count})});
   }
-  const messages = [{ type: 'text', text: (shouldAddTrialNotice(row) ? trialNotificationText(text) : text).slice(0, 4900) }];
+  const lessonCard = row.lessonFeedbackId && require('./attendanceFeedback').lineCard(row);
+  const messages = [lessonCard || { type: 'text', text: (shouldAddTrialNotice(row) ? trialNotificationText(text) : text).slice(0, 4900) }];
   const imageUrl = lineImageUrlFromQueue(row);
   if (imageUrl) {
     messages.push({

@@ -23,6 +23,33 @@ function fallbackEmail(row, error) {
 // Only a teacher invitation explicitly redeemed with both channels opts into
 // simultaneous delivery. Legacy LINE accounts retain their fallback policy.
 async function prepareStudentDelivery(db,row,queueId,stamp) {
+  if (row.source==='course-portal' && row.pilotReceiptBindingId) {
+    const [ref,receipt]=await Promise.all([
+      db.collection('coursePortalStudentBindings').doc(row.pilotReceiptBindingId).get(),
+      db.collection('coursePortalTuitionReceipts').doc(row.tuitionReceiptId).get()
+    ]);
+    const b=ref.data(), r=receipt.data();
+    if(!r?.active || r.status!=='issued' || r.renderStatus!=='ready' || r.studentId!==row.studentId ||
+       !r.imageUrl || r.imageUrl!==row.lineImageUrl || b?.status!=='active' || b.studentId!==row.studentId ||
+       b.approvalStatus && b.approvalStatus!=='approved' ||
+       row.targetLineUserId && row.targetLineUserId!==b.lineUserId ||
+       row.targetEmail && clean(b.email||b.emailNormalized).toLowerCase()!==row.targetEmail.toLowerCase())return null;
+  }
+  // A retry may run after the lesson was corrected or the account unbound.
+  if (row.source==='course-portal' && row.lessonFeedbackId) {
+    const teacher=row.targetRole==='teacher';
+    const [ticketSnap,bindingSnap]=await Promise.all([
+      db.collection('coursePortalLessonFeedback').doc(row.lessonFeedbackId).get(),
+      db.collection(teacher?'coursePortalTeacherBindings':'coursePortalStudentBindings').doc(row.lessonBindingId).get()
+    ]);
+    const ticket=ticketSnap.data(),b=bindingSnap.data();
+    if(!ticket || ticket.version!==row.lessonFeedbackVersion || b?.status!=='active' ||
+       b.approvalStatus && b.approvalStatus!=='approved' ||
+       (teacher ? b.teacherId!==row.teacherId || ticket.teacherId!==row.teacherId :
+        b.studentId!==row.studentId || ticket.studentId!==row.studentId) ||
+       row.targetLineUserId && row.targetLineUserId!==b.lineUserId ||
+       row.targetEmail && clean(b.email||b.emailNormalized).toLowerCase()!==row.targetEmail.toLowerCase())return null;
+  }
   if (row.source !== 'course-portal' || !row.studentId || !row.targetEmail) return row;
   const isCopy = row.channel === 'email' && row.dualBindingId;
   if (!isCopy && (row.channel !== 'line' || !row.targetLineUserId)) return row;

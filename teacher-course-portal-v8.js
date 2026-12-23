@@ -1029,7 +1029,7 @@
     const ready=()=>panel===reviewPanel && data.teacher?.id===teacher && token===account && token!=='readonly-preview' && !data.passReviewReadOnly &&
       data.passReviewEnabled===true && !document.hidden && activeTab==='schedule' &&
       !planner && !teacherUtilityStatusLoading && !trackingOverlayOpen() && !document.querySelector('dialog[open]') &&
-      !teacherOperations.hasPending() && !shown();
+      !teacherOperations.hasPending() && !feedbackTarget && !shown();
     if (activeTab==='schedule' && !ready() && !passLive) return;
     reviewListPending=true;
     try {
@@ -1086,8 +1086,9 @@
     }
     return rosterBindings;
   }
-  global.addEventListener('focus', () => {if(passLive && data.passReviewEnabled)queuePassCheck();});
+  global.addEventListener('focus', () => {feedbackClient?.ui?.refresh();if(passLive && data.passReviewEnabled)queuePassCheck();});
   document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) feedbackClient?.ui?.refresh();
     if (!document.hidden && activeTab === 'students') studentBindings()?.load(true);
     if (!document.hidden && data.passReviewEnabled) queuePassCheck();
   });
@@ -1125,7 +1126,7 @@
       passAssets = Promise.all(files.map(file => new Promise((resolve,reject) => {
         const style = file.endsWith('.css');
         const node = document.createElement(style ? 'link' : 'script');
-        const url = file + '?v=20261223-live1';
+        const url = file + '?v=20261223-family2';
         if (style) { node.rel = 'stylesheet'; node.href = url; }
         else { node.async = false; node.src = url; }
         node.onload = resolve;
@@ -1135,6 +1136,83 @@
     }
     return passAssets;
   }
+  // The common login page returns to the base URL. Keep only the opaque
+  // report id in this tab until the teacher receives a fresh server grant.
+  const feedbackKey='youzi.teacher.feedback.target.v1';
+  const feedbackTarget=(()=>{
+    const id=new URLSearchParams(location.search).get('feedback')||'';
+    const valid=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
+    if(valid(id)){
+      try{sessionStorage.setItem(feedbackKey,JSON.stringify({id,expires:Date.now()+900000}));}catch(_){}
+      return id;
+    }
+    try{
+      const value=JSON.parse(sessionStorage.getItem(feedbackKey));
+      if(value?.expires>Date.now()&&valid(value.id))return value.id;
+    }catch(_){}
+    return '';
+  })();
+  const feedbackHost=document.getElementById('teacherAttendanceFeedback');
+  let feedbackClient=null,feedbackAssets=null;
+  function stopAttendanceFeedback(){
+    feedbackClient?.ui?.destroy();
+    feedbackClient=null;
+    if(feedbackHost){feedbackHost.hidden=true;feedbackHost.replaceChildren();}
+  }
+  function setupAttendanceFeedback(account,teacher){
+    if(!feedbackHost||feedbackClient?.active())return;
+    stopAttendanceFeedback();
+    const scope={active:()=>feedbackClient===scope&&token===account&&data.teacher?.id===teacher&&passLive&&!passReadOnly&&teacherPassToolsEnabled};
+    feedbackClient=scope;
+    if(!feedbackAssets){
+      feedbackAssets=Promise.all(['css','js'].map(ext=>new Promise((resolve,reject)=>{
+        const style=ext==='css',el=document.createElement(style?'link':'script');
+        const url='teacher-attendance-feedback.'+ext+'?v=20261223-family2';
+        if(style){el.rel='stylesheet';el.href=url;}else el.src=url;
+        el.onload=resolve;
+        el.onerror=()=>{el.remove();reject(Error(ext));};
+        document.head.append(el);
+      }))).catch(error=>{feedbackAssets=null;throw error;});
+    }
+    feedbackAssets.then(()=>{
+      if(!scope.active())return;
+      try{sessionStorage.removeItem(feedbackKey);}catch(_){}
+      scope.ui=global.TeacherAttendanceFeedback.mount(feedbackHost,{
+        active:scope.active,visible:()=>activeTab==='schedule'&&!document.hidden,target:feedbackTarget,
+        resize:()=>requestAnimationFrame(updateWeekViewport),
+        locate:row=>locateFeedback(row,scope.active),
+        api:async payload=>{
+          if(!scope.active())throw Error();
+          const result=await invoke('coursePortalTeacherData',{sessionToken:account,attendanceFeedback:true,...payload});
+          if(!scope.active())throw Error();
+          return result;
+        }
+      });
+    }).catch(()=>{
+      if(!scope.active())return;
+      const retry=document.createElement('button');
+      retry.type='button';retry.className='btn';retry.textContent='家長簽到回報載入失敗，點此重試';
+      retry.onclick=()=>{if(scope.active()){stopAttendanceFeedback();setupAttendanceFeedback(account,teacher);}};
+      feedbackHost.hidden=false;
+      feedbackHost.replaceChildren(retry);
+    });
+  }
+  async function locateFeedback(row,active){
+    const busy=()=>!active()||activeTab!=='schedule'||teacherOperations.hasPending()||planner||quickContext;
+    if(busy())throw Error('請先完成目前的課表操作。');
+    const ready=await selectScheduleDay(row.date,true);
+    if(!ready||busy()||weekStart!==row.date)throw Error('課表尚未更新，請重新整理。');
+    const lessons=data.events.filter(e=>e.own&&e.date===row.date&&
+      (!row.startTime||row.startTime===e.startTime)&&(!row.endTime||row.endTime===e.endTime));
+    let matches=lessons.filter(e=>row.eventId&&[e.id,e.sourceId,e.portalChangeId].includes(row.eventId));
+    if(!matches.length&&row.courseId)matches=lessons.filter(e=>[e.fixedCourseId,e.sourceId,e.courseId].includes(row.courseId));
+    const lesson=matches.length===1&&matches[0];
+    const el=lesson&&[...document.querySelectorAll('#weekGrid [data-event]')].find(button=>button.dataset.event===lesson.id);
+    if(!el)throw Error('無法對應到唯一課程，請核對當日課表或聯絡教室。');
+    el.classList.add('tf-highlight');
+    el.scrollIntoView({block:'center',inline:'nearest'});
+    openQuickForLesson(lesson);
+  }
   function updatePassAccess(week) {
     const grant = ++passGrant, account = token, teacher = week?.teacher?.id;
     if (!account || !teacher || week.teacherPassToolsVersion !== 1 || week.passReviewEnabled !== true) {
@@ -1142,6 +1220,7 @@
       if (passPreview) passPreview.hidden = true;
       passReadOnly = true;
       passLive = false;
+      stopAttendanceFeedback();
       global.clearTimeout(reviewTimer);
       clearPassPanel();
       document.getElementById('bindingInbox').hidden = true;
@@ -1152,11 +1231,16 @@
     const live=week.passReviewLive===true && !passReadOnly;
     if (reviewPanel && (reviewAccount !== account || reviewTeacher !== teacher || passLive!==live))clearPassPanel();
     passLive=live;
-    if (teacherPassToolsEnabled) return;
+    if (!live) stopAttendanceFeedback();
+    if (teacherPassToolsEnabled) {
+      if(live) setupAttendanceFeedback(account,teacher);
+      return;
+    }
     loadPassAssets().then(() => {
       if (grant !== passGrant || token !== account || data.teacher?.id !== teacher) return;
       teacherPassToolsEnabled = data.passReviewEnabled = true;
       data.passReviewReadOnly = passReadOnly;
+      if(live) setupAttendanceFeedback(account,teacher);
       if (passPreview) passPreview.hidden = false;
       if (activeTab === 'students') renderRoster();
       queuePassCheck();
@@ -1488,7 +1572,7 @@ let inactivityChecked='';
     document.querySelectorAll('[data-panel]').forEach((node) => node.classList.toggle('hidden', node.dataset.panel !== activeTab));
     const panel = document.querySelector(`[data-panel="${activeTab}"]`);
     if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    if (activeTab === 'schedule') { renderWeek(); requestAnimationFrame(updateWeekViewport); if(data.inactivityEnabled===true)checkInactivity(); }
+    if (activeTab === 'schedule') { renderWeek(); requestAnimationFrame(updateWeekViewport); feedbackClient?.ui?.refresh(); if(data.inactivityEnabled===true)checkInactivity(); }
     if (activeTab === 'students') { renderRoster(); renderIrregularCourses(); }
     if (activeTab === 'payroll') load(true);
     if(data.passReviewEnabled===true)queuePassCheck();
@@ -1909,6 +1993,7 @@ let inactivityChecked='';
     if(quickContext&&quickContext.row&&operationKey(quickContext.row)===job.key)closeQuick();
     renderWeek();toast(result.message||'已儲存。');showDataFreshness('已儲存，正在更新相關課程。');
     teacherOperations.saved([job.row.date]);
+    feedbackClient?.ui?.refresh(true);
     console.info('[teacher operation]',{stage:'save',ms:Date.now()-job.started});
   }
   function failLessonOperation(job,error){
@@ -2466,7 +2551,7 @@ let inactivityChecked='';
   async function navigateTeacherWeek(direction) {
     return selectScheduleDay(addDays(weekStart, direction));
   }
-  async function selectScheduleDay(day) {
+  async function selectScheduleDay(day,force=false) {
     if (teacherOperations.hasPending()) { toast('課程正在儲存，請稍候。'); return; }
     weekStart = day;
     document.getElementById('scheduleDate').value = day;
@@ -2474,12 +2559,13 @@ let inactivityChecked='';
     data.events = [];
     const grid = document.getElementById('weekGrid');
     grid.textContent = dayLabel(day) + ' 讀取中…';
-    const ready = await load(false);
+    const ready = await load(force);
     if (weekStart !== day) return;
     if (!ready) grid.textContent = dayLabel(day) + ' 課表尚未載入';
     weekViewport.scrollLeft = 0;
     weekViewport.scrollTop = top;
     schedulePlannerViewportSearch();
+    return ready;
   }
   weekViewport.addEventListener('touchstart', event => {
     if(changingWeek || !global.matchMedia('(max-width: 760px)').matches || event.touches.length!==1) {weekGesture=null;return;}

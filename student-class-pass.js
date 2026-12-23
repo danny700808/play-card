@@ -67,6 +67,11 @@
     }).join('');
   }
   function periodNumber(p) { return Number(p.systemPeriodNo || p.periodNo) || 1; }
+  function displayOrder(a,b){
+    // The family ledger may span both old and restarted system period numbers.
+    if(a.familyOrder||b.familyOrder)return (a.familyOrder||0)-(b.familyOrder||0);
+    return periodNumber(a)-periodNumber(b)||String(a.startDate||'').localeCompare(String(b.startDate||''));
+  }
   function paymentDay(period) {
     const dates=(period.transactions||[]).filter(tx=>tx.type!=='refund' && tx.date && tx.active!==false &&
       (!tx.status||tx.status==='confirmed')).map(tx=>tx.date).sort();
@@ -76,7 +81,7 @@
     const num = periodNumber(period);
     const due = Number(period.outstandingAmount);
     const paid = due === 0 && Number(period.paidAmount)>0;
-    const date = paid ? paymentDay(period) : '';
+    const date = paid || (period.familyOrder && Number(period.paidAmount)>0) ? paymentDay(period) : '';
     let mark = '';
     if (paid) mark = '<img class="yc-img" alt="已收費" src="student-fee-mark.png">';
     else if (period.passOfficeReview) mark = '<span class="yc-pending">待教室核帳</span>';
@@ -121,8 +126,7 @@
       const id = select.value;
       onSelect(id);
       const own = requests.filter(r=>r.studentId===student.id && r.subjectId===id);
-      const list = periods.filter(p => p.subjectId===id)
-        .sort((a,b) => periodNumber(a)-periodNumber(b) || String(a.startDate||'').localeCompare(String(b.startDate||'')));
+      const list = periods.filter(p => p.subjectId===id).sort(displayOrder);
       const ledger = host.querySelector('.yc-ledger');
       ledger.innerHTML = `<table class="yc-info" aria-label="學生資料">${columns}
         <thead><tr><th scope="col">姓名</th><th scope="col">課程項目</th><th scope="col">備註</th></tr></thead>
@@ -157,6 +161,7 @@
           const all = await onAll();
           if (!details.isConnected || !all) return;
           const lines = all.periods.filter(p=>(!p.studentId || p.studentId===student.id) && p.subjectId===id);
+          if(lines.some(p=>p.familyOrder))lines.sort(displayOrder);
           area.innerHTML = lines.map(p => {
             const due=Number(p.outstandingAmount);
             const paid=Number(p.paidAmount)>0;

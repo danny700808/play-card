@@ -1,0 +1,26 @@
+#teacherAttendanceFeedback {font:15px/1.55 "PingFang TC","Microsoft JhengHei",sans-serif;color:#173d32;overflow-wrap:anywhere;margin:6px 0 10px}
+#teacherAttendanceFeedback[hidden] {display:none}
+#teacherAttendanceFeedback * {box-sizing:border-box}
+#teacherAttendanceFeedback>details {background:#f4f8f4;padding:0 10px;border:1px solid #d4e3d6;border-radius:12px;max-height:min(65dvh,540px);overflow:auto}
+#teacherAttendanceFeedback summary {cursor:pointer;font-weight:700;padding:10px 0;min-height:44px;color:#1c6045}
+#teacherAttendanceFeedback .tf-title span {float:right;color:#744109;background:#ffefd0;font-size:13px;border-radius:18px;padding:2px 10px}
+#teacherAttendanceFeedback :is(.tf-bar,header) {display:flex;align-items:center;justify-content:space-between;gap:8px}
+#teacherAttendanceFeedback .tf-bar {font-size:14px;color:#4d675e}
+#teacherAttendanceFeedback .tf-bar .btn {flex:none;background:transparent;color:#125d42;border:0;min-height:40px;padding:4px 6px}
+#teacherAttendanceFeedback .tf-card {display:grid;gap:8px;background:white;border:1px solid #d7e4db;border-radius:10px;padding:12px;margin:8px 0 10px;scroll-margin-block:10px}
+#teacherAttendanceFeedback .tf-card:focus {outline:2px solid #228560;outline-offset:1px}
+#teacherAttendanceFeedback header strong {font-size:17px}
+#teacherAttendanceFeedback header span {color:#8b4515;font-size:13px;flex:none;font-weight:700}
+#teacherAttendanceFeedback .tf-resolved header span {color:#106746}
+#teacherAttendanceFeedback dl {display:grid;grid-template-columns:max-content 1fr;gap:5px 16px;margin:0;border-block:1px solid #e5ede7;padding:8px 0}
+#teacherAttendanceFeedback dt {color:#4d675e}
+#teacherAttendanceFeedback dd {margin:0;font-weight:700}
+#teacherAttendanceFeedback small {color:#51695e;font-size:13px}
+#teacherAttendanceFeedback p {margin:0;line-height:1.55;text-align:left}
+#teacherAttendanceFeedback .tf-info {color:#156148}
+#teacherAttendanceFeedback .tf-warning {color:#90361d}
+#teacherAttendanceFeedback :is(.tf-actions,.tf-confirm) {display:grid;gap:8px}
+#teacherAttendanceFeedback .tf-confirm {padding-top:6px}
+#teacherAttendanceFeedback .tf-card .btn {font:inherit;font-weight:700;white-space:normal;min-height:44px;line-height:1.4;padding:10px}
+#teacherAttendanceFeedback .tf-card .btn.primary {background:#096449;color:white;border-color:#096449}
+#weekGrid [data-event].tf-highlight {outline:3px solid #bc5e17;outline-offset:-2px}

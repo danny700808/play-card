@@ -1,11 +1,11 @@
 (function (global) {
   'use strict';
-  function inviteMessage(expires,link) {
+  function inviteMessage(expires,link,inviteHours) {
     const title='【柚子樂器｜數位上課證綁定邀請】';
-    const note='請於 '+expires+' 前完成綁定。限用一次，請勿轉傳。';
-    return {title,text:[title,'請開啟連結，選擇 LINE、Email 或兩者一起綁定，並填寫學生全名。',note,link].join('\n')};
+    const note=(inviteHours===48?'連結自建立起 48 小時內有效，':'')+'請於 '+expires+' 前完成綁定。限用一次，請勿轉傳。';
+    return {title,note,text:[title,'請開啟連結，選擇 LINE、Email 或兩者一起綁定，並填寫學生全名。',note,link].join('\n')};
   }
-  global.previewRosterInvite = () => inviteMessage('〔有效期限〕','〔專屬邀請連結〕').text;
+  global.previewRosterInvite = () => inviteMessage('〔有效期限〕','〔專屬邀請連結〕',48).text;
   global.createRosterBindings = function ({invoke,session,week,roster,showQuick,current,escapeHtml:esc,toast,openReview,reviewEnabled}) {
     let request = 0, state, busy = false;
     const status = count => count ? '已綁定' : '未綁定';
@@ -94,12 +94,12 @@
       if (!/^[a-f0-9]{64}$/.test(result.raw)) throw new Error('請重新查看邀請狀態。');
       if(result.key)issued.set(result.key,{account:ctx.account,studentId:ctx.student.id,result});
       const link=new URL('student-binding-invite.html#'+result.raw,document.baseURI).href;
-      const {title,text}=inviteMessage(at(result.expires),link);
+      const {title,note,text}=inviteMessage(at(result.expires),link,result.inviteHours);
       ctx.inviteText=text;
       ctx.expires=result.expires;
       const heading=mode==='replace'?'已換發，原連結已失效':mode==='reopen'?'原連結仍有效，未新增名額':'新增 1 人，原有帳號和連結仍有效';
       sheet(ctx,heading,
-        '<strong>'+esc(title)+'</strong><p>複製連結後，請私訊給'+(mode==='invite'?'要新增的那一位':'原本要邀請的那一位')+'。每條連結限 1 人使用。</p>'+
+        '<strong>'+esc(title)+'</strong><p>複製連結後，請私訊給'+(mode==='invite'?'要新增的那一位':'原本要邀請的那一位')+'。</p><p>'+esc(note)+'</p>'+
         '<input id="bindingLink" aria-label="專屬邀請連結" readonly value="'+esc(link)+'">'+
         btn('copy','複製邀請連結','','primary')+
         '<div class="binding-pair">'+(navigator.share ? btn('share','直接分享') : '')+btn('reload','返回綁定權限')+'</div>');
@@ -141,7 +141,7 @@
       } else {
         if(locked)html+='<p>請先核對課表，再新增或換發邀請。既有綁定仍可查看與解除。</p>' +
           (openReview ? btn('review-pass','核對課表','','primary') : '');
-        else if(free)html+=btn('invite','＋ 新增 1 人，取得邀請連結','','primary');
+        else if(free)html+=(ctx.detail.inviteHours===48?'<p>新連結自建立起 48 小時內有效，限 1 人綁定一次。</p>':'')+btn('invite','＋ 新增 1 人，取得邀請連結','','primary');
         else if(count>=limit)html+='<p>已滿 '+limit+' 人，請先解除要更換的帳號。</p>';
         else html+='<p>剩餘名額已保留給下方連結。要另邀 1 人，請先停用不再使用的連結。</p>';
         if(invites.length){

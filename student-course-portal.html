@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="portal-clean-ui-v1.css?v=20260730-student-phone-v1">
   <link rel="stylesheet" href="student-parent-layout.css?v=20260910-compact-nav-v1">
   <link rel="stylesheet" href="student-navigation.css?v=20261217-messages-1">
+  <link rel="stylesheet" href="student-attendance-feedback.css?v=20261223-family2">
   <link rel="stylesheet" href="student-class-pass.css?v=20261219-solo-2">
   <link rel="stylesheet" href="student-pass-tabs.css?v=20261217-messages-1">
   <link rel="stylesheet" href="student-payment.css?v=20261217-3">
@@ -48,6 +49,7 @@
         <div class="card hidden" id="inactiveStudentView"><h2>目前沒有進行中的課程</h2>
           <p>老師安排新課程後，上課證會自動顯示。</p>
         </div>
+        <section id="studentLessonFeedback" hidden aria-label="上課紀錄核對與回報" aria-live="polite"></section>
         <div id="studentCourseHistory" aria-live="polite"></div>
         <details id="nextLessons" class="pass-records" hidden>
           <summary>接下來的課程</summary>
@@ -178,7 +180,8 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-functions-compat.js"></script>
 <script src="course-lesson-units.js?v=20261009-duration-v1"></script>
-  <script src="student-class-pass.js?v=20261223-live1"></script>
+  <script src="student-attendance-feedback.js?v=20261223-family2"></script>
+  <script src="student-class-pass.js?v=20261223-family2"></script>
   <script src="course-portal-common.js?v=20261009-duration-v1"></script>
   <script src="student-messages.js?v=20261219-stop"></script>
   <script>
@@ -188,6 +191,7 @@
     let data = null;
     let studentId = '';
     let studentLoadVersion = 0;
+    const lessonReports=window.StudentLessonFeedback;
     const mailbox = window.StudentMessages?.student();
     function openMessages() {
       if (!studentId || !document.querySelector('[data-tab=messages].active')) return;
@@ -500,6 +504,16 @@
       if (nextLessons.open && !nextLessons.hidden) refreshUpcoming({background:true});
     }, 60_000);
 
+    let feedbackVersion = -1;
+    function openLessonFeedback(student,version){
+      if(feedbackVersion===version)return;
+      feedbackVersion=version;
+      lessonReports?.start({studentId:student.id,
+        current:()=>student.id===studentId && version===studentLoadVersion,
+        call:input=>P.call('coursePortalStudentData',{...input,sessionToken:token,studentId:student.id,section:'attendanceFeedback'}),
+        refreshCard:()=>{if(!paymentCart)loadPass(student,version,true);}
+      });
+    }
     let passRequest = 0;
     async function loadPass(student,version,refresh=false) {
       const request = ++passRequest;
@@ -510,6 +524,7 @@
       try {
         const payload = await P.call('coursePortalLessonHistory',{...query,includeTuitionPayment:true,studentPass:true});
         if (!current()) return;
+        if(!refresh && payload.lessonFeedback && lessonReports?.target()!==student.id)openLessonFeedback(student,version);
         data.periods = payload.periods || [];
         if (payload.tuitionPayment) data.tuitionPayment = payload.tuitionPayment;
         window.StudentClassPass.render(host,{
@@ -638,6 +653,7 @@
 
     async function load(requested) {
       const version = ++studentLoadVersion;
+      lessonReports?.reset();
       mailbox?.reset();
       pendingStudentId = requested || '';
       closeTuitionPayment();
@@ -665,6 +681,7 @@
         document.getElementById('studentIdentityField').classList.toggle('hidden', data.students.length > 1);
         render(version);
         showBound(true);
+        if(lessonReports?.target()===studentId)openLessonFeedback({id:studentId},version);
         openMessages();
         if (document.querySelector('[data-tab="contact"]').classList.contains('active')) loadContactBook();
       } catch (error) {
@@ -872,7 +889,7 @@
         token = await P.exchangeAccess('student');
         if (token) {
           const params = new URLSearchParams(location.search);
-          await load(params.get('studentId') || '');
+          await load(params.get('studentId') || lessonReports?.target() || '');
           if (!data || !studentId) return;
           if (params.get('action') === 'unbind' && (!params.get('studentId') || params.get('studentId') === studentId)) {
             history.replaceState(null, '', location.pathname + '?tab=reminders&studentId=' + encodeURIComponent(studentId));

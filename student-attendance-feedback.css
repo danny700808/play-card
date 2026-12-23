@@ -1,0 +1,20 @@
+#studentLessonFeedback{color:#183e36;margin:0 0 14px;padding:12px 15px;border:1px solid #bbd9cd;background:#fff;border-radius:15px;line-height:1.55;scroll-margin-top:14px;text-align:left}
+#studentLessonFeedback[hidden]{display:none}
+#studentLessonFeedback button{font:inherit;font-weight:700;color:#0b5947;min-height:45px;border-radius:10px;cursor:pointer;width:100%;margin:5px 0 0;border:1px solid #b5cfc6;background:#fff;padding:9px 5px;line-height:1.5}
+#studentLessonFeedback :is(.sf-head,.sf-back){border:0;min-height:32px;padding:5px;background:none;margin:0}
+#studentLessonFeedback .sf-back{font-size:.92rem;margin-top:9px;text-decoration:underline}
+#studentLessonFeedback .sf-head{font-size:1.05rem;text-align:left}
+#studentLessonFeedback .sf-choices{display:flex;gap:8px;flex-wrap:wrap}
+#studentLessonFeedback .sf-choices button{flex:1 0 110px}
+#studentLessonFeedback [aria-pressed=true]{border:2px solid #067257;background:#e0f6ee;padding:8px 4px}
+#studentLessonFeedback [aria-pressed=true]:before{content:"✓ "}
+#studentLessonFeedback .sf-send{background:#07654e;color:#fff;margin-top:12px;border:none}
+#studentLessonFeedback button:disabled{cursor:default;opacity:.65}
+#studentLessonFeedback .sf-send:disabled{background:#dfe9e6;color:#4e675f;opacity:1}
+#studentLessonFeedback h2{margin:1px 0 6px;padding:0;font-size:1.25rem;color:#133e33}
+#studentLessonFeedback p{font-size:1rem;margin:5px 0 9px}
+#studentLessonFeedback .sf-name{font-size:.95rem;margin:10px 0 1px;color:#486b5f}
+#studentLessonFeedback .sf-badge{display:inline-block;background:#e5f4e8;color:#0f5c3d;padding:3px 10px;border-radius:20px;font-size:.93rem;font-weight:bold}
+#studentLessonFeedback .sf-note{background:#eef7ef;padding:12px 14px;border-radius:11px;margin:12px 0 8px}
+#studentLessonFeedback .sf-note p:last-child{margin-bottom:0}
+#studentLessonFeedback .sf-error{color:#973623}

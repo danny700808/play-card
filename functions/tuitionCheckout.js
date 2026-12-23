@@ -72,6 +72,16 @@ function validateCart(input, choices, fail) {
     prepayUnit,prepaySourceId:prepayCount?plan.prepaySourceId:''};
 }
 
+function receiptMessage(studentName, receiptDate) {
+  const [,month,day]=receiptDate.split('-').map(Number);
+  return ['【柚子樂器｜學費收據】','已收到'+studentName+' '+month+' 月 '+day+' 日繳交的學費。','收據如附圖，請留存。'].join('\n');
+}
+function receiptRecipient(target,studentId) {
+  return target.studentId===studentId && target.status==='active' &&
+    (!target.approvalStatus || target.approvalStatus==='approved') &&
+    !!notificationRecipientKey(target);
+}
+
 function message(row, state, base, stamp, note) {
   const name=(row.studentName||'您')+'您好，';
   const course=(row.subjectName||'課程')+'｜'+description(row);
@@ -86,20 +96,24 @@ function message(row, state, base, stamp, note) {
 
 // Persist the payment decision and all notices together, even on transaction retries.
 function enqueue(tx, db, bindings, row, state, base, stamp, time, receipt={}, note='') {
-  const body=message(row,state,base,stamp,note);
+  const brief=state==='confirmed' && receipt.pilot;
+  const body=brief?receiptMessage(row.studentName,receipt.paymentDate):message(row,state,base,stamp,note);
   const seen=new Set();
-  const title={submitted:'匯款資料已收到',confirmed:'學費已確認入帳',rejected:'請重新回報匯款'}[state];
+  const title=brief?'學費收據':{submitted:'匯款資料已收到',confirmed:'學費已確認入帳',rejected:'請重新回報匯款'}[state];
   function add(id,fields) {
     tx.create(db.collection('notificationQueue').doc(id),{queueId:id,source:'course-portal',status:'待發送',
-      channel:'line',createdAt:time,createdAtText:stamp,studentId:row.studentId,tuitionPaymentRequestId:row.id,...fields});
+      channel:'line',createdAt:time,createdAtText:stamp,studentId:row.studentId,
+      ...(receipt.desk?{tuitionTransactionId:receipt.transactionId}:{tuitionPaymentRequestId:row.id}),...fields});
   }
   for (const doc of bindings) {
     const target=doc.data();
     const key=notificationRecipientKey(target);
+    if (brief && (!receipt.imageUrl || !receiptRecipient(target,row.studentId))) continue;
     if (target.studentId!==row.studentId || target.status!=='active' || !key || seen.has(key)) continue;
     seen.add(key);
-    add('course-tuition-'+row.id+'-'+state+'-'+doc.id,{...recipientFields(target),
-      eventCode:'tuition_transfer_'+state,targetName:row.studentName,title,body,text:body,message:body,lineText:body,
+    add('course-tuition-'+(receipt.queueKey||row.id)+'-'+state+'-'+doc.id,{...recipientFields(target),
+      ...(brief?{pilotReceiptBindingId:doc.id}:{}),
+      eventCode:receipt.desk?'tuition_desk_confirmed':'tuition_transfer_'+state,targetName:row.studentName,title,body,text:body,message:body,lineText:body,
       tuitionReceiptId:receipt.id||'',lineImageUrl:receipt.imageUrl||'',linePreviewImageUrl:receipt.imageUrl||''});
   }
   if (state==='submitted') {
@@ -113,4 +127,4 @@ function enqueue(tx, db, bindings, row, state, base, stamp, time, receipt={}, no
   return seen.size;
 }
 
-module.exports={optionsFor,validateCart,description,matches,pending,enqueue,message};
+module.exports={optionsFor,validateCart,description,matches,pending,enqueue,message,receiptMessage,receiptRecipient};

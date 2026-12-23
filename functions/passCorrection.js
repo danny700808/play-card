@@ -153,11 +153,40 @@ function applyCard(p,lessons,mark){
   const earlier=added.filter(d=>d===UNKNOWN).length-removed.filter(d=>d===UNKNOWN).length;
   if(earlier)p.passEarlierLessons=earlier;
 }
-function familyVisible(period,today){
-  if(period.outstandingAmount>0)return true;
+function familyCutoff(today){
   const [y,m,d]=today.split('-').map(Number);
-  const cutoff=new Date(Date.UTC(y,m-4,Math.min(d,new Date(Date.UTC(y,m-3,0)).getUTCDate()))).toISOString().slice(0,10);
-  return period.transactions.some(t=>t.type!=='refund'&&t.date>=cutoff&&t.date<=today)||
-    (!period.transactions.length&&period.startDate>=cutoff&&period.startDate<=today);
+  return new Date(Date.UTC(y,m-4,Math.min(d,new Date(Date.UTC(y,m-3,0)).getUTCDate()))).toISOString().slice(0,10);
 }
-module.exports={historyKey,report,applyCard,familyVisible,UNKNOWN,PAID,DUE};
+function familyVisible(period,today,cutoff=familyCutoff(today)){
+  if(period.outstandingAmount>0)return true;
+  const payments=period.transactions||[];
+  return payments.some(t=>t.type!=='refund'&&t.active!==false&&(!t.status||t.status==='confirmed')&&t.date>=cutoff&&t.date<=today)||
+    (!payments.length&&period.startDate>=cutoff&&period.startDate<=today);
+}
+// The first outstanding term anchors a continuous run, even across a migration
+// or a settled term. A different course must never inherit that earlier window.
+function familyWindow(periods,lessons,today){
+  const cutoff=familyCutoff(today);
+  const recent=new Set(lessons.filter(l=>l.date>=cutoff&&l.date<=today&&signed(l)).map(l=>l.periodId));
+  const groups=new Map(), visible=[];
+  for(const p of periods){
+    const key=JSON.stringify([p.studentId,p.teacherId,p.subjectId||p.subjectName]);
+    if(!groups.has(key))groups.set(key,[]);
+    groups.get(key).push(p);
+  }
+  for(const terms of groups.values()){
+    // systemPeriodNo may restart at 1 for migrated cards. Use ledger order,
+    // falling back to dates if the old system supplied no period numbers.
+    const numbered=terms.every(p=>Number(p.periodNo)>0);
+    terms.sort((a,b)=>(numbered?Number(a.periodNo)-Number(b.periodNo):0)||
+      String(a.startDate||'').localeCompare(String(b.startDate||''))||number(a)-number(b));
+    let outstanding=false;
+    for(const p of terms){
+      if(p.outstandingAmount>0)outstanding=true;
+      if(outstanding||recent.has(p.id)||familyVisible(p,today,cutoff))
+        visible.push({...p,familyOrder:visible.length+1});
+    }
+  }
+  return visible;
+}
+module.exports={historyKey,report,applyCard,familyVisible,familyWindow,familyCutoff,UNKNOWN,PAID,DUE};

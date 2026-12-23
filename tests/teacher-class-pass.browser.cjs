@@ -39,16 +39,16 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright'), assert=re
     }
     if(q.studentBindings){
       if(live && !q.action)return {data:{limit:3,counts:[{id:'student',pending:false,count:0}]}};
-      if(live && q.action==='detail')return {data:{limit:3,count:0,accounts:[],invites:window.invites||[],
+      if(live && q.action==='detail')return {data:{inviteHours:48,limit:3,count:0,accounts:[],invites:window.invites||[],
         readOnly:false,canInvite:window.reviewState.canInvite,requests:[]}};
       if(live && !window.reviewState.canInvite)throw Error('binding before approval');
       if(!q.action)return {data:{limit:3,counts:[{id:'student',pending:false,count:window.removed?2:3}]}};
       if(q.action==='detail')return {data:{limit:3,count:window.removed?2:3,accounts:['LINE','Email','LINE＋Email'].slice(0,window.removed?2:3).map((method,i)=>({label:method+' · 王＊＊',relation:'家長',code:'BA120'+i,method,key:'id'+i})),invites:window.invites||[],readOnly:false,requests:[]}};
       if(q.action==='remove'){window.removed=q;return {data:{ok:true}};}
       if(q.action==='invite'||q.action==='replace'){
-        const key=q.action==='invite'?'a':'b',expires=Date.now()+86400000;
+        const key=q.action==='invite'?'a':'b',inviteHours=live?48:24,expires=Date.now()+inviteHours*3600000;
         window.invites=[{key,expires}];
-        return {data:{ok:true,key,raw:key.repeat(64),expires}};
+        return {data:{ok:true,key,raw:key.repeat(64),expires,inviteHours}};
       }
       if(q.action==='cancel'){window.cancelled=q;window.invites=[];return {data:{ok:true}};}
       throw Error('unexpected write');
@@ -402,9 +402,11 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright'), assert=re
  await notice.getByText('邀請家長綁定').click();
  await action('invite').waitFor();
  assert.equal(await page.evaluate(()=>window.invites),undefined);
+ assert.match(await page.locator('.binding-sheet').innerText(),/48 小時/);
  await shot('live-binding');
  await act('invite');
  await page.locator('#bindingLink').waitFor();
+ assert.match(await page.locator('.binding-sheet').innerText(),/48 小時.*限用一次/);
  assert.match(await page.locator('#bindingLink').inputValue(),/student-binding-invite/);
  await page.goto(liveURL);
  await reviewButton.click();

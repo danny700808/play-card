@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const {JSDOM}=require('jsdom');
 const source=fs.readFileSync('teacher-roster-bindings.js','utf8');
-function ui(preview=false, requests=[]) {
+function ui(preview=false, requests=[], inviteHours) {
   const dom=new JSDOM('<div id="bindingInbox"></div><div id="rosterList"><article><strong>甲</strong><button data-student-action="s"></button></article></div><div id="modal"></div>',
     {url:'https://example.org/play-card/teacher-course-portal.html',runScripts:'outside-only'});
   const w=dom.window;
@@ -19,10 +19,10 @@ function ui(preview=false, requests=[]) {
     if (!payload.action) return {limit:3,counts:[{id:'s',count,pending:!preview&&requests.length>0}]};
     if (payload.action==='review') return payload.kind==='add'&&payload.decision==='approve'
       ? {ok:true,raw:'c'.repeat(64),expires:Date.now()+10000} : {ok:true};
-    if (payload.action==='detail') return {requests,limit:3,count,accounts:count?[{label:'LINE · 乙',relation:'母親',key:'x'}]:[],invites,readOnly:preview};
+    if (payload.action==='detail') return {requests,inviteHours,limit:3,count,accounts:count?[{label:'LINE · 乙',relation:'母親',key:'x'}]:[],invites,readOnly:preview};
     if (payload.action==='remove') {assert.ok(payload.confirmed);count=0;return {ok:true};}
-    if (payload.action==='invite') return {ok:true,raw:'a'.repeat(64),expires:Date.now()+12345};
-    if (payload.action==='replace') return {ok:true,raw:'b'.repeat(64),expires:Date.now()+12345};
+    if (payload.action==='invite') return {ok:true,raw:'a'.repeat(64),inviteHours,expires:Date.now()+(inviteHours?inviteHours*3600000:12345)};
+    if (payload.action==='replace') return {ok:true,raw:'b'.repeat(64),inviteHours,expires:Date.now()+(inviteHours?inviteHours*3600000:12345)};
     throw Error('Unexpected write');
   };
   const api=w.createRosterBindings({session:()=>preview?'readonly-preview':'test',week:()=> '2026-12-16',
@@ -79,6 +79,21 @@ test('teacher has to confirm removing precisely one account before generating an
   const url=new URL(modal.querySelector('input').value);
   assert.equal(url.pathname,'/play-card/student-binding-invite.html');
   assert.equal(url.search,'');assert.equal(url.hash,'#'+'a'.repeat(64));
+});
+test('only a pilot invitation shows its 48-hour lifetime and shows the same actual deadline in the sheet and message',async()=>{
+  for(const hours of [undefined,24,48]){
+    const {api,click,modal,student,nav}=ui(false,[],hours);
+    const copies=[];
+    nav.clipboard={writeText:async text=>copies.push(text)};
+    await api.open(student);
+    assert.equal(modal.textContent.includes('48 小時'),hours===48);
+    await click('invite');
+    await click('copy');
+    const note=copies[0].split('\n')[2];
+    assert.equal(note.includes('48 小時'),hours===48);
+    assert.match(note,/請於 .+ 前完成綁定。限用一次，請勿轉傳/);
+    assert.ok(modal.textContent.includes(note));
+  }
 });
 test('copy and share never include the name, even on replacement. Teacher keeps the name in the sheet',async()=>{
   const {api,click,modal,calls,student,nav,invites}=ui();
