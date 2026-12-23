@@ -18,7 +18,12 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright'), assert=re
   for(const store of [localStorage,sessionStorage])store.setItem('youzi.coursePortal.authStateMigration.20260805.v1','done');
   localStorage.setItem('youzi.coursePortal.teacher.session.v1','fixture');
   window.passCalls=[];
+  const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei'}).format(new Date());
+  const pilot=new URLSearchParams(location.search).has('pilot');
+  const lesson={id:'fixture',own:true,type:'course',date:today,status:'scheduled',studentIds:['student'],
+    studentNames:['測試生'],startTime:'14:00',endTime:'15:00',subjectName:'鋼琴',teacherId:'t'};
   window.firebase={apps:[{}],app:()=>({functions:region=>({httpsCallable:name=>async q=>{
+    if(name.startsWith('coursePortalClassClosures'))return {data:{closures:[]}};
     if(q.passReview||q.studentBindings||name.startsWith('coursePortalLessonHistory'))window.passCalls.push(name);
     if(name.startsWith('coursePortalLessonHistory')){
       window.lastHistory=q;
@@ -44,18 +49,22 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright'), assert=re
     }
     if(q.passReview){
       const row={studentId:'student',studentName:'測試生',status:'open',canInvite:false,bound:true,version:0,requests:[]};
-      const read={enabled:true,readOnly:true,reminders:false};
+      const read={enabled:true,readOnly:false,reminders:true,today};
       if(q.action==='list')return {data:{...read,rows:[row]}};
       if(q.action==='detail')return {data:{...read,row,history:{lessons:[],periods:[]}}};
       throw Error('unexpected review write');
     }
-    if(name.startsWith('coursePortalTeacherData')) return {data:{teacher:{id:'t',name:'示範老師'},passReviewEnabled:true,passReviewReadOnly:!!window.TeacherPassReview,roster:[{id:'student',name:'測試生',subjectIds:['s']}],lessons:[],events:[],irregularCourses:[{studentIds:['student']}],stoppedCourses:[],subjects:[],rooms:[],weekStart:q.weekStart}};
+    if(name.startsWith('coursePortalTeacherData')) return {data:{teacher:{id:'t',name:'示範老師'},
+      teacherPassToolsVersion:pilot?1:undefined,passReviewEnabled:true,passReviewReadOnly:false,
+      roster:[{id:'student',name:'測試生',subjectIds:['s']}],lessons:[],events:pilot?[lesson]:[],
+      irregularCourses:[{studentIds:['student']}],stoppedCourses:[],subjects:[],rooms:[],weekStart:q.weekStart}};
     return {data:{}};
   }})})};
  });
  await page.goto('https://portal.test/teacher-course-portal.html?tab=students');
  await page.locator('.teacher-roster-row').first().waitFor();
- if(!await page.evaluate(()=>Boolean(window.TeacherPassReview))){
+ {
+   assert.equal(await page.locator('#passMessagePreview:visible').count(),0);
    assert.equal(await page.evaluate(()=>Boolean(window.CourseHistoryView||window.StudentClassPass||window.createRosterBindings)),false);
    for(const width of [320,390,768,1200]){
      await page.setViewportSize({width,height:760});
@@ -72,8 +81,30 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright'), assert=re
    assert.deepEqual(await page.evaluate(()=>window.passCalls),[]);
    assert.deepEqual(errors,[]);
    console.log('Teacher rollout paused: no pass reminder, history or invite with stale enabled data.');
-   return;
  }
+ await page.goto('https://portal.test/teacher-course-portal.html?tab=students&pilot=1');
+ await page.setViewportSize({width:390,height:800});
+ await page.locator('#passMessagePreview:visible').waitFor();
+ await page.locator('[data-pass-review][data-status="open"]').waitFor();
+ await page.locator('#passMessagePreview').click();
+ const example=page.locator('.pr-dialog[open]');
+ assert.match(await example.innerText(),/今日核對課表提醒/);
+ assert.equal(await example.locator('[data-pr-student]').count(),0);
+ assert.equal(await page.evaluate(()=>Object.keys(localStorage).some(k=>k.includes('.passReview.'))),false);
+ if(process.env.SHOTS) await page.screenshot({path:path.join(process.env.SHOTS,'messages.png')});
+ await example.getByText('核對後，老師會看到什麼？').click();
+ await example.getByText('家長綁定邀請範例').click();
+ assert.match(await example.innerText(),/專屬邀請連結/);
+ if(process.env.SHOTS)await example.screenshot({path:path.join(process.env.SHOTS,'message-detail.png')});
+ await example.getByText('關閉預覽').click();
+ await page.locator('[data-tab=schedule]').first().click();
+ await example.locator('[data-pr-student]').waitFor();
+ assert.match(await example.innerText(),/測試生/);
+ assert.doesNotMatch(await example.innerText(),/範例學生/);
+ if(process.env.SHOTS)await page.screenshot({path:path.join(process.env.SHOTS,'daily.png')});
+ await example.getByText('稍後處理').click();
+ assert.equal(await page.evaluate(()=>Object.keys(localStorage).some(k=>k.includes('.passReview.'))),true);
+ await page.locator('[data-tab=students]').first().click();
  const binding=page.locator('[data-student-action]');
  await binding.getByText('3/3',{exact:false}).waitFor();
  const widths=[320,360,375,390,393,400,430,459,460,520,521,620,621,768,1200];
@@ -94,7 +125,8 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright'), assert=re
  }
  await page.setViewportSize({width:360,height:740});
  await page.locator('[data-pass-review]').click();
- await page.locator('.pr-dialog[open] .pr-warn').waitFor();
+ await page.locator('.pr-dialog[open] .pr-warn').first().waitFor();
+ await page.locator('[data-pr="forgot"]').waitFor();
  await page.locator('.pr-dialog [data-pr=close]').first().click();
  await binding.click();
  await page.locator('.binding-row').first().waitFor();

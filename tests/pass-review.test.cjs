@@ -62,6 +62,27 @@ test('manager mobile preview stays read only after release and cannot send or bi
  for(const action of ['submit','finish','forgot'])await assert.rejects(read({...submit,action}),/唯讀/);
  assert.equal(f.tables.get(domain.CASES).size,0);
 });
+test('only the pilot teaching session receives tools and daily prompts while staff remain paused',async()=>{
+ const policy={...domain.campaign,pilotTeacherId:'t1'};
+ const f=setup({policy});
+ assert.equal(domain.teacherAccess(domain.campaign.pilotTeacherId).open,true);
+ for(const id of ['',null,undefined,'someone-else'])assert.equal(domain.teacherAccess(id).open,false);
+ const spoof={action:'list',teacherId:'t1',teacherReminders:true};
+ const wrong={role:'teacher',teacherId:'t2'};
+ assert.equal((await f.api.teacher(spoof,wrong)).enabled,false);
+ await assert.rejects(f.api.teacher({...spoof,action:'finish',studentId:'s2'},wrong),/尚未開放/);
+ const list=await f.teacher({action:'list',teacherId:'t2'});
+ assert.equal(list.reminders,true);assert.equal(list.rows.length,5);
+ assert.equal((await f.manager({action:'list'})).reminders,false);
+ const readOnly=await f.api.teacher(spoof,{role:'teacher',teacherId:'t1'},true);
+ assert.equal(readOnly.reminders,false);assert.equal(readOnly.readOnly,true);
+ await assert.rejects(f.teacher({action:'detail',studentId:'other'}));
+ assert.equal((await f.finish('s2')).row.canInvite,true);
+ f.setDay(policy.end);assert.equal((await f.teacher({action:'list'})).reminders,true);
+ f.setDay('2027-01-19');
+ const after=await f.teacher({action:'list'});
+ assert.equal(after.enabled,true);assert.equal(after.reminders,false);
+});
 test('a future manual release can still leave prompts off',async()=>{
  assert.equal(domain.campaign.teacherReminders,false);
  const f=setup();

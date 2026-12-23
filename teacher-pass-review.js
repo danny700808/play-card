@@ -10,6 +10,14 @@
   const button = (action, text, style = '') =>
     '<button type="button" class="pr-btn ' + style + '" data-pr="' + action + '">' + esc(text) + '</button>';
   const asStudent = row => ({id: row.studentId || row.id, name: row.studentName || row.name});
+  const reminderTitle = '今日核對課表提醒';
+  const reminderIntro = '請對照學生帶來的實體上課證。核對完成後，就可以邀請家長綁定。';
+  const feedback = {
+    forgot:'下次上課請提醒學生攜帶上課證。',
+    done:'現在可以產生專屬連結，私訊邀請家長。',
+    bound:'已完成綁定，之後不再提醒。',
+    pending:'核對已記錄。教室核准全部補登後，會自動完成核對。'
+  };
   const currentDay = () => new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Taipei'}).format(new Date());
   const displayDate = date => String(date || '').replaceAll('-','/');
   function lessonText(lesson) {
@@ -221,25 +229,47 @@
       const index = pool.findIndex(r => r.studentId===id);
       return pool.slice(index+1).concat(pool.slice(0,index)).find(r => r.studentId!==id && task(r,day)==='review');
     }
-    function showQueue() {
-      const visible = queue.map(item => ({...item, ...rows.get(item.studentId)}))
-        .filter(row => task(row, day || today()));
+    function queueGroups(visible,sample=false) {
       const groups = [['review','待核對'], ['invite','待綁定']];
-      const html = groups.map(([kind,title]) => {
+      return groups.map(([kind,title]) => {
         const selected = visible.filter(row => task(row, day || today()) === kind);
         if (!selected.length) return '';
         const entries = selected.map(row => {
           const desc = kind === 'invite' ? '邀請家長' : label(row);
-          return '<button type="button" class="pr-student" data-pr-student="' + esc(row.studentId) + '">' +
+          const start = sample ? '<div class="pr-student">' :
+            '<button type="button" class="pr-student" data-pr-student="' + esc(row.studentId) + '">';
+          return start +
             '<span><b>' + esc(row.studentName) + '</b><small>' + esc([row.startTime,row.subjectName].filter(Boolean).join(' · ')) +
-            '</small></span><span>' + esc(desc) + ' ›</span></button>';
+            '</small></span><span>' + esc(desc) + (sample ? '</span></div>' : ' ›</span></button>');
         });
         return '<section class="pr-group pr-' + kind + '"><h3>' + title + ' <span>' + selected.length +
           '</span></h3>' + entries.join('') + '</section>';
       }).join('');
+    }
+    // An independent example, even on a day with no classes. It neither reads
+    // a student nor consumes the daily reminder or creates an invitation.
+    function previewMessages() {
+      if (busy || modal.open) return;
+      const sample = [
+        {studentName:'範例學生甲',startTime:'16:00',subjectName:'鋼琴',status:'open'},
+        {studentName:'範例學生乙',startTime:'17:00',subjectName:'吉他',status:'done',canInvite:true}
+      ];
+      const responses = [['未帶證','forgot'],['等待教室審核','pending'],['核對完成','done'],['已綁定','bound']]
+        .map(([title,key])=>'<dt>'+title+'</dt><dd>'+esc(feedback[key])+'</dd>').join('');
+      show(reminderTitle, '預覽 · 以下為範例，不會送出訊息',
+        '<p>'+reminderIntro+'</p>'+queueGroups(sample,true)+
+        '<details class="pr-example"><summary>核對後，老師會看到什麼？</summary><dl>'+responses+'</dl></details>'+
+        '<details class="pr-example"><summary>家長綁定邀請範例</summary><p>'+esc(global.previewRosterInvite())+'</p></details>'+
+        button('close','關閉預覽','pr-primary')+
+        '<small class="pr-foot">有當日課程待核對或待綁定時，課表每天提醒一次。</small>',true);
+    }
+    function showQueue() {
+      const visible = queue.map(item => ({...item, ...rows.get(item.studentId)}))
+        .filter(row => task(row, day || today()));
+      const html = queueGroups(visible);
       if (!html) { close(); return false; }
-      show('今日核對課表提醒', (day || today()).replaceAll('-','/') + '　今日課表',
-        '<p>請對照學生帶來的實體上課證。核對完成後，就可以邀請家長綁定。</p>' +
+      show(reminderTitle, (day || today()).replaceAll('-','/') + '　今日課表',
+        '<p>'+reminderIntro+'</p>' +
         html + button('close','稍後處理','pr-link') + '<small class="pr-foot">今天不再彈出，可從「我的學生」繼續。</small>', true);
       modal.querySelectorAll('[data-pr-student]').forEach(btn => {
         btn.onclick = () => {
@@ -459,9 +489,8 @@
           render(response.row.checked ? '已補件，等待教室審核。' : '已送出補登申請。請繼續核對其他期別並確認。');
         } else {
           const done = response.row.status === 'done', forgot = fields.action === 'forgot';
-          const text = forgot ? '下次上課請提醒學生攜帶上課證。' : done ?
-            (response.row.bound ? '已完成綁定，之後不再提醒。' : '現在可以產生專屬連結，私訊邀請家長。') :
-            '核對已記錄。教室核准全部補登後，會自動完成核對。';
+          const text = forgot ? feedback.forgot : done ?
+            (response.row.bound ? feedback.bound : feedback.done) : feedback.pending;
           const next = nextRow(row.studentId);
           if(next&&!locked()) warm(next.studentId);
           show(forgot ? '已記錄未帶證' : done ? '核對完成' : '等待教室審核', row.studentName,
@@ -493,7 +522,7 @@
       if (action === 'reload') open(context.student, Boolean(queue));
       if (action === 'forgot') write({action:'forgot'});
     });
-    return {paint, refresh, open, remind, close};
+    return {paint, refresh, open, remind, previewMessages, close};
   }
   global.TeacherPassReview = Object.freeze({create, scheduled, task});
 })(window);

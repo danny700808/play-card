@@ -302,15 +302,13 @@
     teacherLoginHeader.classList.toggle('hidden', active);
   }
 
-  function mergeData(next) {
+  function mergeData(next, freshWeek = false) {
     data = Object.assign({}, data, next || {});
-    if (!teacherPassToolsEnabled) {
-      data.passReviewEnabled = false;
-      data.passReviewReadOnly = true;
-    } else if (next?.week && Array.isArray(next.roster)) {
-      data.passReviewEnabled = next.passReviewEnabled === true;
-      data.passReviewReadOnly = next.passReviewReadOnly === true;
-    }
+    // Only a live, scoped week response can grant access. A saved week or a
+    // partial payroll response does not carry authority, even for the same ID.
+    if (freshWeek) updatePassAccess(next);
+    data.passReviewEnabled = teacherPassToolsEnabled;
+    data.passReviewReadOnly = !teacherPassToolsEnabled || passReadOnly;
     ['rooms','subjects','events','roster','payroll','adjustments'].forEach((key) => {
       if (!Array.isArray(data[key])) data[key] = [];
     });
@@ -1030,8 +1028,52 @@
     return '<strong title="'+escapeHtml(name)+'">'+lines+note+'</strong>';
   }
 
-  // Keep the teacher rollout closed even with a pre-pause week in storage.
-  const teacherPassToolsEnabled = false;
+  let teacherPassToolsEnabled = false, passReadOnly = true, passAssets, passGrant = 0;
+  const passPreview = document.getElementById('passMessagePreview');
+  passPreview?.addEventListener('click', () => passReview()?.previewMessages());
+
+  function loadPassAssets() {
+    if (!passAssets) {
+      const files = ['student-class-pass.css','course-history-view.css','teacher-pass-review.css',
+        'student-class-pass.js','course-history-view.js','teacher-roster-bindings.js','teacher-pass-review.js'];
+      passAssets = Promise.all(files.map(file => new Promise((resolve,reject) => {
+        const style = file.endsWith('.css');
+        const node = document.createElement(style ? 'link' : 'script');
+        const url = file + '?v=20261223-pilot1';
+        if (style) { node.rel = 'stylesheet'; node.href = url; }
+        else { node.async = false; node.src = url; }
+        node.onload = resolve;
+        node.onerror = () => { node.remove(); reject(Error(file)); };
+        document.head.append(node);
+      }))).catch(error => { passAssets = null; throw error; });
+    }
+    return passAssets;
+  }
+  function updatePassAccess(week) {
+    const grant = ++passGrant, account = token, teacher = week?.teacher?.id;
+    if (!account || !teacher || week.teacherPassToolsVersion !== 1 || week.passReviewEnabled !== true) {
+      teacherPassToolsEnabled = false;
+      if (passPreview) passPreview.hidden = true;
+      passReadOnly = true;
+      global.clearTimeout(reviewTimer);
+      reviewPanel?.close();
+      document.getElementById('bindingInbox').hidden = true;
+      if (!document.getElementById('teacherHistoryPanel').hidden) closeHistory();
+      return;
+    }
+    passReadOnly = week.passReviewReadOnly !== false || account === 'readonly-preview';
+    if (teacherPassToolsEnabled) return;
+    loadPassAssets().then(() => {
+      if (grant !== passGrant || token !== account || data.teacher?.id !== teacher) return;
+      teacherPassToolsEnabled = data.passReviewEnabled = true;
+      data.passReviewReadOnly = passReadOnly;
+      if (passPreview) passPreview.hidden = false;
+      if (activeTab === 'students') renderRoster();
+      queuePassCheck();
+    }).catch(() => {
+      if (grant === passGrant && token === account) toast('上課證功能載入失敗，請重新整理。','error');
+    });
+  }
 
   function renderRoster() {
     const query = clean(rosterQuery).toLocaleLowerCase('zh-Hant');
@@ -1300,7 +1342,7 @@ let inactivityChecked='';
       showDataFreshness('正在更新課表，目前顯示上次讀取的資料。');
       requestTeacherWeek(requestedWeek).then((fresh) => {
         if (requestVersion !== dataRequestVersion || operationVersion !== teacherOperations.version() || teacherOperations.hasPending() || cacheRevision !== viewCache.revision() || account !== token) return;
-        mergeData(fresh);
+        mergeData(fresh, true);
         writeCache(weekStart, payrollMonth, data);
         renderAll();
         showDataFreshness('');
@@ -1316,7 +1358,7 @@ let inactivityChecked='';
     showDataFreshness('正在讀取課表…');
     const result = await requestTeacherWeek(requestedWeek);
     if (requestVersion !== dataRequestVersion || operationVersion !== teacherOperations.version() || teacherOperations.hasPending() || cacheRevision !== viewCache.revision() || account !== token) return;
-    mergeData(result);
+    mergeData(result, true);
     writeCache(weekStart, payrollMonth, data);
     renderAll();
     showDataFreshness('');

@@ -65,8 +65,22 @@ test('teacher homepage opts into scoped profiles and returns only own lessons',a
  c.loadPassHistory=async (data,s)=>s.role;
  assert.equal(await c.courseLessonHistory({studentId:'s2',studentPass:true}),'teacher');
  c.db=db;c.requireSession=async()=>({role:'teacher',teacherId:'t'});
- // Check the deployed configuration, including both preview and stale real clients.
+ // Only the server-authenticated pilot sees the new version marker.
  c.require=loadModule;
+ const pilot=review.campaign.pilotTeacherId;
+ bundle.maps.teachers[pilot]={name:'Pilot'};
+ c.requireSession=async()=>({role:'teacher',teacherId:pilot});
+ const live=await c.teacherPortalData({teacherId:'t',weekStart:'2026-12-19',scheduleDays:1});
+ assert.equal(live.passReviewEnabled,true);assert.equal(live.passReviewReadOnly,false);
+ assert.equal(live.teacherPassToolsVersion,1);
+ assert.equal(await c.courseLessonHistory({studentId:'s',studentPass:true}),'teacher');
+ c.requireSession=async()=>({role:'teacher',teacherId:'t'});
+ const denied=await c.teacherPortalData({teacherId:pilot,weekStart:'2026-12-19',scheduleDays:1});
+ assert.equal(denied.teacherPassToolsVersion,undefined);
+ assert.equal(denied.passReviewEnabled,false);
+ await assert.rejects(c.teacherPortalData({teacherId:pilot,studentBindings:true,action:'invite'}),/尚未開放/);
+ await assert.rejects(c.teacherPortalData({teacherId:pilot,passReview:true,action:'detail'}),/尚未開放/);
+ await assert.rejects(c.courseLessonHistory({teacherId:pilot,studentId:'s'}),/尚未開放/);
  c.passReviewService=()=>assert.fail('paused requests must not load the review service');
  for (const preview of [null,{role:'teacher'}]) {
    c.mobilePreviewContext.current=()=>preview;

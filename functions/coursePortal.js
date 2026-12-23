@@ -5628,12 +5628,12 @@ async function teacherInactivityReview(data,session) {
 }
 
 
-function passReviewActive(){
-  const {campaign}=require('./passReview');
-  return !campaign.teacherPaused && campaign.enabled && currentTaipeiDay()>=campaign.start;
+function passReviewActive(teacherId){
+  const {campaign,teacherAccess}=require('./passReview');
+  return teacherAccess(teacherId,campaign).open && campaign.enabled && currentTaipeiDay()>=campaign.start;
 }
 async function passInviteAllowed(teacherId,studentId,tx) {
-  if(!passReviewActive())return false;
+  if(!passReviewActive(teacherId))return false;
   const passReviewModule=require('./passReview');
   const ref=db.collection(passReviewModule.CASES).doc(passReviewModule.keyOf(hash,teacherId,studentId));
   const snap=await (tx?tx.get(ref):ref.get());
@@ -5666,7 +5666,7 @@ async function teacherPortalData(data) {
   const session = await requireSession(data, ['teacher']);
   if (data.passReview === true) {
     // Old pages can use a cached week. Answer their background check silently.
-    if (!passReviewActive()) {
+    if (!passReviewActive(session.teacherId)) {
       if (data.action === 'list') return {enabled:false,readOnly:false,reminders:false,rows:[]};
       throw new HttpsError('failed-precondition','此功能尚未開放。');
     }
@@ -5676,7 +5676,7 @@ async function teacherPortalData(data) {
   }
   if (data.inactivity === true) return teacherInactivityReview(data,session);
   if (data.studentBindings === true) {
-    if (!passReviewActive()) {
+    if (!passReviewActive(session.teacherId)) {
       if (!data.action || data.action === 'list') return {readOnly:true,counts:[]};
       throw new HttpsError('failed-precondition','此功能尚未開放。');
     }
@@ -5798,7 +5798,9 @@ async function teacherPortalData(data) {
     ...followupState
   };
   if (require('./teacherInactivity').policy.prompts && !mobilePreviewContext.current()) result.inactivityEnabled=true;
-  result.passReviewEnabled=passReviewActive();
+  result.passReviewEnabled=passReviewActive(session.teacherId);
+  // Old cached schedules predate the limited release and must not unlock the roster.
+  if (result.passReviewEnabled) result.teacherPassToolsVersion=1;
   result.passReviewReadOnly=!result.passReviewEnabled || Boolean(mobilePreviewContext.current());
   if (includePayroll) {
     const approvedCancellations = cancellationRows.filter((row) => clean(row.status) === 'approved');
@@ -8681,7 +8683,7 @@ function tuitionHistoryPaymentDate(item) {
 
 async function courseLessonHistory(data) {
   const session = await requireSession(data, ['teacher', 'student']);
-  if (session.role === 'teacher' && !passReviewActive()) {
+  if (session.role === 'teacher' && !passReviewActive(session.teacherId)) {
     throw new HttpsError('failed-precondition','此功能尚未開放。');
   }
   return loadPassHistory(data,session);

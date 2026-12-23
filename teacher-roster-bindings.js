@@ -1,5 +1,11 @@
 (function (global) {
   'use strict';
+  function inviteMessage(expires,link) {
+    const title='【柚子樂器｜數位上課證綁定邀請】';
+    const note='請於 '+expires+' 前完成綁定。限用一次，請勿轉傳。';
+    return {title,text:[title,'請開啟連結，選擇 LINE、Email 或兩者一起綁定，並填寫學生全名。',note,link].join('\n')};
+  }
+  global.previewRosterInvite = () => inviteMessage('〔有效期限〕','〔專屬邀請連結〕').text;
   global.createRosterBindings = function ({invoke,session,week,roster,showQuick,current,escapeHtml:esc,toast,openReview,reviewEnabled}) {
     let request = 0, state, busy = false;
     const status = count => count ? '已綁定' : '未綁定';
@@ -87,10 +93,9 @@
     function showInvite(ctx,result,mode='invite') {
       if (!/^[a-f0-9]{64}$/.test(result.raw)) throw new Error('請重新查看邀請狀態。');
       if(result.key)issued.set(result.key,{account:ctx.account,studentId:ctx.student.id,result});
-      const title='【柚子樂器｜數位上課證綁定邀請】';
-      const note='請於 '+at(result.expires)+' 前完成綁定。限用一次，請勿轉傳。';
       const link=new URL('student-binding-invite.html#'+result.raw,document.baseURI).href;
-      ctx.inviteText=[title,'請開啟連結，選擇 LINE、Email 或兩者一起綁定，並填寫學生全名。',note,link].join('\n');
+      const {title,text}=inviteMessage(at(result.expires),link);
+      ctx.inviteText=text;
       ctx.expires=result.expires;
       const heading=mode==='replace'?'已換發，原連結已失效':mode==='reopen'?'原連結仍有效，未新增名額':'新增 1 人，原有帳號和連結仍有效';
       sheet(ctx,heading,

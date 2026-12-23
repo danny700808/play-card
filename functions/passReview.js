@@ -2,8 +2,14 @@
 
 // Activation is server-only. The end date limits the daily prompt, not access
 // to unresolved requests, completed reviews or the invitation guard.
-// Teacher controls and prompts stay closed until staff have been notified and the owner explicitly releases them.
-const campaign = Object.freeze({enabled:true,teacherPaused:true,teacherReminders:false,start:'2026-12-19',end:'2027-01-18'});
+// The general rollout remains paused. Only the verified teaching identity can pilot it.
+const campaign = Object.freeze({enabled:true,teacherPaused:true,teacherReminders:false,
+  pilotTeacherId:'66763c83171bae00b12677b1',start:'2026-12-19',end:'2027-01-18'});
+function teacherAccess(teacherId,policy=campaign) {
+  const pilot=policy.teacherPaused===true && !!teacherId && teacherId===policy.pilotTeacherId;
+  return {open:pilot || !policy.teacherPaused,
+    reminders:pilot || (!policy.teacherPaused && policy.teacherReminders===true)};
+}
 const CASES='coursePortalPassReviews';
 const PHOTOS='coursePortalPassReviewPhotos';
 const LOG='coursePortalPassReviewEvents';
@@ -55,10 +61,10 @@ function createPassReview({db,hash,today,nowText,roster,bindings,history,prepare
   const conflict=()=>fail('資料已更新，請重新開啟再確認。','aborted');
   const denied=()=>fail('請由負責此學生的授課老師操作。','permission-denied');
   function active(){return policy.enabled && today()>=policy.start;}
-  function header(){
+  function header(teacherId){
     const enabled=active();
     return {enabled,today:today(),start:policy.start,end:policy.end,
-      reminders:policy.teacherReminders===true && !policy.teacherPaused && enabled && today()<=policy.end};
+      reminders:teacherAccess(teacherId,policy).reminders && enabled && today()<=policy.end};
   }
   function view(person,state={},bound=false) {
     const status=statusOf(state);
@@ -75,7 +81,7 @@ function createPassReview({db,hash,today,nowText,roster,bindings,history,prepare
     // A student can leave a teacher's roster while a manager is reviewing a stamp.
     if(!teacherId)for(const [id,s] of map)if(!live.has(id)&&s.requests?.length)live.set(id,s.person);
     const bound=await bindings([...new Set([...live.values()].map(p=>p.studentId))]);
-    return {...header(),rows:[...live].map(([id,p])=>{
+    return {...header(teacherId),rows:[...live].map(([id,p])=>{
       const row=view(p,map.get(id),bound.has(p.studentId));
       // The fast teacher roster needs statuses only. Fetch amounts, dates and
       // review messages only on opening the selected student's class pass.
@@ -105,7 +111,7 @@ function createPassReview({db,hash,today,nowText,roster,bindings,history,prepare
   async function teacher(data,session,preview=false){
     if(session?.role!=='teacher'||!clean(session.teacherId))denied();
     const teacherId=session.teacherId,action=clean(data.action);
-    if(policy.teacherPaused){
+    if(!teacherAccess(teacherId,policy).open){
       if(action==='list')return {enabled:false,readOnly:false,reminders:false,rows:[]};
       fail('此功能尚未開放。','failed-precondition');
     }
@@ -134,7 +140,7 @@ function createPassReview({db,hash,today,nowText,roster,bindings,history,prepare
     if(!person)denied();
     const payload=['detail','submit','finish'].includes(action)?scopeHistory(raw,person,snapshot.data(),range):null;
     if(action==='detail'){
-      const result={...header(),row:view(person,snapshot.data(),bound.has(studentId)),history:payload};
+      const result={...header(teacherId),row:view(person,snapshot.data(),bound.has(studentId)),history:payload};
       return preview?asPreview(result):result;
     }
     if(!['submit','finish','forgot'].includes(action))fail('請重新選擇操作。');
@@ -201,7 +207,7 @@ function createPassReview({db,hash,today,nowText,roster,bindings,history,prepare
       }
       return save(tx,ref,state,teacherId,action,request);
     });
-    return {...header(),row:view(person,updated,bound.has(studentId))};
+    return {...header(teacherId),row:view(person,updated,bound.has(studentId))};
   }
   // Called only after the portal's manager-authentication check.
   async function manager(data,managerId) {
@@ -240,4 +246,4 @@ function createPassReview({db,hash,today,nowText,roster,bindings,history,prepare
   }
   return {teacher,manager,active};
 }
-module.exports={campaign,CASES,keyOf,statusOf,createPassReview,reviewWindow,scopeHistory};
+module.exports={campaign,teacherAccess,CASES,keyOf,statusOf,createPassReview,reviewWindow,scopeHistory};

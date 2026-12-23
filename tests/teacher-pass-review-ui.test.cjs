@@ -42,6 +42,24 @@ function fixture(init = row, periods = [period]) {
   return {win,state,review,find,click,check};
 }
 
+test('message examples use the invitation template with no student reads, writes, or reminder acknowledgement', () => {
+  const {win,review,state,find}=fixture();
+  win.eval(fs.readFileSync('teacher-roster-bindings.js','utf8'));
+  review.previewMessages();
+  const body=find('.pr-dialog[open]').textContent;
+  for(const expected of ['今日核對課表提醒','待核對','待綁定','未帶證','已完成綁定','等待教室審核','專屬邀請連結','學生全名'])
+    assert.ok(body.includes(expected),expected);
+  assert.doesNotMatch(body,/https?:|王同學/);
+  assert.equal(find('[data-pr-student]'),null);
+  assert.equal(win.localStorage.length,0);
+  assert.deepEqual(state.calls,[]);
+  assert.deepEqual(state.bound,[]);
+  review.close();
+  assert.equal(review.remind([row]),true);
+  assert.match(find('[data-pr-student]').textContent,/王同學/);
+  review.close();
+  win.close();
+});
 test('daily list follows actual class day and status; one row per student in chronological order', () => {
   const {win} = fixture();
   const {scheduled, task} = win.TeacherPassReview;

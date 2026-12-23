@@ -1,4 +1,16 @@
 /* One row in both entry points: student, review, binding, course actions. */
+#passMessagePreview:not([hidden]) {
+  margin-inline-start:auto; min-height:40px; padding:6px 10px; border-radius:10px;
+  background:#edf7f1; color:#185840; border:1px solid #c0ddce; font:inherit; font-size:14px; font-weight:700;
+  cursor:pointer;
+}
+[data-panel="students"]:has(#teacherHistoryPanel:not([hidden])) #passMessagePreview {display:none}
+.pr-dialog div.pr-student {cursor:default}
+.pr-dialog details.pr-example {border-top:1px solid var(--pr-line);padding:0;margin:0}
+.pr-dialog .pr-example summary {cursor:pointer;padding:12px 0 0;color:var(--pr-green);font-weight:700}
+.pr-dialog .pr-example p, .pr-dialog .pr-example dl {margin:10px 0 0}
+.pr-dialog .pr-example dt {margin-top:8px;color:var(--pr-green);font-weight:700}
+.pr-dialog .pr-example dd {margin:0}
 #rosterList .teacher-roster-row:has(.pr-roster) {
   grid-template-columns:minmax(0,9rem) max-content max-content minmax(max-content,1fr);
 }
