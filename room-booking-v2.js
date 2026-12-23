@@ -21,7 +21,6 @@
   let myBookings = [];
   let bookingsView = 'upcoming', bookingsCursor = '', bookingsRequestId = 0;
   let pianoType = 'any';
-  let allowGuzhengMove = false;
   let drumType = '';
   let pendingStart = '';
   let boardRequestId = 0;
@@ -48,11 +47,12 @@
     general_room: 100,
     studio_recording: 300
   });
+  const guzhengLocation = '古箏固定放在 KAWAI 直立鋼琴教室';
   const immediateRentalUseOptions = Object.freeze([
     { id: 'piano', name: '彈鋼琴', icon: '🎹', description: '可選擇是否排除電鋼琴' },
     { id: 'drums', name: '練鼓', icon: '🥁', description: '可指定傳統鼓或電子鼓，也可不指定' },
     { id: 'band', name: '團練', icon: '🎸', description: '' },
-    { id: 'guzheng', name: '古箏', icon: '🪕', description: '預設展演空間；可自行搬運時才加入 KAWAI 教室' },
+    { id: 'guzheng', name: '古箏', icon: '🪕', description: guzhengLocation },
     { id: 'recording', name: '錄音室', icon: '🎙️', description: '錄音用途每小時 NT$300；其他用途每小時 NT$100' },
     { id: 'other', name: '其他用途', icon: '🎵', description: '' }
   ]);
@@ -290,6 +290,7 @@
     document.getElementById('rentalUseGrid').innerHTML = items.map((row) => {
       const text = `${clean(row.id)} ${clean(row.name)}`.toLowerCase();
       const isGuzheng = /guzheng|古箏/.test(text);
+      const description = isGuzheng ? guzhengLocation : row.description;
       const priceRange = row.id === 'recording' ? '' : clean(row.priceRangeText);
       const icon = isGuzheng
         ? '<img class="rental-use-image" src="rental-guzheng.png?v=20260801-guzheng-v1" alt="">'
@@ -299,7 +300,7 @@
         ${icon}
         <b>${P.escapeHtml(row.name)}</b>
         ${priceRange ? `<small class="rental-use-price">${P.escapeHtml(priceRange)}</small>` : ''}
-        ${row.description ? `<small>${P.escapeHtml(row.description)}</small>` : ''}
+        ${description ? `<small>${P.escapeHtml(description)}</small>` : ''}
       </button>
     `;
     }).join('') || '<div class="rental-empty">目前沒有可租用途。</div>';
@@ -336,7 +337,6 @@
 
   function resetPreference() {
     pianoType = 'any';
-    allowGuzhengMove = false;
     drumType = '';
   }
 
@@ -344,7 +344,6 @@
     return {
       pianoType,
       excludeDigitalPiano: pianoType === 'exclude_digital',
-      allowGuzhengMove,
       drumType
     };
   }
@@ -361,14 +360,6 @@
           <label><input type="radio" name="pianoType" value="grand_piano" ${pianoType === 'grand_piano' ? 'checked' : ''}> 指定平台鋼琴</label>
           <label><input type="radio" name="pianoType" value="upright_piano" ${pianoType === 'upright_piano' ? 'checked' : ''}> 指定直立鋼琴</label>
         </div>
-      `;
-    } else if (selectedUse === 'guzheng') {
-      content = `
-        <h3>古箏位置</h3>
-        <label class="rental-preference-toggle">
-          <input type="checkbox" data-preference="allow-guzheng-move" ${allowGuzhengMove ? 'checked' : ''}>
-          <span><strong>我可以自行搬古箏（使用後搬回展演空間）</strong></span>
-        </label>
       `;
     } else if (selectedUse === 'drums') {
       content = `
@@ -519,6 +510,7 @@
   }
 
   function roomEquipmentText(room) {
+    if (selectedUse === 'guzheng') return '古箏';
     if (selectedUse === 'piano') return clean(room.equipmentLabel);
     if (selectedUse === 'drums') {
       const equipment = room.equipment || [];
@@ -765,8 +757,6 @@
   document.getElementById('rentalPreference').addEventListener('change', (event) => {
     if (event.target.matches('input[name="pianoType"]')) {
       pianoType = event.target.value;
-    } else if (event.target.matches('[data-preference="allow-guzheng-move"]')) {
-      allowGuzhengMove = event.target.checked;
     } else if (event.target.matches('input[name="drumType"]')) {
       drumType = event.target.value;
     } else {

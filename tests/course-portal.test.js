@@ -293,7 +293,7 @@ assert(rentalSource.includes('rental-room-equipment'), '租用教室卡片缺少
   '指定直立鋼琴'
 ].forEach((label) => assert(rentalSource.includes(label), `鋼琴租用缺少「${label}」選項`));
 assert(rentalSource.includes('name="pianoType"'), '鋼琴條件未使用互斥單選');
-assert(rentalSource.includes('allowGuzhengMove'), '古箏租用缺少自行搬運選項');
+assert(!rentalSource.includes('allowGuzhengMove') && rentalSource.includes('古箏固定放在 KAWAI'), '古箏租用應直接使用 KAWAI，無需自行搬運');
 assert(rentalSource.includes('drumType'), '練鼓租用缺少鼓種篩選');
 assert(rentalSource.includes('data-retry-rental'), '租用資料失敗時缺少重新讀取按鈕');
 assert(!rentalSource.includes('間可租</small>'), '租用開始時間仍顯示多餘的教室數量');
@@ -2858,10 +2858,9 @@ assert(schedulerSource.includes('data-policy-rental-use'), '教室設定沒有�
 assert(backend.includes('function rentalUseAllowsRoom'), '後端未以教室用途限制租用搜尋');
 assert(backend.includes('data.excludeDigitalPiano'), '後端缺少排除電鋼琴規則');
 assert(backend.includes('data.pianoType'), '後端缺少鋼琴種類篩選');
-assert(backend.includes('data.allowGuzhengMove'), '後端缺少 KAWAI 古箏搬運接受規則');
-assert(teacherSource.includes('data-guzheng-move-confirm'), '老師選用 KAWAI 教室時缺少古箏搬運確認');
-assert(teacherSource.includes('context.payload.allowGuzhengMove = true'), '老師確認搬運後沒有傳送古箏搬運許可');
-assert(backend.includes('KAWAI 教室沒有固定放置古箏'), '老師儲存時沒有再次驗證 KAWAI 古箏搬運');
+assert(!backend.includes('data.allowGuzhengMove') && !backend.includes('roomRequiresGuzhengMove'), '古箏已固定放在教室，不應再檢查搬運');
+assert(!teacherSource.includes('guzheng-move-confirm') && teacherSource.includes('古箏固定放在 KAWAI'), '老師排古箏課不應要求搬運');
+assert(backend.includes('roomHasGuzheng(room, setting)'), '古箏排課及租用須核對教室設備');
 assert(backend.includes('data.drumType'), '後端缺少鼓種篩選規則');
 assert(backend.includes("return '電鋼琴'"), '團練室／展演空間缺少電鋼琴分類');
 assert(backend.includes("return '平台鋼琴'"), 'YAMAHA 平台教室／5號鋼琴缺少平台鋼琴分類');

@@ -23,11 +23,13 @@
    '課程：'+(text(schedule.subjectName)||'科目待選')+(form.optionName?'（'+text(form.optionName)+'）':''),
    '老師：'+(text(schedule.teacherName)||'老師待選'),
    '首次上課：'+date+' '+time,
-   '固定上課：'+(schedule.frequency==='biweekly'?'隔週':'每週')+'星期'+(day||'待選')+' '+time,
+   '原則上'+(schedule.frequency==='biweekly'?'隔週的星期':'每週')+(day||'待選')+' '+time+' 上課。',
    '教室：'+(text(schedule.roomName)||'教室待選'),
    '學費：'+(periodFees?periodFees.join('，'):fee),
    ...(periodFees?['後續固定時段若遇衝突或休館，教室將另約時間。']:[]),
    ...(text(schedule.studentMessageNote)?['','補充說明：'+text(schedule.studentMessageNote)]:[]),
-   '','如需調整，請回覆此 LINE 與教室聯絡。'].join('\n');
+   '','【溫馨提醒】','首次上課時，請與授課老師互加 LINE，以便日後聯繫。',
+   '如需調整上課時間，請提前透過 LINE 與老師協調，並以老師確認後的時段為準。',
+   '首次上課前如需改期，請直接回覆本訊息，由教室協助安排。'].join('\n');
  };
 });

@@ -23,11 +23,8 @@
     if (/電鋼琴/.test(roomText)) messages.push('此教室配備電鋼琴。');
     if (/平台鋼琴/.test(roomText)) messages.push('此教室配備平台鋼琴。');
     if (/直立鋼琴/.test(roomText)) messages.push('此教室配備直立鋼琴。');
-    if (/古箏/.test(subjectText) && /展演/.test(roomText)) {
-      messages.push('展演空間已有古箏，可直接使用。');
-    }
     if (/古箏/.test(subjectText) && /kawai|卡哇伊/i.test(roomText)) {
-      messages.push('需自行從展演空間搬古箏到 KAWAI 教室，使用後請放回原位。');
+      messages.push('古箏固定放在 KAWAI 直立鋼琴教室，可直接使用。');
     }
     return messages.join(' ');
   }
@@ -58,8 +55,6 @@
     node.textContent = message;
     select.dataset.specialKind = kind;
     select.dataset.specialConfirmed = '';
-    select.dataset.requiresMoveConfirm = String(/古箏/.test(subjectText) && /kawai|卡哇伊/i.test(roomText));
-    select.dataset.moveConfirmed = '';
   }
 
   function minutes(value) {
@@ -105,21 +100,14 @@
     if (form) {
       form.addEventListener('submit', function (event) {
         const kind = select && select.dataset.specialKind || 'normal';
-        const requiresMove = select && select.dataset.requiresMoveConfirm === 'true';
-        if (
-          (kind === 'normal' || select.dataset.specialConfirmed === kind) &&
-          (!requiresMove || select.dataset.moveConfirmed === 'true')
-        ) return;
-        const message = requiresMove
-          ? '使用 KAWAI 教室上古箏課，需要自行從展演空間搬運古箏，使用後再放回原位。\n\n確定可以自行搬運嗎？'
-          : `${warningText(kind, '', '')}\n\n確定要使用這個教室嗎？`;
+        if (kind === 'normal' || select.dataset.specialConfirmed === kind) return;
+        const message = `${warningText(kind, '', '')}\n\n確定要使用這個教室嗎？`;
         if (!confirm(message)) {
           event.preventDefault();
           event.stopImmediatePropagation();
           return;
         }
         select.dataset.specialConfirmed = kind;
-        select.dataset.moveConfirmed = String(requiresMove);
       }, true);
     }
     if (grid) {

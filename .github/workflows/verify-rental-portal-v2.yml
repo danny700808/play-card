@@ -52,14 +52,14 @@ jobs:
           grep -q "id: 'recording'" functions/coursePortal.js
           grep -q "hourlyRate: 300" functions/coursePortal.js
           grep -q "excludeDigitalPiano" functions/coursePortal.js
-          grep -q "allowGuzhengMove" functions/coursePortal.js
+          node --test tests/guzheng-room.test.cjs
           grep -q "drumType" functions/coursePortal.js
       - name: Verify clean portal flow
         run: |
           grep -q "rental-use-card" room-booking-v2.js
           grep -q "rentalPreference" room-booking.html
           grep -q "排除電鋼琴" room-booking-v2.js
-          grep -q "我可以自行搬古箏" room-booking-v2.js
+          grep -q "古箏固定放在 KAWAI" room-booking-v2.js
           grep -q "是否指定鼓種" room-booking-v2.js
           grep -q "durationGrid" room-booking.html
           grep -q "優惠租用（半價）" room-booking.html

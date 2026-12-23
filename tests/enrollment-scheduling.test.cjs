@@ -62,7 +62,7 @@ test('confirmed schedule queues exactly the reviewed message to the verified app
  await h.call({...r,targetLineUserId:'forged'});
  const saved=h.row().confirmationNotification,q=h.docs.get('notificationQueue/'+saved.queueId);
  assert.equal(q.body,r.expectedMessage);assert.equal(saved.body,q.body);assert.equal(q.targetLineUserId,h.row().line.lineUserId);assert.equal(q.eventCode,'online_enrollment_confirmed');assert.equal(q.emailFallbackEnabled,false);
- assert.match(q.body,/2026\/11\/28（星期六） 14:00–15:00/);assert.match(q.body,/每週星期六/);assert.match(q.body,/2,800／4 堂/);assert.match(q.body,/請提早 10 分鐘/);assert(!/6\/4|分成|內部專用/.test(q.body));
+ assert.match(q.body,/2026\/11\/28（星期六） 14:00–15:00/);assert.match(q.body,/原則上每週六 14:00–15:00 上課/);assert.doesNotMatch(q.body,/固定上課/);assert.match(q.body,/互加 LINE/);assert.match(q.body,/【溫馨提醒】/);assert.match(q.body,/以老師確認後的時段為準/);assert.match(q.body,/首次上課前如需改期/);assert.match(q.body,/2,800／4 堂/);assert.match(q.body,/請提早 10 分鐘/);assert(!/6\/4|分成|內部專用/.test(q.body));
  q.status='發送失敗';q.lastError='LINE unavailable';const result=await h.call({action:'detail'});assert.equal(result.record.confirmationNotification.status,'發送失敗');assert.equal(result.record.confirmationNotification.error,'LINE unavailable');assert.equal(h.count('coursePortalFixedCourses'),1);
  await h.call(r);assert.equal(h.count('notificationQueue'),1);assert.equal(q.status,'發送失敗');
 });

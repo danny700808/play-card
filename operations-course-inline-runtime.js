@@ -491,6 +491,7 @@
     // Room policies and actual resource overlaps below remain authoritative.
     var ignored=new Set(ignoreIds||[]),reasons=[],start=timeToMin(candidate.start),end=start+numberOf(candidate.duration),room=roomById(candidate.roomId);
     if(candidate.type!=='rental'&&candidate.subjectId&&!roomAllowsSubject(room,candidate.subjectId))reasons.push('這間教室不開放「'+(subjectById(candidate.subjectId).name||'此科目')+'」');
+    if(candidate.type==='rental'&&rentalUsesGuzheng(candidate)&&!roomAllowsGuzhengRental(room))reasons.push('請選擇開放古箏租用的 KAWAI 教室');
     crossedTimes(candidate.start,candidate.duration).forEach(function(time){var policy=slotPolicy(room,candidate.date,time);if(candidate.type==='rental'&&policy.blockRental)reasons.push(time+' 此教室禁止租用');if(candidate.type!=='rental'&&policy.blockSchedule)reasons.push(time+' 此教室禁止排課');if(candidate.type!=='rental'&&candidate.subjectId&&Array.isArray(policy.subjectIds)&&policy.subjectIds.length&&policy.subjectIds.indexOf(candidate.subjectId)<0)reasons.push(time+' 不允許此科目');});
     // Calendar and full-workspace snapshots may use different IDs for one occurrence.
     // Only explicit ignored records can supply aliases; new lessons must still conflict.
@@ -954,12 +955,29 @@ function stoppedReviewRow(row,inner,reviewOnly){
   function roomAllowsSubject(room,subjectId){
     if(!subjectId)return true;
     if(Array.isArray(room.allowedSubjectIds)&&room.allowedSubjectIds.length&&room.allowedSubjectIds.indexOf(subjectId)<0)return false;
+    var subject=clean(subjectById(subjectId).name).toLowerCase();
+    if(clean(subjectId).toLowerCase()==='guzheng'||/古箏|guzheng/.test(subject))return roomHasGuzheng(room);
     if(roomKindOf(room)!=='normal')return true;
-    var subject=clean(subjectById(subjectId).name).toLowerCase(),name=clean(room.name).toLowerCase(),equipment=Array.isArray(room.rentalEquipment)?room.rentalEquipment:[],explicit=room.roomRulesVersion===1&&Array.isArray(room.rentalEquipment);
+    var name=clean(room.name).toLowerCase(),equipment=Array.isArray(room.rentalEquipment)?room.rentalEquipment:[],explicit=room.roomRulesVersion===1&&Array.isArray(room.rentalEquipment);
     if(/爵士鼓|電子鼓|傳統鼓|鼓組/.test(subject))return equipment.some(function(item){return ['acoustic_drums','electronic_drums'].indexOf(item)>=0;})||(!explicit&&/鼓|展演|團練/.test(name));
     if(/鋼琴|電子琴|keyboard|piano/.test(subject))return roomPianoType(room)!=='none';
-    if(/古箏/.test(subject))return equipment.indexOf('guzheng')>=0||/展演|kawai|卡哇伊/.test(name);
     return true;
+  }
+  function isGuzhengRoom(room){
+    return roomKindOf(room)==='normal'&&/kawai|卡哇伊/i.test(clean(room.name));
+  }
+  function roomHasGuzheng(room){
+    if(!isGuzhengRoom(room))return false;
+    // Once saved, an empty equipment list means the instrument is unavailable.
+    return room.roomRulesVersion!==1||!Array.isArray(room.rentalEquipment)||room.rentalEquipment.indexOf('guzheng')>=0;
+  }
+  function rentalUsesGuzheng(event){
+    var use=clean(event.useType||event.rentalUseType||event.purposeType||event.useName||event.purpose);
+    return /^(guzheng|古箏)$/i.test(use);
+  }
+  function roomAllowsGuzhengRental(room){
+    return roomHasGuzheng(room)&&room.rentable!==false&&
+      (!Array.isArray(room.rentalUseTypes)||room.rentalUseTypes.indexOf('guzheng')>=0);
   }
   function updateRoomOptions(selected){var current=selected||$('eventRoom').value,type=$('eventType').value,subjectId=$('eventSubject').value,rows=activeRooms().filter(function(room){return type==='rental'||roomAllowsSubject(room,subjectId);});fillSelect($('eventRoom'),rows,function(row){return row.name;},function(row){return row.id;},'請選擇教室');if(current&&rows.some(function(row){return row.id===current;}))$('eventRoom').value=current;else if(rows.length)$('eventRoom').value=rows[0].id;}
   function updateTeacherOptions(selected){var subjectId=$('eventSubject').value,rows=state.teachers.filter(function(row){return row.active!==false&&(!subjectId||row.subjectIds.indexOf(subjectId)>=0);}).sort(teacherSort);fillSelect($('eventTeacher'),rows,function(row){return row.name;},function(row){return row.id;},'請選擇老師');if(selected&&rows.some(function(row){return row.id===selected;}))$('eventTeacher').value=selected;$('teacherFilterHint').textContent=subjectId?'僅顯示可教授「'+(subjectById(subjectId).name||'此科目')+'」的啟用老師':'先選科目後篩選老師';}
@@ -2004,7 +2022,11 @@ function stoppedReviewRow(row,inner,reviewOnly){
   function openPolicy(roomId){
     if(!settingsWritable())return;
     policyRoomId=roomId;
-    var room=roomById(roomId),weekdays=[['mon','星期一'],['tue','星期二'],['wed','星期三'],['thu','星期四'],['fri','星期五'],['sat','星期六'],['sun','星期日']],allowed=Array.isArray(room.allowedSubjectIds)?room.allowedSubjectIds:[],useOptions=[['piano','彈鋼琴'],['drums','練鼓'],['band','團練'],['guzheng','古箏'],['recording','錄音室'],['other','其他用途']],pianoOptions=[['none','無鋼琴'],['digital_piano','電鋼琴'],['grand_piano','平台鋼琴'],['upright_piano','直立鋼琴']],equipmentOptions=[['acoustic_drums','傳統鼓'],['electronic_drums','電子鼓']],hasExplicitRoomUses=room.roomRulesVersion===1&&Object.prototype.hasOwnProperty.call(room,'rentalUseTypes')&&Array.isArray(room.rentalUseTypes),roomUses=hasExplicitRoomUses?room.rentalUseTypes.slice():[],roomEquipment=Array.isArray(room.rentalEquipment)?room.rentalEquipment:[],pianoType=roomPianoType(room),name=clean(room.name);
+    var room=roomById(roomId),weekdays=[['mon','星期一'],['tue','星期二'],['wed','星期三'],['thu','星期四'],['fri','星期五'],['sat','星期六'],['sun','星期日']],allowed=Array.isArray(room.allowedSubjectIds)?room.allowedSubjectIds:[],useOptions=[['piano','彈鋼琴'],['drums','練鼓'],['band','團練'],['guzheng','古箏'],['recording','錄音室'],['other','其他用途']],pianoOptions=[['none','無鋼琴'],['digital_piano','電鋼琴'],['grand_piano','平台鋼琴'],['upright_piano','直立鋼琴']],equipmentOptions=[['acoustic_drums','傳統鼓'],['electronic_drums','電子鼓']],hasExplicitRoomUses=room.roomRulesVersion===1&&Object.prototype.hasOwnProperty.call(room,'rentalUseTypes')&&Array.isArray(room.rentalUseTypes),roomUses=hasExplicitRoomUses?room.rentalUseTypes.slice():[],roomEquipment=Array.isArray(room.rentalEquipment)?room.rentalEquipment.slice():[],pianoType=roomPianoType(room),name=clean(room.name);
+    if(isGuzhengRoom(room)){
+      equipmentOptions.push(['guzheng','古箏']);
+      if(Array.isArray(room.rentalUseTypes)){hasExplicitRoomUses=true;roomUses=room.rentalUseTypes.slice();}
+    }else useOptions=useOptions.filter(function(option){return option[0]!=='guzheng';});
     if(roomUses.indexOf('guitar')>=0||roomUses.indexOf('teaching')>=0)roomUses.push('other');
     roomUses=Array.from(new Set(roomUses.filter(function(value){return useOptions.some(function(option){return option[0]===value;});})));
     if(!hasExplicitRoomUses){
@@ -2012,11 +2034,12 @@ function stoppedReviewRow(row,inner,reviewOnly){
       if(/鋼琴|平台|琴房|piano|yamaha|kawai|卡哇伊|展演|團練/i.test(name))roomUses.push('piano');
       if(/鼓|展演|團練/.test(name))roomUses.push('drums');
       if(/展演|團練|表演/.test(name))roomUses.push('band');
-      if(/展演|kawai|卡哇伊/i.test(name))roomUses.push('guzheng');
+      if(roomHasGuzheng(room))roomUses.push('guzheng');
       if(/錄音室|錄音/.test(name))roomUses.push('recording');
       roomUses=Array.from(new Set(roomUses));
     }
     if(!roomEquipment.length){if(/傳統鼓|爵士鼓|團練/.test(name))roomEquipment.push('acoustic_drums');if(/電子鼓/.test(name))roomEquipment.push('electronic_drums');}
+    if(roomHasGuzheng(room)&&roomEquipment.indexOf('guzheng')<0)roomEquipment.push('guzheng');
     $('policyWeekday').innerHTML=weekdays.map(function(row){return '<option value="'+row[0]+'">'+row[1]+'</option>';}).join('');
     $('policyModalTitle').textContent=room.name+'・教室設定';
     $('policyRoomName').value=room.name||'';
@@ -2048,7 +2071,7 @@ function stoppedReviewRow(row,inner,reviewOnly){
     room.allowedSubjectIds=selected.length===allCount?[]:selected.length?selected:['__none__'];
     if(!room.policies)room.policies={};
     if(!room.policies[day])room.policies[day]={};
-    $$('[data-policy-schedule]',body).forEach(function(box){var time=box.dataset.policySchedule,rental=qs('[data-policy-rental="'+time+'"]',body);room.policies[day][time]={blockSchedule:!box.checked,blockRental:!rental.checked,subjectIds:[]};});
+    $$('[data-policy-schedule]',body).forEach(function(box){var time=box.dataset.policySchedule,rental=qs('[data-policy-rental="'+time+'"]',body);room.policies[day][time]=Object.assign({},room.policies[day][time],{blockSchedule:!box.checked,blockRental:!rental.checked});});
     var pin=storedMigrationPin();
     try{
       if(!window.YouziCoursePreviewData||typeof window.YouziCoursePreviewData.saveRoomSettings!=='function')throw new Error('教室設備同步元件尚未載入。');

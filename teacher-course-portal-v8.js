@@ -73,10 +73,11 @@
     return equipment ? `${clean(room.name)}（${equipment}）` : clean(room && room.name);
   }
 
-  function roomChoiceNote(room, fallback) {
-    return room && room.requiresGuzhengMove
-      ? '可使用，但需自行從展演空間搬運古箏'
-      : (fallback || '這間教室目前可使用');
+  function roomChoiceNote(course) {
+    const subject = course.subjectName || subjectNameById(course.subjectId);
+    return clean(course.subjectId).toLowerCase() === 'guzheng' || /古箏/.test(subject)
+      ? '古箏固定放在 KAWAI 直立鋼琴教室，可直接使用。'
+      : '這間教室目前可使用';
   }
 
   function escapeHtml(value) {
@@ -1702,7 +1703,7 @@ let inactivityChecked='';
   }
 
   function renderTargetCandidateRooms(context, candidate) {
-    const rows=(candidate.rooms||[]).map(room=>'<button type="button" data-target-selected-room="'+escapeHtml(room.id)+'"><b>'+escapeHtml(roomOptionLabel(room))+'</b><span>'+escapeHtml(roomChoiceNote(room))+'</span></button>').join('');
+    const rows=(candidate.rooms||[]).map(room=>'<button type="button" data-target-selected-room="'+escapeHtml(room.id)+'"><b>'+escapeHtml(roomOptionLabel(room))+'</b><span>'+escapeHtml(roomChoiceNote(candidate))+'</span></button>').join('');
     showQuick('選擇教室',dayLabel(context.date)+' '+context.startTime+'～'+candidate.targetEndTime,
       choiceSummary((candidate.studentNames||[]).join('、'),lessonSummary(candidate))+'<div class="teacher-choice-list">'+rows+'</div>',
       Object.assign({},context,{type:'target-candidate-rooms',candidate}));
@@ -2172,7 +2173,7 @@ let inactivityChecked='';
 
   function showPlannerRoomChoices(slot) {
     if (!planner) return;
-    const rows = (slot.rooms || []).map((room) => `<button type="button" data-planner-room="${escapeHtml(room.id)}"><b>${escapeHtml(roomOptionLabel(room))}</b><span>${escapeHtml(roomChoiceNote(room))}</span></button>`).join('');
+    const rows = (slot.rooms || []).map((room) => `<button type="button" data-planner-room="${escapeHtml(room.id)}"><b>${escapeHtml(roomOptionLabel(room))}</b><span>${escapeHtml(roomChoiceNote(planner.mode === 'move' ? planner.source : planner))}</span></button>`).join('');
     showQuick(
       '選擇教室',
       `${dayLabel(slot.date)} ${slot.startTime}～${slot.endTime}`,
@@ -2256,14 +2257,11 @@ let inactivityChecked='';
   function showActionConfirmation(payload, summary) {
     if(payload.action==='permanent_move' && ![1,2].includes(payload.frequencyWeeks)){showQuick('固定調課','選擇上課頻率','<button type="button" data-confirm-frequency="1">每週上課</button><button type="button" data-confirm-frequency="2">隔週上課</button>',{type:'confirm-frequency',payload,summary});return;}
     if(payload.action==='permanent_move') summary={...summary,details:summary.details+'・'+(payload.frequencyWeeks===2?'隔週上課':'每週上課')};
-    const moveConfirmation = summary.requiresGuzhengMove
-      ? '<label class="teacher-move-confirm"><input type="checkbox" data-guzheng-move-confirm><span><b>我願意自行搬運古箏</b><small>古箏原則上放在展演空間；使用 KAWAI 教室時需自行搬入與歸位。</small></span></label>'
-      : '';
     showQuick(
       '最後確認',
       '送出前會再檢查一次所有衝突',
-      `${choiceSummary(summary.title, summary.details, payload.action === 'permanent_move' ? '自選定日期起，本課程尚未上課的固定排課與單次調課將統一由新時段取代，顯示為藍色固定課。生效日前及已簽到紀錄保留。' : summary.note || '送出前會再檢查時段。')}${moveConfirmation}<button type="button" data-cancel-flow>取消</button><button class="primary" type="button" data-save-action>${payload.action === 'permanent_move' ? '確定永久調課' : '確認並儲存'}</button>`,
-      { type: 'confirm-action', payload, requiresGuzhengMove: Boolean(summary.requiresGuzhengMove) }
+      `${choiceSummary(summary.title, summary.details, payload.action === 'permanent_move' ? '自選定日期起，本課程尚未上課的固定排課與單次調課將統一由新時段取代，顯示為藍色固定課。生效日前及已簽到紀錄保留。' : summary.note || '送出前會再檢查時段。')}<button type="button" data-cancel-flow>取消</button><button class="primary" type="button" data-save-action>${payload.action === 'permanent_move' ? '確定永久調課' : '確認並儲存'}</button>`,
+      { type: 'confirm-action', payload }
     );
   }
 
@@ -2280,19 +2278,13 @@ let inactivityChecked='';
         const conflicts = (result.conflicts || []).slice(0, 30);
         const rows = conflicts.map((row) => {
           const alternatives = row.alternativeRooms || [];
-          const options = alternatives.map((room) => `<option value="${escapeHtml(room.id)}" data-guzheng-move="${room.requiresGuzhengMove ? 'true' : 'false'}">${escapeHtml(roomOptionLabel(room))}${room.requiresGuzhengMove ? '（需自行搬古箏）' : ''}</option>`).join('');
+          const options = alternatives.map((room) => `<option value="${escapeHtml(room.id)}">${escapeHtml(roomOptionLabel(room))}</option>`).join('');
           return `<div class="teacher-choice-summary"><strong>${escapeHtml(dayLabel(row.date))}</strong><span>${escapeHtml(row.reason || '時段衝突')}</span>${alternatives.length ? `<label><small>這一天可改用：</small><select data-conflict-override="${escapeHtml(row.date)}"><option value="">暫時不指定，之後補排</option>${options}</select></label>` : '<small>老師或學生已有課，換教室也無法解決；這一天會待補排。</small>'}</div>`;
         }).join('');
-        const hasMoveAlternative = conflicts.some((row) =>
-          (row.alternativeRooms || []).some((room) => room.requiresGuzhengMove)
-        );
-        const moveConfirmation = hasMoveAlternative
-          ? '<label class="teacher-move-confirm"><input type="checkbox" data-permanent-guzheng-move-confirm><span><b>若選 KAWAI，我願意自行搬運古箏</b><small>只有實際選到 KAWAI 的日期才會套用。</small></span></label>'
-          : '';
         showQuick(
           '固定課後續日期有衝突',
           result.message || '請確認如何處理',
-          `<div class="teacher-choice-list">${rows}</div>${moveConfirmation}<button type="button" data-cancel-flow>取消</button><button class="primary" type="button" data-confirm-permanent>確定永久調課</button>`,
+          `<div class="teacher-choice-list">${rows}</div><button type="button" data-cancel-flow>取消</button><button class="primary" type="button" data-confirm-permanent>確定永久調課</button>`,
           { type: 'permanent-conflicts', payload }
         );
         return;
@@ -2631,7 +2623,6 @@ let inactivityChecked='';
     }
     if (targetMoveAction && context.candidate) {
       const action = targetMoveAction.dataset.targetMoveAction;
-      const targetRoomChoice = (context.candidate.rooms || []).find((room) => clean(room.id) === clean(context.roomId));
       const payload = Object.assign({}, lessonActionDefaults(context.candidate, action), {
         sessionToken: token,
         action,
@@ -2644,8 +2635,7 @@ let inactivityChecked='';
       });
       showActionConfirmation(payload, {
         title: action === 'permanent_move' ? '之後固定調課' : '只調這一次',
-        details: `${(context.candidate.studentNames || []).join('、')}・${dayLabel(context.date)} ${context.startTime}～${context.candidate.targetEndTime}・${roomNameById(context.roomId, context.result.rooms)}`,
-        requiresGuzhengMove: Boolean(targetRoomChoice && targetRoomChoice.requiresGuzhengMove)
+        details: `${(context.candidate.studentNames || []).join('、')}・${dayLabel(context.date)} ${context.startTime}～${context.candidate.targetEndTime}・${roomNameById(context.roomId, context.result.rooms)}`
       });
       return;
     }
@@ -2678,27 +2668,17 @@ let inactivityChecked='';
     }
     if (plannerRoom && context.slot && planner) {
       const roomId = plannerRoom.dataset.plannerRoom;
-      const roomChoice = (context.slot.rooms || []).find((room) => clean(room.id) === clean(roomId));
       const payload = actionPayloadForRoom(roomId, context.slot);
       if (!payload) return;
       showActionConfirmation(payload, {
         title: planner.mode === 'move'
           ? (planner.action === 'permanent_move' ? '之後固定調課' : '只調這一次')
           : (planner.action === 'teacher_gift' ? '免費贈送一堂' : '增加一堂課'),
-        details: `${planner.mode === 'move' ? (planner.source.studentNames || []).join('、') : studentNamesByIds(planner.studentIds).join('、')}・${dayLabel(context.slot.date)} ${context.slot.startTime}～${context.slot.endTime}・${roomNameById(roomId, context.slot.rooms)}`,
-        requiresGuzhengMove: Boolean(roomChoice && roomChoice.requiresGuzhengMove)
+        details: `${planner.mode === 'move' ? (planner.source.studentNames || []).join('、') : studentNamesByIds(planner.studentIds).join('、')}・${dayLabel(context.slot.date)} ${context.slot.startTime}～${context.slot.endTime}・${roomNameById(roomId, context.slot.rooms)}`
       });
       return;
     }
     if (saveAction && context.payload) {
-      if (context.requiresGuzhengMove) {
-        const accepted = document.querySelector('[data-guzheng-move-confirm]');
-        if (!accepted || !accepted.checked) {
-          toast('請先確認願意自行搬運古箏。', 'error');
-          return;
-        }
-        context.payload.allowGuzhengMove = true;
-      }
       await submitTeacherAction(context.payload, saveAction);
       return;
     }
@@ -2707,18 +2687,6 @@ let inactivityChecked='';
       document.querySelectorAll('[data-conflict-override]').forEach((select) => {
         if (select.value) roomOverrides[select.dataset.conflictOverride] = select.value;
       });
-      const selectedMoveRoom = [...document.querySelectorAll('[data-conflict-override]')].some((select) => {
-        const option = select.options[select.selectedIndex];
-        return select.value && option && option.dataset.guzhengMove === 'true';
-      });
-      if (selectedMoveRoom) {
-        const accepted = document.querySelector('[data-permanent-guzheng-move-confirm]');
-        if (!accepted || !accepted.checked) {
-          toast('有日期選到 KAWAI 教室，請先確認願意自行搬運古箏。', 'error');
-          return;
-        }
-        context.payload.allowGuzhengMove = true;
-      }
       await submitTeacherAction(Object.assign({}, context.payload, {
         roomOverrides,
         confirmPermanentConflicts: true

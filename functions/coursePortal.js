@@ -247,8 +247,8 @@ function defaultRentalUseOptions(rooms) {
       id: 'guzheng',
       name: '古箏',
       icon: '🪕',
-      description: '預設展演空間；可自行搬運時才加入 KAWAI 教室',
-      roomIds: ids(/展演|kawai|卡哇伊/i),
+      description: '古箏固定放在 KAWAI 直立鋼琴教室',
+      roomIds: ids(/kawai|卡哇伊/i),
       hourlyRate: null,
       active: true
     },
@@ -282,7 +282,7 @@ async function rentalUseOptions(rooms = []) {
         name: clean(previous.name) || fallback.name,
         icon: clean(previous.icon) || fallback.icon,
         description: clean(fallback.description || previous.description),
-        roomIds: [...new Set([...(fallback.roomIds || []), ...(Array.isArray(previous.roomIds) ? previous.roomIds : [])])],
+        roomIds: fallback.id === 'guzheng' ? fallback.roomIds : [...new Set([...(fallback.roomIds || []), ...(Array.isArray(previous.roomIds) ? previous.roomIds : [])])],
         hourlyRate: fallback.hourlyRate == null ? previous.hourlyRate : fallback.hourlyRate,
         active: previous.active !== false
       });
@@ -292,9 +292,9 @@ async function rentalUseOptions(rooms = []) {
     id: clean(row.id) || ('use-' + (index + 1)),
     name: clean(row.name) || ('用途 ' + (index + 1)),
     icon: clean(row.icon) || (defaults[index] && defaults[index].icon) || '🎵',
-    description: clean(row.description),
+    description: clean(row.id) === 'guzheng' ? '古箏固定放在 KAWAI 直立鋼琴教室' : clean(row.description),
     priceRangeText: clean(row.id) === 'recording' ? 'NT$100–300／小時' : '',
-    roomIds: Array.isArray(row.roomIds) && row.roomIds.length ? row.roomIds.map(clean).filter(Boolean) : ((defaults.find((item) => item.id === clean(row.id)) || {}).roomIds || []),
+    roomIds: Array.isArray(row.roomIds) && (row.roomIds.length || clean(row.id) === 'guzheng') ? row.roomIds.map(clean).filter(Boolean) : ((defaults.find((item) => item.id === clean(row.id)) || {}).roomIds || []),
     hourlyRate: row.hourlyRate === undefined || row.hourlyRate === null || row.hourlyRate === ''
       ? null
       : Math.max(0, Number(row.hourlyRate) || 0),
@@ -304,6 +304,7 @@ async function rentalUseOptions(rooms = []) {
 
 function rentalUseAllowsRoom(options, useType, roomId, room, setting = {}) {
   const selectedUseType = clean(useType);
+  if (selectedUseType === 'guzheng' && !roomHasGuzheng(room, setting)) return false;
   if (
     setting.roomRulesVersion === 1 &&
     Object.prototype.hasOwnProperty.call(setting, 'rentalUseTypes') &&
@@ -4509,8 +4510,8 @@ function roomSupportsSubject(room, subjectId, bundle, setting = {}) {
     return profile.equipment.some((item) => ['acoustic_drums', 'electronic_drums'].includes(item)) ||
       /鼓|展演|團練/.test(roomName);
   }
-  if (/古箏/.test(subject)) {
-    return profile.equipment.includes('guzheng') || /展演|kawai|卡哇伊/.test(roomName);
+  if (subjectUsesGuzheng(subjectId, bundle.maps)) {
+    return roomHasGuzheng(room, setting);
   }
   if (/鋼琴|電子琴|keyboard|piano/.test(subject)) {
     if (normalizePianoType(setting.pianoType || setting.pianoEquipmentType) === 'none') return false;
@@ -4521,9 +4522,13 @@ function roomSupportsSubject(room, subjectId, bundle, setting = {}) {
   return true;
 }
 
-function roomRequiresGuzhengMove(room, subjectId, bundle) {
-  const subject = clean(bundle.maps.subjects[subjectId] && bundle.maps.subjects[subjectId].name).toLowerCase();
-  return /古箏/.test(subject) && /kawai|卡哇伊/i.test(clean(room && room.name));
+// A configured equipment list takes priority, including an empty list.
+function roomHasGuzheng(room, setting = {}) {
+  if (!room || roomKind(room, setting) !== 'normal' || !/kawai|卡哇伊/i.test(clean(room.name))) return false;
+  if (setting.roomRulesVersion === 1 && Array.isArray(setting.rentalEquipment)) {
+    return setting.rentalEquipment.includes('guzheng');
+  }
+  return true;
 }
 
 function normalizePianoType(value) {
@@ -4579,7 +4584,7 @@ function rentalRoomProfile(room, setting = {}) {
     if (/鼓|展演|團練/.test(name)) useTypes.push('drums', 'band');
     if (/鋼琴|平台|yamaha|kawai|卡哇伊|琴房|展演|團練/.test(name)) useTypes.push('piano');
     if (/展演|團練|表演/.test(name)) useTypes.push('band');
-    if (/展演|kawai|卡哇伊/.test(name)) useTypes.push('guzheng');
+    if (roomHasGuzheng(room, setting)) useTypes.push('guzheng');
     if (/錄音室|錄音/.test(name)) useTypes.push('recording');
   }
   if (/電子鼓/.test(name)) equipment.push('electronic_drums');
@@ -4588,7 +4593,8 @@ function rentalRoomProfile(room, setting = {}) {
   if (/展演|團練/.test(name)) equipment.push('digital_piano', 'piano');
   if (/yamaha.*平台|平台.*yamaha|5號鋼琴|五號鋼琴/.test(name)) equipment.push('grand_piano', 'piano');
   if (/kawai|卡哇伊|yamaha.*直立|直立.*yamaha/.test(name)) equipment.push('upright_piano', 'piano');
-  if (/展演/.test(name)) equipment.push('guzheng');
+  equipment = equipment.filter(item => item !== 'guzheng');
+  if (roomHasGuzheng(room, setting)) equipment.push('guzheng');
   const pianoType = configuredPianoType(room, setting);
   if (pianoType) equipment.push(pianoType, 'piano');
   const inferredCapacity = /展演|團練|表演/.test(name) ? 8 : 3;
@@ -4606,7 +4612,6 @@ function flagTrue(value) {
 
 function rentalPreferenceAllowsRoom(room, setting, data) {
   const useType = clean(data && data.useType);
-  const name = clean(room && room.name);
   if (useType === 'piano') {
     if (normalizePianoType(setting && (setting.pianoType || setting.pianoEquipmentType)) === 'none') return false;
     const roomPianoType = configuredPianoType(room, setting);
@@ -4616,9 +4621,7 @@ function rentalPreferenceAllowsRoom(room, setting, data) {
     if (preference === 'grand_piano' && roomPianoType !== 'grand_piano') return false;
     if (preference === 'upright_piano' && roomPianoType !== 'upright_piano') return false;
   }
-  if (useType === 'guzheng' && /kawai|卡哇伊/i.test(name) && !flagTrue(data.allowGuzhengMove)) {
-    return false;
-  }
+  if (useType === 'guzheng') return roomHasGuzheng(room, setting);
   if (useType === 'drums') {
     const drumType = clean(data.drumType);
     if (['acoustic_drums', 'electronic_drums'].includes(drumType)) {
@@ -6133,8 +6136,7 @@ async function teacherAvailability(data) {
       ).map((room) => ({
         id: sourceId(room),
         name: rentalRoomProfile(room, roomSettingsMap[sourceId(room)] || {}).publicName,
-        equipmentLabel: roomEquipmentLabel(room, roomSettingsMap[sourceId(room)] || {}),
-        requiresGuzhengMove: roomRequiresGuzhengMove(room, subjectId, bundle)
+        equipmentLabel: roomEquipmentLabel(room, roomSettingsMap[sourceId(room)] || {})
       }));
       if (rooms.length) slots.push({ date, startTime: slotStart, endTime: slotEnd, rooms });
     }
@@ -6247,8 +6249,7 @@ async function teacherSlotOptions(data) {
     }).map((room) => ({
       id: sourceId(room),
       name: rentalRoomProfile(room, roomSettingsMap[sourceId(room)] || {}).publicName,
-      equipmentLabel: roomEquipmentLabel(room, roomSettingsMap[sourceId(room)] || {}),
-      requiresGuzhengMove: roomRequiresGuzhengMove(room, source.subjectId, targetBundle)
+      equipmentLabel: roomEquipmentLabel(room, roomSettingsMap[sourceId(room)] || {})
     }));
     if (!rooms.length) return null;
     const publicSource = publicEvent(source, candidateBundle.maps, session.teacherId);
@@ -9511,7 +9512,6 @@ async function createRoomBookingAttempt(data, session, operation = null) {
     pianoType: clean(data.pianoType).toLowerCase() ||
       (flagTrue(data.excludeDigitalPiano) ? 'exclude_digital' : 'any'),
     excludeDigitalPiano: flagTrue(data.excludeDigitalPiano),
-    allowGuzhengMove: flagTrue(data.allowGuzhengMove),
     drumType: clean(data.drumType),
     role: session.role,
     teacherId: clean(session.teacherId),
@@ -10186,9 +10186,6 @@ async function teacherActionAttempt(data, recheckContext = {}, managerSession = 
   if (!roomSupportsSubject(selectedRoom, subjectId, bundle, selectedRoomSetting)) {
     throw new HttpsError('failed-precondition', '這個教室不適合所選樂器，請改選其他教室。');
   }
-  if (roomRequiresGuzhengMove(selectedRoom, subjectId, bundle) && !flagTrue(data.allowGuzhengMove)) {
-    throw new HttpsError('failed-precondition', 'KAWAI 教室沒有固定放置古箏；請確認願意自行從展演空間搬運後再儲存。');
-  }
   if (!roomAllowsInterval(selectedRoom, selectedRoomSetting, date, startTime, endTime, subjectId, 'schedule')) {
     throw new HttpsError('failed-precondition', '這個教室在所選時段不開放這項課程。');
   }
@@ -10318,17 +10315,13 @@ async function teacherActionAttempt(data, recheckContext = {}, managerSession = 
         }).map((room) => ({
           id: sourceId(room),
           name: rentalRoomProfile(room, roomSettingsMap[sourceId(room)] || {}).publicName,
-          equipmentLabel: roomEquipmentLabel(room, roomSettingsMap[sourceId(room)] || {}),
-          requiresGuzhengMove: roomRequiresGuzhengMove(room, subjectId, future)
+          equipmentLabel: roomEquipmentLabel(room, roomSettingsMap[sourceId(room)] || {})
         }));
       const requestedOverrideId = clean(requestedRoomOverrides[occurrence]);
       if (requestedOverrideId) {
         const requestedAlternative = alternatives.find((room) => room.id === requestedOverrideId);
         if (!requestedAlternative) {
           throw new HttpsError('failed-precondition', `${occurrence} 選擇的替代教室已不可用，請重新確認。`);
-        }
-        if (requestedAlternative.requiresGuzhengMove && !flagTrue(data.allowGuzhengMove)) {
-          throw new HttpsError('failed-precondition', `${occurrence} 選擇 KAWAI 教室時，需先確認願意自行搬運古箏。`);
         }
         roomOverrides[occurrence] = requestedOverrideId;
         continue;
@@ -11256,6 +11249,10 @@ async function adminSaveLessonSettings(data) {
     ]);
     const room = bundle.rooms.find(row => sourceId(row) === roomId), setting = roomSnapshot.data() || {};
     if (!room || !sourceActive(room) || !roomWithinOpeningHours(room,setting,date,timeMinutes(event.startTime),timeMinutes(event.endTime),businessWindow(policy,date),false) || !roomAllowsInterval(room,setting,date,event.startTime,event.endTime,'','rental')) throw new HttpsError('failed-precondition','目標教室不開放此租用時段。');
+    if (event.resourceIds?.includes(GUZHENG_RESOURCE_ID) &&
+        !rentalUseAllowsRoom(await rentalUseOptions(bundle.rooms), 'guzheng', roomId, room, setting)) {
+      throw new HttpsError('failed-precondition', '請選擇有古箏且開放古箏租用的教室。');
+    }
     const conflict = bundle.resourceEvents.find(row => ![row.id,row.sourceId,row.portalChangeId].some(id => id && eventIds.includes(id)) && eventBlocksResource(row) && row.roomId === roomId && overlaps(event.startTime,event.endTime,row.startTime,row.endTime));
     if (conflict) throw new HttpsError('already-exists','目標教室在這段時間已被占用，原租用尚未變更。');
     await require('./classDateAccess').assertOpen(db,[date]);
@@ -11450,7 +11447,12 @@ async function adminSaveSchedule(data, integration = {}) {
   if (type !== 'rental' && teacherSubjects.length && !teacherSubjects.includes(subjectId)) throw new HttpsError('failed-precondition', '老師沒有此科目的授課設定。');
   if(integration.requireTeacherSubject&&!teacherSubjects.includes(subjectId))throw new HttpsError('failed-precondition','老師授課科目剛剛有變更，請重新選擇。');
   if (type !== 'rental' && !roomSupportsSubject(selectedRoom, subjectId, bundle, setting)) throw new HttpsError('failed-precondition', '教室不適合所選科目。');
-  const resourceIds = requestedSubjectResourceIds(subjectId, bundle);
+  const guzhengRental = type === 'rental' && (clean(raw.useType) === 'guzheng' || subjectUsesGuzheng(subjectId, bundle.maps) || original?.resourceIds?.includes(GUZHENG_RESOURCE_ID));
+  if (mode !== 'delete' && guzhengRental &&
+      !rentalUseAllowsRoom(await rentalUseOptions(bundle.rooms), 'guzheng', roomId, selectedRoom, setting)) {
+    throw new HttpsError('failed-precondition', '請選擇有古箏且開放古箏租用的教室。');
+  }
+  const resourceIds = guzhengRental ? [GUZHENG_RESOURCE_ID] : requestedSubjectResourceIds(subjectId, bundle);
   const canDeferFollowup = recurring && enrollment?.planId === 'intro-gift-' + subjectId;
   const classDateAccess = require('./classDateAccess');
   const requestedDates = [];
@@ -11484,6 +11486,7 @@ async function adminSaveSchedule(data, integration = {}) {
     studentId: studentIds[0] || '', studentNames: studentIds.map(id => clean(bundle.maps.students[id]?.name)),
     type, status: mode === 'delete' ? 'cancelled' : type==='rental'&&clean(raw.rentalPaymentStatus)==='paid'?'attended':'scheduled', tuitionPeriodId: enrollmentPeriod ? enrollmentPeriod.id : clean(raw.tuitionPeriodId),
     specialLesson: raw.specialLesson === true, specialLessonPrice: Number(raw.specialLessonPrice || 0), specialTeacherPay: Number(raw.specialTeacherPay || 0),
+    ...(guzhengRental ? {useType:'guzheng', useName:'古箏', resourceIds} : {}),
     renterStudentId, clientName: clean(raw.clientName), clientPhone: clean(raw.clientPhone), rentalFee: Number(raw.rentalFee || 0), rentalPaymentStatus: clean(raw.rentalPaymentStatus),
     trialName: clean(raw.trialName), trialPhone: clean(raw.trialPhone), trialFee: Number(raw.trialFee || 0),
     note: clean(raw.note).slice(0,2000), source: 'manager-cloud', active: mode !== 'delete' };
@@ -12546,10 +12549,23 @@ async function adminMapSubjectSuggestion(data) {
   };
 }
 
+function applyGuzhengRentalRooms(items, rooms, settings) {
+  // The individual room settings also drive the public booking checks.
+  for (const item of items) {
+    if (item.id !== 'guzheng') continue;
+    item.roomIds = rooms.filter(room => {
+      const id = sourceId(room);
+      return rentalUseAllowsRoom(items, 'guzheng', id, room, settings[id] || {});
+    }).map(sourceId);
+  }
+  return items;
+}
+
 async function publicRentalSettings() {
   const rooms = await mirrorRows('rooms');
-  const [items, policy] = await Promise.all([rentalUseOptions(rooms), rentalPolicySettings()]);
-  return { ok: true, items, policy };
+  const [items, policy, roomSettings] = await Promise.all([rentalUseOptions(rooms), rentalPolicySettings(), db.collection('coursePortalRoomSettings').get()]);
+  const settings = Object.fromEntries(roomSettings.docs.map(doc => [doc.id, doc.data() || {}]));
+  return { ok: true, items: applyGuzhengRentalRooms(items, rooms, settings), policy };
 }
 
 async function adminRentalSettingsData() {
@@ -12563,7 +12579,7 @@ async function adminRentalSettingsData() {
   roomSettings.docs.forEach((doc) => { settingsMap[doc.id] = doc.data() || {}; });
   return {
     ok: true,
-    items,
+    items: applyGuzhengRentalRooms(items, rooms, settingsMap),
     policy,
     rooms: rooms.map((room) => {
       const id = sourceId(room);
@@ -12610,6 +12626,13 @@ async function adminSaveRentalSettings(data) {
       : Math.max(0, Number(row.hourlyRate) || 0),
     active: row.active !== false
   })).filter((row) => row.name);
+  const guzheng = items.find(item => item.id === 'guzheng');
+  if (guzheng) {
+    const settings = await db.collection('coursePortalRoomSettings').get();
+    const byRoom = new Map(settings.docs.map(doc => [doc.id, doc.data()]));
+    guzheng.description = '古箏固定放在 KAWAI 直立鋼琴教室';
+    guzheng.roomIds = guzheng.roomIds.filter(id => roomHasGuzheng(rooms.find(room => sourceId(room) === id), byRoom.get(id)));
+  }
   const policyInput = data.policy || {};
   const businessHours = {};
   Object.keys(DEFAULT_BUSINESS_HOURS).forEach((day) => {
