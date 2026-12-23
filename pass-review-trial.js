@@ -159,9 +159,12 @@
       onReport:report});
     function summaryLine(kind,item,unit){
       if(item.type==='same')return '';
-      const stamps=item.dates.map(date).concat(item.unknown?['日期不詳 '+item.unknown+' '+unit]:[]);
+      const earlier=item.unknown && (item.unknown===item.n
+        ? `近半年紙本和線上紀錄相符，但累計仍差 ${item.unknown} ${unit}。`
+        : `另有 ${item.unknown} ${unit}已核對近半年紙本和線上紀錄，仍查不到日期。`);
       return `<div class="prt-summary"><small>${kind}</small><b>${esc(item.label)}${item.n?' '+item.n+' '+unit:''}</b>
-        ${stamps.length?`<p>${esc(stamps.join('、'))}</p>`:''}</div>`;
+        ${item.dates.length?`<p>${esc(item.dates.map(date).join('、'))}</p>`:''}
+        ${earlier?`<p>${esc(earlier)}差異可能在半年前，交由教室核對。</p>`:''}</div>`;
     }
     function report({group:g,lesson,fee,note},error){
       const plan=global.PassReviewPlan.project(g.periods,fee.type==='missing'?{dates:fee.dates,unknown:fee.unknown,through:h.reviewThrough}:{});
@@ -183,14 +186,14 @@
       }
       const manual=warnings.length>0;
       const changed=fee.n || lesson.n;
-      const display=d=>esc(date(d));
+      const display=d=>d===global.PassReviewPlan.unknownDate?'補列於近半年紀錄前':esc(date(d));
       const fees=plan.changes.length?`<section class="prt-diff"><h3>學費順移試算</h3><small>日期按先後順序補入，各期學費維持原價。</small>
         ${plan.changes.map(c=>`<div><b>第 ${esc(c.number)} 期 · ${esc(money(c.amount))}</b>
         <p>${display(c.before)} → <strong>${display(c.after)}</strong></p></div>`).join('')}</section>`:'';
       const direction=lesson.type==='extra'?'多':'少';
       const corrections=lesson.n?`<section class="prt-diff"><h3>堂數調整試算</h3>
         <p>線上已用堂數${direction==='少'?'增加':'減少'} ${lesson.n} 堂</p>
-        ${lesson.unknown?`<p>在近半年紀錄前列出「核對時發現線上${direction}記 ${lesson.unknown} 堂」，日期不詳。</p>`:''}
+        ${lesson.unknown?`<p>其中 ${lesson.unknown} 堂先列在近半年紀錄前，待教室核對。</p>`:''}
         <small>不補造簽到時間，不更動老師薪資。</small></section>`:'';
       const summary='<b>'+esc(g.name)+'</b>'+summaryLine('學費',fee,'次')+summaryLine('上課',lesson,'堂')+(note?`<div class="prt-summary"><small>補充說明</small><p>${esc(note)}</p></div>`:'');
       const review=`<h3>${changed?'教室審核預覽':'核對結果預覽'}</h3>

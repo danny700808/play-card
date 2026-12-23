@@ -11,8 +11,12 @@
         <select name="${kind}">${choices[kind].map(([v,text])=>`<option value="${v}">${text}</option>`).join('')}</select></label>
       <div class="prb-extra" hidden>
         <label><span>相差</span><select name="${kind}Count"><option value="1">1 ${unit}</option><option value="2">2 ${unit}</option></select></label>
-        ${[1,2].map(i=>`<div class="prb-date"><label><span>${word}日 ${i}</span><input type="date" min="1900-01-01" max="${esc(through)}" name="${kind}Day${i}"></label>
-          <label class="prb-undated"><input type="checkbox" name="${kind}Unknown${i}">第 ${i} ${unit}日期不詳</label></div>`).join('')}
+        ${[1,2].map(i=>`<div class="prb-date" role="group" aria-label="${word}紀錄 ${i}"><label><span>${word}日<em> ${i}</em></span><input type="date" min="1900-01-01" max="${esc(through)}" name="${kind}Day${i}"></label>
+          <label class="prb-undated"><input type="checkbox" name="${kind}Unknown${i}">
+            <span data-single>近半年紙本和線上紀錄相符，但累計仍差 1 ${unit}</span>
+            <span data-pair>已核對近半年紙本和線上紀錄，仍查不到這${kind==='fee'?'筆繳費':'堂課'}的日期</span>
+          </label></div>`).join('')}
+        <small class="prb-earlier">差異可能在半年前，勾選後免填日期，由教室核對。</small>
       </div></div>`;
   }
   // No storage, network or session access. The caller provides the endpoint
@@ -55,6 +59,11 @@
         extra.querySelectorAll('.prb-date').forEach((item,i)=>{
           const stamp=fields[k+'Day'+(i+1)],unknown=fields[k+'Unknown'+(i+1)];
           item.hidden=unknown.disabled=!show || i>=Number(count.value);
+          const pair=count.value==='2';
+          item.querySelector('em').hidden=!pair;
+          item.querySelector('[data-pair]').hidden=!pair;
+          item.querySelector('[data-single]').hidden=pair;
+          stamp.closest('label').hidden=unknown.checked;
           stamp.disabled=item.hidden || unknown.checked;
           stamp.required=!stamp.disabled;
         });

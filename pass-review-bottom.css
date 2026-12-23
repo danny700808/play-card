@@ -19,9 +19,12 @@
 .prb-extra{background:#f1f6f1;border-radius:10px;padding:10px}
 .prb .prb-extra label span{min-width:64px}
 .prb .prb-extra input[type=date]{appearance:none;flex:1 1 auto;line-height:1.4}
-.prb .prb-extra input[type=date]:disabled{opacity:.5}
-.prb .prb-date{gap:2px}
-.prb .prb-date .prb-undated{justify-content:flex-end;min-height:40px;font-size:14px;font-weight:500}
+.prb .prb-date{gap:6px}
+.prb .prb-date em{font-style:normal}
+.prb .prb-date+.prb-date{border-top:1px solid #cfdfd2;padding-top:12px}
+.prb .prb-date .prb-undated{min-height:44px;line-height:1.55;cursor:pointer}
+.prb .prb-date .prb-undated span{flex:1;min-width:0;text-wrap:balance}
+.prb .prb-extra .prb-earlier{display:block;color:#486457;font-size:14px;line-height:1.5;margin-top:-6px;padding-left:30px;text-wrap:balance}
 .prb .prb-undated input[type=checkbox]{width:20px;height:20px;min-height:20px;flex:none;accent-color:#146047}
 .prb [role=alert]:not(:empty){font-size:14px;color:#8a2d12;padding:8px 12px;background:#fff1ea;border-radius:10px}
 .prb :focus-visible{outline:3px solid #408065;outline-offset:2px}

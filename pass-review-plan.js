@@ -73,5 +73,5 @@
   }
 
   if (typeof module !== 'undefined' && module.exports) module.exports = {project};
-  else global.PassReviewPlan = {project};
+  else global.PassReviewPlan = {project,unknownDate};
 })(typeof window === 'undefined' ? null : window);

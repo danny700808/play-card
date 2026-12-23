@@ -95,7 +95,11 @@ const rows=[1,2,3].map(i=>({studentName:'測試學生'+i,teacherName:'測試老�
     await $('[name=lessonDay2]').fill('2026-03-01');
     await $('[type=submit]').click();
     await $('[data-simulate]').waitFor();
-    assert.match(await $('.prt-review').innerText(),/已繳・日期不詳/);
+    assert.match(await $('.prt-review').innerText(),/補列於近半年紀錄前/);
+    assert.match(await $('.prt-review').innerText(),/近半年紙本和線上紀錄相符，但累計仍差 1 次/);
+    assert.match(await $('.prt-review').innerText(),/另有 1 堂已核對近半年/);
+    assert.match(await $('.prt-review').innerText(),/2026\/03\/01/);
+    assert.doesNotMatch(await $('.prt-review').innerText(),/日期不詳|2026\/03\/25/);
     assert.match(await $('.prt-review').innerText(),/減少 2 堂/);
     assert.equal(await $('.prt-summary img').count(),0);
     await fit(320);
@@ -104,6 +108,7 @@ const rows=[1,2,3].map(i=>({studentName:'測試學生'+i,teacherName:'測試老�
     await $('[name=feeUnknown2]').check();
     await $('[type=submit]').click();
     await $('.prt-warn').waitFor();
+    assert.match(await $('.prt-review').innerText(),/累計仍差 2 次/);
     assert.equal(await $('[data-simulate]').count(),0);
     await btn('結束試用').click();
     assert.equal(await $('textarea').count(),0);

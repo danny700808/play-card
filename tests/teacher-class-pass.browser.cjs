@@ -147,7 +147,40 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright'), assert=re
  }
  await example.locator('[data-issue]').click();
  await example.locator('select[name=fee]').selectOption('missing');
- await example.locator('[name=feeDay1]').fill('2026-11-25');
+ const feeDay=example.locator('[name=feeDay1]'),earlier=example.locator('[name=feeUnknown1]');
+ const feeBox=example.locator('[data-kind=fee]');
+ assert.doesNotMatch(await feeBox.innerText(),/日期不詳|繳費日 1/);
+ assert.match(await feeBox.innerText(),/近半年紙本和線上紀錄相符，但累計仍差 1 次/);
+ assert.match(await feeBox.innerText(),/差異可能在半年前，勾選後免填日期/);
+ for(const width of [320,390]){
+   await page.setViewportSize({width,height:800});
+   await feeBox.evaluate(e=>e.scrollIntoView({block:'center'}));
+   await shot('earlier-'+width);
+   assert.deepEqual(await example.evaluate(d=>[d,...d.querySelectorAll('.prb-extra,.prb-undated')].filter(x=>x.scrollWidth>x.clientWidth+1).map(x=>x.className)),[]);
+ }
+ await earlier.check();
+ await feeBox.evaluate(e=>e.scrollIntoView({block:'center'}));
+ await shot('earlier-checked');
+ assert.ok(await feeDay.isHidden() && await feeDay.isDisabled());
+ await example.locator('[type=submit]').click();
+ assert.match(await example.innerText(),/累計仍差 1 次/);
+ assert.doesNotMatch(await example.innerText(),/日期不詳/);
+ await example.locator('[data-back]').click();
+ await earlier.uncheck();
+ assert.ok(await feeDay.isVisible() && await feeDay.isEnabled());
+ assert.equal(await feeDay.evaluate(e=>e.required),true);
+ await example.locator('[name=lesson]').selectOption('missing');
+ assert.match(await example.innerText(),/累計仍差 1 堂/);
+ await example.locator('[name=lesson]').selectOption('same');
+ await example.locator('[name=feeCount]').selectOption('2');
+ await feeDay.fill('2026-11-25');
+ await example.locator('[name=feeUnknown2]').check();
+ await feeBox.evaluate(e=>e.scrollIntoView({block:'center'}));
+ await shot('earlier-pair');
+ assert.ok(await feeDay.isVisible() && await example.locator('[name=feeDay2]').isHidden());
+ assert.doesNotMatch(await feeBox.innerText(),/日期不詳|第 1 次|第 2 次/);
+ await example.locator('[name=feeCount]').selectOption('1');
+ assert.equal(await feeDay.inputValue(),'2026-11-25');
  await example.locator('textarea').fill('實體證已蓋章');
  await shot('report-390');
  await example.locator('[type=submit]').click();
