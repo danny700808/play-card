@@ -910,23 +910,32 @@
     });
   }
 
-  let reviewPanel, reviewAccount, lastReviewRead = 0, reviewTimer, reviewListPending, reviewShown = '';
+  let reviewPanel, reviewAccount, reviewTeacher, lastReviewRead = 0, reviewTimer, reviewListPending, reviewShown = '';
   function passReview() {
     if (!teacherPassToolsEnabled || !token || data.passReviewEnabled !== true || !global.TeacherPassReview) return null;
-    if (!reviewPanel || reviewAccount !== token) {
+    if (!reviewPanel || reviewAccount !== token || reviewTeacher !== data.teacher?.id) {
       reviewPanel?.close();
-      reviewAccount = token;
+      const activeAccount = token, activeTeacher = data.teacher.id;
+      reviewAccount = activeAccount;
+      reviewTeacher = activeTeacher;
       lastReviewRead = 0;
-      reviewPanel = global.TeacherPassReview.create({
-        api:payload => {
-          if ((data.passReviewReadOnly || token==='readonly-preview') && !['list','detail'].includes(payload.action)) {
-            throw Error('唯讀預覽，無法儲存。');
-          }
-          return invoke('coursePortalTeacherData',{sessionToken:token,passReview:true,...payload});
+      // The pilot is for testing with this teacher's roster. Reading live
+      // history must never turn a rehearsal into an actual confirmation.
+      const active = () => reviewPanel === panel && teacherPassToolsEnabled && data.passReviewEnabled === true &&
+        activeAccount === token && activeTeacher === data.teacher?.id;
+      const panel = global.TeacherPassReview.create({
+        rehearsal:true,
+        api:async payload => {
+          if (!active() || !['list','detail'].includes(payload.action)) throw Error('唯讀預覽，無法儲存。');
+          const result = await invoke('coursePortalTeacherData',{sessionToken:activeAccount,passReview:true,...payload});
+          if (!active() || (result?.row && result.row.teacherId !== activeTeacher) ||
+              result?.rows?.some(row => row.teacherId !== activeTeacher)) throw Error('請重新登入。');
+          return result;
         },
         readOnly:()=>data.passReviewReadOnly===true,
         account:()=>token,today:todayKey,openBinding:student=>studentBindings()?.open(student)
       });
+      reviewPanel = panel;
     }
     return reviewPanel;
   }
@@ -953,7 +962,7 @@
       if (reviewShown===storageKey+'|'+day) return true;
       try {return global.localStorage.getItem(storageKey)===day;} catch (_) {return false;}
     };
-    const ready=()=>token===account && token!=='readonly-preview' && !data.passReviewReadOnly &&
+    const ready=()=>panel===reviewPanel && data.teacher?.id===teacher && token===account && token!=='readonly-preview' && !data.passReviewReadOnly &&
       data.passReviewEnabled===true && !document.hidden && activeTab==='schedule' &&
       !planner && !teacherUtilityStatusLoading && !trackingOverlayOpen() && !document.querySelector('dialog[open]') &&
       !teacherOperations.hasPending() && !shown();
@@ -961,7 +970,7 @@
     reviewListPending=true;
     try {
       const result=await panel.refresh();
-      if (token!==account || (!result?.enabled && !result?.readOnly)) return;
+      if (panel!==reviewPanel || token!==account || data.teacher?.id!==teacher || (!result?.enabled && !result?.readOnly)) return;
       lastReviewRead=Date.now();
       if (result.readOnly || !result.reminders || result.today!==day || !ready()) return;
       // A cached week can contain cancelled lessons. Use a verified schedule and
@@ -1034,12 +1043,13 @@
 
   function loadPassAssets() {
     if (!passAssets) {
-      const files = ['student-class-pass.css','course-history-view.css','teacher-pass-review.css',
-        'student-class-pass.js','course-history-view.js','teacher-roster-bindings.js','teacher-pass-review.js'];
+      const files = ['student-class-pass.css','course-history-view.css','teacher-pass-review.css','pass-review-bottom.css',
+        'student-class-pass.js','course-history-view.js','teacher-roster-bindings.js',
+        'pass-review-card.js','pass-review-bottom.js','pass-review-plan.js','pass-review-trial.js','teacher-pass-review.js'];
       passAssets = Promise.all(files.map(file => new Promise((resolve,reject) => {
         const style = file.endsWith('.css');
         const node = document.createElement(style ? 'link' : 'script');
-        const url = file + '?v=20261223-pilot1';
+        const url = file + '?v=20261223-card3';
         if (style) { node.rel = 'stylesheet'; node.href = url; }
         else { node.async = false; node.src = url; }
         node.onload = resolve;
@@ -1057,11 +1067,16 @@
       passReadOnly = true;
       global.clearTimeout(reviewTimer);
       reviewPanel?.close();
+      reviewPanel = null;
       document.getElementById('bindingInbox').hidden = true;
       if (!document.getElementById('teacherHistoryPanel').hidden) closeHistory();
       return;
     }
     passReadOnly = week.passReviewReadOnly !== false || account === 'readonly-preview';
+    if (reviewPanel && (reviewAccount !== account || reviewTeacher !== teacher)) {
+      reviewPanel.close();
+      reviewPanel = null;
+    }
     if (teacherPassToolsEnabled) return;
     loadPassAssets().then(() => {
       if (grant !== passGrant || token !== account || data.teacher?.id !== teacher) return;

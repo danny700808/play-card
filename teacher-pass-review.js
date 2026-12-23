@@ -107,7 +107,7 @@
     } finally { URL.revokeObjectURL(url); }
   }
 
-  function create({api, openBinding, onChange, today = currentDay, account = () => '', readOnly = () => false}) {
+  function create({api, openBinding, onChange, rehearsal=false, today = currentDay, account = () => '', readOnly = () => false}) {
     const modal = document.createElement('dialog');
     modal.className = 'pr-dialog';
     modal.setAttribute('aria-labelledby', 'pr-title');
@@ -193,7 +193,7 @@
         btn.onpointerenter = e => {if(e.pointerType==='mouse')intend(btn,id);};
         btn.onpointerleave = () => global.clearTimeout(warmTimer);
         if(roster.length===1 && document.getElementById('rosterSearch')?.value.trim() && !modal.open)intend(btn,id);
-        const caption = locked() ? '唯讀試用' : label(row);
+        const caption = rehearsal ? '試用' : locked() ? '唯讀試用' : label(row);
         btn.dataset.status = row?.status || '';
         btn.innerHTML = '<span>核對課表</span><small>' + esc(caption) + ' ›</small>';
         btn.setAttribute('aria-label', student.name + '，核對課表，' + caption);
@@ -217,7 +217,7 @@
       paint();
     }
     function invite(row) {
-      if (locked() || !row.canInvite || row.status !== 'done' || account() !== owner) return;
+      if (rehearsal || locked() || !row.canInvite || row.status !== 'done' || account() !== owner) return;
       close();
       openBinding(asStudent(row));
     }
@@ -265,11 +265,11 @@
     }
     function showQueue() {
       const visible = queue.map(item => ({...item, ...rows.get(item.studentId)}))
-        .filter(row => task(row, day || today()));
+        .filter(row => task(row, day || today()) && !(rehearsal && row.status==='done'));
       const html = queueGroups(visible);
       if (!html) { close(); return false; }
       show(reminderTitle, (day || today()).replaceAll('-','/') + '　今日課表',
-        '<p>'+reminderIntro+'</p>' +
+        '<p>'+(rehearsal?'核對試用中，填寫結果不會送出。':reminderIntro)+'</p>' +
         html + button('close','稍後處理','pr-link') + '<small class="pr-foot">今天不再彈出，可從「我的學生」繼續。</small>', true);
       modal.querySelectorAll('[data-pr-student]').forEach(btn => {
         btn.onclick = () => {
@@ -304,6 +304,12 @@
         context.history = detail.history;
         context.student = asStudent(detail.row);
         saveRow(detail.row);
+        if (rehearsal) {
+          if (!global.PassReviewTrial?.openCard) throw Error('核對畫面載入失敗，請重新整理。');
+          show(detail.row.studentName + ' · 核對課表', '試用 · 近半年 · 不會送出', '<div class="pr-rehearsal"></div>');
+          global.PassReviewTrial.openCard(find('.pr-rehearsal'),detail,close);
+          return;
+        }
         render();
       } catch (error) {
         if (seq !== sequence || owner !== account()) return;
@@ -467,7 +473,7 @@
       };
     }
     async function write(fields, file) {
-      if (busy || account() !== owner || locked()) return;
+      if (rehearsal || busy || account() !== owner || locked()) return;
       busy = true;
       const {row} = context;
       const active = [...modal.querySelectorAll('button:enabled,input:enabled,textarea:enabled,select:enabled')];
@@ -512,7 +518,7 @@
       if (busy) return;
       const action = event.target.closest('[data-pr]')?.dataset.pr;
       if (action === 'close') close();
-      if (action === 'back') render();
+      if (action === 'back' && !rehearsal) render();
       if (action === 'queue') showQueue();
       if (action === 'next') {
         const next = nextRow(context.row.studentId);

@@ -75,7 +75,7 @@
             !Array.isArray(h?.periods) || !Array.isArray(h.lessons) || !h.reviewFrom || !h.reviewThrough)
           throw Error('這筆上課證資料不完整，請重新讀取。');
         const host=show('核對上課證',data.row.teacherName+' · 近半年');
-        buildReview(host,{groups:subjects(data),h,row:data.row,close});
+        openCard(host,data,close);
       } catch(e) {
         if(!dead && current===request) show('核對上課證','無法顯示').textContent=e.message||'無法開啟，請稍後再試。';
       }
@@ -126,18 +126,26 @@
     return {ready,destroy};
   }
 
-  function buildReview(host,{groups,h,row,close}){
+  // Only receive the selected pass and a close handler. Neither the teacher
+  // portal nor the manager trial passes a submission client into this view.
+  function openCard(host,data,close){
+    const {history:h,row}=data;
+    if(!row?.studentId || !Array.isArray(h?.periods) || !Array.isArray(h.lessons) ||
+       !h.reviewFrom || !h.reviewThrough)throw Error('這筆上課證資料不完整，請重新讀取。');
+    const groups=subjects(data);
     const dlg=host.closest('dialog');
+    let origin=0;
     host.innerHTML='<div class="prt-edit"><div class="prb-card"></div><div class="prt-bottom"></div></div><div class="prt-review" hidden></div>';
     const $=s=>host.querySelector(s),edit=$('.prt-edit'),result=$('.prt-review');
     global.PassReviewCard.render($('.prb-card'),{student:{id:row.studentId,name:row.studentName},history:h});
     function stage(html,back=true){
+      if(!edit.hidden)origin=dlg.scrollTop;
       edit.hidden=true;
       result.hidden=false;
       result.innerHTML=html+(back?'<button type="button" data-back>返回修改</button>':'')+
         '<button type="button" data-end>結束試用</button>';
       if(back)$('[data-back]').onclick=()=>{
-        result.hidden=true;edit.hidden=false;dlg.scrollTop=0;
+        result.hidden=true;edit.hidden=false;dlg.scrollTop=origin;
         dlg.querySelector('h2').focus({preventScroll:true});
       };
       $('[data-end]').onclick=close;
@@ -193,5 +201,5 @@
         <p class="prt-tip">下一步可由老師向家長提供上課資訊。試用中不開放傳送，也不會保留本次調整。</p>${summary}${fees}${corrections}`);
     }
   }
-  global.PassReviewTrial={mount};
+  global.PassReviewTrial=Object.freeze({mount,openCard});
 })(window);

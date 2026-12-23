@@ -192,3 +192,16 @@ dialog.pr-dialog.pr-compact {width:min(438px,calc(100vw - 24px))}
   .pr-dialog .pr-content {gap:11px}
   #rosterList .pr-roster {padding-inline:2px}
 }
+
+/* Keep the paper card and the local-only response in the same scroll area. */
+.pr-dialog .pr-rehearsal [hidden] {display:none!important}
+.pr-dialog .pr-rehearsal :is(.prt-edit,.prt-review) {display:grid;grid-template-columns:minmax(0,1fr);gap:14px;min-width:0}
+.pr-rehearsal .prt-review>button {font:inherit;font-weight:700;min-height:46px;border:1px solid #bdcfc5;background:white;color:var(--pr-green);border-radius:10px;cursor:pointer}
+.pr-rehearsal .prt-review>button.pra-primary {background:var(--pr-green);color:white;border-color:var(--pr-green)}
+.pr-rehearsal .prt-summary {border-left:3px solid #95bfa2;padding:0 12px}
+.pr-rehearsal .prt-summary small {display:block}
+.pr-rehearsal .prt-review h3 {margin:0;color:var(--pr-green)}
+.pr-rehearsal .prt-diff,.pr-rehearsal .prt-review .prt-tip {background:#f1f7f1;padding:12px;border-radius:12px}
+.pr-rehearsal .prt-diff div {margin-top:10px;padding-top:10px;border-top:1px solid var(--pr-line)}
+.pr-rehearsal .prt-diff strong {color:var(--pr-green)}
+.pr-rehearsal .prt-warn {background:#fff5df;padding:12px;border-radius:12px;color:#744309}
