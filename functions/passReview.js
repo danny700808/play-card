@@ -10,6 +10,10 @@ function teacherAccess(teacherId,policy=campaign) {
   return {open:pilot || !policy.teacherPaused,
     reminders:pilot || (!policy.teacherPaused && policy.teacherReminders===true)};
 }
+const correction=require('./passCorrection');
+const liveTeacher=(id,policy=campaign)=>!!id&&policy.enabled===true&&policy.teacherPaused===true&&id===policy.pilotTeacherId;
+const approvedReport=state=>!!state?.checked&&statusOf(state)==='done'&&
+  (state.requests||[]).some(r=>r.kind==='report'&&r.status==='approved'&&r.reviewerId);
 const CASES='coursePortalPassReviews';
 const PHOTOS='coursePortalPassReviewPhotos';
 const LOG='coursePortalPassReviewEvents';
@@ -55,7 +59,7 @@ function keyOf(hash,teacherId,studentId) {
   return hash(JSON.stringify(['review-20261219',teacherId,studentId]));
 }
 function createPassReview({db,hash,today,nowText,roster,bindings,history,preparePayment,fail,
-  policy=campaign,validatePhoto=async()=>false}) {
+  prepareCorrection,readVersion=async()=>0,policy=campaign,validatePhoto=async()=>false}) {
   const key=(t,s)=>keyOf(hash,t,s);
   const cases=db.collection(CASES),photos=db.collection(PHOTOS),events=db.collection(LOG);
   const conflict=()=>fail('資料已更新，請重新開啟再確認。','aborted');
@@ -70,7 +74,7 @@ function createPassReview({db,hash,today,nowText,roster,bindings,history,prepare
     const status=statusOf(state);
     return {...person,status,version:state.version||0,bound,checked:!!state.checked,
       reviewFrom:state.reviewFrom||'',reviewThrough:state.reviewThrough||'',earlierPolicy:state.earlierPolicy||'',
-      forgotDate:state.forgotDate||'',canInvite:!active()||status==='done',
+      forgotDate:state.forgotDate||'',canInvite:liveTeacher(person.teacherId,policy)?approvedReport(state):(!active()||status==='done'),
       requests:(state.requests||[]).filter(r=>r.status!=='dismissed').map(({reviewerId,...r})=>r)};
   }
   async function list(teacherId='') {
@@ -81,7 +85,8 @@ function createPassReview({db,hash,today,nowText,roster,bindings,history,prepare
     // A student can leave a teacher's roster while a manager is reviewing a stamp.
     if(!teacherId)for(const [id,s] of map)if(!live.has(id)&&s.requests?.length)live.set(id,s.person);
     const bound=await bindings([...new Set([...live.values()].map(p=>p.studentId))]);
-    return {...header(teacherId),rows:[...live].map(([id,p])=>{
+    const pilot=!teacherId&&policy.teacherPaused&&people.find(p=>liveTeacher(p.teacherId,policy));
+    return {...header(teacherId),...(pilot?{pilotTeacherName:pilot.teacherName||''}:{}),rows:[...live].map(([id,p])=>{
       const row=view(p,map.get(id),bound.has(p.studentId));
       // The fast teacher roster needs statuses only. Fetch amounts, dates and
       // review messages only on opening the selected student's class pass.
@@ -127,6 +132,9 @@ function createPassReview({db,hash,today,nowText,roster,bindings,history,prepare
       const result=await list(teacherId);
       return preview?asPreview(result):result;
     }
+    const formal=liveTeacher(teacherId,policy);
+    if(formal&&['finish','submit'].includes(action))fail('請重新開啟核對課表，送交教室審核。','failed-precondition');
+    if(!formal&&action==='report')denied();
     const studentId=clean(data.studentId);
     if(!studentId||studentId.length>200||studentId.includes('/'))denied();
     const ref=cases.doc(key(teacherId,studentId));
@@ -134,14 +142,29 @@ function createPassReview({db,hash,today,nowText,roster,bindings,history,prepare
     // own teacher authorization. No data is returned until roster verification.
     const range=reviewWindow(today());
     const [people,bound,raw,snapshot]=await Promise.all([roster(teacherId),bindings([studentId]),
-      ['detail','submit','finish'].includes(action)?history(teacherId,studentId,range.reviewFrom):null,
+      ['detail','submit','finish','report'].includes(action)?history(teacherId,studentId,range.reviewFrom):null,
       action==='forgot'?null:ref.get()]);
     const person=people.find(p=>p.studentId===studentId&&p.teacherId===teacherId);
     if(!person)denied();
-    const payload=['detail','submit','finish'].includes(action)?scopeHistory(raw,person,snapshot.data(),range):null;
+    const payload=['detail','submit','finish','report'].includes(action)?scopeHistory(raw,person,snapshot.data(),range):null;
     if(action==='detail'){
-      const result={...header(teacherId),row:view(person,snapshot.data(),bound.has(studentId)),history:payload};
+      const result={...header(teacherId),row:view(person,snapshot.data(),bound.has(studentId)),history:payload,...(formal&&!preview?{historyKey:correction.historyKey(payload,hash)}:{})};
       return preview?asPreview(result):result;
+    }
+    if(action==='report'){
+      const historyKey=correction.historyKey(payload,hash);
+      if(historyKey!==data.historyKey||data.reviewThrough!==range.reviewThrough||data.reviewFrom!==range.reviewFrom)conflict();
+      const proposed=correction.report(data,payload,fail);
+      const updated=await db.runTransaction(async tx=>{
+        const old=(await tx.get(ref)).data()||{teacherId,studentId,version:0,requests:[]};
+        if(old.teacherId!==teacherId||old.studentId!==studentId||old.version!==data.version||today()!==range.reviewThrough||
+            !['open','forgot','returned'].includes(statusOf(old))||old.requests.some(r=>r.kind!=='report'||r.status!=='returned'))conflict();
+        const request={...proposed,id:ref.id+'-'+hash('report:'+String(old.version+1)),version:1,
+          status:'pending',historyKey,reason:'',createdAtText:nowText(),reviewedAtText:'',hasPhoto:false};
+        const state={...old,person,...range,earlierPolicy:'review',checked:false,forgotDate:'',requests:[request]};
+        return save(tx,ref,state,teacherId,'report',request);
+      });
+      return {...header(teacherId),row:view(person,updated,bound.has(studentId))};
     }
     if(!['submit','finish','forgot'].includes(action))fail('請重新選擇操作。');
     const periodId=clean(data.periodId),paidDate=clean(data.paidDate),note=clean(data.note);
@@ -163,7 +186,7 @@ function createPassReview({db,hash,today,nowText,roster,bindings,history,prepare
       const state={...old,person,requests:old.requests.map(r=>({...r})),forgotDate:''};
       let request;
       if(action==='forgot'){
-        if(state.checked&&statusOf(old)==='pending')conflict();
+        if((formal||state.checked)&&statusOf(old)==='pending')conflict();
         state.forgotDate=today();
       }else if(action==='finish'){
         if(data.datesChecked!==true||data.feesChecked!==true)fail('請先核對日期、堂數及各期學費。');
@@ -227,11 +250,42 @@ function createPassReview({db,hash,today,nowText,roster,bindings,history,prepare
       fail('請先確認本次審核內容。');
     if(action!=='approve'&&(!reason||reason.length>500))fail('請填寫 500 字內的原因。');
     const ref=cases.doc(id.split('-')[0]);
+    // Re-read the original six-month window, even when approval is on a later day.
+    // A competing approval, a changed ledger or a changed roster requires a new review.
+    const original=(await ref.get()).data();
+    const submitted=original?.requests.find(r=>r.id===id);
+    let guard;
+    if(submitted?.kind==='report'){
+      const {teacherId,studentId,reviewFrom,reviewThrough}=original;
+      if(!liveTeacher(teacherId,policy)||action==='photo'||key(teacherId,studentId)!==ref.id||
+        submitted.status!=='pending'||submitted.version!==data.version)conflict();
+      if(action==='approve'){
+        if(submitted.plan.warnings.length)fail('有待釐清的差異，請先查核或退回。','failed-precondition');
+        const version=await readVersion();
+        const [people,raw]=await Promise.all([roster(teacherId),history(teacherId,studentId,reviewFrom)]);
+        const person=people.find(p=>p.teacherId===teacherId&&p.studentId===studentId);
+        if(!person)denied();
+        const h=scopeHistory(raw,person,original,{reviewFrom,reviewThrough});
+        const fresh=correction.report({...submitted,confirmed:true},h,fail);
+        if(correction.historyKey(h,hash)!==submitted.historyKey||fresh.plan.warnings.length||
+           !require('node:util').isDeepStrictEqual(fresh.plan,submitted.plan))conflict();
+        guard={version,person,request:submitted,history:h,managerId};
+      }
+    }
     await db.runTransaction(async tx=>{
       const state=(await tx.get(ref)).data();
       const request=state?.requests.find(r=>r.id===id);
       if(!request||request.status!=='pending'||request.version!==data.version)conflict();
-      if(action!=='photo'){
+      if(request.kind==='report'){
+        if(submitted?.kind!=='report'||original.version!==state.version||state.requests.length!==1||action==='photo')conflict();
+        if(action==='approve'){
+          if(!guard||!prepareCorrection)conflict();
+          await prepareCorrection(tx,guard);
+          state.checked=true;
+          state.checkedAtText=nowText();
+          state.checkedPeriodCount=guard.history.periods.length;
+        }
+      }else if(action!=='photo'){
         const payment=await preparePayment(tx,{action:action==='approve'?'approve':'release',
           teacherId:state.teacherId,studentId:state.studentId,periodId:request.periodId,
           subjectId:request.subjectId,requestId:id,amount:request.amount,paidDate:request.paidDate,managerId});
@@ -246,4 +300,4 @@ function createPassReview({db,hash,today,nowText,roster,bindings,history,prepare
   }
   return {teacher,manager,active};
 }
-module.exports={campaign,teacherAccess,CASES,keyOf,statusOf,createPassReview,reviewWindow,scopeHistory};
+module.exports={campaign,liveTeacher,approvedReport,teacherAccess,CASES,keyOf,statusOf,createPassReview,reviewWindow,scopeHistory};

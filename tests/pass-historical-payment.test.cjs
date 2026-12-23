@@ -20,6 +20,12 @@ backend.paths = Module._nodeModulePaths(path.dirname(filename));
 backend._compile(source+`
   module.exports={init(fake){db=fake;currentTaipeiDay=()=> '2026-12-19';readCourseGroups=async()=>[];},
     preparePassPayment,studentPaymentLedger,tuitionBasePaidAmount,tuitionOutstandingAmount,hash,
+    applyPortalAttendanceToPeriods,loadReviewLedger,prepareCorrection:(tx,guard)=>require('./passCorrectionStore').prepare(tx,guard,{
+      db,FieldValue,periods:TUITION_PERIODS,sourceId,versionRef:scheduleVersionRef(),assertScheduleWritable,
+      loadPeriods:loadReviewLedger,preparePayment:preparePassPayment,paid:tuitionBasePaidAmount,amount:tuitionNetExpectedAmount,
+      teacher:eventTeacherId,subject:eventSubjectId,capacity:tuitionLessonCount,used:p=>Number(p.usedCount||p.attendedCount||0),
+      abort:()=>{throw Error('stale');}
+    }),
     passReviewChanges,assignNewSystemPeriodNumbers,
     adminRecordTuitionTransaction,checkoutLedger,mergePortalTuitionRows,buildTuitionPaymentCandidates,
     periods:TUITION_PERIODS,teacherAttendance:ATTENDANCE_RECORDS,mirror:MIRROR.tuitionPeriods,
@@ -264,3 +270,97 @@ for (const file of ['operations-course-inline-runtime.js','course-scheduler.js']
     assert.doesNotMatch(approved,/data-period-pay|data-tuition-receipt|data-transaction-correct/);
   });
 }
+
+const domain = require('../functions/passReview');
+const correction=require('../functions/passCorrection');
+const same={type:'same',dates:[],unknown:0};
+const missing=(date)=>({type:'missing',dates:date?[date]:[],unknown:date?0:1});
+function liveFixture(mirror=false){
+  const f=fixture(mirror);
+  const {db,ledger}=f;
+  const history=async()=>{
+    const lessons=[];
+    const periods=api.applyPortalAttendanceToPeriods(await ledger(),[],[]).map(p=>{
+      const out={...p,transactions:passTransactions(p),expectedAmount:2800,outstandingAmount:api.tuitionOutstandingAmount(p),paidAmount:api.tuitionBasePaidAmount(p)};
+      correction.applyCard(out,lessons,p.passCardRevision);return out;
+    });
+    return {periods,lessons};
+  };
+  const service=createPassReview({db,policy:{...domain.campaign,pilotTeacherId:'t'},
+    hash:api.hash,today:()=> '2026-12-19',nowText:()=> '2026-12-19 09:15',
+    roster:async()=>[{teacherId:'t',studentId:'s',studentName:'測試生',teacherName:'測試老師'}],
+    bindings:async()=>new Set(),history,prepareCorrection:api.prepareCorrection,
+    fail:m=>{throw Error(m);}});
+  const teacher=(action,data={},preview=false)=>service.teacher({action,studentId:'s',...data},{role:'teacher',teacherId:'t'},preview);
+  const proposal=async(fee=same,lesson=same)=>{
+    const {historyKey,history:{reviewFrom,reviewThrough},row}=await teacher('detail');
+    return {fee,lesson,confirmed:true,version:row.version,reviewFrom,reviewThrough,subjectId:'piano',historyKey};
+  };
+  const decide=(r,action='approve')=>service.manager({id:r.id,version:r.version,action,reason:'請再次核對',confirmed:true},'manager');
+  return {...f,teacher,proposal,decide};
+}
+for(const mirror of [false,true])test('live rollout: report, approval, corrected pass and permission only after approval, imported='+mirror,async()=>{
+  const f=liveFixture(mirror);
+  const details=await f.proposal(missing('2026-11-25'),missing('2026-12-16'));
+  await assert.rejects(f.teacher('report',details,true));
+  await assert.rejects(f.teacher('report',{...details,historyKey:'wrong'}));
+  await assert.rejects(f.teacher('report',{...details,subjectId:'other'}));
+  await assert.rejects(f.teacher('report',{...details,lesson:missing('2026-02-29')}));
+  const {row}=await f.teacher('report',details),r=row.requests[0];
+  assert.equal(row.status,'pending');assert.equal(row.canInvite,false);
+  assert.equal((await f.ledger())[0].passPayment,undefined);
+  await assert.rejects(f.teacher('report',details));
+  await assert.rejects(f.teacher('finish',{version:row.version,datesChecked:true,feesChecked:true}));
+  await assert.rejects(f.teacher('forgot',{version:row.version}));
+  await f.decide(r);
+  const result=await f.teacher('detail');
+  assert.equal(result.row.status,'done');assert.ok(result.row.canInvite);
+  assert.equal(result.history.periods[0].usedCount,3);assert.equal(result.history.lessons[0].date,'2026-12-16');
+  assert.equal(result.history.periods[0].outstandingAmount,0);assert.equal(result.history.periods[0].transactions[0].date,'2026-11-25');
+  assert.equal(f.get(api.requests,'bill').status,'externally_settled');
+  assert.ok([...f.records.keys()].every(k=>![api.teacherAttendance,api.payments,api.receipts].includes(k.split('/')[0])));
+  await assert.rejects(f.decide(r));
+});
+test('pilot cannot bypass an unchanged report or a rejection and supervisors cannot approve a stale version',async()=>{
+  const f=liveFixture();
+  const r=(await f.teacher('report',await f.proposal())).row.requests[0];
+  await f.decide(r,'reject');
+  const {row}=await f.teacher('detail');assert.equal(row.status,'returned');assert.equal(row.canInvite,false);
+  const next=(await f.teacher('report',await f.proposal())).row.requests[0];
+  await assert.rejects(f.decide(r));await f.decide(next);
+  assert.ok((await f.teacher('detail')).row.canInvite);
+  assert.equal((await f.ledger())[0].passPayment,undefined);
+});
+test('stale data, existing transfers and receipts block all writes and leave binding closed',async()=>{
+  for(const mode of ['transfer','receipt','fee']){
+    const f=liveFixture();
+    const r=(await f.teacher('report',await f.proposal(missing(),missing()))).row.requests[0];
+    if(mode==='transfer')f.put(api.requests,'bill',{...invoice,status:'pending_review'});
+    if(mode==='receipt')f.put(api.receipts,'receipt',{periodId:'late',studentId:'s',status:'issued',amount:2800,paymentDate:'2026-11-01'});
+    if(mode==='fee')f.put(api.periods,'late',{...unpaid,paidAmount:123});
+    await assert.rejects(f.decide(r));
+    assert.equal((await f.ledger())[0].passCardRevision,undefined);
+    assert.equal((await f.teacher('detail')).row.canInvite,false);
+  }
+});
+test('unknown dates never become clock-ins or invented receipts',async()=>{
+  const f=liveFixture();
+  await f.decide((await f.teacher('report',await f.proposal(missing(),missing()))).row.requests[0]);
+  const {history}=await f.teacher('detail');
+  assert.equal(history.lessons.length,0);assert.equal(history.periods[0].passEarlierLessons,1);
+  assert.ok(history.periods[0].passEarlierPayment);assert.equal(history.periods[0].usedCount,3);
+  assert.equal(history.periods[0].paidAmount,2800);assert.equal(history.periods[0].transactions.length,0);
+});
+test('date insertion moves stamps, keeps each original price and respects the family cutoff',()=>{
+  const periods=['2026-09-23','2026-11-24',''].map((date,i)=>({id:'p'+i,subjectId:'s',periodNo:i+1,expectedAmount:i?3000:2800,
+    paidAmount:date?(i?3000:2800):0,outstandingAmount:date?0:3000,transactions:date?[{date,amount:i?3000:2800}]:[]}));
+  const data={subjectId:'s',fee:missing('2026-10-25'),lesson:same,confirmed:true};
+  const h={reviewThrough:'2026-12-23',periods,lessons:[]};
+  const plan=correction.report(data,h,assert.fail).plan;
+  assert.deepEqual(plan.changes.map(c=>[c.amount,c.after]),[[3000,'2026-10-25'],[3000,'2026-11-24']]);
+  const extra=correction.report({...data,fee:{type:'extra',dates:['2026-09-23'],unknown:0}},h,assert.fail);
+  assert.deepEqual(extra.plan.changes.map(c=>c.after),['2026-11-24','未繳']);
+  assert.ok(correction.familyVisible(periods[0],h.reviewThrough));
+  assert.ok(!correction.familyVisible(periods[0],'2026-12-24'));
+  assert.ok(correction.familyVisible(periods[2],'2027-06-01'));
+});

@@ -140,3 +140,14 @@ body:has(.pra dialog[open]){overflow:hidden}
   .pra-term{grid-template-columns:minmax(0,1fr) 68px 80px;padding:7px;font-size:13px}
   .pra-options button{padding-inline:5px;font-size:14px}
 }
+
+.pra .pra-report,.pra .pra-next,.pra .pra-change{margin:12px 0;padding:12px 14px;border-radius:12px}
+.pra .pra-report,.pra .pra-next{display:grid;gap:6px;background:var(--tint)}
+.pra .pra-next b,.pra .pra-change strong{color:var(--green)}
+.pra .pra-report .pra-note{margin:0;background:#fff}
+.pra .pra-change{border:1px solid var(--line)}
+.pra .pra-change ul{list-style:none;padding:0;margin:0}
+.pra .pra-change li{padding-top:8px;border-top:1px solid var(--line);margin-top:8px}
+.pra .pra-change li b{font-size:14px;color:var(--muted)}
+.pra .pra-options button:only-child{grid-column:1/-1}
+.pra .pra-choices .pra-error{color:#922f18}

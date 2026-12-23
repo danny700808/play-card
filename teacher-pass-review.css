@@ -205,3 +205,13 @@ dialog.pr-dialog.pr-compact {width:min(438px,calc(100vw - 24px))}
 .pr-rehearsal .prt-diff div {margin-top:10px;padding-top:10px;border-top:1px solid var(--pr-line)}
 .pr-rehearsal .prt-diff strong {color:var(--pr-green)}
 .pr-rehearsal .prt-warn {background:#fff5df;padding:12px;border-radius:12px;color:#744309}
+
+.pr-results:not([hidden]) {display:grid;gap:8px;margin-block:10px}
+.pr-results article {background:#edf7f1;color:#17553f;padding:12px;border:1px solid #c4dbd0;border-radius:12px;display:grid;gap:5px;overflow-wrap:anywhere}
+.pr-results article.pr-returned,.pr-dialog .pr-returned {background:#fff3e4;color:#783e09;border-radius:10px;padding:12px}
+.pr-results article.pr-returned {border-color:#eed5b9}
+.pr-results article span {font-size:14px;line-height:1.55}
+.pr-results article .btn {font-size:15px;min-height:44px;margin-top:4px}
+.pr-dialog .pr-sent {background:#f1f7f3;border-left:3px solid #7fa995;padding:10px 12px}
+[data-panel="students"]:has(#teacherHistoryPanel:not([hidden])) .pr-results {display:none}
+.pr-results summary {cursor:pointer;font-size:14px;color:#235f4b;padding:9px 0}

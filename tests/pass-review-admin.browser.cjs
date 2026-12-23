@@ -32,11 +32,34 @@ const photoData='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1H
         if (delay) await new Promise(r=>setTimeout(r,300));
         const row=rows.find(r=>r.studentId===data.studentId && r.teacherId===data.teacherId);
         assert(row);
+        if (row.studentId==='demo') {
+          const approved=row.status==='done';
+          const periods=[1,2].map(i=>({id:'g'+i,subjectName:'木吉他',subjectId:'g',
+            studentId:'demo',teacherId:'t1',expectedAmount:2800,paidAmount:i===1||approved?2800:0,
+            outstandingAmount:i===1||approved?0:2800,periodNo:i,usedCount:i===1?2:approved?1:0,lessonCount:4,
+            transactions:i===1||approved?[{date:i===1?'2026-09-23':'2026-11-25',amount:2800}]:[]}));
+          const lessons=['2026-10-01','2026-11-06'].map((date,i)=>({date,periodId:'g1',status:'attended',late:!i}));
+          if(approved) lessons.push({date:'2026-12-16',status:'attended',periodId:'g2'});
+          return {row,history:{periods,lessons,reviewFrom:'2026-06-23',reviewThrough:'2026-12-23'}};
+        }
         return {row,history,photoData:data.id?photoData:''};
       }
       writes.push(data);
       await new Promise(r=>setTimeout(r,120));
       if(timeout) throw Error('無法確認結果');
+      if (data.id==='delta') {
+        const row=rows.find(r=>r.studentId==='demo'),q=row.requests[0];
+        assert.equal(q.status,'pending');
+        assert.equal(data.version,q.version);
+        assert.equal(data.confirmed,true);
+        assert(['approve','reject'].includes(data.action));
+        q.status=data.action==='approve'?'approved':'returned';
+        q.reason=data.reason;
+        q.version++;
+        row.canInvite=q.status==='approved';
+        row.status=row.canInvite?'done':'returned';
+        return {ok:true};
+      }
       request.status={approve:'approved',photo:'photo',reject:'returned'}[data.action];
       first.status=request.status==='approved'?'done':request.status;
       return {ok:true};
@@ -139,6 +162,74 @@ const photoData='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1H
     await page.fill('.pra-find input','');
     await page.selectOption('.pra-teachers','t1');
     assert.equal(await page.locator('[data-open]').count(),1);
+    // Formal teacher pilot. A manager should see what will change without
+    // receiving a payment, touching a schedule or sending an invitation here.
+    delay=timeout=false;
+    const delta={kind:'report',id:'delta',version:1,status:'pending',subjectName:'木吉他',subjectId:'g',
+      createdAtText:'2026-12-23 19:30',fee:{type:'missing',dates:['2026-11-25'],unknown:0},
+      lesson:{type:'missing',dates:['2026-12-16'],unknown:0},
+      plan:{warnings:[],changes:[{id:'g2',number:2,amount:2800,before:'未繳',after:'2026-11-25'}],
+        lessons:[{id:'g2',number:2,before:0,after:1,capacity:4,added:['2026-12-16'],removed:[]}]}};
+    const live={...first,studentId:'demo',teacherName:'黃銘廷',studentName:'測試生',
+      reviewFrom:'2026-06-23',reviewThrough:'2026-12-23',requests:[delta],status:'pending'};
+    rows.splice(0,rows.length,live);
+    await page.click('[data-go=pending]');
+    await page.click('.pra-refresh');
+    await page.getByText('測試生',{exact:true}).waitFor();
+    await width(390);await screenshot('admin-pilot-list');await open();
+    await dialog.locator('.pra-change').waitFor();
+    assert.match(await dialog.innerText(),/繳費少記 1 次/);
+    assert.match(await dialog.innerText(),/上課少記 1 堂/);
+    assert.match(await dialog.innerText(),/未繳 → 2026\/11\/25/);
+    assert.match(await dialog.innerText(),/0 → 1 堂/);
+    assert.equal(await dialog.locator('[data-mode=photo]').count(),0);
+    const check=dialog.locator('[name=confirmed]'),confirm=dialog.locator('.pra-decide button[type=submit]');
+    assert.ok(await confirm.isDisabled());
+    for(const w of [320,390,700,1120])await width(w);
+    await width(390);
+    await check.check();
+    await screenshot('admin-pilot-review');
+    const previous=writes.length;
+    await confirm.evaluate(b=>{b.click();b.click()});
+    await dialog.locator('.pra-next').waitFor();
+    assert.equal(writes.length,previous+1);
+    assert.deepEqual(writes.at(-1),{action:'approve',id:'delta',version:1,reason:'',confirmed:true});
+    assert.match(await dialog.innerText(),/邀請家長綁定/);
+    assert.match(await dialog.locator('.pra-pass').innerText(),/11月25日/);
+    assert.match(await dialog.locator('.pra-pass').innerText(),/12月16日/);
+    assert.equal(await dialog.locator('form,[data-pay-tuition]').count(),0);
+    await screenshot('admin-pilot-result');
+    await width(320);await width(390);await close();
+    async function resubmit(){
+      live.status=delta.status='pending';live.canInvite=false;
+      delta.version++;
+      await page.click('.pra-refresh');
+      await page.locator('[data-open]').waitFor();
+      await open();await dialog.locator('.pra-report').waitFor();
+    }
+    delta.fee=delta.lesson={type:'same',dates:[],unknown:0};
+    delta.plan={changes:[],lessons:[],warnings:[]};
+    await resubmit();
+    assert.match(await dialog.innerText(),/核對無誤/);
+    assert.match(await dialog.innerText(),/沒有線上繳費或堂數異動/);
+    assert.equal(await check.count(),1);
+    await close();
+    delta.fee={type:'extra',unknown:1,dates:[]};
+    delta.plan.warnings=['需核對 <img src=x>'];
+    await resubmit();
+    assert.match(await dialog.innerText(),/待教室核帳/);
+    assert.match(await dialog.innerText(),/找不到日期/);
+    assert.equal(await dialog.locator('.pra-error img').count(),0);
+    assert.equal(await confirm.count(),0);
+    await dialog.locator('[data-mode=reject]').click();
+    await dialog.locator('textarea').fill('請核實原收費章');
+    await submit.click();
+    await page.getByText('已退回，老師可依原因修正後重送。',{exact:true}).waitFor();
+    assert.equal(writes.at(-1).reason,'請核實原收費章');
+    await page.selectOption('.pra-filter','returned');
+    await open();await dialog.locator('.pra-report').waitFor();
+    assert.match(await dialog.innerText(),/請核實原收費章/);
+    assert.equal(await dialog.locator('form').count(),0);
     await page.evaluate(()=>window.setManager(null));
     assert.equal(await page.locator('.pra-entry').count(),0);
     assert(!await page.evaluate(()=>window.unexpected));

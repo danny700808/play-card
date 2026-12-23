@@ -5637,7 +5637,8 @@ async function passInviteAllowed(teacherId,studentId,tx) {
   const passReviewModule=require('./passReview');
   const ref=db.collection(passReviewModule.CASES).doc(passReviewModule.keyOf(hash,teacherId,studentId));
   const snap=await (tx?tx.get(ref):ref.get());
-  return snap.exists && passReviewModule.statusOf(snap.data())==='done';
+  return snap.exists && (passReviewModule.liveTeacher(teacherId)
+    ? passReviewModule.approvedReport(snap.data()) : passReviewModule.statusOf(snap.data())==='done');
 }
 async function passReviewRoster(teacherId) {
   const start=currentTaipeiDay();
@@ -5647,9 +5648,29 @@ async function passReviewRoster(teacherId) {
     .filter(person=>person.subjectIds.length)
     .map(person=>({teacherId:id,studentId:person.id,studentName:person.name,teacherName:person.teacherName})));
 }
+async function loadReviewLedger(tx,studentId){
+  const [periods,raw,portal,group]=await Promise.all([
+    studentPaymentLedger(tx,studentId),
+    tx.get(db.collection(MIRROR.attendance).where('source.studentId','==',studentId)),
+    tx.get(db.collection(ATTENDANCE_RECORDS).where('studentId','==',studentId)),
+    tx.get(db.collection('coursePortalStudentGroups').doc(studentId))
+  ]);
+  const mirror=raw.docs.filter(d=>d.data().sourceActive!==false).map(d=>({__id:d.id,...jsonValue(d.data().source)}));
+  const local=portal.docs.map(d=>({__id:d.id,...jsonValue(d.data())}));
+  const active=periods.filter(p=>tuitionPeriodUsableIdentity(p)&&
+    !(group.data()?.active!==false&&group.data()?.hiddenPeriodIds?.includes(sourceId(p))));
+  return applyPortalAttendanceToPeriods(attendancePeriodsWithRecordedTeachers(active,mirror,local,currentTaipeiDay()),mirror,local);
+}
 function passReviewService(){
   return require('./passReview').createPassReview({
     db,hash,today:currentTaipeiDay,nowText,roster:passReviewRoster,preparePayment:preparePassPayment,
+    readVersion:readScheduleVersion,
+    prepareCorrection:(tx,guard)=>require('./passCorrectionStore').prepare(tx,guard,{
+      db,FieldValue,periods:TUITION_PERIODS,sourceId,versionRef:scheduleVersionRef(),assertScheduleWritable,
+      loadPeriods:loadReviewLedger,preparePayment:preparePassPayment,paid:tuitionBasePaidAmount,amount:tuitionNetExpectedAmount,
+      teacher:eventTeacherId,subject:eventSubjectId,capacity:tuitionLessonCount,used:p=>Number(p.usedCount||p.attendedCount||0),
+      abort:()=>{throw new HttpsError('aborted','上課證或收費資料已變動，請重新核對後再處理。');}
+    }),
     fail:(message,code='invalid-argument')=>{throw new HttpsError(code,message);},
     bindings:async ids=>require('./studentRosterBindings').boundStudentIds(db,ids,await readCourseGroups()),
     history:(teacherId,studentId,fromDate)=>loadPassHistory({studentId,studentPass:true,fromDate},{role:'teacher',teacherId},true),
@@ -5802,6 +5823,7 @@ async function teacherPortalData(data) {
   // Old cached schedules predate the limited release and must not unlock the roster.
   if (result.passReviewEnabled) result.teacherPassToolsVersion=1;
   result.passReviewReadOnly=!result.passReviewEnabled || Boolean(mobilePreviewContext.current());
+  if(!result.passReviewReadOnly && require('./passReview').liveTeacher(session.teacherId))result.passReviewLive=true;
   if (includePayroll) {
     const approvedCancellations = cancellationRows.filter((row) => clean(row.status) === 'approved');
     result.payroll = mergeTeacherPayrollRows(
@@ -8572,7 +8594,10 @@ function applyPortalAttendanceToPeriods(periods, mirrorAttendance, portalAttenda
     return map;
   }, {});
   return rows.map((row) => {
-    const extra = Number(additions[sourceId(row)] || 0);
+    const mark=row.passCardRevision;
+    const lesson=mark?.studentId===row.studentId && mark?.subjectId===eventSubjectId(row) &&
+      (!eventTeacherId(row)||mark?.teacherId===eventTeacherId(row)) ? mark?.lesson:null;
+    const extra = Number(additions[sourceId(row)] || 0)+(lesson?lesson.after-lesson.before:0);
     const restored = Number(restorations[sourceId(row)] || 0);
     if (!extra && !restored) return row;
     const beforeRestore = Math.max(0, Number(row.usedCount || row.attendedCount || 0) + extra);
@@ -8706,6 +8731,10 @@ async function loadPassHistory(data,session,forReview=false) {
   }
   const today = currentTaipeiDay();
   if (fromDate > today) throw new HttpsError('invalid-argument', '請選擇今天或之前的日期。');
+  const pilot=require('./passReview').campaign.pilotTeacherId;
+  const pilotFamily=session.role==='student'&&ownedPeriods.some(p=>eventTeacherId(p)===pilot)&&
+    require('./passReview').approvedReport((await db.collection(require('./passReview').CASES)
+      .doc(require('./passReview').keyOf(hash,pilot,studentId)).get()).data());
   const candidates = selectHistoryPeriods(ownedPeriods.map(row => ({ ...row, outstandingAmount: tuitionOutstandingAmount(row) })), fromDate);
   const earliest = candidates.map(row => dateKey(row.startDate || row.beginDate)).filter(Boolean).sort()[0];
   const eventFrom = forReview ? fromDate :
@@ -8714,7 +8743,7 @@ async function loadPassHistory(data,session,forReview=false) {
     Promise.resolve(ownedPeriods),
     // The historical pass can have a pre-migration start or no period link.
     // Read this student's own sign-ins before applying the rolling review window.
-    forReview ? reviewAttendanceForStudent(studentId) :
+    forReview || pilotFamily ? reviewAttendanceForStudent(studentId) :
       historyAttendanceForPeriods(ownedPeriods, studentId, fromDate),
     portalAttendanceForStudents([studentId]), mirrorRows('subjects'), mirrorRows('teachers'),
     historyEventsForStudent(studentId, eventFrom, today,forReview),
@@ -8786,9 +8815,12 @@ async function loadPassHistory(data,session,forReview=false) {
       lessonUnits: allocation.lessonUnits,
       deducted: slot.status === 'filled' }));
   }
+  const revisions=new Map(numberedHistoryPeriods.filter(p=>p.passCardRevision).map(p=>[sourceId(p),p.passCardRevision]));
+  const correctionRules=require('./passCorrection');
+  for(const p of periods)if(revisions.has(p.id))correctionRules.applyCard(p,lessons,revisions.get(p.id));
   // Only the internal review caller may fetch across the migration boundary.
   // scopeHistory filters these periods and lessons before any response is returned.
-  const selected = forReview ? periods : selectHistoryPeriods(periods, fromDate);
+  let selected = forReview ? periods : selectHistoryPeriods(periods, fromDate);
   if (!forReview && data.studentPass===true && (session.role==='student' || session.role==='teacher')) {
     // Keep current lessons visible even after paying several periods ahead.
     const paidNow = new Set(selected.filter(p=>p.paidAmount>0).flatMap(p=>p.transactions.map(t=>t.date)).filter(Boolean));
@@ -8801,6 +8833,10 @@ async function loadPassHistory(data,session,forReview=false) {
     const period = periods.find(row => row.id === slot.periodId);
     if (period && !selected.includes(period)) selected.push(period);
   }
+  // Apply the pilot's family window on both the pass and the expanded fee list.
+  // Other teachers' subjects retain their existing visibility.
+  if(pilotFamily)selected=selected.filter(p=>p.teacherId!==pilot).concat(periods.filter(p=>
+    p.teacherId===pilot&&correctionRules.familyVisible(p,today)));
   // The teacher can read the state of an existing transfer for their own periods.
   // Never create bills or return bank details, submission fields or checkout actions.
   if (session.role === 'teacher' && data.studentPass === true && selected.some(p => p.outstandingAmount > 0)) {
@@ -8820,8 +8856,9 @@ async function loadPassHistory(data,session,forReview=false) {
     if (data.studentPass === true && learning.has(studentId)) {
       const student = students.find(s=>sourceId(s)===studentId);
       const billable = new Set(numberedHistoryPeriods.filter(tuitionPeriodUsableIdentity).map(sourceId));
-      tuitionPayment.checkout = checkout.optionsFor(selected.filter(p=>billable.has(p.id)),rawRequests,{id:studentId,name:clean(student?.name)});
-      tuitionPayment.requests = require('./studentPassBalances').passBalances(selected,tuitionPayment.requests,
+      const payable=selected.filter(p=>!p.passOfficeReview);
+      tuitionPayment.checkout = checkout.optionsFor(payable.filter(p=>billable.has(p.id)),rawRequests,{id:studentId,name:clean(student?.name)});
+      tuitionPayment.requests = require('./studentPassBalances').passBalances(payable,tuitionPayment.requests,
         {id:studentId,name:clean(student?.name)}).map(publicTuitionPaymentRequest);
       for (const r of tuitionPayment.requests) {
         if (tuitionPayment.checkout.some(o=>o.status==='pending_review' && o.subjectId===r.subjectId &&

@@ -230,7 +230,7 @@
       teacherUtilityResult = null;
       teacherUtilityRequestId += 1;
     }
-    if (prior !== next) clearCache();
+    if (prior !== next) {clearCache();updatePassAccess(null);}
   }
 
   function getSession() {
@@ -911,29 +911,93 @@
   }
 
   let reviewPanel, reviewAccount, reviewTeacher, lastReviewRead = 0, reviewTimer, reviewListPending, reviewShown = '';
+  let reviewPoll;
+  const reviewNotices=document.querySelectorAll('.pr-results');
+  function clearPassPanel() {
+    global.clearTimeout(reviewPoll);
+    const old=reviewPanel;
+    reviewPanel=null;
+    old?.close();
+    reviewNotices.forEach(box=>{box.hidden=true;box.replaceChildren();});
+  }
+  function updateReviewResults(panel,rows) {
+    if(!passLive || panel!==reviewPanel || !Array.isArray(rows))return;
+    const decisions=rows.filter(row=>row.status==='done'||row.status==='returned');
+    for(const box of reviewNotices) {
+      const expanded=box.querySelector('details')?.open;
+      box.replaceChildren();
+      const bound=decisions.filter(row=>row.status==='done' && row.bound);
+      const archive=document.createElement('details');
+      if(bound.length){
+        const summary=document.createElement('summary');
+        summary.textContent='核對已通過並已綁定（'+bound.length+' 位）';
+        archive.open=!!expanded;
+        archive.append(summary);
+      }
+      for(const row of decisions) {
+        const returned=row.status==='returned',invite=!returned&&row.canInvite&&!row.bound;
+        const article=document.createElement('article'),heading=document.createElement('strong'),
+          description=document.createElement('span'),go=document.createElement('button');
+        if(returned)article.className='pr-returned';
+        heading.textContent=row.studentName+' · '+(returned?'教室已退回':'核對已通過');
+        description.textContent=returned?'請查看教室說明，重新核對後再送審。':row.bound?'已完成綁定，不用再傳送連結。':
+          invite?'取得學生專屬連結後，請私訊家長完成綁定。':'請查看上課證。';
+        go.type='button';
+        go.className=invite?'btn primary':'btn';
+        go.textContent=invite?'邀請家長綁定':returned?'查看退回原因':'查看上課證';
+        go.onclick=()=>{
+          if(!passLive||panel!==passReview()||data.passReviewReadOnly)return;
+          const student={id:row.studentId,name:row.studentName};
+          if(invite)studentBindings()?.open(student);
+          else panel.open(student);
+        };
+        article.append(heading,description,go);
+        (bound.includes(row)?archive:box).append(article);
+      }
+      if(bound.length)box.append(archive);
+      box.hidden=!decisions.length;
+    }
+  }
+  function waitForReview(panel) {
+    global.clearTimeout(reviewPoll);
+    reviewPoll=global.setTimeout(()=>{
+      if(panel===reviewPanel && passLive && !document.hidden && activeTab!=='payroll'){
+        waitForReview(panel);
+        queuePassCheck();
+      }
+    },60000);
+  }
   function passReview() {
     if (!teacherPassToolsEnabled || !token || data.passReviewEnabled !== true || !global.TeacherPassReview) return null;
     if (!reviewPanel || reviewAccount !== token || reviewTeacher !== data.teacher?.id) {
-      reviewPanel?.close();
+      clearPassPanel();
       const activeAccount = token, activeTeacher = data.teacher.id;
       reviewAccount = activeAccount;
       reviewTeacher = activeTeacher;
       lastReviewRead = 0;
-      // The pilot is for testing with this teacher's roster. Reading live
-      // history must never turn a rehearsal into an actual confirmation.
+      // The server grants live review only on a verified week read.
+      const live=passLive;
       const active = () => reviewPanel === panel && teacherPassToolsEnabled && data.passReviewEnabled === true &&
         activeAccount === token && activeTeacher === data.teacher?.id;
       const panel = global.TeacherPassReview.create({
-        rehearsal:true,
+        live,rehearsal:!live,
+        onChange:row=>{
+          if(!active())return;
+          if(row.status==='pending')waitForReview(panel);
+          queuePassCheck();
+        },
         api:async payload => {
-          if (!active() || !['list','detail'].includes(payload.action)) throw Error('唯讀預覽，無法儲存。');
+          const write=live&&passLive&&!passReadOnly&&!data.passReviewReadOnly&&['report','forgot'].includes(payload.action);
+          if (!active() || (!write&&!['list','detail'].includes(payload.action))) throw Error('唯讀預覽，無法儲存。');
           const result = await invoke('coursePortalTeacherData',{sessionToken:activeAccount,passReview:true,...payload});
           if (!active() || (result?.row && result.row.teacherId !== activeTeacher) ||
               result?.rows?.some(row => row.teacherId !== activeTeacher)) throw Error('請重新登入。');
           return result;
         },
         readOnly:()=>data.passReviewReadOnly===true,
-        account:()=>token,today:todayKey,openBinding:student=>studentBindings()?.open(student)
+        account:()=>active()?token:'',today:todayKey,openBinding:student=>{
+          if(active()&&live&&passLive&&!data.passReviewReadOnly)studentBindings()?.open(student);
+        }
       });
       reviewPanel = panel;
     }
@@ -966,12 +1030,23 @@
       data.passReviewEnabled===true && !document.hidden && activeTab==='schedule' &&
       !planner && !teacherUtilityStatusLoading && !trackingOverlayOpen() && !document.querySelector('dialog[open]') &&
       !teacherOperations.hasPending() && !shown();
-    if (activeTab==='schedule' && !ready()) return;
+    if (activeTab==='schedule' && !ready() && !passLive) return;
     reviewListPending=true;
     try {
       const result=await panel.refresh();
-      if (panel!==reviewPanel || token!==account || data.teacher?.id!==teacher || (!result?.enabled && !result?.readOnly)) return;
+      if (!result || panel!==reviewPanel || token!==account || data.teacher?.id!==teacher) return;
+      if (!result.enabled && !result.readOnly) {
+        updatePassAccess(null);
+        data.passReviewEnabled=false;
+        if (activeTab==='students')renderRoster();
+        return;
+      }
       lastReviewRead=Date.now();
+      if(passLive && result.enabled && !result.readOnly && Array.isArray(result.rows)){
+        updateReviewResults(panel,result.rows);
+        if(result.rows.some(r=>r.status==='pending'))waitForReview(panel);
+        else global.clearTimeout(reviewPoll);
+      }
       if (result.readOnly || !result.reminders || result.today!==day || !ready()) return;
       // A cached week can contain cancelled lessons. Use a verified schedule and
       // check the official closure before ever marking a reminder as delivered.
@@ -1011,6 +1086,7 @@
     }
     return rosterBindings;
   }
+  global.addEventListener('focus', () => {if(passLive && data.passReviewEnabled)queuePassCheck();});
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && activeTab === 'students') studentBindings()?.load(true);
     if (!document.hidden && data.passReviewEnabled) queuePassCheck();
@@ -1037,7 +1113,7 @@
     return '<strong title="'+escapeHtml(name)+'">'+lines+note+'</strong>';
   }
 
-  let teacherPassToolsEnabled = false, passReadOnly = true, passAssets, passGrant = 0;
+  let teacherPassToolsEnabled = false, passReadOnly = true, passLive = false, passAssets, passGrant = 0;
   const passPreview = document.getElementById('passMessagePreview');
   passPreview?.addEventListener('click', () => passReview()?.previewMessages());
 
@@ -1049,7 +1125,7 @@
       passAssets = Promise.all(files.map(file => new Promise((resolve,reject) => {
         const style = file.endsWith('.css');
         const node = document.createElement(style ? 'link' : 'script');
-        const url = file + '?v=20261223-card5';
+        const url = file + '?v=20261223-live1';
         if (style) { node.rel = 'stylesheet'; node.href = url; }
         else { node.async = false; node.src = url; }
         node.onload = resolve;
@@ -1065,18 +1141,17 @@
       teacherPassToolsEnabled = false;
       if (passPreview) passPreview.hidden = true;
       passReadOnly = true;
+      passLive = false;
       global.clearTimeout(reviewTimer);
-      reviewPanel?.close();
-      reviewPanel = null;
+      clearPassPanel();
       document.getElementById('bindingInbox').hidden = true;
       if (!document.getElementById('teacherHistoryPanel').hidden) closeHistory();
       return;
     }
     passReadOnly = week.passReviewReadOnly !== false || account === 'readonly-preview';
-    if (reviewPanel && (reviewAccount !== account || reviewTeacher !== teacher)) {
-      reviewPanel.close();
-      reviewPanel = null;
-    }
+    const live=week.passReviewLive===true && !passReadOnly;
+    if (reviewPanel && (reviewAccount !== account || reviewTeacher !== teacher || passLive!==live))clearPassPanel();
+    passLive=live;
     if (teacherPassToolsEnabled) return;
     loadPassAssets().then(() => {
       if (grant !== passGrant || token !== account || data.teacher?.id !== teacher) return;

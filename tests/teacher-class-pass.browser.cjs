@@ -19,7 +19,9 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright'), assert=re
   localStorage.setItem('youzi.coursePortal.teacher.session.v1','fixture');
   window.passCalls=[];window.reviewActions=[];
   const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei'}).format(new Date());
-  const pilot=new URLSearchParams(location.search).has('pilot');
+  const params=new URLSearchParams(location.search),pilot=params.has('pilot'),live=params.has('live'),preview=params.has('preview');
+  window.reviewState={status:'open',version:0,canInvite:false,bound:false,requests:[]};
+  window.reports=[];
   const lesson={id:'fixture',own:true,type:'course',date:today,status:'scheduled',studentIds:['student'],
     studentNames:['測試生'],startTime:'14:00',endTime:'15:00',subjectName:'鋼琴',teacherId:'t'};
   window.firebase={apps:[{}],app:()=>({functions:region=>({httpsCallable:name=>async q=>{
@@ -36,6 +38,10 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright'), assert=re
         tuitionPayment:{requests:[{id:'must-ignore',studentId:'student',subjectId:'p',status:'payment_due',targetPeriodId:'other'}]}}};
     }
     if(q.studentBindings){
+      if(live && !q.action)return {data:{limit:3,counts:[{id:'student',pending:false,count:0}]}};
+      if(live && q.action==='detail')return {data:{limit:3,count:0,accounts:[],invites:window.invites||[],
+        readOnly:false,canInvite:window.reviewState.canInvite,requests:[]}};
+      if(live && !window.reviewState.canInvite)throw Error('binding before approval');
       if(!q.action)return {data:{limit:3,counts:[{id:'student',pending:false,count:window.removed?2:3}]}};
       if(q.action==='detail')return {data:{limit:3,count:window.removed?2:3,accounts:['LINE','Email','LINE＋Email'].slice(0,window.removed?2:3).map((method,i)=>({label:method+' · 王＊＊',relation:'家長',code:'BA120'+i,method,key:'id'+i})),invites:window.invites||[],readOnly:false,requests:[]}};
       if(q.action==='remove'){window.removed=q;return {data:{ok:true}};}
@@ -50,7 +56,18 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright'), assert=re
     if(q.passReview){
       window.reviewActions.push(q.action);
       const row={teacherId:'t',teacherName:'示範老師',studentId:'student',studentName:'測試生',status:'open',canInvite:false,bound:true,version:0,requests:[]};
-      const read={enabled:true,readOnly:false,reminders:true,today};
+      if(live)Object.assign(row,window.reviewState);
+      const read={enabled:true,readOnly:preview,reminders:!preview,today};
+      if(live&&!preview&&['report','forgot'].includes(q.action)){
+        if(q.version!==row.version||!['open','returned','forgot'].includes(row.status))throw Error('stale');
+        if(q.action==='forgot')Object.assign(window.reviewState,{status:'forgot',version:row.version+1,forgotDate:today});
+        else{
+          window.reports.push(q);
+          Object.assign(window.reviewState,{status:'pending',version:row.version+1,checked:true,
+            requests:[{kind:'report',...q,status:'pending'}]});
+        }
+        return {data:{...read,row:{...row,...window.reviewState}}};
+      }
       if(q.action==='list')return {data:{...read,rows:[row]}};
       if(q.action==='detail'){
         const term={teacherId:'t',studentId:'student',subjectId:'g',subjectName:'木吉他',expectedAmount:2800,lessonCount:4};
@@ -58,13 +75,17 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright'), assert=re
           startDate:'2026-09-23',transactions:[{date:'2026-09-23',amount:2800}]},
           {...term,id:'second',periodNo:2,paidAmount:0,outstandingAmount:2800,usedCount:0,startDate:'2026-11-25',transactions:[]}];
         const lessons=['2026-10-01','2026-11-06'].map((date,i)=>({periodId:'first',status:'attended',date,late:i===0}));
-        return {data:{...read,row,history:{reviewFrom:'2026-06-23',reviewThrough:'2026-12-23',periods,lessons}}};
+        if(live&&row.status==='done'){
+          Object.assign(periods[1],{paidAmount:2800,outstandingAmount:0,usedCount:1,transactions:[{date:'2026-11-25',amount:2800}]});
+          lessons.push({periodId:'second',status:'attended',date:'2026-12-16'});
+        }
+        return {data:{...read,row,historyKey:'fixture-key',history:{reviewFrom:'2026-06-23',reviewThrough:'2026-12-23',periods,lessons}}};
       }
       throw Error('unexpected review write');
     }
     if(name.startsWith('coursePortalTeacherData')) return {data:{teacher:{id:'t',name:'示範老師'},
-      teacherPassToolsVersion:pilot?1:undefined,passReviewEnabled:true,passReviewReadOnly:false,
-      roster:[{id:'student',name:'測試生',subjectIds:['s']}],lessons:[],events:pilot?[lesson]:[],
+      teacherPassToolsVersion:pilot?1:undefined,passReviewEnabled:true,passReviewReadOnly:preview,passReviewLive:live,
+      roster:[{id:'student',name:'測試生',subjectIds:['s']}],lessons:[],events:pilot&&!live?[lesson]:[],
       irregularCourses:[{studentIds:['student']}],stoppedCourses:[],subjects:[],rooms:[],weekStart:q.weekStart}};
     return {data:{}};
   }})})};
@@ -323,6 +344,98 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright'), assert=re
  await binding.waitFor();
  assert.equal(await page.locator('.yc-term').count(),0);
  assert.deepEqual(errors,[]);
+ const liveURL='https://portal.test/teacher-course-portal.html?tab=students&pilot=1&live=1';
+ const reviewButton=page.locator('[data-pass-review]');
+ await page.goto(liveURL+'&preview=1');
+ await reviewButton.click();
+ await example.getByText('核對無誤，模擬送出').click();
+ await example.locator('[data-end]').click();
+ assert.deepEqual(await page.evaluate(()=>window.reports),[]);
+ await page.goto(liveURL);
+ await page.setViewportSize({width:390,height:840});
+ await reviewButton.click();
+ await example.locator('[data-issue]').click();
+ await field('fee').selectOption('missing');
+ await field('feeMonth1').selectOption('11');
+ await field('feeDay1').selectOption('25');
+ await field('lesson').selectOption('missing');
+ await field('lessonMonth1').selectOption('12');
+ await field('lessonDay1').selectOption('16');
+ await shot('live-submit');
+ const send=()=>example.locator('[type=submit]').click();
+ await send();
+ await example.getByText('等待教室審核').waitFor();
+ await shot('live-pending');
+ assert.equal(await example.locator('[data-pr=invite]').count(),0);
+ const [report]=await page.evaluate(()=>window.reports);
+ assert.equal(report.studentId,'student');
+ assert.equal(report.historyKey,'fixture-key');
+ assert.equal(report.subjectId,'g');
+ assert.equal(report.confirmed,true);
+ assert.deepEqual(report.fee,{type:'missing',dates:['2026-11-25'],unknown:0});
+ assert.deepEqual(report.lesson,{type:'missing',dates:['2026-12-16'],unknown:0});
+ const closeReview=()=>example.locator('.pr-close').click();
+ await closeReview();
+ await reviewButton.click();
+ await example.locator('[data-pr=reload]').waitFor();
+ assert.equal(await example.locator('[data-ok],[type=submit]').count(),0);
+ await closeReview();
+ await page.locator('[data-tab=schedule]').first().click();
+ await page.evaluate(()=>{
+   Object.assign(window.reviewState,{status:'done',version:2,canInvite:true});
+   window.reviewState.requests[0].status='approved';
+   document.dispatchEvent(new Event('visibilitychange'));
+ });
+ const notice=page.locator('.pr-results:visible');
+ await notice.getByText('邀請家長綁定').waitFor();
+ assert.match(await notice.innerText(),/核對已通過/);
+ await page.locator('[data-tab=students]').first().click();
+ await notice.getByText('邀請家長綁定').waitFor();
+ await page.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));
+ await shot('live-approved');
+ await reviewButton.click();
+ await example.locator('[data-pr=invite]').waitFor();
+ assert.match(await example.innerText(),/2026年11月25日/);
+ assert.match(await example.innerText(),/2026年12月16日/);
+ await shot('live-after');
+ await closeReview();
+ await notice.getByText('邀請家長綁定').click();
+ await action('invite').waitFor();
+ assert.equal(await page.evaluate(()=>window.invites),undefined);
+ await shot('live-binding');
+ await act('invite');
+ await page.locator('#bindingLink').waitFor();
+ assert.match(await page.locator('#bindingLink').inputValue(),/student-binding-invite/);
+ await page.goto(liveURL);
+ await reviewButton.click();
+ await example.locator('[data-forgot]').click();
+ await example.getByText('已記錄未帶證').waitFor();
+ await closeReview();
+ await reviewButton.click();
+ await example.locator('[data-ok]').click();
+ await example.getByText('等待教室審核').waitFor();
+ const [same]=await page.evaluate(()=>window.reports);
+ assert.equal(same.subjectId,'');
+ assert.equal(same.fee.type,'same');
+ assert.equal(same.lesson.type,'same');
+ await closeReview();
+ await page.evaluate(()=>{
+   Object.assign(window.reviewState,{status:'returned',version:3});
+   Object.assign(window.reviewState.requests[0],{status:'returned',reason:'請再核對實體章'});
+   window.dispatchEvent(new Event('focus'));
+ });
+ await notice.getByText('查看退回原因').click();
+ await example.getByText('請再核對實體章').waitFor();
+ await example.locator('[data-issue]').click();
+ await field('fee').selectOption('missing');
+ await earlier.check();
+ await send();
+ await example.getByText('等待教室審核').waitFor();
+ const revised=await page.evaluate(()=>window.reports[1]);
+ assert.deepEqual(revised.fee,{type:'missing',dates:[],unknown:1});
+ assert.equal(revised.version,3);
+ assert.deepEqual(errors,[]);
+ console.log('Live fixture: no preview writes, pending until reviewed, returned, corrected, approved, in-app notification, approved binding.');
  console.log('Teacher mobile: inline roster fits '+widths.length+' widths, 3 distinct accounts, confirmation, shared read-only tuition and attendance, subject, date and return passed.');
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1})

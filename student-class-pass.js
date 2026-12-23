@@ -59,7 +59,7 @@
       }).join('<br>');
       const correctionDue=(fixed||[]).some(r=>r.status==='correction_pending');
       const labels = entries.map(r => {
-        const status = r.status === 'absent' ? '曠課' : r.late ? '補簽到' : '簽到';
+        const status = r.passRestored ? '核對補登' : r.status === 'absent' ? '曠課' : r.late ? '補簽到' : '簽到';
         const fraction = r.slotUnits < 1 ? ' ' + Math.round(r.slotUnits*units.unitMinutes(period))+'分' : '';
         return status + fraction;
       }).join('<br>');
@@ -70,7 +70,7 @@
   function paymentDay(period) {
     const dates=(period.transactions||[]).filter(tx=>tx.type!=='refund' && tx.date && tx.active!==false &&
       (!tx.status||tx.status==='confirmed')).map(tx=>tx.date).sort();
-    return day(dates.at(-1));
+    return period.passEarlierPayment?'較早繳費':day(dates.at(-1));
   }
   function term(period, rows, request, readOnly) {
     const num = periodNumber(period);
@@ -79,6 +79,7 @@
     const date = paid ? paymentDay(period) : '';
     let mark = '';
     if (paid) mark = '<img class="yc-img" alt="已收費" src="student-fee-mark.png">';
+    else if (period.passOfficeReview) mark = '<span class="yc-pending">待教室核帳</span>';
     else if (due > 0) {
       const label = Number(period.paidAmount)>0 ? '部分繳費' : '未繳費';
       if (request?.status === 'pending_review') mark = '<span class="yc-pending">待確認</span>';
@@ -92,7 +93,9 @@
     const used=Math.round((Number(period.usedCount)||0)*100)/100;
     const numberedLessons=[];
     const body=slots(period,rows,numberedLessons);
-    const details=soloDetails(period,request,numberedLessons);
+    const adjustment=Number(period.passEarlierLessons||0);
+    const details=soloDetails(period,request,numberedLessons)+(adjustment?
+      '<div>較早的紀錄已核對，已用堂數'+(adjustment>0?'補計':'扣回')+Math.abs(adjustment)+' 堂（日期不詳）</div>':'');
     return `<table class="yc-term" data-period-id="${escape(period.id)}" aria-label="第 ${num} 期上課紀錄">${columns}
       <thead class="yc-paybox"><tr><th class="yc-id" rowspan="2">第 ${num} 期<small class="yc-progress">已用 ${used}/${count} 堂</small></th><th scope="col">收費日期</th><th scope="col">收費章</th></tr>
       <tr class="yc-values"><td class="yc-paid">${date}</td><td class="yc-mark">${mark}</td></tr>
@@ -158,7 +161,7 @@
             const due=Number(p.outstandingAmount);
             const paid=Number(p.paidAmount)>0;
             const pending=p.paymentState==='pending_review' || own.some(r=>r.targetPeriodId===p.id && r.status==='pending_review');
-            const label=due===0 && Number(p.expectedAmount)===0?'免繳':
+            const label=p.passOfficeReview?'待教室核帳':due===0 && Number(p.expectedAmount)===0?'免繳':
               due===0 && paid?'已繳清':pending?'待確認':paid?'未繳清':'未繳';
             const style=due===0?'':pending?'fee-wait':'fee-open';
             return `<section class="fee-history"><strong>第 ${periodNumber(p)} 期　學費 ${money(p.expectedAmount)}</strong>

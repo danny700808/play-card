@@ -77,7 +77,7 @@ test('only the pilot teaching session receives tools and daily prompts while sta
  const readOnly=await f.api.teacher(spoof,{role:'teacher',teacherId:'t1'},true);
  assert.equal(readOnly.reminders,false);assert.equal(readOnly.readOnly,true);
  await assert.rejects(f.teacher({action:'detail',studentId:'other'}));
- assert.equal((await f.finish('s2')).row.canInvite,true);
+ await assert.rejects(f.finish('s2'),/送交教室審核/);
  f.setDay(policy.end);assert.equal((await f.teacher({action:'list'})).reminders,true);
  f.setDay('2027-01-19');
  const after=await f.teacher({action:'list'});

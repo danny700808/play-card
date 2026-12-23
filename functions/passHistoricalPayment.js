@@ -63,7 +63,9 @@ async function prepare(tx, input, services) {
     eventTeacherId,eventSubjectId,tuitionNetExpectedAmount,tuitionBasePaidAmount,tuitionPeriodUsableIdentity,
     periods,requests,receipts,resolveTeacher} = services;
   const {action,teacherId,studentId,periodId,subjectId,requestId,amount,paidDate,managerId} = input;
-  if (!['submit','approve','release'].includes(action) ||
+  // A reviewed report already has its own pending record and manager decision.
+  const restore=action==='restore'&&!!managerId;
+  if ((!restore&&!['submit','approve','release'].includes(action)) ||
       [teacherId,studentId,periodId,requestId].some(v=>typeof v!=='string'||!v.trim()||v.includes('/')||v.length>200))
     fail('請重新選擇學生與期別。');
   const periodRef = db.collection(periods).doc(periodId);
@@ -73,7 +75,7 @@ async function prepare(tx, input, services) {
   const prior = current.data()?.passPayment;
   if ((current.exists && current.data().studentId!==studentId) ||
       (prior && (prior.requestId!==requestId || prior.teacherId!==teacherId || prior.status!=='pending')) ||
-      (action!=='submit' && !prior)) fail('本期補登申請已變動，請重新整理。');
+      (restore?!!prior:action!=='submit' && !prior)) fail('本期補登申請已變動，請重新整理。');
 
   // Returning an application must remain possible if the source changed
   // after submission. Never release another application's hold.
@@ -83,7 +85,7 @@ async function prepare(tx, input, services) {
     tx.update(periodRef,{passPayment:FieldValue.delete()});
     bumpVersion();
   }};
-  if (!dateOK(paidDate,today)) fail('請填寫正確的原繳費日期，不能晚於今天。');
+  if (!(restore&&input.unknown===true&&paidDate==='')&&!dateOK(paidDate,today)) fail('請填寫正確的原繳費日期，不能晚於今天。');
   const ledger = await studentPaymentLedger(tx,studentId);
   const period = ledger.find(p=>sourceId(p)===periodId);
   const group = (await tx.get(db.collection('coursePortalStudentGroups').doc(studentId))).data();
@@ -110,7 +112,7 @@ async function prepare(tx, input, services) {
   const receipt = issued[0]?.data();
   if (issued.length>1 || (receipt && (receipt.studentId!==studentId || receipt.paymentDate!==paidDate || cents(receipt.amount)!==cents(amount))))
     fail('原收據和補登資料不符，請先查核。');
-  const approved = action==='approve';
+  const approved = action==='approve'||restore;
   const stamp = FieldValue.serverTimestamp();
   const mark = {requestId,teacherId,subjectId,amount,paidDate,status:approved?'approved':'pending',
     ...(approved?{managerId,approvedAt:stamp}:{}),receiptId:issued[0]?.id || ''};

@@ -24,7 +24,7 @@
     const keys=new Map();
     function group(id,name){
       const key=id || 'unknown:'+(name||'');
-      if(!keys.has(key)) keys.set(key,{name:name||'科目待確認',periods:[],lessons:[],other:[]});
+      if(!keys.has(key)) keys.set(key,{id:id||'',name:name||'科目待確認',periods:[],lessons:[],other:[]});
       return keys.get(key);
     }
     const own = r=>(!r.teacherId||r.teacherId===row.teacherId) && (!r.studentId||r.studentId===row.studentId);
@@ -204,5 +204,5 @@
         <p class="prt-tip">下一步可由老師向家長提供上課資訊。試用中不開放傳送，也不會保留本次調整。</p>${summary}${fees}${corrections}`);
     }
   }
-  global.PassReviewTrial=Object.freeze({mount,openCard});
+  global.PassReviewTrial=Object.freeze({mount,openCard,subjects});
 })(window);

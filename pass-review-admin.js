@@ -7,7 +7,7 @@
   const money = value => Number.isFinite(Number(value)) ? 'NT$' + Number(value).toLocaleString('zh-TW') : '—';
   const date = value => /^\d{4}-\d{2}-\d{2}$/.test(text(value)) ? text(value).replaceAll('-', '/') : '—';
   const states = {
-    fees: {pending:'待審核',photo:'待補照片',returned:'已退回',approved:'已補登',all:'全部申請'},
+    fees: {pending:'待審核',photo:'待補照片',returned:'已退回',approved:'已核准',all:'全部申請'},
     students: {all:'全部進度',open:'尚未核對',forgot:'未帶上課證',pending:'審核中',photo:'待補照片',returned:'已退回',done:'已核對',invite:'待綁定',bound:'已綁定'}
   };
   const icon = (kind) => `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
@@ -23,6 +23,41 @@
   const binding = row => row.bound ? '已綁定' : invites(row) ? '待綁定' : row.canInvite ? '尚未綁定' : '尚未開放綁定';
   const hasPhoto = data => typeof data === 'string' && /^data:image\/(?:jpeg|png|webp);base64,[a-zA-Z0-9+/]+={0,2}$/.test(data);
 
+  const report = q=>q?.kind==='report';
+  const stamp = v=>date(v)==='—'?esc(v):date(v);
+  function reported(item,kind){
+    if (!item || item.type==='same') return '';
+    if (item.type==='paper') return kind==='fee'?'紙本漏記收費，請核對':'紙本漏蓋，老師已補寫';
+    const count=(item.dates?.length||0)+Number(item.unknown||0);
+    return (kind==='fee'?'繳費':'上課')+(item.type==='extra'?'多記':'少記')+' '+count+(kind==='fee'?' 次':' 堂');
+  }
+  function reportTitle(q){
+    return [reported(q.fee,'fee'),reported(q.lesson,'lesson')].filter(Boolean).join('、') || '核對無誤';
+  }
+  function reportLine(item,kind){
+    const label=reported(item,kind);
+    if (!label) return '';
+    const details=(item.dates||[]).map(date);
+    if (item.unknown) details.push(esc(item.unknown)+(kind==='fee'?' 次':' 堂')+'核對近半年後仍找不到日期');
+    return `<div><b>${label}</b>${details.length?`<p>${details.join('、')}</p>`:''}</div>`;
+  }
+
+  // Render only the server-calculated proposal. Approval transmits the request
+  // and revision, never an amount or a schedule assembled by the browser.
+  function reportPlan(q){
+    const {changes=[],lessons=[]}=q.plan||{};
+    const adjusted=changes.length+lessons.length;
+    const fees=changes.map(c=>`<li><b>第 ${esc(c.number)} 期繳費 · ${money(c.amount)}</b>
+      <div>${stamp(c.before)} → <strong>${stamp(c.after)}</strong></div></li>`);
+    const classes=lessons.map(c=>`<li><b>第 ${esc(c.number)} 期已用堂數</b>
+      <div>${esc(c.before)} → <strong>${esc(c.after)} 堂</strong>（共 ${esc(c.capacity)} 堂）</div>
+      ${c.removed?.length?`<p>移出　${c.removed.map(stamp).join('、')}</p>`:''}
+      ${c.added?.length?`<p>補入　${c.added.map(stamp).join('、')}</p>`:''}</li>`);
+    if (adjusted) return `<section class="pra-change"><b>${q.status==='approved'?'核准前 → 核准後':'原紀錄 → 預計調整'}</b>
+      <ul>${fees.concat(classes).join('')}</ul></section>`;
+    return '<p class="pra-note">本次沒有線上繳費或堂數異動。</p>';
+  }
+
   function mount({root,api,preview=false,canTry=()=>false}) {
     if (!root || typeof api !== 'function') throw Error('上課證核對服務尚未就緒。');
     root.innerHTML = `<div class="pra">
@@ -36,7 +71,7 @@
       <p class="pra-notice" role="status"></p>
       <section class="pra-panel" hidden>
         <div class="pra-tabs" role="group" aria-label="管理項目">
-          <button type="button" data-tab="fees">學費補登</button>
+          <button type="button" data-tab="fees">核對申請</button>
           <button type="button" data-tab="students">學生進度</button>
         </div>
         <div class="pra-controls">
@@ -100,19 +135,22 @@
       const page = result.slice(0,limit);
       list.classList.toggle('pra-students',!fee);
       list.innerHTML = page.length ? `<div class="pra-labels">
-        <span>學生／老師</span>${fee?'<span>補登期別</span><span>原繳費日／金額</span><span>申請狀態</span>':
-        '<span>核對狀態</span><span>綁定狀態</span><span>補登申請</span>'}<span></span></div>` +
+        <span>學生／老師</span>${fee?'<span>科目／類型</span><span>核對內容</span><span>申請狀態</span>':
+        '<span>核對狀態</span><span>綁定狀態</span><span>核對申請</span>'}<span></span></div>` +
         page.map(({r,req},index)=>`<article class="pra-entry">
           <div class="pra-person"><b>${esc(r.studentName)}</b><small>${esc(r.teacherName)}</small></div>
-          ${fee?`<div class="pra-field">${esc(req.subjectName)}<small>第 ${periodNo(req)} 期</small></div>
+          ${report(req)?`<div class="pra-field">${esc(req.subjectName||'全部科目')}<small>上課證核對</small></div>
+          <div class="pra-field">${reportTitle(req)}<small>${esc(req.createdAtText)}</small></div>
+          <div class="pra-state">${badge(req.status,'fees')}</div>`:
+          fee?`<div class="pra-field">${esc(req.subjectName)}<small>第 ${periodNo(req)} 期</small></div>
           <div class="pra-field">${date(req.paidDate)}<small>${money(req.amount)}</small></div>
           <div class="pra-state">${badge(req.status,'fees')}${req.hasPhoto?'<small>有附照片</small>':''}</div>`:
           `<div class="pra-state">${badge(r.status,'students')}</div>
           <div class="pra-field">${binding(r)}</div>
-          <div class="pra-field">${r.requests.length ? '補登 '+r.requests.length+' 筆':'無補登申請'}</div>`}
+          <div class="pra-field">${r.requests.length ? '申請 '+r.requests.length+' 筆':'無申請'}</div>`}
           <button type="button" data-open="${index}" class="${req?.status==='pending'?'pra-primary':''}">${req?.status==='pending'?'審核':'查看'}${icon('next')}</button>
         </article>`).join('') :
-        `<div class="pra-empty">${term?'找不到符合條件的紀錄':key==='pending'&&fee?'目前沒有待審核的學費補登申請':'目前沒有符合條件的紀錄'}</div>`;
+        `<div class="pra-empty">${term?'找不到符合條件的紀錄':key==='pending'&&fee?'目前沒有待審核的申請':'目前沒有符合條件的紀錄'}</div>`;
       list.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>inspect(page[Number(b.dataset.open)]));
       $('.pra-tail span').textContent = `顯示 ${page.length} / ${result.length} ${fee?'筆申請':'組授課資料'}`;
       more.hidden = limit>=result.length;
@@ -149,7 +187,7 @@
             `<option value="${esc(id)}">${esc(name)}</option>`).join('');
         teacher.value = teachers.has(teacherId) ? teacherId : '';
         $('.prt-entry').hidden = !canTry();
-        const phase = data.reminders===true ? '老師提醒中' : '老師提醒已關閉';
+        const phase = data.pilotTeacherName ? '僅開放'+esc(data.pilotTeacherName)+'老師送審' : data.reminders===true ? '老師提醒中' : '全體老師提醒已關閉';
         $('.pra-period').innerHTML = `<span>提醒期間　${date(data.start)} – ${date(data.end)}</span><b>${preview?'試用資料 · ':''}${phase}</b>`;
         changeTab(tab);
         panel.hidden = false;
@@ -209,7 +247,7 @@
       if (dead || sending) return;
       const current = ++opened;
       const active = ()=>!dead && current===opened && modal.open;
-      $('dialog h2').textContent = req?'學費補登明細':'學生核對進度';
+      $('dialog h2').textContent = report(req)?'上課證核對申請':req?'學費補登明細':'學生核對進度';
       detail.innerHTML = '<p role="status">正在核對最新紀錄…</p>';
       if (!modal.open) modal.showModal();
       modal.scrollTop = 0;
@@ -221,18 +259,22 @@
         if (row?.teacherId!==r.teacherId || row?.studentId!==r.studentId || (req && !request)) {
           throw Error('這筆資料已有異動，請關閉並重新整理。');
         }
-        const range = row.checked && row.reviewFrom && row.reviewThrough ?
-          `<div class="pra-range"><b>核對期間　${date(row.reviewFrom)} – ${date(row.reviewThrough)}</b>
-            <small>半年以前以線上紀錄為準，差異由教室吸收。未繳學費仍保留原狀態。</small></div>` : '';
+        const range = row.reviewFrom && row.reviewThrough ?
+          `<div class="pra-range"><b>核對期間　${date(row.reviewFrom)} – ${date(row.reviewThrough)}</b></div>` : '';
         const title = `<div class="pra-pair"><div><strong>${esc(row.studentName)}</strong>
           <span>${esc(row.teacherName)}</span></div>${request?badge(request.status,'fees'):badge(row.status,'students')}</div>${range}`;
         if (!request) {
           detail.innerHTML = title + `<p>${binding(row)}</p>
             <section class="pra-related">${(row.requests||[]).map((q,i)=>`<button type="button" data-request="${i}">
-            <span>${esc(q.subjectName)} · 第 ${periodNo(q)} 期</span>${badge(q.status,'fees')}${icon('next')}</button>`).join('')}</section>
+            <span>${esc(q.subjectName||'全部科目')} · ${report(q)?reportTitle(q):'第 '+periodNo(q)+' 期'}</span>${badge(q.status,'fees')}${icon('next')}</button>`).join('')}</section>
             <section class="pra-history"></section>`;
           detail.querySelectorAll('[data-request]').forEach(b=>b.onclick=()=>inspect({r:row,req:row.requests[Number(b.dataset.request)]}));
-          showHistory($('.pra-history'),row,data.history);
+          if(row.requests?.some(report))drawPass($('.pra-history'),row,data.history);
+          else showHistory($('.pra-history'),row,data.history);
+          return;
+        }
+        if(report(request)){
+          showReport(title,row,data.history,request,active);
           return;
         }
         detail.innerHTML = title + `<div class="pra-ticket">
@@ -270,16 +312,50 @@
       }
     }
 
-    function decision(req,block,active) {
+    function drawPass(host,row,history) {
+      host.classList.add('prb-card');
+      global.PassReviewCard.render(host,{student:{id:row.studentId,name:row.studentName},history});
+    }
+
+    function showReport(title,row,history,q,active) {
+      const approved=q.status==='approved', pending=q.status==='pending';
+      const result=approved?`<section class="pra-next">
+        <b>已核准 · ${binding(row)}</b>
+        ${row.bound?'<p>家長已綁定，可從家長入口查看上課證。</p>':
+          invites(row)?'<p>老師在「我的學生」看到「核對已通過」後，點「邀請家長綁定」，新增 1 人並取得連結，再私訊給家長。系統不會代傳。</p>':
+            '<p>此學生仍有待處理項目，尚未開放邀請。</p>'}</section>`:'';
+      const response=`<section class="pra-report"><small>老師回報 · ${esc(q.subjectName||'全部科目')}</small>
+          ${reportLine(q.fee,'fee')+reportLine(q.lesson,'lesson')||'<b>上課與繳費紀錄核對無誤</b>'}
+          ${q.note?`<p class="pra-note">老師備註　${esc(q.note)}</p>`:''}
+          ${q.createdAtText?`<small>送件時間　${esc(q.createdAtText)}</small>`:''}
+          ${q.reviewedAtText?`<small>處理時間　${esc(q.reviewedAtText)}</small>`:''}</section>
+        ${q.reason?`<p class="pra-note">退回原因　${esc(q.reason)}</p>`:''}`;
+      const card=`<details class="pra-history" ${approved?'open':''}><summary>${approved?'核准後的最新上課證':'查看目前線上上課證'}</summary><div class="pra-pass"></div></details>`;
+      const reconcile=q.fee?.type==='extra' && (pending||approved)?
+        '<p class="pra-error"><b>待教室核帳</b>　移除收費章只調整數位上課證，不會作廢原交易、退款或新增繳費單。請先人工核對餘額，再決定是否收費。</p>':'';
+      detail.innerHTML=title+result+(approved?card:'')+response+reportPlan(q)+reconcile+(!approved?card:'')+'<section class="pra-choices"></section>';
+      drawPass($('.pra-history .pra-pass'),row,history);
+      if (pending) {
+        const valid=Array.isArray(q.plan?.changes)&&Array.isArray(q.plan?.lessons)&&Array.isArray(q.plan?.warnings);
+        const block=valid?q.plan.warnings.join(' '):'未取得完整核對結果。';
+        decision(q,block,active,row);
+      }
+    }
+
+    function decision(req,block,active,row) {
       const area = $('.pra-choices');
+      const live=report(req);
+      const tip=live ? (row.bound?'核准後，老師可查看結果，家長可在已綁定的帳號查看上課證。':
+        '核准後，老師可在課務入口查看結果並取得邀請連結，再自行傳給家長綁定。') :
+        '核准後將依原繳費日補登，不會再次收款或開立收據。';
       area.innerHTML = `<form><fieldset>
         <div class="pra-decide">
-          ${block ? `<p class="pra-error">${block}請先查帳，暫時無法核准。</p>` :
-            `<p>核准後將依原繳費日補登，不會再次收款或開立收據。</p>
-            <label class="pra-confirm"><input type="checkbox" name="confirmed">我已核對原收款紀錄、日期及金額</label>
-            <button class="pra-primary" type="submit" disabled>${icon('check')}確認補登</button>`}
-          <div class="pra-options"><button type="button" data-mode="photo">請老師補照片</button>
-          <button type="button" data-mode="reject">退回申請</button></div>
+          ${block ? `<p class="pra-error">${esc(block)} ${live?'暫時無法核准，請人工核對後台紀錄，或退回請老師修正。':'請先查帳，暫時無法核准。'}</p>` :
+            `<p>${tip}</p>
+            <label class="pra-confirm"><input type="checkbox" name="confirmed">${live?'我已核對上課證、老師回報及本次調整內容':'我已核對原收款紀錄、日期及金額'}</label>
+            <button class="pra-primary" type="submit" disabled>${icon('check')}${live?'核准並完成核對':'確認補登'}</button>`}
+          <div class="pra-options">${live?'':'<button type="button" data-mode="photo">請老師補照片</button>'}
+          <button type="button" data-mode="reject">${live?'退回請老師修正':'退回申請'}</button></div>
         </div>
         <div class="pra-comment" hidden>
           <label><b></b><textarea name="reason" rows="3" maxlength="200" autocomplete="off"></textarea></label>
@@ -324,9 +400,18 @@
           const response = await api({action,id:req.id,version:req.version,reason,confirmed:true});
           if (!active()) return;
           if (!response?.ok) throw Error('無法確認結果，請關閉並重新整理。');
-          const answer = {approve:'已依原繳費日補登。',photo:'已請老師補充上課證照片。',reject:'已退回申請。'}[action];
+          const answer = live ? (action==='approve'?'核對已通過。老師可於課務入口查看結果。':'已退回，老師可依原因修正後重送。') :
+            {approve:'已依原繳費日補登。',photo:'已請老師補充上課證照片。',reject:'已退回申請。'}[action];
           sending = close.disabled = false;
+          const expected=revision+1;
           await refresh(answer);
+          // Read the committed card from the server, not a local simulation.
+          if(live && action==='approve' && !dead && revision===expected && !modal.open){
+            const fresh=rows.find(r=>r.teacherId===row.teacherId&&r.studentId===row.studentId);
+            const approved=fresh?.requests.find(q=>q.id===req.id&&q.status==='approved');
+            if(approved) await inspect({r:fresh,req:approved});
+            else if(!notice.classList.contains('pra-error')) message('已核准，尚未取得最新上課證。請重新整理後查看已核准的申請。',true);
+          }
         } catch (error) {
           if (!active()) return;
           status.className='pra-error';

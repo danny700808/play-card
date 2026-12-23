@@ -11,12 +11,12 @@
     '<button type="button" class="pr-btn ' + style + '" data-pr="' + action + '">' + esc(text) + '</button>';
   const asStudent = row => ({id: row.studentId || row.id, name: row.studentName || row.name});
   const reminderTitle = '今日核對課表提醒';
-  const reminderIntro = '請對照學生帶來的實體上課證。核對完成後，就可以邀請家長綁定。';
+  const reminderIntro = '請對照實體上課證，將核對結果送交教室審核。審核通過後，就能邀請家長綁定。';
   const feedback = {
     forgot:'下次上課請提醒學生攜帶上課證。',
-    done:'現在可以產生專屬連結，私訊邀請家長。',
+    done:'教室已核准。請點「邀請家長綁定」，取得專屬連結後私訊家長。',
     bound:'已完成綁定，之後不再提醒。',
-    pending:'核對已記錄。教室核准全部補登後，會自動完成核對。'
+    pending:'已送交教室審核。審核結果會顯示在「課表」和「我的學生」，通過後即可邀請家長綁定。'
   };
   const currentDay = () => new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Taipei'}).format(new Date());
   const displayDate = date => String(date || '').replaceAll('-','/');
@@ -107,7 +107,7 @@
     } finally { URL.revokeObjectURL(url); }
   }
 
-  function create({api, openBinding, onChange, rehearsal=false, today = currentDay, account = () => '', readOnly = () => false}) {
+  function create({api, openBinding, onChange, rehearsal=false, live=false, today = currentDay, account = () => '', readOnly = () => false}) {
     const modal = document.createElement('dialog');
     modal.className = 'pr-dialog';
     modal.setAttribute('aria-labelledby', 'pr-title');
@@ -148,7 +148,7 @@
     }
 
     function close() {
-      if (busy) return;
+      if (busy && account()===owner) return;
       sequence++;
       global.clearTimeout(warmTimer);
       upcoming=null;
@@ -193,7 +193,8 @@
         btn.onpointerenter = e => {if(e.pointerType==='mouse')intend(btn,id);};
         btn.onpointerleave = () => global.clearTimeout(warmTimer);
         if(roster.length===1 && document.getElementById('rosterSearch')?.value.trim() && !modal.open)intend(btn,id);
-        const caption = rehearsal ? '試用' : locked() ? '唯讀試用' : label(row);
+        const caption = rehearsal ? '試用' : locked() ? '唯讀試用' :
+          live && row?.status==='done' ? '已通過' : live && row?.status==='pending' ? '審核中' : label(row);
         btn.dataset.status = row?.status || '';
         btn.innerHTML = '<span>核對課表</span><small>' + esc(caption) + ' ›</small>';
         btn.setAttribute('aria-label', student.name + '，核對課表，' + caption);
@@ -208,6 +209,11 @@
         preview = result.readOnly === true;
         day = result.today;
         paint(result.rows);
+        // Refresh a waiting receipt when the classroom decides, never a draft.
+        if(live && !busy && modal.open && context?.row?.status==='pending' && owner===key){
+          const latest=rows.get(context.row.studentId);
+          if(latest && ['done','returned'].includes(latest.status))open(latest);
+        }
       }
       return result;
     }
@@ -310,11 +316,54 @@
           global.PassReviewTrial.openCard(find('.pr-rehearsal'),detail,close);
           return;
         }
-        render();
+        if(live)renderLive(detail);
+        else render();
       } catch (error) {
         if (seq !== sequence || owner !== account()) return;
         show(student.name,'無法開啟上課證','<p>' + esc(error.message) + '</p>' + button('reload','重新讀取','pr-primary') + back(),true);
       }
+    }
+
+    function reportSummary(request) {
+      if(!request)return '';
+      const lines=[];
+      if(request.subjectName)lines.push(request.subjectName);
+      for(const [item,name,unit] of [[request.fee,'學費','次'],[request.lesson,'上課','堂']]){
+        if(!item||item.type==='same')continue;
+        const dates=(item.dates||[]).map(displayDate);
+        if(item.unknown)dates.push('找不到日期 '+item.unknown+' '+unit);
+        lines.push(name+' · '+(item.type==='paper'?'實體證漏記':
+          '線上'+(item.type==='extra'?'多記':'少記')+' '+((item.dates||[]).length+(item.unknown||0))+' '+unit+'（'+dates.join('、')+'）'));
+      }
+      if(request.fee?.type==='same'&&request.lesson?.type==='same')lines.push('核對無誤');
+      if(request.note)lines.push(request.note);
+      return lines.length?'<p class="pr-sent">'+esc(lines.join('\n'))+'</p>':'';
+    }
+    function renderLive({row,history,historyKey}) {
+      const done=row.status==='done',pending=row.status==='pending',returned=row.status==='returned';
+      const request=(row.requests||[]).slice().reverse().find(r=>r.kind==='report' &&
+        r.status===(done?'approved':row.status));
+      const writable=['open','forgot','returned'].includes(row.status)&&!locked()&&!!historyKey;
+      const title=done?'核對已通過':pending?'等待教室審核':returned?'教室退回，請重新核對':'正式核對 · 近半年';
+      const intro=returned?'<p class="pr-returned">'+esc(request?.reason||'請核對後重新送出。')+'</p>':
+        pending?'<p>'+esc(feedback.pending)+'</p>':done?'<p>'+esc(row.bound?feedback.bound:
+          row.canInvite?feedback.done:'核對已通過，請重新讀取綁定狀態。')+'</p>':'';
+      const controls=done&&row.canInvite&&!row.bound&&!locked()?button('invite','邀請家長綁定','pr-primary'):
+        pending?button('reload','更新審核進度','pr-link'):'';
+      show(row.studentName+' · 核對課表',title,intro+controls+
+        '<div class="prb-card"></div>'+reportSummary(request)+
+        (writable?'<div class="pr-live-form"></div>':
+          (!done&&!pending?'<p>目前無法送審，請重新開啟上課證或聯絡教室。</p>':'')+back()));
+      global.PassReviewCard.render(find('.prb-card'),{student:asStudent(row),history});
+      if(!writable)return;
+      const value=item=>item?{type:item.type,dates:item.dates,unknown:item.unknown}:{type:'same',dates:[],unknown:0};
+      const send=({group,fee,lesson,note}={})=>write({action:'report',confirmed:true,
+        reviewFrom:history.reviewFrom,reviewThrough:history.reviewThrough,historyKey,subjectId:group?.id||'',
+        fee:value(fee),lesson:value(lesson),note:note||''});
+      global.PassReviewBottom.mount(find('.pr-live-form'),{groups:global.PassReviewTrial.subjects({row,history}),
+        through:history.reviewThrough,onForgot:()=>write({action:'forgot'}),onOk:()=>send(),onReport:send});
+      find('[data-ok]').textContent='核對無誤，送交教室審核';
+      find('.pr-live-form [type=submit]').textContent='送交教室審核';
     }
 
     function render(notice = '') {
@@ -474,6 +523,7 @@
     }
     async function write(fields, file) {
       if (rehearsal || busy || account() !== owner || locked()) return;
+      if (live && (!['report','forgot'].includes(fields.action) || !['open','forgot','returned'].includes(context.row.status))) return;
       busy = true;
       const {row} = context;
       const active = [...modal.querySelectorAll('button:enabled,input:enabled,textarea:enabled,select:enabled')];
@@ -484,7 +534,7 @@
         if (account() !== owner) return;
         const response = await api({...fields, studentId:row.studentId, version:row.version});
         if (account() !== owner) return;
-        if (response.row?.studentId !== row.studentId) throw Error('無法確認進度，請重新讀取。');
+        if (response.row?.studentId !== row.studentId || (fields.action==='report' && response.row?.status!=='pending')) throw Error('無法確認進度，請重新讀取。');
         day = response.today || today();
         context.row = response.row;
         saveRow(response.row);
@@ -518,13 +568,13 @@
       if (busy) return;
       const action = event.target.closest('[data-pr]')?.dataset.pr;
       if (action === 'close') close();
-      if (action === 'back' && !rehearsal) render();
+      if (action === 'back' && !rehearsal && !live) render();
       if (action === 'queue') showQueue();
       if (action === 'next') {
         const next = nextRow(context.row.studentId);
         if (next) open(next, Boolean(queue));
       }
-      if (action === 'invite') invite(context.row);
+      if (action === 'invite' && context?.row) invite(context.row);
       if (action === 'reload') open(context.student, Boolean(queue));
       if (action === 'forgot') write({action:'forgot'});
     });
