@@ -1,0 +1,28 @@
+.prb-card,.prb,.prb form,.prb-extra,.prb-date,.prb-actions,.prb [data-kind]{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-width:0}
+.prb-card{gap:16px}
+.prb-card .yc-ledger .yc-progress{display:block;letter-spacing:0;line-height:1.5;font-weight:500;font-size:clamp(10px,3.6cqi,13px);white-space:normal}
+.prb-card .yc-ledger .yc-mark{overflow-wrap:anywhere}
+.prb-card .yc-day time,.prb-card .yc-paid time{white-space:nowrap}
+.prb-card .yc-mark img{max-height:49px;object-fit:contain}
+.prb,.prb *{box-sizing:border-box}
+.prb [hidden],.prb [role=alert]:empty{display:none!important}
+.prb button,.prb :is(input,select,textarea){width:100%;max-width:100%;min-width:0;background:#fff;color:#183e31;border-radius:10px;border:1px solid #bdcfc5;padding:9px 10px;font:inherit;font-size:16px;min-height:46px;margin:0}
+.prb button{font-weight:700;color:#156047;cursor:pointer}
+.prb button.prb-ok,.prb button.prb-ok:hover:not(:disabled){background:#086347;color:white;border-color:#086347;min-height:50px}
+.prb button[data-forgot]{border:0;background:none;font-size:14px;color:#506d61}
+.prb button:disabled{opacity:.55;cursor:default}
+.prb form{border-top:1px solid #d1e1d6;padding-top:14px;margin:0}
+.prb form label{display:flex;align-items:center;gap:10px;font-size:15px;font-weight:600}
+.prb form label span{flex:none;min-width:38px}
+.prb form .prb-note{display:block}
+.prb form textarea{resize:vertical;display:block;margin-top:6px;font-weight:400;line-height:1.5;min-height:128px}
+.prb-extra{background:#f1f6f1;border-radius:10px;padding:10px}
+.prb .prb-extra label span{min-width:64px}
+.prb .prb-extra input[type=date]{appearance:none;flex:1 1 auto;line-height:1.4}
+.prb .prb-extra input[type=date]:disabled{opacity:.5}
+.prb .prb-date{gap:2px}
+.prb .prb-date .prb-undated{justify-content:flex-end;min-height:40px;font-size:14px;font-weight:500}
+.prb .prb-undated input[type=checkbox]{width:20px;height:20px;min-height:20px;flex:none;accent-color:#146047}
+.prb [role=alert]:not(:empty){font-size:14px;color:#8a2d12;padding:8px 12px;background:#fff1ea;border-radius:10px}
+.prb :focus-visible{outline:3px solid #408065;outline-offset:2px}
+@media(min-width:430px){.prb-actions{grid-template-columns:1.3fr 1fr}}

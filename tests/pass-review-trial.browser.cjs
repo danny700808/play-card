@@ -22,6 +22,15 @@ const rows=[1,2,3].map(i=>({studentName:'測試學生'+i,teacherName:'測試老�
       const row=rows.find(r=>r.studentId===body.studentId && r.teacherId===body.teacherId);
       const periods=['鋼琴','小提琴'].map((subjectName,i)=>({...row,subjectName,subjectId:'course'+i,id:'p'+i,
         periodNo:1,usedCount:1,lessonCount:4,expectedAmount:3000,paidAmount:0,outstandingAmount:3000,transactions:[]}));
+      if(row.studentId==='s3'){
+        periods[0].paymentState='pending_review';
+        Object.assign(periods[1],{usedCount:2,paidAmount:3000,outstandingAmount:0,transactions:[{date:'2026-09-23'}]});
+        return {row,history:{periods,reviewFrom:'2026-06-23',reviewThrough:'2026-12-23',lessons:[
+          {periodId:'p1',status:'attended',late:true,date:'2026-10-01'},
+          {periodId:'p1',status:'leave',date:'2026-10-08'},
+          {periodId:'p1',status:'attended',date:'2026-11-06'}
+        ]}};
+      }
       return {row,history:{periods,reviewFrom:'2026-06-23',reviewThrough:'2026-12-23',
         lessons:[{periodId:'p0',status:'attended',date:'2026-12-16'},{periodId:'p1',status:'attended',date:'2026-12-18'}]}};
     });
@@ -53,16 +62,22 @@ const rows=[1,2,3].map(i=>({studentName:'測試學生'+i,teacherName:'測試老�
     await $('[data-demo]').click();
     await $('#prt-title').waitFor();
     await shot('form');
-    const lookup=$('.prt-lookup input');
-    await lookup.fill('2026-03-01');assert.match(await $('.prt-records [role=status]').innerText(),/有繳費紀錄/);
-    await lookup.fill('2026-03-25');assert.match(await $('.prt-records [role=status]').innerText(),/查無/);
-    await $('input[name=lesson][value=same]').check();
-    await $('input[name=fee][value=missing]').check();
+    await $('[data-ok]').scrollIntoViewIfNeeded();await shot('options');
+    assert.equal(await $('.prt-lookup,.prt-records,.prt-scroll,.prb-card details,.prb-card select').count(),0);
+    assert.equal(await $('.yc-term').count(),3);
+    assert.equal(await $('.yc-day time').count(),10);
+    assert.equal(await $('.yc-img').count(),2);
+    assert.match(await $('.prb-card').innerText(),/未繳費/);
+    assert(await $('form').isHidden());
+    for(const w of [320,390,700,1120])await fit(w);
+    await fit(390);
+    await $('[data-issue]').click();
+    await $('[name=fee]').selectOption('missing');
     await $('[name=feeDay1]').fill('2026-03-25');
     await $('textarea').fill('已核對實體上課證，3 月 25 日有蓋收費章。');
     for(const w of [320,390,700,1120])await fit(w);
     await fit(390);await shot('stamp');
-    await btn('模擬送出核對結果').click();
+    await btn('模擬送交教室核對').click();
     await $('[data-simulate]').waitFor();
     const diff=await $('.prt-diff').innerText();
     assert.match(diff,/2026\/04\/01 → 2026\/03\/25/);
@@ -73,16 +88,8 @@ const rows=[1,2,3].map(i=>({studentName:'測試學生'+i,teacherName:'測試老�
     await btn('返回修改').click();
     assert.equal(await $('[name=feeDay1]').inputValue(),'2026-03-25');
     await $('textarea').fill('<img src=x onerror=alert(1)>');
-    await $('[name=fee][value=older]').check();
-    assert(await $('[name=feeDay1]').isHidden());
-    await $('[type=submit]').click();
-    await $('[data-simulate]').waitFor();
-    assert.match(await $('.prt-review').innerText(),/已繳・日期不詳/);
-    await btn('返回修改').click();
-    assert.equal(await $('.prt-summary img').count(),0);
-    await $('[name=fee][value=missing]').check();
     await $('[name=feeUnknown1]').check();
-    await $('[name=lesson][value=extra]').check();
+    await $('[name=lesson]').selectOption('extra');
     await $('[name=lessonCount]').selectOption('2');
     await $('[name=lessonUnknown1]').check();
     await $('[name=lessonDay2]').fill('2026-03-01');
@@ -90,6 +97,7 @@ const rows=[1,2,3].map(i=>({studentName:'測試學生'+i,teacherName:'測試老�
     await $('[data-simulate]').waitFor();
     assert.match(await $('.prt-review').innerText(),/已繳・日期不詳/);
     assert.match(await $('.prt-review').innerText(),/減少 2 堂/);
+    assert.equal(await $('.prt-summary img').count(),0);
     await fit(320);
     await btn('返回修改').click();
     await $('[name=feeCount]').selectOption('2');
@@ -103,21 +111,37 @@ const rows=[1,2,3].map(i=>({studentName:'測試學生'+i,teacherName:'測試老�
     await $('.prt-filters input').fill('學生2');
     assert.equal(await $('[data-row]').count(),1);
     await $('[data-row]').click();
-    await btn('鋼琴 · 1 期').click();
-    assert.match(await $('.prt-scroll').innerText(),/12\/16/);
-    assert.doesNotMatch(await $('.prt-scroll').innerText(),/12\/18/);
+    await $('.yc-ledger').first().waitFor();
+    assert.equal(await $('.yc-ledger').count(),2);
+    assert.match(await $('.yc-ledger').first().innerText(),/12月16日/);
+    assert.match(await $('.yc-ledger').last().innerText(),/12月18日/);
+    assert.equal(await $('.prb-card [data-pay-tuition]').count(),0);
     await $('[data-forgot]').click();await btn('返回修改').click();
-    await $('[name=lesson][value=paper]').check();
-    await $('[name=fee][value=same]').check();
+    await $('[data-ok]').click();
+    await btn('返回修改').click();
+    await $('[data-issue]').click();
+    await $('[name=course]').selectOption('1');
+    await $('[name=lesson]').selectOption('paper');
     await $('[type=submit]').click();
+    assert.match(await $('.prt-review').innerText(),/小提琴/);
     await btn('模擬完成核對').click();
     assert.equal(calls.length,3);
+    await btn('結束試用').click();
+    await $('.prt-filters input').fill('學生3');await $('[data-row]').click();
+    await $('.yc-mark').first().waitFor();
+    assert.match(await $('.yc-mark').first().innerText(),/待確認/);
+    assert.equal(await $('.yc-mark').first().locator('img').count(),0);
+    assert.equal(await $('.yc-mark').last().locator('img').count(),1);
+    assert.match(await $('.yc-term').last().innerText(),/9月23日/);
+    assert.match(await $('.yc-term').last().innerText(),/補簽到/);
+    assert.doesNotMatch(await $('.yc-term').last().innerText(),/10月8日/);
+    assert.equal(await $('.yc-term').last().locator('tbody tr').count(),4);
     await page.evaluate(()=>window.setManager(null));
     assert.equal(await $('dialog,.prt-rows').count(),0);
     owner=false;
     await page.goto(base+'?mode=teacher-preview');
     await page.getByText('請使用店主的管理者帳號進入試用。').waitFor();
-    assert.equal(calls.length,3);
+    assert.equal(calls.length,4);
     assert.deepEqual(errors,[]);
     console.log('Passed: owner, closed reminders, sample date shift, unknown dates, manual review, teacher scope, mobile, auth change, zero writes.');
   }finally{await browser.close();}
