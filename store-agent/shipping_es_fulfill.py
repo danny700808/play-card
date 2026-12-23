@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import json
 import re
 import requests
+from shipping_es_route import submit_once
 
 from shipping_es_receipts import archive, archived, pending_receipts
 
@@ -320,16 +321,16 @@ def fulfill(w, body):
             cfg=w.config["easystore"]
             db.execute("UPDATE es_print_sync SET phase='sent' WHERE receipt=?",(receipt,));db.commit()
             try:
-                response=requests.post(cfg["store_url"].rstrip("/")+"/api/3.0/orders/"+key.split(":")[1]+"/fulfillments.json",
-                    headers={"EasyStore-Access-Token":cfg["access_token"]},json=payload,timeout=(8,30),allow_redirects=False)
+                status = submit_once(cfg["store_url"].rstrip("/")+"/api/3.0/orders/"+key.split(":")[1]+"/fulfillments.json",
+                                     cfg["access_token"], payload)
             except requests.RequestException:
                 raise ShippingError("官網回應中斷，重試會先重讀訂單。") from None
-            if response.status_code in (400,401,403,404,422,429):
+            if status in (400,401,403,404,422,429):
                 db.execute("UPDATE es_print_sync SET phase='ready' WHERE receipt=?",(receipt,));db.commit()
-            if response.status_code == 403:
+            if status == 403:
                 raise ShippingError("EasyStore 拒絕回寫出貨（HTTP 403），請核對訂單出貨讀寫權限。已送印，請勿重複列印。")
-            if not 200 <= response.status_code < 300:
-                raise ShippingError("EasyStore 回覆 HTTP "+str(response.status_code)+"，請核對授權或出貨資料。")
+            if not 200 <= status < 300:
+                raise ShippingError("EasyStore 回覆 HTTP "+str(status)+"，請核對授權或出貨資料。")
             fresh=w.fresh_es(key)
         if not confirmed(fresh):
             raise ShippingError("官網尚未確認本次出貨數量。")

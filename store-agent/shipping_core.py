@@ -27,6 +27,7 @@ from shipping_delivery import DeliveryBridge
 from shipping_deadlines import deadline_fields
 from shipping_momo_deadlines import lookup as lookup_momo_deadlines
 from shipping_es_delivery import selected_delivery
+from shipping_es_route import order_read
 from shipping_es_receipts import ensure_archive, dismissed_receipts, reconcile_receipts
 from shipping_payments import easystore_payment, coupang_payment, momo_payment
 from shipping_active_queue import POLICY, pending as queue_pending, visible as queue_visible, parsed_time, expired as queue_expired
@@ -491,7 +492,7 @@ class Workbench:
         except (OSError, ValueError):
             observations = {}
         for page in range(1, 51):
-            payload = source.es_request("GET", cfg["store_url"].rstrip("/") + "/api/3.0/orders.json",
+            payload = order_read(source, "GET", cfg["store_url"].rstrip("/") + "/api/3.0/orders.json",
                 cfg["access_token"], timeout=30,
                 params={"page": page, "limit": 100, "sort": "id.asc", "created_at_min": start.isoformat(),
                         "created_at_max": end.isoformat()})
@@ -504,7 +505,7 @@ class Workbench:
                 for old in self.pending_before_refresh('EasyStore'):
                     if old['key'] in raw_orders:
                         continue
-                    payload = source.es_request('GET', cfg['store_url'].rstrip('/')+'/api/3.0/orders/'+old['externalId']+'.json',
+                    payload = order_read(source, 'GET', cfg['store_url'].rstrip('/')+'/api/3.0/orders/'+old['externalId']+'.json',
                                                 cfg['access_token'], timeout=30)
                     raw = payload.get('order')
                     if not isinstance(raw, dict) or text(raw.get('id')) != old['externalId']:
@@ -943,7 +944,7 @@ class Workbench:
         if not key.startswith('EasyStore:') or not number.isdigit():
             raise ShippingError('EasyStore 訂單識別不正確。')
         cfg = self.config['easystore']
-        payload = source.es_request('GET', cfg['store_url'].rstrip('/')+'/api/3.0/orders/'+number+'.json',
+        payload = order_read(source, 'GET', cfg['store_url'].rstrip('/')+'/api/3.0/orders/'+number+'.json',
                                     cfg['access_token'], timeout=30)
         raw = payload.get('order')
         if not isinstance(raw, dict) or text(raw.get('id')) != number:
