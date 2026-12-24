@@ -56,7 +56,8 @@ test('room recommendation respects subject, teacher changes, drafts and manual o
  change('scheduleTeacher','A');await settle();assert.equal(get('scheduleRoom').value,'後室');assert.match(get('roomRecommendation').textContent,/18 堂/);
  change('scheduleRoom','前室');change('scheduleTime','14:00');assert.equal(get('scheduleRoom').value,'前室');
  change('scheduleTime','15:00');assert.equal(get('scheduleRoom').querySelector('[value="後室"]'),null);change('schedulePlan',plans[0].id);await settle();assert.match(get('offerReview').textContent,/老師 70%.*老師 60%/);
- assert.match(get('confirmationPreview').textContent,/首堂贈課 NT\$ 0.*第2期 NT\$ 2,800.*第3期 NT\$ 2,800/);
+ assert.match(get('confirmationPreview').textContent,/第一期（首堂贈課）0 元／1 堂\n第二期起，每期 2,800 元／4 堂/);
+ assert.doesNotMatch(get('confirmationPreview').textContent,/第[三3]期|七三|六四/);
  assert.doesNotMatch(get('confirmationPreview').textContent,/70%|60%/);assert(get('confirmSchedule').disabled);w.close();
 });
 

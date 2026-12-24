@@ -20,15 +20,18 @@
     '','請至老師課表查看。'].join('\n');
   }
   const fee=schedule.plan?'NT$ '+Number(schedule.plan.amount).toLocaleString('zh-TW')+'／'+Number(schedule.plan.lessonCount)+' 堂':'學費待選';
-  const periodFees=schedule.plan?.periods?.map((p,i)=>'第'+(i+1)+'期'+(i===0?'首堂贈課':'')+' NT$ '+Number(p.amount).toLocaleString('zh-TW')+'／'+p.lessonCount+' 堂');
+  // The teacher's split changes after the first paid period, but tuition does not.
+  const [gift,paid]=schedule.plan?.periods||[];
+  const rate=p=>Number(p.amount).toLocaleString('zh-TW')+' 元／'+p.lessonCount+' 堂';
   return ['【柚子樂器｜報名確認】',names.map(text).join('、')+' 您好，您的課程報名已確認！','',
    '課程：'+(text(schedule.subjectName)||'科目待選')+(form.optionName?'（'+text(form.optionName)+'）':''),
    '老師：'+(text(schedule.teacherName)||'老師待選'),
    '首次上課：'+date+' '+time,
    '原則上'+(schedule.frequency==='biweekly'?'隔週的星期':'每週')+(day||'待選')+' '+time+' 上課。',
    '教室：'+(text(schedule.roomName)||'教室待選'),
-   '學費：'+(periodFees?periodFees.join('，'):fee),
-   ...(periodFees?['後續固定時段若遇衝突或休館，教室將另約時間。']:[]),
+   ...(gift?['【學費】','第一期（首堂贈課）'+rate(gift),
+    ...(paid?['第二期起，每期 '+rate(paid)]:[]),
+    '後續固定時段若遇衝突或休館，教室將另約時間。']:['學費：'+fee]),
    ...(text(schedule.studentMessageNote)?['','補充說明：'+text(schedule.studentMessageNote)]:[]),
    '','【溫馨提醒】','首次上課時，請與授課老師互加 LINE，以便日後聯繫。',
    '如需調整上課時間，請提前透過 LINE 與老師協調，並以老師確認後的時段為準。',

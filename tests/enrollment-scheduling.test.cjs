@@ -101,8 +101,21 @@ test('approved intro offer creates three reviewed periods exactly once and prese
  assert.equal(teacher.targetLineUserId,'U'+'d'.repeat(32));
  assert.deepEqual(saved.schedule.plan.periods.map(p=>[p.amount,p.lessonCount,p.splitValue]),[[0,1,0],[2800,4,0.7],[2800,4,0.6]]);
  assert.equal(saved.schedule.tuitionPeriodIds.length,3);assert.equal(h.row().confirmationNotification.body,r.expectedMessage);
- assert.match(r.expectedMessage,/第2期 NT. 2,800.*第3期 NT. 2,800/);assert.doesNotMatch(r.expectedMessage,/七三|六四|70%|60%/);
+ const applicant=h.docs.get('notificationQueue/'+h.row().confirmationNotification.queueId);
+ assert.equal(applicant.body,r.expectedMessage);
+ assert.match(applicant.body,/【學費】\n第一期（首堂贈課）0 元／1 堂\n第二期起，每期 2,800 元／4 堂\n/);
+ assert.doesNotMatch(applicant.body,/第[三3]期|七三|六四|70%|60%/);
+ assert.equal(applicant.body.split('2,800').length,2);
  await h.call(r);assert.equal(h.count('coursePortalTuitionPeriods'),3);assert.equal(h.count('notificationQueue'),2);
+});
+
+test('student fee wording respects the selected plan and preserves ordinary fees',()=>{
+ const gift={amount:0,lessonCount:1},paid={amount:3200,lessonCount:4};
+ const message=plan=>confirmationMessage({plan},{name:'測試學生'});
+ assert.match(message({periods:[gift,paid,paid]}),/第二期起，每期 3,200 元／4 堂/);
+ assert.doesNotMatch(message({periods:[gift]}),/第二期|第三期/);
+ assert.match(message(paid),/學費：NT\$ 3,200／4 堂/);
+ assert.doesNotMatch(message(paid),/贈課|第二期|第三期/);
 });
 
 test('room counts use resolved teaching slots only and return no student records',async()=>{
