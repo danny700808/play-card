@@ -878,8 +878,33 @@
       if (event.persisted && token) load(studentId);
     });
 
+    // A LINE sign-in can return to the bare portal URL. Remember only the
+    // requested student in this tab, never any message text or login token.
+    function prepareMessageEntry() {
+      const key = 'youzi.student.messageEntry.v1';
+      const params = new URLSearchParams(location.search);
+      const clear = () => { try { sessionStorage.removeItem(key); } catch (_) {} };
+      try {
+        const saved = sessionStorage.getItem(key);
+        clear();
+        if (params.get('tab') === 'messages' && params.get('studentId') && !params.has('stopped')) {
+          sessionStorage.setItem(key, JSON.stringify({ studentId:params.get('studentId'), time:Date.now() }));
+        } else if (saved && [...params.keys()].every(k => k === 'access') && !lessonReports?.target()) {
+          const target = JSON.parse(saved);
+          const age = Date.now() - target.time;
+          if (typeof target.studentId === 'string' && target.studentId && age >= 0 && age < 15*60*1000) {
+            params.set('tab','messages');
+            params.set('studentId',target.studentId);
+            history.replaceState({}, '', location.pathname+'?'+params);
+          }
+        }
+      } catch (_) {}
+      return clear;
+    }
+
     (async () => {
       try {
+        const finishMessageEntry = prepareMessageEntry();
         const requestedTab = new URLSearchParams(location.search).get('tab');
         document.querySelector('[data-tab=courses]').setAttribute('aria-current','page');
         if (['courses','contact','reminders','messages'].includes(requestedTab)) document.querySelector(`[data-tab="${requestedTab}"]`).click();
@@ -888,6 +913,7 @@
           const params = new URLSearchParams(location.search);
           await load(params.get('studentId') || lessonReports?.target() || '');
           if (!data || !studentId) return;
+          finishMessageEntry();
           if (params.get('action') === 'unbind' && (!params.get('studentId') || params.get('studentId') === studentId)) {
             history.replaceState(null, '', location.pathname + '?tab=reminders&studentId=' + encodeURIComponent(studentId));
             document.querySelector('[data-tab="reminders"]').click();
