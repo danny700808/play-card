@@ -5,3 +5,4 @@
 .confirmation-message{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8;margin:12px 0}#detailContent>details{margin:16px 0}#detailContent summary{cursor:pointer;font-weight:650;padding:10px 0}
 
 .trial-tag{background:#f4eedb;color:#5b4827}
+#parallelWarning:not([hidden]){border:2px solid #bc352b;background:#fff5f3;border-radius:12px;color:#8e261e;font-size:1rem;font-weight:700;line-height:1.65;padding:12px 14px}

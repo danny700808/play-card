@@ -15,7 +15,9 @@
     '學生：'+names.map(text).join('、'),'科目：'+(text(schedule.subjectName)||'科目待選')+(form.optionName?'（'+text(form.optionName)+'）':''),
     '首次上課：'+date+' '+time,'固定上課：'+(schedule.frequency==='biweekly'?'隔週':'每週')+'星期'+(day||'待選')+' '+time,
     '教室：'+(text(schedule.roomName)||'教室待選'),
-    ...(schedule.plan?.periods?['首堂為免費試上（0 元），後續固定時段若有調整，教室將另行聯絡。']:[]),'','請至老師課表查看。'].join('\n');
+    ...(schedule.plan?.periods?['首堂為免費試上（0 元），後續固定時段若有調整，教室將另行聯絡。']:[]),
+    ...(schedule.parallel?['','⚠ '+(schedule.parallel.firstDate===schedule.date?'此時段已有其他課程':schedule.parallel.firstDate.replace(/-/g,'/')+' 起有課程重疊')+'，請老師自行協調並調整課表。']:[]),
+    '','請至老師課表查看。'].join('\n');
   }
   const fee=schedule.plan?'NT$ '+Number(schedule.plan.amount).toLocaleString('zh-TW')+'／'+Number(schedule.plan.lessonCount)+' 堂':'學費待選';
   const periodFees=schedule.plan?.periods?.map((p,i)=>'第'+(i+1)+'期'+(i===0?'首堂贈課':'')+' NT$ '+Number(p.amount).toLocaleString('zh-TW')+'／'+p.lessonCount+' 堂');

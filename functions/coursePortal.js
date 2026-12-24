@@ -5311,6 +5311,10 @@ async function scheduleBundleUncached(startDate, endDate, ownTeacherId, options 
           eventBlocksResource(other) &&
           overlaps(eventStart(candidate), eventEnd(candidate), eventStart(other), eventEnd(other)) &&
           !replacedTeachingOccurrence(other, permanent, overlay) &&
+          !(other.source === 'manager-cloud' && Array.isArray(other.parallelPermanentIds) &&
+            other.parallelPermanentIds.includes(row.__id) && eventRoomId(other) === roomId &&
+            eventTeacherId(other) === eventTeacherId(candidate) &&
+            !eventStudentIds(other).some(id => eventStudentIds(candidate).includes(id))) &&
           (
             eventRoomId(other) === roomId ||
             eventTeacherId(other) === eventTeacherId(candidate) ||
@@ -11543,6 +11547,9 @@ async function adminSaveSchedule(data, integration = {}) {
   }
   const closedDates = canDeferFollowup ? await classDateAccess.read(db,requestedDates) : [];
   const closureCheckDates = [];
+  const allowParallel = integration.individualEnrollment === true && enrollment && !original &&
+    mode === 'save' && type === 'fixed' && studentIds.length === 1;
+  const parallelRows = [], conflictStudents = new Set(conflictStudentIds);
   let irregularFrom = '';
   for (const day of requestedDates) {
     const closedDate = closedDates.find(closed => closed.date === day);
@@ -11552,7 +11559,16 @@ async function adminSaveSchedule(data, integration = {}) {
       failure = new HttpsError('failed-precondition', `${day} 不在開放排課時段內，請在教室設定開放完整上課時段。`);
     }
     if (!failure && !roomAllowsInterval(selectedRoom, setting, day, startTime, endTime, subjectId, type === 'rental' ? 'rental' : 'schedule')) failure = new HttpsError('failed-precondition', `${day} 教室時段規則不允許此安排。`);
-    const conflict = bundle.resourceEvents.find(row => row.date === day && eventBlocksResource(row) && (!original || row.id !== original.id) && overlaps(startTime,endTime,row.startTime,row.endTime) && (row.roomId === roomId || teacherId && row.teacherId === teacherId || (row.studentIds || []).some(id => conflictStudentIds.includes(id)) || sharedResourceConflict([row],resourceIds)));
+    let conflict;
+    if (allowParallel && !failure) {
+      const busy = bundle.resourceEvents.filter(row => row.date === day && eventBlocksResource(row) &&
+        overlaps(startTime,endTime,row.startTime,row.endTime));
+      const result = enrollmentSlotConflict(busy,teacherId,roomId,conflictStudents,resourceIds,true,groups);
+      conflict = result.blocked;
+      if (result.other) parallelRows.push(result.other);
+    } else if (!failure) {
+      conflict = bundle.resourceEvents.find(row => row.date === day && eventBlocksResource(row) && (!original || row.id !== original.id) && overlaps(startTime,endTime,row.startTime,row.endTime) && (row.roomId === roomId || teacherId && row.teacherId === teacherId || (row.studentIds || []).some(id => conflictStudentIds.includes(id)) || sharedResourceConflict([row],resourceIds)));
+    }
     if (conflict && !failure) failure = new HttpsError('already-exists', `${day} 的教室、老師、學生或共用樂器已被占用。`);
     if (failure) {
       if (!canDeferFollowup || day === date) throw failure;
@@ -11560,6 +11576,10 @@ async function adminSaveSchedule(data, integration = {}) {
       break;
     }
     closureCheckDates.push(day);
+  }
+  const parallel = parallelRows.length ? enrollmentParallelSummary(parallelRows,teacherId,roomId,date,startTime,endTime,raw.frequency) : null;
+  if (allowParallel && (parallel?.key || '') !== (integration.parallelApproval || '')) {
+    throw new HttpsError('already-exists', '課表重疊情況已變更，請重新確認時段及老師是否同意並排。');
   }
   if (mode !== 'delete' && ['fixed','single'].includes(type) && duration === 30 && (!original || eventLessonUnits(original) !== 0.5) && raw.halfHourAcknowledged !== true) throw new HttpsError('failed-precondition', '請先確認30分鐘增課提醒，並於接下來四堂課內再安排30分鐘。');
   const event = { id, date, startTime, endTime, durationMinutes: duration, roomId, teacherId, subjectId, studentIds,
@@ -11578,6 +11598,12 @@ async function adminSaveSchedule(data, integration = {}) {
     : { id, operationId, action: mode === 'delete' ? 'cancel' : original ? 'single_move' : 'extra_lesson', active: true,
       sourceEventId: original ? clean(original.sourceId || original.id) : '', sourceCourseId: lineage, sourceDate: original?.date || '',
       event: { ...event, fixedCourseId: lineage }, createdByTeacherId: teacherId, approvedByManager: true, createdAtText: nowText() };
+  // A prior permanent move is resolved against fixed courses on every read.
+  // Preserve only that approved move, never any other collision or stored hold.
+  if (recurring && parallel) {
+    const moves = parallelRows.filter(r => r.portalAction === 'permanent_move' && r.portalChangeId);
+    if (moves.length) payload.parallelPermanentIds = [...new Set(moves.map(r => r.portalChangeId))];
+  }
   const irregular = irregularFrom ? {
     id, teacherId, subjectId, studentIds,
     source:{...event, sourceId:id, fixedCourseId:id, recurring:true},
@@ -11596,7 +11622,7 @@ async function adminSaveSchedule(data, integration = {}) {
     if (Number(version.data()?.version || 0) !== expectedVersion) throw new HttpsError('aborted', '課表剛剛已更新，請重新載入後再確認空位。');
     // Internal hooks are supplied by the verified enrollment service, never by callable JSON.
     // Complete every integration read before the scheduler starts any writes.
-    const applyIntegration = integration.prepare ? await integration.prepare(tx,{id,event,course:payload,tuitionPeriod:enrollmentPeriod,tuitionPeriods:enrollmentPeriods,irregularFrom}) : null;
+    const applyIntegration = integration.prepare ? await integration.prepare(tx,{id,event,course:payload,tuitionPeriod:enrollmentPeriod,tuitionPeriods:enrollmentPeriods,irregularFrom,parallel}) : null;
     if (enrollmentPeriod) {
       const periodRefs = enrollmentPeriods.map(p => db.collection(TUITION_PERIODS).doc(p.id));
       const existingPeriods = await Promise.all(periodRefs.map(ref => tx.get(ref)));
@@ -14873,10 +14899,37 @@ async function enrollmentScheduleContext({includeRoomUsage=false}={}) {
 
 // The picker offers seven candidate first dates. Ordinary recurring courses must
 // fit the same 180-day window checked at commit; intro offers may defer later lessons.
+// Only an individual inbox enrollment may share one existing lesson. All
+// other occupancy (including a third lesson) is still a hard conflict.
+function enrollmentSlotConflict(rows, teacherId, roomId, students, resources, individual, groups) {
+  let other = null;
+  for (const row of rows) {
+    const ids = row.studentIds || [];
+    if (ids.some(id => students.has(id) || students.has(canonicalStudentId(id, groups))) ||
+        sharedResourceConflict([row], resources)) return {blocked:true};
+    const sameRoom = row.roomId === roomId, sameTeacher = row.teacherId === teacherId;
+    if (!sameRoom && !sameTeacher) continue;
+    if (!individual || !sameRoom || !sameTeacher || other || row.status !== 'scheduled' ||
+        !row.subjectId || !row.id || ids.length !== 1 || !ids[0] || isRoomRentalEvent(row) ||
+        groups.some(g => g.active !== false && g.id === canonicalStudentId(ids[0],groups))) return {blocked:true};
+    other = row;
+  }
+  return {blocked:false, other};
+}
+
+// Return no names or identifiers for the other student. Rebuild this digest
+// at confirmation so an outdated preview cannot authorize another pairing.
+function enrollmentParallelSummary(rows, teacherId, roomId, date, time, endTime, frequency) {
+  if (!rows.length) return null;
+  const peers = rows.map(r => [r.date,r.id,r.startTime,r.endTime,r.subjectId,r.studentIds,r.portalChangeId]);
+  return {firstDate:rows[0].date, count:rows.length,
+    key:hash(JSON.stringify([teacherId,roomId,date,time,endTime,frequency,peers]))};
+}
+
 async function enrollmentAvailableSlots(draft, studentIds){
  return withPortalReads(async()=>{
   const {date,teacherId,subjectId,duration,frequency,planId}=draft;
-  const firstOnly=planId==='intro-gift-'+subjectId;
+  const firstOnly=planId==='single-gift-'+subjectId,canDefer=planId==='intro-gift-'+subjectId;
   const through=addDays(date,6+(firstOnly?0:180));
   const [bundle,policy,settings,closures,groups]=await Promise.all([
    scheduleBundle(date,through,teacherId,{adminWrite:true,studentIds}),
@@ -14894,8 +14947,7 @@ async function enrollmentAvailableSlots(draft, studentIds){
   const resources=requestedSubjectResourceIds(subjectId,bundle),busyByDay=new Map();
   for(const event of bundle.resourceEvents.filter(eventBlocksResource)){
    const busy=busyByDay.get(event.date)||[];
-   busy.push({start:timeMinutes(event.startTime),end:timeMinutes(event.endTime),roomId:event.roomId,
-    all:event.teacherId===teacherId||event.studentIds.some(id=>students.has(id))||sharedResourceConflict([event],resources)});
+   busy.push({start:timeMinutes(event.startTime),end:timeMinutes(event.endTime),event});
    busyByDay.set(event.date,busy);
   }
   const format=m=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
@@ -14906,15 +14958,28 @@ async function enrollmentAvailableSlots(draft, studentIds){
     const occurrence=addDays(day,n);
     dates.push({date:occurrence,window:businessWindow(policy,occurrence),busy:busyByDay.get(occurrence)||[]});
    }
-   const blocked=dates.find(d=>closed.has(d.date)),slots=[];
+   const blocked=dates.find(d=>closed.has(d.date)&&(!canDefer||d.date===day)),slots=[];
    if(!blocked){
     for(let start=0;start+duration<1440;start+=30){
      const end=start+duration,time=format(start),endTime=format(end);
      if(taipeiDateTimeMillis(day,time)<=now)continue;
-     const ids=rooms.filter(({room,id,setting})=>dates.every(d=>
-      roomWithinOpeningHours(room,setting,d.date,start,end,d.window,true)&&roomAllowsInterval(room,setting,d.date,time,endTime,subjectId,'schedule')&&
-      !d.busy.some(b=>start<b.end&&end>b.start&&(b.all||b.roomId===id)))).map(r=>r.id);
-     if(ids.length)slots.push({time,endTime,roomIds:ids});
+     const roomIds=[],parallelByRoom={};
+     for(const {room,id,setting} of rooms){
+      const peers=[];
+      let available=true;
+      for(const d of dates){
+       const open=!closed.has(d.date)&&roomWithinOpeningHours(room,setting,d.date,start,end,d.window,true)&&
+        roomAllowsInterval(room,setting,d.date,time,endTime,subjectId,'schedule');
+       const result=open&&enrollmentSlotConflict(d.busy.filter(b=>start<b.end&&end>b.start).map(b=>b.event),
+        teacherId,id,students,resources,draft.individualEnrollment,groups);
+       if(!open||result.blocked){available=canDefer&&d.date!==day;break;}
+       if(result.other)peers.push(result.other);
+      }
+      if(!available)continue;
+      roomIds.push(id);
+      if(peers.length)parallelByRoom[id]=enrollmentParallelSummary(peers,teacherId,id,day,time,endTime,frequency);
+     }
+     if(roomIds.length)slots.push({time,endTime,roomIds,...(Object.keys(parallelByRoom).length?{parallelByRoom}:{})});
     }
    }
    days.push({date:day,slots,reason:blocked?blocked.date+' '+closed.get(blocked.date):''});

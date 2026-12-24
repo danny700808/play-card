@@ -33,7 +33,7 @@
   const names=[row.form.name,...(row.form.secondName?[row.form.secondName]:[])],saved=row.scheduleDraft||{},initial={subjectId:row.form.subjectId,date:row.form.date,time:row.form.time,duration:60,frequency:'weekly',note:'',studentMessageNote:'',...saved};
   const memberSelects=row.studentIds?.length?'<p class="meta">已確認學生：'+esc(names.join('、'))+'</p>':names.map((name,n)=>'<label>學生 '+(n+1)+'：'+esc(name)+'<select data-schedule-member="'+n+'">'+(candidates.length?'<option value="">請核對既有學生或選擇新建</option>':'')+'<option value="new">建立新學生：'+esc(name)+'</option>'+candidates.map(c=>'<option value="'+esc(c.id)+'">'+esc(c.name+'｜'+c.phone)+'（既有學生）</option>').join('')+'</select></label>').join('');
   const options=(rows,label)=>'<option value="">'+label+'</option>'+rows.map(r=>'<option value="'+esc(r.id)+'">'+esc(r.name)+'</option>').join('');
-  host.innerHTML='<section class="schedule-panel"><h3>確認正式課程</h3><p class="meta">依與學生確認的結果調整。原報名資料會保留，確認後會完成排課，並分別通知報名者及授課老師。</p><div class="schedule-fields">'+memberSelects+'<label>科目<select id="scheduleSubject">'+options(catalog.subjects,'請選擇科目')+'</select></label><label>授課老師<select id="scheduleTeacher"></select></label><label>每堂時間<select id="scheduleDuration"><option value="30">30 分鐘</option><option value="60">60 分鐘</option><option value="90">90 分鐘</option><option value="120">120 分鐘</option></select></label><label>上課方式<select id="scheduleFrequency"><option value="weekly">每週固定上課</option><option value="biweekly">隔週固定上課</option></select></label><label class="schedule-wide">收費方案<select id="schedulePlan"></select></label><div id="offerReview" class="schedule-wide" hidden></div><p class="meta schedule-wide" id="originalTimes"></p><label>查詢起日（往後七天）<input id="availabilityFrom" type="date"></label><label>可排課日期<select id="scheduleDate"></select></label><label>可排時段<select id="scheduleTime"></select></label><label>教室<select id="scheduleRoom"  aria-describedby="roomRecommendation"></select><small id="roomRecommendation" class="meta" aria-live="polite"></small></label><div class="schedule-wide"><p id="slotStatus" class="meta" role="status"></p><button type="button" id="reloadSlots" class="secondary" hidden>重新查詢空位</button></div><label class="schedule-wide">內部排課備註（不會傳給報名者）<textarea id="scheduleNote" rows="2" maxlength="1000"></textarea></label><label class="schedule-wide">給報名者的補充說明（選填）<textarea id="studentMessageNote" rows="2" maxlength="500" placeholder="例如：第一堂課請提早 10 分鐘到教室。"></textarea></label></div><label id="scheduleHalfHourLabel" class="schedule-check" hidden><input type="checkbox" id="scheduleHalfHour">已確認 30 分鐘課程，接下來四堂課內再安排 30 分鐘補足。</label><div id="scheduleSummary" class="schedule-summary"><strong>報名者將收到的 LINE 訊息</strong><p id="confirmationRecipient" class="meta"></p><pre id="confirmationPreview" class="confirmation-message" aria-live="polite"></pre></div><div class="schedule-summary"><strong>授課老師將收到的新生 LINE 通知</strong><p id="teacherRecipient" class="meta"></p><pre id="teacherPreview" class="confirmation-message" aria-live="polite"></pre></div><label class="schedule-check notice" id="trialApproval" hidden><input type="checkbox" id="trialAgreed"><span id="trialPrompt"></span></label><label class="schedule-check"><input type="checkbox" id="scheduleAgreement">已確認上課安排、學費及雙方的 LINE 訊息。</label><p id="scheduleError" class="schedule-error" role="alert"></p><div class="actions"><button id="saveScheduleDraft" class="secondary">儲存草稿</button><button id="confirmSchedule" disabled>確認排課並傳送 LINE</button></div><p class="meta">儲存草稿不會排課或傳訊息。確認時會檢查排課衝突，成功後分別通知報名者及授課老師。</p></section>';
+  host.innerHTML='<section class="schedule-panel"><h3>確認正式課程</h3><p class="meta">依與學生確認的結果調整。原報名資料會保留，確認後會完成排課，並分別通知報名者及授課老師。</p><div class="schedule-fields">'+memberSelects+'<label>科目<select id="scheduleSubject">'+options(catalog.subjects,'請選擇科目')+'</select></label><label>授課老師<select id="scheduleTeacher"></select></label><label>每堂時間<select id="scheduleDuration"><option value="30">30 分鐘</option><option value="60">60 分鐘</option><option value="90">90 分鐘</option><option value="120">120 分鐘</option></select></label><label>上課方式<select id="scheduleFrequency"><option value="weekly">每週固定上課</option><option value="biweekly">隔週固定上課</option></select></label><label class="schedule-wide">收費方案<select id="schedulePlan"></select></label><div id="offerReview" class="schedule-wide" hidden></div><p class="meta schedule-wide" id="originalTimes"></p><label>查詢起日（往後七天）<input id="availabilityFrom" type="date"></label><label>可排課日期<select id="scheduleDate"></select></label><label>可排時段<select id="scheduleTime"></select></label><label>教室<select id="scheduleRoom"  aria-describedby="roomRecommendation"></select><small id="roomRecommendation" class="meta" aria-live="polite"></small></label><div class="schedule-wide"><p id="slotStatus" class="meta" role="status"></p><button type="button" id="reloadSlots" class="secondary" hidden>重新查詢空位</button></div><div id="parallelWarning" class="schedule-wide" role="status" hidden></div><label class="schedule-wide">內部排課備註（不會傳給報名者）<textarea id="scheduleNote" rows="2" maxlength="1000"></textarea></label><label class="schedule-wide">給報名者的補充說明（選填）<textarea id="studentMessageNote" rows="2" maxlength="500" placeholder="例如：第一堂課請提早 10 分鐘到教室。"></textarea></label></div><label id="scheduleHalfHourLabel" class="schedule-check" hidden><input type="checkbox" id="scheduleHalfHour">已確認 30 分鐘課程，接下來四堂課內再安排 30 分鐘補足。</label><div id="scheduleSummary" class="schedule-summary"><strong>報名者將收到的 LINE 訊息</strong><p id="confirmationRecipient" class="meta"></p><pre id="confirmationPreview" class="confirmation-message" aria-live="polite"></pre></div><div class="schedule-summary"><strong>授課老師將收到的新生 LINE 通知</strong><p id="teacherRecipient" class="meta"></p><pre id="teacherPreview" class="confirmation-message" aria-live="polite"></pre></div><label class="schedule-check notice" id="trialApproval" hidden><input type="checkbox" id="trialAgreed"><span id="trialPrompt"></span></label><label class="schedule-check"><input type="checkbox" id="scheduleAgreement">已確認上課安排、學費及雙方的 LINE 訊息。</label><p id="scheduleError" class="schedule-error" role="alert"></p><div class="actions"><button id="saveScheduleDraft" class="secondary">儲存草稿</button><button id="confirmSchedule" disabled>確認排課並傳送 LINE</button></div><p class="meta">儲存草稿不會排課或傳訊息。確認時會檢查排課衝突，成功後分別通知報名者及授課老師。</p></section>';
   const $=id=>host.querySelector('#'+id),memberInputs=[...host.querySelectorAll('[data-schedule-member]')];
   for(const [name,key] of [['scheduleSubject','subjectId'],['scheduleDuration','duration'],['scheduleFrequency','frequency'],['scheduleNote','note'],['studentMessageNote','studentMessageNote']])$(name).value=initial[key]??'';
   const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
@@ -50,11 +50,17 @@
   let wanted={date:initial.date,time:initial.time,roomId:initial.roomId};
   const dayOptions=()=>available.find(d=>d.date===$('scheduleDate').value);
   const activeSlot=()=>dayOptions()?.slots.find(s=>s.time===$('scheduleTime').value);
+  const selectedParallel=()=>activeSlot()?.parallelByRoom?.[$('scheduleRoom').value];
+  function slotWarning(slot){
+   const conflicts=Object.values(slot.parallelByRoom||{});
+   if(!conflicts.length)return '';
+   return conflicts.some(p=>p.firstDate===$('scheduleDate').value)?'（⚠ 已有課程）':'（⚠ 後續重疊）';
+  }
   function selectRoom(preferred){
    const slot=activeSlot(),rooms=roomsForSubject().filter(r=>slot?.roomIds.includes(r.id)),tid=$('scheduleTeacher').value;
    const best=recommendRoom(catalog.roomUsage||[],rooms,tid,$('scheduleSubject').value);
    const keep=rooms.some(r=>r.id===preferred);
-   fill($('scheduleRoom'),rooms,keep?preferred:best?.room.id||(rooms.length===1?rooms[0].id:''),'請選擇可用教室');
+   fill($('scheduleRoom'),rooms.map(r=>slot.parallelByRoom?.[r.id]?{...r,name:r.name+'（⚠ 並排）'}:r),keep?preferred:best?.room.id||(rooms.length===1?rooms[0].id:''),'請選擇可用教室');
    $('scheduleRoom').disabled=!rooms.length;
    $('roomRecommendation').textContent=!slot?'':best?'近四週'+best.scope+'最常使用'+best.room.name+'（'+best.count+' 堂）。可手動改選，確認時會檢查空位。':tid?'目前時段可用教室如上。':'';
   }
@@ -68,13 +74,13 @@
   function draft(){return {subjectId:$('scheduleSubject').value,teacherId:$('scheduleTeacher').value,roomId:$('scheduleRoom').value,planId:$('schedulePlan').value,date:$('scheduleDate').value,time:$('scheduleTime').value,duration:Number($('scheduleDuration').value),frequency:$('scheduleFrequency').value,note:$('scheduleNote').value.trim(),studentMessageNote:$('studentMessageNote').value.trim(),studentIds:row.studentIds?.length?row.studentIds:memberInputs.map(s=>s.value),halfHourAcknowledged:$('scheduleHalfHour').checked};}
   function fillTimes(prefer){
    const slots=dayOptions()?.slots||[];
-   fill($('scheduleTime'),slots.map(s=>({id:s.time,name:s.time+'–'+s.endTime})),prefer.time,'請選擇可排時段');
+   fill($('scheduleTime'),slots.map(s=>({id:s.time,name:s.time+'–'+s.endTime+slotWarning(s)})),prefer.time,'請選擇可排時段');
    $('scheduleTime').disabled=!slots.length;
    selectRoom(prefer.roomId);
   }
   async function loadSlots(force=false){
    const d=draft(),start=$('availabilityFrom').value;
-   const key=JSON.stringify([start,d.subjectId,d.teacherId,d.duration,d.frequency,d.studentIds,d.planId==='intro-gift-'+d.subjectId]);
+   const key=JSON.stringify([start,d.subjectId,d.teacherId,d.duration,d.frequency,d.studentIds,d.planId==='intro-gift-'+d.subjectId,d.planId==='single-gift-'+d.subjectId]);
    if(!force&&key===requestKey)return;
    requestKey=key;
    const seq=++revision;
@@ -108,7 +114,11 @@
    $('offerReview').innerHTML=p?.periods?'<strong>三期收費與分成</strong>'+periodSummary(p.periods):'';
    $('scheduleHalfHourLabel').hidden=d.duration!==30;
    $('confirmationRecipient').textContent='收件人：'+(row.line?.lineDisplayName||names.join('、'))+'（報名時驗證的 LINE 帳號）';
-   const preview={...d,studentNames:names,subjectName:subject?.name,teacherName:teacher?.name,roomName:room?.name,endTime:endTime(d.time,d.duration),plan:p};
+   const parallel=selectedParallel();
+   $('parallelWarning').hidden=!parallel;
+   $('parallelWarning').textContent=parallel?'⚠ '+(parallel.firstDate===d.date?'這個時段已有課程。':'首次上課沒有重疊，'+parallel.firstDate.replace(/-/g,'/')+' 起有課程重疊。')+
+    (parallel.count>1?'目前查到 '+parallel.count+' 次重疊。':'')+'請先取得老師同意。兩堂課各自簽到或請假，後續由老師協調。':'';
+   const preview={...d,parallel,studentNames:names,subjectName:subject?.name,teacherName:teacher?.name,roomName:room?.name,endTime:endTime(d.time,d.duration),plan:p};
    $('confirmationPreview').textContent=buildMessage(preview,row.form);
    $('teacherPreview').textContent=buildMessage(preview,row.form,'teacher');
    $('teacherRecipient').textContent=teacher?'收件人：'+teacher.name+(teacher.lineIssue?'（'+teacher.lineIssue+'，排課後可補送）':'（老師綁定的 LINE 帳號）'):'請先選擇授課老師。';
@@ -132,8 +142,9 @@
   $('saveScheduleDraft').onclick=()=>act(async()=>{await call('saveScheduleDraft',{id:row.id,version:row.version,draft:draft()});await onSaved('草稿已儲存，尚未排課，也未傳送 LINE。');},'scheduleError');
   $('confirmSchedule').onclick=()=>{
    sync();if($('confirmSchedule').disabled)return;
-   const d=draft(),p=chosenPlan();
-   act(async()=>{try{await call('confirmSchedule',{id:row.id,version:row.version,draft:d,expectedPlan:p,trialArrangementAgreed:$('trialAgreed').checked,expectedMessage:$('confirmationPreview').textContent,expectedTeacherMessage:$('teacherPreview').textContent,confirmedWithStudent:$('scheduleAgreement').checked});}
+   const d=draft(),p=chosenPlan(),parallel=selectedParallel();
+   if(parallel&&!window.confirm($('parallelWarning').textContent+'\n\n確認老師已同意並排，並依預覽通知報名者和老師嗎？'))return;
+   act(async()=>{try{await call('confirmSchedule',{id:row.id,version:row.version,draft:d,parallelApproval:parallel?.key||'',expectedPlan:p,trialArrangementAgreed:$('trialAgreed').checked,expectedMessage:$('confirmationPreview').textContent,expectedTeacherMessage:$('teacherPreview').textContent,confirmedWithStudent:$('scheduleAgreement').checked});}
     catch(error){if(/already-exists/.test(error.code||'')||/已被占用|課表剛剛已更新|暫停開放/.test(error.message||''))await loadSlots(true);throw error;}
     await onSaved('排課已完成，請查看下方報名者與老師各自的通知狀態。');},'scheduleError');
   };

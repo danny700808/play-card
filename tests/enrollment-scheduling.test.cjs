@@ -21,11 +21,12 @@ function harness({pair=false,blockers=[]}={}){
   scheduleBundle:async()=>({resourceEvents:blockers,rooms:[{id:'room',name:'鋼琴教室',active:true}],maps:{teachers:{teacher:{active:true,subjectIds:['piano']}},subjects:{piano:{name:'鋼琴'}},students:Object.fromEntries([...docs.entries()].filter(([p])=>p.startsWith('coursePortalStudentProfiles/')).map(([p,v])=>[p.split('/').at(-1),v]))}}),
   rentalPolicySettings:async()=>({}),businessWindow:()=>({closed:false,startMinutes:600,endMinutes:1260}),roomPolicyForSlot:()=>({}),sourceId:r=>r.id,sourceActive:r=>r.active!==false,firstArray:(r,keys)=>r[keys[0]]||[],requestedSubjectResourceIds:()=>[],roomSupportsSubject:()=>true,roomAllowsInterval:()=>true,eventBlocksResource:r=>r.status!=='leave',overlaps:(a,b,c,d)=>minutes(a)<minutes(d)&&minutes(c)<minutes(b),sharedResourceConflict:()=>false,isRoomRentalEvent:r=>r.type==='rental',
   hash:v=>crypto.createHash('sha256').update(v).digest('hex'),cents:v=>{assert(Number.isFinite(v)&&v>=0);},nowText:()=>'',FieldValue:{serverTimestamp:()=>1},scheduleVersionRef:()=>ref('runtime/version'),assertScheduleWritable:s=>{if(s.data().writesBlocked)throw Error('blocked');},normalizeScheduleStatus:v=>v,attendanceLineage:e=>e.fixedCourseId||e.id};
- c.introOfferPlans=require('../functions/enrollmentIntroOffer').introOfferPlans;vm.createContext(c);const hoursStart=source.indexOf('function roomWithinOpeningHours(');vm.runInContext(source.slice(hoursStart,source.indexOf('\n}',hoursStart)+2),c);for(const name of ['function mergePortalTuitionRows(','async function adminSaveSchedule(']){const start=source.indexOf(name);vm.runInContext(source.slice(start,source.indexOf('\n}',start)+2),c);}
- const scheduler={context:async()=>({...structuredClone(catalog),groups:structuredClone(groups())}),commit:(data,integration)=>c.adminSaveSchedule(data,integration)};
+ c.withPortalReads=fn=>fn;c.roomKind=()=>'';c.taipeiDateTimeMillis=()=>Date.now()+86400000;
+ c.introOfferPlans=require('../functions/enrollmentIntroOffer').introOfferPlans;vm.createContext(c);const hoursStart=source.indexOf('function roomWithinOpeningHours(');vm.runInContext(source.slice(hoursStart,source.indexOf('\n}',hoursStart)+2),c);for(const name of ['function enrollmentSlotConflict(','function enrollmentParallelSummary(','async function enrollmentAvailableSlots(','function mergePortalTuitionRows(','async function adminSaveSchedule(']){const start=source.indexOf(name);vm.runInContext(source.slice(start,source.indexOf('\n}',start)+2),c);}
+ const scheduler={availability:(d,ids)=>c.enrollmentAvailableSlots(d,ids),context:async()=>({...structuredClone(catalog),groups:structuredClone(groups())}),commit:(data,integration)=>c.adminSaveSchedule(data,integration)};
  const service=createEnrollmentService({db,catalog:async()=>({courses:[]}),scheduler,now:()=>Date.parse('2026-11-16T01:00:00Z'),stamp:()=>1});
  const call=data=>service.adminApi({auth:{uid:'manager',token:{role:'admin'}},data:{id:'enr-test',...data}});
- const review=r=>{const d=r.draft,n=minutes(d.time)+d.duration;const endTime=String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0');const preview={...d,studentNames:[row.form.name,row.form.secondName].filter(Boolean),subjectName:catalog.subjects.find(x=>x.id===d.subjectId)?.name,teacherName:catalog.teachers.find(x=>x.id===d.teacherId)?.name,roomName:catalog.rooms.find(x=>x.id===d.roomId)?.name,endTime,plan:r.expectedPlan};r.expectedMessage=confirmationMessage(preview,row.form);r.expectedTeacherMessage=confirmationMessage(preview,row.form,'teacher');return r;};
+ const review=r=>{const d=r.draft,n=minutes(d.time)+d.duration;const endTime=String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0');const preview={...d,parallel:r.parallel,studentNames:[row.form.name,row.form.secondName].filter(Boolean),subjectName:catalog.subjects.find(x=>x.id===d.subjectId)?.name,teacherName:catalog.teachers.find(x=>x.id===d.teacherId)?.name,roomName:catalog.rooms.find(x=>x.id===d.roomId)?.name,endTime,plan:r.expectedPlan};r.expectedMessage=confirmationMessage(preview,row.form);r.expectedTeacherMessage=confirmationMessage(preview,row.form,'teacher');return r;};
  const request=()=>review({action:'confirmSchedule',version:docs.get('onlineEnrollmentSubmissions/enr-test').version,confirmedWithStudent:true,expectedPlan:structuredClone(plans[0]),draft:{subjectId:'piano',teacherId:'teacher',roomId:'room',planId:'plan',date:'2026-11-28',time:'14:00',duration:60,frequency:'weekly',studentIds:pair?['new','new']:['new'],note:'已與學生確認'}});
  const count=name=>[...docs.keys()].filter(p=>p.startsWith(name+'/')).length;
  return {docs,c,plans,db,catalog,scheduler,service,call,request,count,review,row:()=>docs.get('onlineEnrollmentSubmissions/enr-test')};
@@ -144,7 +145,7 @@ test('available starts enforce half hours, room and teacher occupancy, and weekl
   timeMinutes:s=>Number(s.slice(0,2))*60+Number(s.slice(3)),businessWindow:()=>({startMinutes:750,endMinutes:930}),
   roomPolicyForSlot:()=>({}),roomAllowsInterval:()=>true,taipeiDateTimeMillis:(d,s)=>Date.parse(d+'T'+s+':00+08:00')};
  vm.createContext(c);
- for(const name of ['function roomWithinOpeningHours(','async function enrollmentAvailableSlots(']){
+ for(const name of ['function enrollmentSlotConflict(','function enrollmentParallelSummary(','function roomWithinOpeningHours(','async function enrollmentAvailableSlots(']){
   const i=source.indexOf(name);vm.runInContext(source.slice(i,source.indexOf('\n}',i)+2),c);
  }
  const d={date:from,duration:60,teacherId:'t',subjectId:'g',frequency:'weekly',planId:'p'};
@@ -156,4 +157,51 @@ test('available starts enforce half hours, room and teacher occupancy, and weekl
  assert.deepEqual(Array.from(first.days[0].slots,s=>s.time),['12:30','13:00','14:30']);
  assert.equal(first.days[0].slots[0].endTime,'13:30');
  assert.equal(first.days[2].slots.length,0);assert.match(first.days[2].reason,/停課/);
+});
+
+const busyLesson=(opts={})=>({id:'prior',teacherId:'teacher',roomId:'room',studentIds:['earlier'],subjectId:'piano',
+ date:'2026-12-30',startTime:'17:00',endTime:'18:00',status:'scheduled',type:'fixed',...opts});
+async function previewOverlap(h){
+ const r=h.request();Object.assign(r.draft,{date:'2026-12-30',time:'17:00'});
+ const {days}=await h.call({action:'scheduleAvailability',draft:r.draft});
+ const slot=days[0].slots.find(s=>s.time==='17:00'),parallel=slot?.parallelByRoom?.room;
+ r.parallel=parallel;r.parallelApproval=parallel?.key;
+ return {slot,r:h.review(r)};
+}
+test('approved overlap keeps two independent scheduled lessons and warns only the teacher',async()=>{
+ const prior=busyLesson(),h=harness({blockers:[prior,busyLesson({date:'2027-01-06'})]});
+ const {slot,r}=await previewOverlap(h);
+ assert.equal(r.parallel.firstDate,'2026-12-30');assert.equal(r.parallel.count,2);
+ assert(!JSON.stringify(slot).includes('earlier'));assert.match(r.expectedTeacherMessage,/此時段已有其他課程/);
+ assert.doesNotMatch(r.expectedMessage,/重疊|已有其他課程|並排|earlier/);
+ await assert.rejects(h.call({...r,parallelApproval:''}),/重新確認/);assert.equal(h.docs.size,2);
+ const result=await h.call(r),course=h.docs.get('coursePortalFixedCourses/'+result.schedule.courseId);
+ assert.equal(course.status,'scheduled');assert.equal(course.roomId,prior.roomId);
+ assert.notEqual(course.studentIds[0],prior.studentIds[0]);assert.deepEqual(prior,busyLesson());
+ assert.equal(h.count('coursePortalStudentGroups'),0);assert.equal(h.count('coursePortalTuitionPeriods'),1);
+ assert.equal(result.schedule.parallel.key,r.parallelApproval);
+ assert.equal((await h.call(r)).duplicate,true);
+});
+test('a later, partially overlapping permanent change stays scheduled and a stale approval cannot replace a peer',async()=>{
+ const later=busyLesson({date:'2027-01-06',startTime:'17:30',endTime:'18:30',portalAction:'permanent_move',portalChangeId:'move-a'});
+ const h=harness({blockers:[later]}),{r}=await previewOverlap(h);
+ assert.equal(r.parallel.firstDate,'2027-01-06');assert.match(r.expectedTeacherMessage,/2027\/01\/06/);
+ later.studentIds=['replaced'];await assert.rejects(h.call(r),/重新確認/);assert.equal(h.docs.size,2);
+ const res=await h.call((await previewOverlap(h)).r);
+ assert.deepEqual(h.docs.get('coursePortalFixedCourses/'+res.schedule.courseId).parallelPermanentIds,['move-a']);
+});
+test('a rental, other room or teacher, identical student, a third class, or a pair never qualifies',async()=>{
+ for(const [blockers,pair] of [[[busyLesson({type:'rental'})]],[[busyLesson({teacherId:'someone'})]],
+  [[busyLesson({roomId:'elsewhere'})]],[[busyLesson(),busyLesson({id:'another',studentIds:['third']})]],
+  [[busyLesson()],true],[[busyLesson({status:'attended'})]],[[busyLesson({studentIds:['a','b']})]]]){
+  const h=harness({blockers,pair}),{slot,r}=await previewOverlap(h);
+  assert(!slot);await assert.rejects(h.call({...r,parallelApproval:'fake'}),/已被占用/);assert.equal(h.docs.size,2);
+ }
+ const h=harness({blockers:[busyLesson({studentIds:['online-enr-test-1']})]});
+ await assert.rejects(h.call((await previewOverlap(h)).r),/已被占用/);assert.equal(h.docs.size,2);
+});
+test('normal free slot, adjacent lessons and leave need no parallel confirmation',async()=>{
+ const h=harness({blockers:[busyLesson({status:'leave'}),busyLesson({startTime:'16:00',endTime:'17:00'})]});
+ const {slot,r}=await previewOverlap(h);assert(slot);assert(!r.parallel);
+ assert.doesNotMatch(r.expectedTeacherMessage,/已有其他課程/);assert.equal((await h.call(r)).ok,true);
 });

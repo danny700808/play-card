@@ -2353,6 +2353,25 @@ async function runBackendScheduleRegressionTests() {
     );
   });
 
+  // An approved new student must not silently turn an earlier permanent
+  // move into a hold. A different move still follows regular conflict rules.
+  for (const approved of [true,false]) {
+    const parallel = {...fixedCourse,id:'new-student-course',type:'fixed',status:'scheduled',
+      date:'2026-07-16',startDate:'2026-07-16',source:'manager-cloud',studentIds:['student-2'],
+      roomId:'room-new',parallelPermanentIds:[approved ? newPermanent.id : oldPermanent.id]};
+    const state = {collections:scheduleFixtureCollections({...sharedMirrors,
+      opsEducationMirrorFixedCourses:[{id:fixedCourse.id,data:mirrorFixture(fixedCourse)}],
+      coursePortalFixedCourses:[{id:parallel.id,data:parallel}],
+      coursePortalScheduleChanges:[{id:newPermanent.id,data:newPermanent}]
+    })};
+    const bundle = await loadBackendForScheduleTests(state).__testScheduleBundle('2026-07-16','2026-07-16','teacher-1');
+    const original = bundle.resourceEvents.find(r=>r.portalChangeId===newPermanent.id);
+    check(()=>{
+      assert.strictEqual(original.status,approved?'scheduled':'pending_conflict');
+      assert.strictEqual(bundle.resourceEvents.filter(r=>r.status==='scheduled'&&r.roomId==='room-new').length,approved?2:1);
+    });
+  }
+
   // Read the same schedule projection that the student overview requests after teacher changes.
   const studentState = { collections: scheduleFixtureCollections({
     ...sharedMirrors,

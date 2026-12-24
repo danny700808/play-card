@@ -15,3 +15,13 @@ test('evening opt-out and empty reminders are silent',async()=>{const f=fixture(
 test('duplicate bindings and scheduler retries produce one message per slot, same old morning key',async()=>{const f=fixture([row('2026-09-15')]);for(let i=0;i<2;i++){await f.run('2026-09-15T01:00:00Z');await f.run('2026-09-15T14:00:00Z')}assert.equal(f.sent.size,2);assert([...f.sent.keys()].some(k=>k.startsWith('teacher-daily-2026-09-15|t|')));});
 
 test('closure suppresses morning and evening and next-day unfinished followup',async()=>{const a=fixture([row('2026-09-15')],{},['2026-09-15']);await a.run('2026-09-15T01:00:00Z');await a.run('2026-09-15T14:00:00Z');assert.equal(a.sent.size,0);const b=fixture([row('2026-09-15'),row('2026-09-16')],{},['2026-09-15']);await b.run('2026-09-16T01:00:00Z');assert.doesNotMatch([...b.sent.values()][0].body,/昨天|2026-09-15/);assert.match([...b.sent.values()][0].body,/2026-09-16/)});
+
+test('same teacher, room and start time: morning includes both, evening chases only missing sign-ins',async()=>{
+ const lesson=(name,status)=>({...row('2026-12-30',status,name),teacherId:'t',start:'17:00',roomId:'r',studentIds:[name]});
+ const f=fixture([lesson('學生甲'),lesson('學生乙')]);await f.run('2026-12-30T01:00:00Z');
+ const body=[...f.sent.values()][0].body;assert.match(body,/學生甲/);assert.match(body,/學生乙/);
+ for(const state of ['attended','leave']){
+  const e=fixture([lesson('學生甲',state),lesson('學生乙')]);await e.run('2026-12-30T14:00:00Z');
+  const msg=[...e.sent.values()][0].body;assert.doesNotMatch(msg,/學生甲/);assert.match(msg,/學生乙/);
+ }
+});

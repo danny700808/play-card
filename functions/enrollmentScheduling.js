@@ -60,7 +60,7 @@ function createEnrollmentScheduling({db,scheduler,matches,now=Date.now,stamp=()=
     const eligible=await matches(row);
     if(ids.some(id=>!eligible.some(r=>r.id===id)))fail('請重新核對學生資料。');
    }
-   return scheduler.availability(draft,ids);
+   return scheduler.availability({...draft,individualEnrollment:names.length===1},ids);
   }
   if(data.action==='saveScheduleDraft'){
    await db.runTransaction(async tx=>{const current=(await tx.get(ref)).data();if(current?.version!==data.version||current.schedule||current.status==='ignored')fail('資料已更新，請重新開啟這筆報名。','aborted');tx.update(ref,{scheduleDraft:draft,version:current.version+1,updatedAt:now(),updatedBy:actor});});
@@ -97,7 +97,8 @@ function createEnrollmentScheduling({db,scheduler,matches,now=Date.now,stamp=()=
   if(group)virtualStudents.push({id:group.id,name:group.name,memberIds:group.memberIds,memberNames:group.memberNames,memberPhones:group.memberPhones,active:true});
   let savedSchedule;
   const request={operationId,event:{date:draft.date,start:draft.time,duration:draft.duration,frequency:draft.frequency,type:'fixed',roomId:draft.roomId,teacherId:draft.teacherId,subjectId:draft.subjectId,studentIds:[scheduleStudentId],note:draft.note,halfHourAcknowledged:draft.halfHourAcknowledged},enrollment:{planId:draft.planId}};
-  await scheduler.commit(request,{virtualStudents,conflictStudentIds:ids,requireTeacherSubject:true,prepare:async(tx,result)=>{
+  await scheduler.commit(request,{virtualStudents,conflictStudentIds:ids,requireTeacherSubject:true,
+   individualEnrollment:names.length===1,parallelApproval:clean(data.parallelApproval),prepare:async(tx,result)=>{
    const current=(await tx.get(ref)).data();
    if(current?.version!==data.version||current.schedule||['closed','ignored'].includes(current.status))fail('報名資料已更新，請重新開啟後再排課。','aborted');
    if(!samePlan(result.tuitionPeriod?.planSnapshot,plan))fail('收費方案剛剛有變更，請重新確認後再排課。');
@@ -114,6 +115,7 @@ function createEnrollmentScheduling({db,scheduler,matches,now=Date.now,stamp=()=
     }
    }
    savedSchedule={courseId:result.id,tuitionPeriodId:result.tuitionPeriod.id,studentIds:ids,studentNames:names,scheduleStudentId,subjectId:subject.id,subjectName:subject.name,teacherId:teacher.id,teacherName:teacher.name,roomId:room.id,roomName:room.name,date:draft.date,time:draft.time,endTime:result.event.endTime,duration:draft.duration,frequency:draft.frequency,plan:planView(result.tuitionPeriod.planSnapshot),confirmedWithStudentAt:now(),confirmedAt:now(),confirmedBy:actor,note:draft.note,studentMessageNote:draft.studentMessageNote};
+   if(result.parallel){savedSchedule.parallel=result.parallel;savedSchedule.parallelConfirmedBy=actor;}
    if(plan.periods){
     const actual=(result.tuitionPeriods||[]).map(period=>planView(period.planSnapshot));
     if(!samePeriods(plan.periods,actual))fail('三期贈課方案剛剛有變更，請重新確認。');
