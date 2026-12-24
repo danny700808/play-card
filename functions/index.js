@@ -1207,7 +1207,7 @@ function lineImageUrlFromQueue(row = {}) {
   return url;
 }
 
-async function sendLinePush(row) {
+async function sendLinePush(row, privateReply) {
   const to = queueTargetLineUserId(row);
   if (!to) throw new Error('缺少 LINE User ID，無法發送 LINE。');
   if (!isValidLinePushTargetId(to)) throw new Error('LINE 收件人資料不正確，請重新完成 LINE 配對。');
@@ -1222,7 +1222,7 @@ async function sendLinePush(row) {
   }
   const title = queueTitle(row);
   const body = queueBody(row);
-  const directLineText = clean(row.lineText || row.lineMessage || row.lineBody);
+  const directLineText = privateReply || clean(row.lineText || row.lineMessage || row.lineBody);
   const text = directLineText || (title && body && title !== body ? `${title}\n${body}` : (body || title || '柚子樂器通知'));
   if(row.source==='teacher-announcement' && Array.isArray(row.lineImageUrls)){
     const progress=(await db.collection('notificationQueue').doc(row.queueId).get()).data()||{};
@@ -1250,7 +1250,8 @@ async function sendLinePush(row) {
       messages,
     }),
   });
-  const responseText = await response.text();
+  // A provider response may echo the private message. Never copy it to logs.
+  const responseText = privateReply ? (response.ok ? '已發送留言回覆' : '留言回覆發送失敗') : await response.text();
   if (!response.ok) {
     const error = new Error(`LINE API ${response.status}：${responseText.slice(0, 500)}`);
     error.lineRejected = true;
@@ -1446,12 +1447,20 @@ async function processNotificationQueueDoc(docRef, row, options = {}) {
       await markQueue(docRef,{status:'已取消',cancelReason:'出勤或班表已更新，不再需要打卡提醒。'});
       return {ok:true,skipped:true,queueId};
     }
+    let privateReply;
+    if (channel==='line' && row.studentMessageReplyId) {
+      privateReply = await require('./studentMessages').studentReplyLineText(db,row,docRef.id,webBaseUrl());
+      if (!privateReply) {
+        await markQueue(docRef,{status:'已取消',cancelReason:'原留言或留言人的 LINE 綁定已變更。'});
+        return {ok:true,skipped:true,queueId};
+      }
+    }
     row = await require('./portalNotificationPolicy').prepareStudentDelivery(db,row,queueId,admin.firestore.FieldValue.serverTimestamp());
     if (!row) {
       await markQueue(docRef,{status:'已取消',cancelReason:'學生已解除綁定或變更收件信箱。'});
       return {ok:true,skipped:true,queueId};
     }
-    const result = channel === 'line' ? await sendLinePush(row) : await sendEmailViaSendGrid(row);
+    const result = channel === 'line' ? await sendLinePush(row, privateReply) : await sendEmailViaSendGrid(row);
     await markQueue(docRef, {
       status: '已發送',
       sentAt: admin.firestore.FieldValue.serverTimestamp(),

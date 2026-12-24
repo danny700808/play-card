@@ -237,7 +237,8 @@
       if(!rows||context!==who)return;
       if (!append)jump.hidden=!rows.items.length;
       identity.textContent='留言人　'+rows.sender+'（'+rows.relationship+'）';
-      hint.textContent='留言及圖片會傳到門市主管的 LINE，請勿提供密碼或驗證碼。'+(rows.notify?'回覆時會用 '+(rows.notify==='line'?'LINE':'Email')+' 通知您。':'可在下方查看回覆。');
+      hint.textContent='留言及圖片會傳到門市主管的 LINE，請勿提供密碼或驗證碼。'+
+        (rows.notify==='line'?'您可直接在 LINE 閱讀門市的回覆。':rows.notify?'回覆時會用 Email 通知您。':'可在下方查看回覆。');
       ready=true;
       sync();
     }
@@ -394,7 +395,9 @@
       submit.type='submit';
       const error=node('p','msg-result msg-error');
       error.setAttribute('role','alert');
-      form.append(label,node('p','msg-muted',item.notify?'回覆會顯示在留言人的入口，並透過 '+(item.notify==='line'?'LINE':'Email')+' 通知對方查看。':'回覆會顯示在原留言帳號的「留言給柚子」。'),submit,error);
+      const replyHint=item.notify==='line'?'回覆全文會傳到留言人的 LINE，並附上再次留言的連結。':
+        item.notify?'回覆會顯示在留言人的入口，並透過 Email 通知對方查看。':'回覆會顯示在原留言帳號的「留言給柚子」。';
+      form.append(label,node('p','msg-muted',replyHint),submit,error);
       card.append(form);
       form.onsubmit=async event=>{
         event.preventDefault();

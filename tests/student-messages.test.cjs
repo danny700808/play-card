@@ -2,7 +2,7 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {fixture,B,send,account}=require('./helpers/student-messages.cjs');
-const {cleanupDrafts}=require('../functions/studentMessages');
+const {cleanupDrafts,studentReplyLineText}=require('../functions/studentMessages');
 const img=i=>'data:image/jpeg;base64,'+Buffer.from('photo-'+i).toString('base64');
 const upload=(i,extra={})=>({action:'upload',uploadId:i.toString(16).padStart(32,'0'),image:img(i),...extra});
 test('multi-photo send, direct reply and protected readback work only for the correct parties',async()=>{
@@ -89,7 +89,7 @@ test('retries enqueue once, throttling and replacement bindings keep history pri
   await assert.rejects(f.manager({action:'reply',id:a.id,reply:'回覆'}));
   assert.equal(f.queue().length,1);
 });
-test('manager reply visible to original sender only, notice contains no free text',async()=>{
+test('manager reply visible to original sender only, queued notice contains no free text',async()=>{
   const f=fixture();
   const {id}=await f.user(send);
   const answer={action:'reply',id,reply:'測試回覆的內容',targetLineUserId:'fake'};
@@ -104,6 +104,37 @@ test('manager reply visible to original sender only, notice contains no free tex
   assert.equal(f.queue().length,2);const q=f.queue()[1];
   assert.equal(q.targetLineUserId,'line1');assert.equal(q.channel,'line');
   assert.ok(!q.body.includes(answer.reply));assert.match(q.body,/tab=messages&studentId=a/);
+  assert.equal(q.studentMessageReplyId,id);
+  assert.ok(!JSON.stringify(q).includes(answer.reply));
+  assert.equal(await studentReplyLineText(f.db,q,q.queueId,'https://portal.test/play-card/'),
+    '【柚子樂器｜留言回覆】\n\n'+answer.reply+'\n\n如有其他問題，歡迎點下方連結繼續留言。\nhttps://portal.test/play-card/student-course-portal.html?tab=messages&studentId=a');
+});
+test('LINE keeps a 1,000-character multiline reply and omits the original message, images and account details',async()=>{
+  const f=fixture(),{id}=await f.user(send);
+  const reply='您好！\n\n'+'甲'.repeat(995);
+  await f.manager({action:'reply',id,reply});
+  const q=f.queue()[1];
+  const text=await studentReplyLineText(f.db,q,q.queueId,'https://portal.test/play-card');
+  assert.ok(text.includes(reply));
+  assert.ok(text.endsWith('/play-card/student-course-portal.html?tab=messages&studentId=a'));
+  for (const str of [send.body,id,'測試媽媽','測試甲']) assert.ok(!text.includes(str));
+});
+test('LINE retrieves private text only for the original binding and matching queue at delivery',async()=>{
+  const f=fixture(),{id}=await f.user(send);
+  await f.manager({action:'reply',id,reply:'測試內容'});
+  const q=f.queue()[1],text=(patch={},key=q.queueId)=>studentReplyLineText(f.db,{...q,...patch},key,'https://portal.test');
+  assert.equal(await text({},'another-queue'),null);
+  for(const patch of [{channel:'email'},{targetLineUserId:'another'},{studentId:'b'},
+    {studentMessageReplyId:'f'.repeat(64)},{source:'another'},{queueId:'another'}])
+    assert.equal(await text(patch),null);
+  const original=f.rows.get(B+'mine');
+  for(const patch of [{status:'revoked'},{lineFriendFlag:false},{lineUserId:'replacement'},
+    {teacherInviteId:'replacement'},{studentId:'b'}]){
+    f.rows.set(B+'mine',{...original,...patch});
+    assert.equal(await text(),null);
+  }
+  f.rows.delete(B+'mine');
+  assert.equal(await text(),null);
 });
 test('email and portal-only senders are supported, with no notices to other accounts',async()=>{
   for (const verified of [false,true]){
@@ -114,7 +145,12 @@ test('email and portal-only senders are supported, with no notices to other acco
     assert.equal(item.sender,'t***@example.org');
     assert.equal((await f.manager({action:'reply',id,reply:'請確認設定'})).queued,verified);
     assert.equal(f.queue().length,verified?2:1);
-    if(verified) assert.equal(f.queue()[1].targetEmail,account.email);
+    if(verified) {
+      const q=f.queue()[1];
+      assert.equal(q.targetEmail,account.email);
+      assert.ok(!q.studentMessageReplyId && !q.body.includes('請確認設定'));
+      assert.equal(await studentReplyLineText(f.db,q,q.queueId,'https://portal.test'),null);
+    }
     assert.equal((await f.user()).items.length,0);
   }
 });

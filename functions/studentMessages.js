@@ -30,6 +30,26 @@ function recipient(r) {
   const email = r.emailVerified === true && clean(r.emailNormalized || r.email);
   return lineUserId || email ? recipientFields({lineUserId:lineUserId||'',email:email||''}) : null;
 }
+// Keep the reply in its private conversation. Resolve it only for the original
+// sender at LINE delivery, including when a queued notice is retried later.
+async function studentReplyLineText(db,row,queueId,portalBase) {
+  const id = row.studentMessageReplyId;
+  if (!validId(id) || row.source!=='course-portal' || row.channel!=='line' ||
+      queueId!=='student-message-reply-'+id || row.queueId!==queueId ||
+      !row.studentId || !row.targetLineUserId) return null;
+  const message = (await db.collection('coursePortalStudentMessages').doc(id).get()).data();
+  if (message?.status!=='answered' || !message.notificationQueued || !message.bindingId ||
+      !clean(message.reply) || message.reply.length>1000) return null;
+  const binding = (await db.collection('coursePortalStudentBindings').doc(message.bindingId).get()).data();
+  if (!active(binding) || binding.studentId!==row.studentId ||
+      ownerKey(message.bindingId,binding)!==message.owner ||
+      recipient(binding)?.targetLineUserId!==row.targetLineUserId) return null;
+  const link = new URL('student-course-portal.html',portalBase.replace(/\/?$/, '/'));
+  link.searchParams.set('tab','messages');
+  link.searchParams.set('studentId',message.studentId);
+  return ['【柚子樂器｜留言回覆】','',message.reply,'',
+    '如有其他問題，歡迎點下方連結繼續留言。',link.href].join('\n');
+}
 function present(doc,manager) {
   const r = doc.data();
   const {topic,body,sentAt,reply,repliedAt,status} = r;
@@ -177,6 +197,7 @@ function createStudentMessages({db,FieldValue,requireSession,bindingsFor,require
       if (target) {
         const queueId = 'student-message-reply-'+id;
         tx.create(db.collection('notificationQueue').doc(queueId),{queueId,...target,
+          ...(target.channel==='line'?{studentMessageReplyId:id}:{}),
           source:'course-portal',studentId:binding.studentId,status:'待發送',createdAt:FieldValue.serverTimestamp(),
           title:'柚子樂器已回覆您的留言',body:'請登入學生與家長入口，點「留言給柚子」查看回覆。\n'+
             portalBase+'/student-course-portal.html?tab=messages&studentId='+encodeURIComponent(r.studentId)});
@@ -218,4 +239,4 @@ async function cleanupDrafts({db,media,now=Date.now}) {
   if(failed)throw Error('部分未送出的留言暫存圖待重試。');
   return {removed};
 }
-module.exports = {createStudentMessages,cleanupDrafts};
+module.exports = {createStudentMessages,cleanupDrafts,studentReplyLineText};
