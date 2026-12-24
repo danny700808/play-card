@@ -120,7 +120,7 @@
     (parallel.count>1?'目前查到 '+parallel.count+' 次重疊。':'')+'請先取得老師同意。兩堂課各自簽到或請假，後續由老師協調。':'';
    const preview={...d,parallel,studentNames:names,subjectName:subject?.name,teacherName:teacher?.name,roomName:room?.name,endTime:endTime(d.time,d.duration),plan:p};
    $('confirmationPreview').textContent=buildMessage(preview,row.form);
-   $('teacherPreview').textContent=buildMessage(preview,row.form,'teacher');
+   $('teacherPreview').textContent=buildMessage(preview,row.form,'teacher',row.id);
    $('teacherRecipient').textContent=teacher?'收件人：'+teacher.name+(teacher.lineIssue?'（'+teacher.lineIssue+'，排課後可補送）':'（老師綁定的 LINE 帳號）'):'請先選擇授課老師。';
    $('confirmSchedule').disabled=!(ready&&activeSlot()?.roomIds.includes(d.roomId)&&subject&&teacher&&room&&p&&d.date&&d.time&&d.studentIds.length===names.length&&d.studentIds.every(Boolean)&&$('scheduleAgreement').checked&&(row.form.preferFreeTrial!==true||$('trialAgreed').checked)&&(d.duration!==30||d.halfHourAcknowledged))||row.status==='closed';
    $('saveScheduleDraft').disabled=loadingSlots||row.status==='closed';

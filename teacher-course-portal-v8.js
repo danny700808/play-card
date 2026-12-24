@@ -677,7 +677,7 @@
     return [...found.values()];
   }
 
-  function lessonCard(event, conflict) {
+  function lessonCard(event, conflict, paired = false) {
     const studentNames = event.studentNames || [];
     const status = clean(event.status).toLowerCase();
     const solo = ['attended', 'checked_in', 'present'].includes(status) && event.soloLesson;
@@ -729,7 +729,11 @@
       solo ? 'solo-lesson' : '',
       conflict ? 'conflict-lesson' : ''
     ].filter(Boolean).join(' ');
-    return `<button class="${classes}" type="button" data-event="${escapeHtml(event.id)}"><span class="lesson-time">${escapeHtml(event.startTime)}～${escapeHtml(event.endTime)}${event.lessonPlanLabel?.includes('免費試上') ? `<span class="intro-trial-label">${escapeHtml(event.lessonPlanLabel)}</span>` : ''}${groupLabel ? `<em>${groupLabel}</em>` : ''}</span><strong class="lesson-student-subject"><span>${escapeHtml(names)}${event.subjectName ? `・${escapeHtml(event.subjectName)}` : ''}</span></strong><small class="lesson-room-status" title="${escapeHtml(details)}">${fullRoom}<span class="lesson-room-name">${escapeHtml(shortRoom)}</span>${stateLabel ? `<span class="lesson-state">${shortRoom ? '・' : ''}${escapeHtml(stateLabel)}</span>` : ''}${pendingNote}</small></button>`;
+    const subject = escapeHtml(event.subjectName || '');
+    const subjectLabel = !subject ? '' : paired
+      ? `<span class="lesson-separator">・</span><span class="lesson-subject">${subject}</span>`
+      : '・' + subject;
+    return `<button class="${classes}" type="button" data-event="${escapeHtml(event.id)}"><span class="lesson-time">${escapeHtml(event.startTime)}～${escapeHtml(event.endTime)}${event.lessonPlanLabel?.includes('免費試上') ? `<span class="intro-trial-label">${escapeHtml(event.lessonPlanLabel)}</span>` : ''}${groupLabel ? `<em>${groupLabel}</em>` : ''}</span><strong class="lesson-student-subject"><span>${escapeHtml(names)}${subjectLabel}</span></strong><small class="lesson-room-status" title="${escapeHtml(details)}">${fullRoom}<span class="lesson-room-name">${escapeHtml(shortRoom)}</span>${stateLabel ? `<span class="lesson-state">${shortRoom ? '・' : ''}${escapeHtml(stateLabel)}</span>` : ''}${pendingNote}</small></button>`;
   }
 
   function overlapGroups(rows) {
@@ -889,7 +893,7 @@
           const count = futureOverlapCount(group.events, Date.now());
           const conflict = count > 1;
           html += `<div class="lesson-placement lesson-overlap-placement${conflict ? ' has-conflict' : ''}" style="${placement}">${conflict ? `<div class="overlap-note">⚠ 同時${count}堂</div>` : ''}<div class="lesson-cluster${conflict ? ' conflict' : ''}">`;
-          group.events.slice().sort((a, b) => courseDisplayRank(a) - courseDisplayRank(b)).forEach((event) => { html += lessonCard(event, conflict && eventBlocksPlannerGap(event)); });
+          group.events.slice().sort((a, b) => courseDisplayRank(a) - courseDisplayRank(b)).forEach((event) => { html += lessonCard(event, conflict && eventBlocksPlannerGap(event), true); });
           html += '</div></div>';
         }
       });

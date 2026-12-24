@@ -70,9 +70,9 @@ test('overlapping lesson cards retain both full times, room names, trial and att
     {id:'first',studentNames:['甲同學'],status:'attended'},
     {id:'second',studentNames:['乙同學'],status:'scheduled',lessonPlanLabel:'免費試上'}
   ]) {
-    const html = c.lessonCard({...row,...lesson},true);
+    const html = c.lessonCard({...row,...lesson},true,true);
     assert.ok(html.includes('data-event="'+lesson.id+'"'));
-    assert.ok(html.includes(lesson.studentNames[0]+'・爵士鼓'));
+    assert.ok(html.includes(lesson.studentNames[0]) && html.includes('<span class="lesson-subject">爵士鼓</span>'));
     assert.ok(html.includes('17:00～18:00'));
     assert.ok(html.includes('<span class="lesson-room-full">展演空間（電子鼓）</span>'));
     assert.ok(html.includes(lesson.id==='second' ? '<span class="intro-trial-label">免費試上</span>' : '・已簽到'));

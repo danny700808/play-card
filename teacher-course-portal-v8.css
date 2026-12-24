@@ -323,8 +323,10 @@ body.teacher-course-app.teacher-more-open{overflow:hidden}
     min-height:max-content;
   }
   .teacher-course-app .lesson-overlap-placement .lesson-cluster {
+    display:grid;
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    gap:4px;
     flex:1 0 auto;
-    flex-direction:column;
     height:auto;
     overflow:visible;
   }
@@ -361,4 +363,31 @@ body.teacher-course-app.teacher-more-open{overflow:hidden}
     white-space:normal;
     font-size:11px;
   }
+  /* Keep each lesson independently tappable, even when two share a narrow day. */
+  .teacher-course-app .lesson-overlap-placement .lesson-cluster .lesson {
+    min-width:0;
+    padding:5px 3px;
+    text-align:center;
+    align-content:start;
+  }
+  .teacher-course-app .lesson-overlap-placement .lesson.attended { border-left-width:3px; }
+  .teacher-course-app .lesson-overlap-placement .lesson .lesson-time,
+  .teacher-course-app .lesson-overlap-placement .lesson .lesson-room-status,
+  .teacher-course-app .lesson-overlap-placement .lesson .intro-trial-label {
+    font-size:10px;
+    text-wrap:balance;
+  }
+  .teacher-course-app .lesson-overlap-placement .lesson .lesson-student-subject {
+    font-size:11px;
+    margin-block:3px;
+  }
+  .teacher-course-app .lesson-overlap-placement .lesson .intro-trial-label { margin-inline:auto; padding-inline:2px; }
+  .teacher-course-app .lesson-overlap-placement .lesson .lesson-time em {
+    white-space:normal;
+    margin:1px 0 0;
+    padding-inline:2px;
+    font-size:10px;
+  }
+  .teacher-course-app .lesson-overlap-placement .lesson .lesson-subject { display:block; }
+  .teacher-course-app .lesson-overlap-placement .lesson .lesson-separator { display:none; }
 }

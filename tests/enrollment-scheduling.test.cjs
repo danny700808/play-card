@@ -26,7 +26,7 @@ function harness({pair=false,blockers=[]}={}){
  const scheduler={availability:(d,ids)=>c.enrollmentAvailableSlots(d,ids),context:async()=>({...structuredClone(catalog),groups:structuredClone(groups())}),commit:(data,integration)=>c.adminSaveSchedule(data,integration)};
  const service=createEnrollmentService({db,catalog:async()=>({courses:[]}),scheduler,now:()=>Date.parse('2026-11-16T01:00:00Z'),stamp:()=>1});
  const call=data=>service.adminApi({auth:{uid:'manager',token:{role:'admin'}},data:{id:'enr-test',...data}});
- const review=r=>{const d=r.draft,n=minutes(d.time)+d.duration;const endTime=String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0');const preview={...d,parallel:r.parallel,studentNames:[row.form.name,row.form.secondName].filter(Boolean),subjectName:catalog.subjects.find(x=>x.id===d.subjectId)?.name,teacherName:catalog.teachers.find(x=>x.id===d.teacherId)?.name,roomName:catalog.rooms.find(x=>x.id===d.roomId)?.name,endTime,plan:r.expectedPlan};r.expectedMessage=confirmationMessage(preview,row.form);r.expectedTeacherMessage=confirmationMessage(preview,row.form,'teacher');return r;};
+ const review=r=>{const d=r.draft,n=minutes(d.time)+d.duration;const endTime=String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0');const preview={...d,parallel:r.parallel,studentNames:[row.form.name,row.form.secondName].filter(Boolean),subjectName:catalog.subjects.find(x=>x.id===d.subjectId)?.name,teacherName:catalog.teachers.find(x=>x.id===d.teacherId)?.name,roomName:catalog.rooms.find(x=>x.id===d.roomId)?.name,endTime,plan:r.expectedPlan};r.expectedMessage=confirmationMessage(preview,row.form);r.expectedTeacherMessage=confirmationMessage(preview,row.form,'teacher','enr-test');return r;};
  const request=()=>review({action:'confirmSchedule',version:docs.get('onlineEnrollmentSubmissions/enr-test').version,confirmedWithStudent:true,expectedPlan:structuredClone(plans[0]),draft:{subjectId:'piano',teacherId:'teacher',roomId:'room',planId:'plan',date:'2026-11-28',time:'14:00',duration:60,frequency:'weekly',studentIds:pair?['new','new']:['new'],note:'已與學生確認'}});
  const count=name=>[...docs.keys()].filter(p=>p.startsWith(name+'/')).length;
  return {docs,c,plans,db,catalog,scheduler,service,call,request,count,review,row:()=>docs.get('onlineEnrollmentSubmissions/enr-test')};
@@ -52,10 +52,10 @@ test('stale admission version prevents all native scheduler writes',async()=>{co
 test('revoked LINE binding prevents the entire scheduling transaction',async()=>{const h=harness(),sid='online-enr-test-1',key=crypto.createHash('sha256').update('enrollment|'+sid+'|'+h.row().line.lineUserId).digest('hex');h.docs.set('coursePortalStudentBindings/'+key,{status:'revoked'});await assert.rejects(h.call(h.request()),/綁定曾停用/);assert.equal(h.count('coursePortalFixedCourses'),0);assert.equal(h.count('coursePortalTuitionPeriods'),0);assert.equal(h.count('coursePortalStudentProfiles'),0);});
 test('new two-person class retains two students and LINE bindings but creates one shared fee period',async()=>{const h=harness({pair:true}),r=await h.call(h.request());assert.equal(h.count('coursePortalStudentProfiles'),2);assert.equal(h.count('coursePortalStudentBindings'),2);assert.equal(h.count('coursePortalStudentGroups'),1);assert.equal(h.count('coursePortalTuitionPeriods'),1);assert.equal(h.docs.get('coursePortalFixedCourses/'+r.schedule.courseId).studentIds.length,1);assert.equal(r.schedule.studentIds.length,2);const phones=['0912345678','0922222222'];assert.deepEqual(h.docs.get('coursePortalStudentGroups/'+r.schedule.scheduleStudentId).memberPhones,phones);assert.deepEqual(r.schedule.studentIds.map(id=>h.docs.get('coursePortalStudentProfiles/'+id).phone),phones);const bindings=[...h.docs].filter(([k])=>k.startsWith('coursePortalStudentBindings/')).map(([,v])=>v);assert.deepEqual(r.schedule.studentIds.map(id=>bindings.find(b=>b.studentId===id).phone),phones);});
 test('existing student choice preserves contact data and continues fee period sequence',async()=>{
- const h=harness();h.docs.set('coursePortalStudentProfiles/existing',{id:'existing',name:'測試甲',phone:'0912345678',email:'unchanged@example.invalid',active:true});h.docs.set('coursePortalTuitionPeriods/prior',{id:'prior',studentId:'existing',periodNo:3,active:true});const r=h.request();r.draft.studentIds=['existing'];const result=await h.call(r);assert.equal(h.count('coursePortalStudentProfiles'),1);assert.equal(h.docs.get('coursePortalStudentProfiles/existing').email,'unchanged@example.invalid');assert.equal(h.docs.get('coursePortalTuitionPeriods/'+result.schedule.tuitionPeriodId).periodNo,4);
+ const h=harness();h.docs.set('coursePortalStudentProfiles/existing',{id:'existing',name:'測試甲',phone:'0912345678',email:'unchanged@example.invalid',active:true});h.docs.set('coursePortalTuitionPeriods/prior',{id:'prior',studentId:'existing',periodNo:3,active:true});const r=h.request();r.draft.studentIds=['existing'];h.review(r);assert.doesNotMatch(r.expectedTeacherMessage,/親自到一樓|新生接待/);const result=await h.call(r);assert.equal(h.count('coursePortalStudentProfiles'),1);assert.equal(h.docs.get('coursePortalStudentProfiles/existing').email,'unchanged@example.invalid');assert.equal(h.docs.get('coursePortalTuitionPeriods/'+result.schedule.tuitionPeriodId).periodNo,4);
 });
 test('already admitted student is reused and cannot be swapped during confirmation',async()=>{
- const h=harness();h.docs.set('coursePortalStudentProfiles/owned',{id:'owned',name:'測試甲',phone:'0912345678',active:true,enrollmentId:'enr-test'});h.row().studentIds=['owned'];h.row().status='admitted';await assert.rejects(h.call(h.request()),/已建檔學生/);const r=h.request();r.draft.studentIds=['owned'];await h.call(r);assert.equal(h.count('coursePortalStudentProfiles'),1);
+ const h=harness();h.docs.set('coursePortalStudentProfiles/owned',{id:'owned',name:'測試甲',phone:'0912345678',active:true,enrollmentId:'enr-test'});h.row().studentIds=['owned'];h.row().status='admitted';await assert.rejects(h.call(h.request()),/已建檔學生/);const r=h.request();r.draft.studentIds=['owned'];h.review(r);await h.call(r);assert.equal(h.count('coursePortalStudentProfiles'),1);
 });
 test('existing pair membership cannot be silently regrouped',async()=>{const h=harness();h.docs.set('coursePortalStudentProfiles/existing',{id:'existing',name:'測試甲',phone:'0912345678',active:true});h.docs.set('coursePortalStudentGroups/group',{id:'group',memberIds:['existing','another'],active:true});const r=h.request();r.draft.studentIds=['existing'];await assert.rejects(h.call(r),/分組/);assert.equal(h.count('coursePortalFixedCourses'),0);});
 test('native scheduler rechecks missing teaching subjects before applying admission hook',async()=>{const h=harness(),base=h.c.scheduleBundle;h.c.scheduleBundle=async()=>{const b=await base();b.maps.teachers.teacher.subjectIds=[];return b;};await assert.rejects(h.call(h.request()),/授課科目剛剛/);assert.equal(h.docs.size,2);});
@@ -101,7 +101,7 @@ test('approved intro offer creates three reviewed periods exactly once and prese
  const saved=await h.call(r);assert.equal(h.row().form.preferFreeTrial,false);
  const teacher=h.docs.get('notificationQueue/'+h.row().teacherNotification.queueId);
  assert.match(teacher.body,/首堂為免費試上（0 元）/);
- assert.match(teacher.body,/後續如需調課，請直接與學生協調，並更新課表/);
+ assert.match(teacher.body,/後續如需調課，請直接與學生或家長協調，並同步更新課表/);
  assert.doesNotMatch(teacher.body,/教室將另行聯絡|教室將另約時間/);
  assert.equal(teacher.targetLineUserId,'U'+'d'.repeat(32));
  assert.deepEqual(saved.schedule.plan.periods.map(p=>[p.amount,p.lessonCount,p.splitValue]),[[0,1,0],[2800,4,0.7],[2800,4,0.6]]);
@@ -226,4 +226,22 @@ test('normal free slot, adjacent lessons and leave need no parallel confirmation
  const h=harness({blockers:[busyLesson({status:'leave'}),busyLesson({startTime:'16:00',endTime:'17:00'})]});
  const {slot,r}=await previewOverlap(h);assert(slot);assert(!r.parallel);
  assert.doesNotMatch(r.expectedTeacherMessage,/已有其他課程/);assert.equal((await h.call(r)).ok,true);
+});
+
+test('new-student reception is teacher-only, at the first start time and scoped to this enrollment',async()=>{
+ const h=harness(),r=h.request();
+ r.draft.time='14:30';r.draft.frequency='biweekly';h.review(r);
+ assert.match(r.expectedTeacherMessage,/隔週星期六 14:30–15:30/);
+ assert.match(r.expectedTeacherMessage,/無論前一個時段是否有課.*（14:30）親自到一樓迎接新同學/);
+ assert.doesNotMatch(r.expectedMessage,/一樓|接待小提醒/);
+ assert.doesNotMatch(r.expectedTeacherMessage,/免費試上|課表提醒|老師老師/);
+ await h.call(r);
+ assert.equal(h.row().teacherNotification.body,r.expectedTeacherMessage);
+ const make=ids=>confirmationMessage({...h.row().schedule,studentIds:ids},{},'teacher','enr-test');
+ assert.match(make(['online-enr-test-1']),/到一樓/);
+ assert.doesNotMatch(make(['online-earlier-1']),/到一樓/);
+ const pair=harness({pair:true}).request();
+ assert.match(pair.expectedTeacherMessage,/兩位新同學/);
+ assert.equal(pair.expectedTeacherMessage.split('到一樓').length,2);
+ assert.equal(fs.readFileSync(require.resolve('../enrollment-confirmation-message.js'),'utf8').replaceAll('\r',''),fs.readFileSync(require.resolve('../functions/enrollmentConfirmationMessage.js'),'utf8').replaceAll('\r',''));
 });

@@ -133,7 +133,7 @@ function createEnrollmentScheduling({db,scheduler,matches,now=Date.now,stamp=()=
    if(current.line.lineUserId!==row.line.lineUserId)fail('報名者 LINE 身分已變更，請重新開啟資料。','aborted');
    const queueId='enrollment-confirmed-'+data.id,queueRef=db.collection('notificationQueue').doc(queueId);
    if((await tx.get(queueRef)).exists)fail('報名確認通知已建立，請重新開啟確認排課結果。','aborted');
-   const teacherBody=confirmationMessage(savedSchedule,current.form,'teacher');
+   const teacherBody=confirmationMessage(savedSchedule,current.form,'teacher',data.id);
    if(data.expectedTeacherMessage!==teacherBody)fail('請重新整理報名資料，核對老師的新生通知後再送出。');
    const teacherNotice=await prepareTeacherNotice(tx,data.id,savedSchedule,teacherBody,actor);
    const confirmationNotification={queueId,body,queuedAt:now()};

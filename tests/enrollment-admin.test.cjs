@@ -31,7 +31,7 @@ test('admin schedules from the inbox with filtered choices, conflict recovery, e
  assert($('parallelWarning').hidden);
  input('scheduleTime','15:00');assert(!$('parallelWarning').hidden);assert.match($('scheduleTime').selectedOptions[0].textContent,/已有課程/);
  assert.match($('scheduleRoom').selectedOptions[0].textContent,/並排/);
- assert.match($('teacherPreview').textContent,/請老師自行協調/);assert.doesNotMatch($('confirmationPreview').textContent,/重疊|並排|自行協調/);
+ assert.match($('teacherPreview').textContent,/請老師確認並協調後續上課安排/);assert.doesNotMatch($('confirmationPreview').textContent,/重疊|並排|自行協調/);
  $('trialAgreed').click();$('scheduleAgreement').click();
  w.confirm=text=>{assert.match(text,/老師已同意/);return false;};$('confirmSchedule').click();await settled();assert.equal(attempts,1);assert.equal(schedule,null);
  w.confirm=()=>true;$('confirmSchedule').click();await settled();assert.equal(calls.filter(c=>c.action==='confirmSchedule').at(-1).parallelApproval,'approved-slot');assert(schedule);assert.equal($('confirmSchedule'),null);assert.match($('detailNotice').textContent,/排課已完成/);assert.match($('scheduleHost').textContent,/LINE：待發送/);assert.match($('scheduleHost').textContent,/15:00–16:00/);assert.match($('records').textContent,/正式：2099-11-28 15:00/);assert.match($('records').textContent,/原偏好：優先安排免費試上/);assert.equal($('trialReminder'),null);assert.equal(authorized,calls.length);assert(!calls.some(c=>['message','admit'].includes(c.action)));assert.deepEqual(errors,[]);w.close();
@@ -59,7 +59,7 @@ test('room recommendation respects subject, teacher changes, drafts and manual o
  assert.match(get('confirmationPreview').textContent,/第一期（首堂贈課）0 元／1 堂\n第二期起，每期 2,800 元／4 堂/);
  assert.doesNotMatch(get('confirmationPreview').textContent,/第[三3]期|七三|六四|教室將另約時間/);
  assert.match(get('confirmationPreview').textContent,/請直接聯繫授課老師/);
- assert.match(get('teacherPreview').textContent,/請直接與學生協調/);
+ assert.match(get('teacherPreview').textContent,/請直接與學生或家長協調/);
  assert.doesNotMatch(get('confirmationPreview').textContent,/70%|60%/);assert(get('confirmSchedule').disabled);w.close();
 });
 
