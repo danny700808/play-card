@@ -36,6 +36,9 @@ test('draft changes persist separately from original request without scheduling 
 test('one confirmation atomically commits recurring class, unpaid tuition, student, verified LINE and admission status',async()=>{
  const h=harness(),original=structuredClone(h.row().form),r=await h.call(h.request());assert.equal(r.ok,true);assert.deepEqual(h.row().form,original);assert.equal(h.row().status,'scheduled');assert.equal(h.row().schedule.date,'2026-11-28');
  assert.equal(h.count('coursePortalStudentProfiles'),1);assert.equal(h.count('coursePortalStudentBindings'),1);assert.equal(h.count('coursePortalTuitionPeriods'),1);assert.equal(h.count('coursePortalFixedCourses'),1);assert.equal(h.count('notificationQueue'),1);
+ const notice=h.docs.get('notificationQueue/'+h.row().confirmationNotification.queueId).body;
+ assert.match(notice,/學費：NT\$ 2,800／4 堂/);assert.doesNotMatch(notice,/贈課|第[一二三123]期/);
+ assert.equal(notice.split('2,800').length,2);
  const course=h.docs.get('coursePortalFixedCourses/'+r.schedule.courseId),period=h.docs.get('coursePortalTuitionPeriods/'+r.schedule.tuitionPeriodId);assert.equal(course.frequencyWeeks,1);assert.equal(course.startDate,'2026-11-28');assert.equal(course.status,'scheduled');assert.equal(period.expectedAmount,2800);assert.equal(period.paidAmount,0);assert.equal(period.planSnapshot.splitValue,.6);assert.equal(period.lessonCount,4);assert.equal(period.periodNo,1);
  assert.equal((await h.call(h.request())).duplicate,true);assert.equal(h.count('coursePortalFixedCourses'),1);
 });
@@ -98,6 +101,8 @@ test('approved intro offer creates three reviewed periods exactly once and prese
  const saved=await h.call(r);assert.equal(h.row().form.preferFreeTrial,false);
  const teacher=h.docs.get('notificationQueue/'+h.row().teacherNotification.queueId);
  assert.match(teacher.body,/首堂為免費試上（0 元）/);
+ assert.match(teacher.body,/後續如需調課，請直接與學生協調，並更新課表/);
+ assert.doesNotMatch(teacher.body,/教室將另行聯絡|教室將另約時間/);
  assert.equal(teacher.targetLineUserId,'U'+'d'.repeat(32));
  assert.deepEqual(saved.schedule.plan.periods.map(p=>[p.amount,p.lessonCount,p.splitValue]),[[0,1,0],[2800,4,0.7],[2800,4,0.6]]);
  assert.equal(saved.schedule.tuitionPeriodIds.length,3);assert.equal(h.row().confirmationNotification.body,r.expectedMessage);
@@ -106,6 +111,8 @@ test('approved intro offer creates three reviewed periods exactly once and prese
  assert.match(applicant.body,/【學費】\n第一期（首堂贈課）0 元／1 堂\n第二期起，每期 2,800 元／4 堂\n/);
  assert.doesNotMatch(applicant.body,/第[三3]期|七三|六四|70%|60%/);
  assert.equal(applicant.body.split('2,800').length,2);
+ assert.match(applicant.body,/請直接聯繫授課老師/);
+ assert.doesNotMatch(applicant.body,/教室將另行聯絡|教室將另約時間/);
  await h.call(r);assert.equal(h.count('coursePortalTuitionPeriods'),3);assert.equal(h.count('notificationQueue'),2);
 });
 
@@ -116,6 +123,8 @@ test('student fee wording respects the selected plan and preserves ordinary fees
  assert.doesNotMatch(message({periods:[gift]}),/第二期|第三期/);
  assert.match(message(paid),/學費：NT\$ 3,200／4 堂/);
  assert.doesNotMatch(message(paid),/贈課|第二期|第三期/);
+ assert.match(message(paid),/請直接聯繫授課老師/);
+ assert.equal(message(paid).split('3,200').length,2);
 });
 
 test('room counts use resolved teaching slots only and return no student records',async()=>{
