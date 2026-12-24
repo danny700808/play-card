@@ -55,3 +55,26 @@ test('signed-in lesson cards show only signed-in status regardless of duration',
   for (const [status,label] of [['leave','請假'],['absent','曠課'],['cancelled','已取消']])
     assert.ok(context.render({status},false).includes(label));
 });
+
+test('overlapping lesson cards retain both full times, room names, trial and attendance labels', () => {
+  const source = fs.readFileSync(require.resolve('../teacher-course-portal-v8.js'), 'utf8');
+  const fn = source.slice(source.indexOf('  function lessonCard('),source.indexOf('  function overlapGroups('));
+  const c = {clean:v=>String(v||''),teacherOperations:{busy:()=>false},operationKey:()=>'',escapeHtml:v=>String(v||'')};
+  vm.createContext(c);
+  vm.runInContext(fn, c);
+  const row = {startTime:'17:00',endTime:'18:00',subjectName:'爵士鼓',roomName:'展演空間（電子鼓）'};
+  const single = c.lessonCard({...row,status:'pending_conflict',pendingReason:'原教室已被租用'},false);
+  assert.ok(single.includes('<span class="lesson-room-full">展演空間（電子鼓）</span>'));
+  assert.ok(single.includes('<span class="lesson-pending-note">原教室已被租用</span>'));
+  for (const lesson of [
+    {id:'first',studentNames:['甲同學'],status:'attended'},
+    {id:'second',studentNames:['乙同學'],status:'scheduled',lessonPlanLabel:'免費試上'}
+  ]) {
+    const html = c.lessonCard({...row,...lesson},true);
+    assert.ok(html.includes('data-event="'+lesson.id+'"'));
+    assert.ok(html.includes(lesson.studentNames[0]+'・爵士鼓'));
+    assert.ok(html.includes('17:00～18:00'));
+    assert.ok(html.includes('<span class="lesson-room-full">展演空間（電子鼓）</span>'));
+    assert.ok(html.includes(lesson.id==='second' ? '<span class="intro-trial-label">免費試上</span>' : '・已簽到'));
+  }
+});

@@ -551,6 +551,11 @@
   function fitLessonNames(grid) {
     if (!grid) return;
     const lines = [...grid.querySelectorAll('.lesson-student-subject, .lesson-room-status')];
+    // Allow mobile cards to wrap instead of shrinking names to fit a single line.
+    if (global.matchMedia?.('(max-width: 760px)').matches) {
+      lines.forEach(line => line.style.removeProperty('font-size'));
+      return;
+    }
     const baseSize = line => line.classList.contains('lesson-student-subject') ? 12 : 10;
     const textWidth = line => [...line.children].reduce((sum, text) => sum + Math.max(text.scrollWidth, text.getBoundingClientRect().width), 0);
     lines.forEach(line => { line.style.fontSize = `${baseSize(line)}px`; });
@@ -695,6 +700,10 @@
     ].filter(Boolean).join('・');
     const roomCharacters = Array.from(clean(event.roomName));
     const shortRoom = roomCharacters.slice(0, 5).join('') + (roomCharacters.length > 5 ? '…' : '');
+    const fullRoom = roomCharacters.length > 5
+      ? `<span class="lesson-room-full">${escapeHtml(clean(event.roomName))}</span>` : '';
+    const pendingNote = status === 'pending_conflict' && clean(event.pendingReason)
+      ? `<span class="lesson-pending-note">${escapeHtml(event.pendingReason)}</span>` : '';
     const portalAction = clean(event.portalAction);
     const eventType = clean(event.type).toLowerCase();
     const visualType = (
@@ -720,7 +729,7 @@
       solo ? 'solo-lesson' : '',
       conflict ? 'conflict-lesson' : ''
     ].filter(Boolean).join(' ');
-    return `<button class="${classes}" type="button" data-event="${escapeHtml(event.id)}"><span class="lesson-time">${escapeHtml(event.startTime)}～${escapeHtml(event.endTime)}${event.lessonPlanLabel?.includes('免費試上') ? `<span class="intro-trial-label">${escapeHtml(event.lessonPlanLabel)}</span>` : ''}${groupLabel ? `<em>${groupLabel}</em>` : ''}</span><strong class="lesson-student-subject"><span>${escapeHtml(names)}${event.subjectName ? `・${escapeHtml(event.subjectName)}` : ''}</span></strong><small class="lesson-room-status" title="${escapeHtml(details)}"><span class="lesson-room-name">${escapeHtml(shortRoom)}</span>${stateLabel ? `<span class="lesson-state">${shortRoom ? '・' : ''}${escapeHtml(stateLabel)}</span>` : ''}</small></button>`;
+    return `<button class="${classes}" type="button" data-event="${escapeHtml(event.id)}"><span class="lesson-time">${escapeHtml(event.startTime)}～${escapeHtml(event.endTime)}${event.lessonPlanLabel?.includes('免費試上') ? `<span class="intro-trial-label">${escapeHtml(event.lessonPlanLabel)}</span>` : ''}${groupLabel ? `<em>${groupLabel}</em>` : ''}</span><strong class="lesson-student-subject"><span>${escapeHtml(names)}${event.subjectName ? `・${escapeHtml(event.subjectName)}` : ''}</span></strong><small class="lesson-room-status" title="${escapeHtml(details)}">${fullRoom}<span class="lesson-room-name">${escapeHtml(shortRoom)}</span>${stateLabel ? `<span class="lesson-state">${shortRoom ? '・' : ''}${escapeHtml(stateLabel)}</span>` : ''}${pendingNote}</small></button>`;
   }
 
   function overlapGroups(rows) {

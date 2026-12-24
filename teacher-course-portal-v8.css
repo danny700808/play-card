@@ -310,3 +310,55 @@ body.teacher-course-app.teacher-more-open{overflow:hidden}
 .teacher-quick-actions .binding-pending .binding-pair>button{font-size:14px;padding-inline:4px;background:#fff}
 .teacher-quick-actions .binding-sheet>strong,.teacher-quick-actions .binding-row strong{min-width:0;font-size:15px;line-height:1.5}
 .teacher-course-app:has(#teacherQuickBackdrop:not(.hidden) .binding-sheet) .portal-toast{top:calc(10px + env(safe-area-inset-top,0px));bottom:auto;font-size:14px}
+
+.teacher-course-app .lesson-room-full,
+.teacher-course-app .lesson-pending-note { display:none; }
+
+/* Keep two days visible. Only occupied rows grow when a card needs more space. */
+@media (max-width:760px) {
+  .teacher-course-app .week-grid { grid-auto-rows:minmax(32px,auto); }
+  .teacher-course-app .lesson-placement {
+    display:flex;
+    flex-direction:column;
+    min-height:max-content;
+  }
+  .teacher-course-app .lesson-overlap-placement .lesson-cluster {
+    flex:1 0 auto;
+    flex-direction:column;
+    height:auto;
+    overflow:visible;
+  }
+  .teacher-course-app .lesson-placement > .lesson,
+  .teacher-course-app .lesson-overlap-placement .lesson-cluster .lesson {
+    flex:1 0 auto;
+    height:auto;
+    min-height:44px;
+    padding:5px 6px;
+  }
+  .teacher-course-app .lesson-placement .lesson .lesson-time,
+  .teacher-course-app .lesson-placement .lesson .lesson-student-subject,
+  .teacher-course-app .lesson-placement .lesson .lesson-student-subject>span,
+  .teacher-course-app .lesson-placement .lesson .lesson-room-status,
+  .teacher-course-app .lesson-placement .lesson .lesson-pending-note {
+    display:block;
+    white-space:normal;
+    overflow-wrap:anywhere;
+    overflow:visible;
+    line-height:1.3;
+  }
+  .teacher-course-app .lesson-placement .lesson .lesson-time,
+  .teacher-course-app .lesson-placement .lesson .lesson-room-status { font-size:11px; }
+  .teacher-course-app .lesson-placement .lesson .lesson-student-subject { font-size:13px; font-weight:700; }
+  .teacher-course-app .lesson-room-full { display:inline; }
+  .teacher-course-app .lesson-room-full + .lesson-room-name { display:none; }
+  .teacher-course-app .lesson-room-name,
+  .teacher-course-app .lesson-state { white-space:normal; }
+  .teacher-course-app .lesson-placement .lesson .intro-trial-label {
+    display:block;
+    width:fit-content;
+    max-width:100%;
+    margin:2px 0 0;
+    white-space:normal;
+    font-size:11px;
+  }
+}
