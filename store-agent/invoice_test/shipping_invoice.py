@@ -1,0 +1,346 @@
+"""Invoice matching after a successful label submission. No shipping, payment or stock writes."""
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+import time
+import unicodedata
+from urllib.parse import quote
+import uuid
+
+from google.cloud import firestore
+import invoice_printer
+import manual
+from worker import CONSUMER, checked_text
+
+CHANNELS = {"蝦皮", "官網"}
+TZ = timezone(timedelta(hours=8))
+
+
+class Review(ValueError):
+    pass
+
+
+def dollars(v):
+    try:
+        n = Decimal(str(v))
+        if n.is_finite() and 0 <= n <= 999999999 and n == int(n):
+            return int(n)
+    except InvalidOperation:
+        pass
+    raise Review("訂單金額不是有效整數新臺幣")
+
+
+def reconcile(raw, row):
+    """Do not use settlement, margins, or COD receivables in place of an invoice basis."""
+    if (row["platform"] != "EasyStore" or row["channel"] not in CHANNELS
+            or row["key"] != "EasyStore:"+str(raw["id"]) or row["stage"] not in {"pending","shipped"}
+            or raw.get("is_deleted") or raw.get("is_cancelled") or raw.get("cancelled_at")
+            or raw.get("refunds") or dollars(raw.get("total_refund_amount") or 0)):
+        raise Review("訂單來源、取消、退款或分批狀態需核對")
+    if (row.get("paidCurrency") != "TWD" or row.get("paidScopeKey") != row["key"]
+            or row.get("paidAmountStatus") not in ("confirmed","pending_collection")
+            or raw.get("taxes_included") is not True):
+        raise Review("尚未核定付款方式或含稅金額")
+    ref = unicodedata.normalize("NFKC", row["orderNo"]).strip().upper()
+    pattern = r"[0-9A-Z]{14}" if row["channel"] == "蝦皮" else r"#[0-9]{1,30}"
+    if not re.fullmatch(pattern, ref):
+        raise Review("無法核對原始訂單編號")
+    items = []
+    def add(name, qty, amount):
+        if not qty or not amount or amount % qty:
+            raise Review("單價或數量需要核對")
+        items.append(dict(lineId=str(len(items)+1), name=checked_text(name,100,"品名"),
+                          qty=qty, unitPrice=amount//qty, lineTotal=amount))
+    lines = [i for i in raw["line_items"] if not i.get("is_deleted")]
+    if not lines or len({i.get("id") for i in lines}) != len(lines):
+        raise Review("缺少商品或商品明細重複")
+    for item in lines:
+        if (not item.get("id") or item.get("returns") or item.get("exchanged_quantity")
+                or item.get("returned_quantity") or item.get("deleted_at")):
+            raise Review("有退換貨或商品異動紀錄")
+        title = item.get("product_name") or item.get("title") or ""
+        qty, amount = dollars(item["quantity"]), dollars(item["final_line_price"])
+        if dollars(item["price"])*qty != amount:
+            raise Review("品項另有折讓，請核對明細")
+        add(title, qty, amount)
+    freight = dollars(raw["total_shipping_fee"])
+    discount = dollars(raw["total_discount"])
+    if freight:
+        add("運費",1,freight)
+    paid = dollars(row["paidAmount"] if row["paidAmountStatus"] == "confirmed" else row["payableAmount"])
+    gross = sum(i["lineTotal"] for i in items) - discount
+    if (not 0 < gross <= 999999999 or paid != gross or
+            any(dollars(raw[k]) != gross for k in ("total_amount","total_amount_include_transaction","total_price"))):
+        raise Review("商品、折扣、運費及平台金額不一致")
+    return ref, gross, items
+
+
+def new_request(raw, row, amounts, cod_channels):
+    """Only allow simple full COD when merchant verified this source has no other issuer."""
+    ref, gross, items = amounts
+    if row["paidAmountStatus"] != "pending_collection" or raw.get("cod_type") != 1:
+        raise Review("已收款，請核對收款時開立的原發票")
+    if row["channel"] not in cod_channels:
+        raise Review("尚未確認該通路的代開、載具及貨到付款開票設定")
+    if (any(dollars(raw.get(k) or 0) for k in ("total_discount","shipping_discount","total_credit_used",
+            "total_transaction_fee","total_rounding","point_redemption","total_tax"))
+            or raw.get("discount_codes") or raw.get("discount_applications")
+            or sum(i["lineTotal"] for i in items) != gross):
+        raise Review("折扣、補貼或其他調整需確認開票金額")
+    if (any(raw.get(k) for k in ("invoice","invoices","tax_filing","invoice_number","note_attributes",
+                                  "remark","carrier_id","donation_code","tax_id","buyer_id","invoice_info"))
+            or (raw.get("billing_address") or {}).get("company")
+            or re.search(r"發票|統編|抬頭|統一編號|載具|捐贈|愛心碼|公司|三聯|[0-9]{8}|/[A-Z0-9.+-]{7}|invoice|VAT",
+                         str(raw.get("note") or ""),re.I)):
+        raise Review("請核對代開紀錄、統編、載具、捐贈或備註")
+    if row["channel"] == "官網" and raw.get("note"):
+        raise Review("官網留言需確認發票需求")
+    job = dict(buyer=CONSUMER,buyerName="消費者",carrier="",donation="",environment="production",
+               action="issue",state="pending",revision=1,history=[])
+    doc = dict(source="manual",sourceRef=ref,requestId=str(uuid.uuid4()),orderKey=doc_id(ref),
+               shippingOrigin=row["key"],
+               operator="出貨工作台／"+row["channel"],items=items,total=gross,method=0,
+               invoicePending=True,posInvoice=job,createdAt=firestore.SERVER_TIMESTAMP)
+    manual.validate(doc["orderKey"],doc,None)
+    return doc
+
+
+def doc_id(ref):
+    return "manual-ref-"+quote(ref, safe="~()*!.'-")
+
+
+class Events:
+    """Watch the existing durable acknowledgement log read-only, never a button click."""
+    def __init__(self, path):
+        self.uri = Path(path).resolve().as_uri()+"?mode=ro"
+
+    def next(self, sql):
+        with closing(sqlite3.connect(self.uri,uri=True,timeout=1)) as db, sql:
+            sql.execute("CREATE TABLE IF NOT EXISTS shipping_cursor(id INTEGER PRIMARY KEY, last_id INTEGER)")
+            sql.execute("""CREATE TABLE IF NOT EXISTS shipping_invoice(
+                order_key TEXT PRIMARY KEY, event_id INTEGER UNIQUE, created TEXT, binding TEXT,
+                state TEXT, detail TEXT, ref TEXT, attempts INTEGER DEFAULT 0, due REAL DEFAULT 0)""")
+            latest = db.execute("SELECT COALESCE(MAX(id),0) FROM events").fetchone()[0]
+            sql.execute("INSERT OR IGNORE INTO shipping_cursor VALUES (1,?)",(latest,))
+            pos = sql.execute("SELECT last_id FROM shipping_cursor WHERE id=1").fetchone()[0]
+            if latest < pos:
+                raise Review("工作台紀錄已還原，請核對同步起點")
+            for ident,key,created in db.execute("""SELECT id,order_key,created FROM events
+                    WHERE id>? AND id<=? AND action='handling-print_requested'
+                    AND order_key LIKE 'EasyStore:%' ORDER BY id""",(pos,latest)):
+                if not re.fullmatch(r"EasyStore:[0-9]{1,30}",key):
+                    continue
+                prior = db.execute("""SELECT 1 FROM events WHERE order_key=? AND id<? AND
+                     action IN ('handling-print_requested','handling-printed','handling-processed',
+                                'handling-shipped','handling-reopen') LIMIT 1""",(key,ident)).fetchone()
+                current = db.execute("SELECT binding,print_count,action FROM handling WHERE order_key=?",(key,)).fetchone()
+                if prior or not current or current[1:] != (1,"print_requested"):
+                    continue
+                sql.execute("INSERT OR IGNORE INTO shipping_invoice VALUES (?,?,?,?,'new','',NULL,0,0)",
+                            (key,ident,created,current[0]))
+            sql.execute("UPDATE shipping_cursor SET last_id=? WHERE id=1",(latest,))
+            return sql.execute("""SELECT order_key,created,binding,ref,attempts FROM shipping_invoice
+                WHERE state IN ('new','waiting') AND due<=? ORDER BY due,event_id LIMIT 1""",(time.time(),)).fetchone()
+
+
+def check_binding(core, row, binding):
+    if core.Workbench.handling_binding(row) == binding:
+        return
+    # Fulfillment can populate tracking after sending a label. Do not ignore other changes.
+    if (row["channel"] == "官網" and row["stage"] == "shipped" and row.get("tracking")
+            and core.Workbench.handling_binding(dict(row,tracking="")) == binding):
+        return
+    raise Review("物流、地址或明細與送印時不一致")
+
+
+def open_source(settings):
+    import sys
+    from importlib import import_module
+    folder = Path(settings["shippingDirectory"]).resolve(strict=True)
+    if str(folder) not in sys.path:
+        sys.path.append(str(folder))
+    core = import_module("shipping_core")
+    if Path(core.__file__).resolve() != folder / "shipping_core.py":
+        raise Review("出貨工作台來源不符")
+    def read(key):
+        cfg = json.loads((folder.parent/"config.json").read_text(encoding="utf-8-sig"))["easystore"]
+        url = cfg["store_url"].rstrip("/")
+        if url != "https://www.mingtinghuang.com":
+            raise Review("官網商店來源不符")
+        raw = core.order_read(core.source,"GET",url+"/api/3.0/orders/"+key.split(":")[1]+".json",
+                              cfg["access_token"],timeout=5)["order"]
+        if "EasyStore:"+str(raw["id"]) != key:
+            raise Review("平台回傳訂單編號不符")
+        return raw
+    return core, read
+
+
+def accepted_job(worker, snap, gross, ref):
+    sale = snap.to_dict()
+    job = sale["posInvoice"]
+    if (sale["sourceRef"] != ref or sale["orderKey"] != doc_id(ref) or sale["total"] != gross
+            or job["environment"] != "production" or job["action"] != "issue"):
+        raise Review("原發票來源、狀態或總額不同，請人工核對")
+    if job["state"] == "pending" and sale.get("invoicePending"):
+        return None
+    history = job["history"]
+    if (job["state"] != "accepted" or sale.get("invoicePending") or job["revision"] != 1
+            or len(history) != 1 or history[0].get("action") != "issue" or history[0].get("code") != "00000"
+            or not history[0].get("receipt") or history[0]["number"] != job["number"]
+            or history[0]["date"] != job["date"]
+            or (worker.anchor(snap).get().to_dict() or {}).get("accepted") != manual.seal(sale,job)):
+        raise Review("尚無相符的成功回執，或已有退貨異動")
+    return job
+
+
+def original_bytes(worker, snap, job, gross):
+    from xml.etree import ElementTree as ET
+    from proof import render
+    from worker import original_buyer
+    record = worker.sql.execute("SELECT number,date,payload FROM outbox WHERE id=? AND kind='F0401' AND dispatched=1",
+                                (snap.id+"-1-issue",)).fetchone()
+    if not record or tuple(record[:2]) != (job["number"],job["date"]) or "thermal" not in job.get("printFormats",[]):
+        raise Review("主機沒有相符原始開票檔或感熱版面")
+    payload = record[2]
+    original_buyer(payload, job, worker.seller["Identifier"])
+    if ET.fromstring(payload).findtext("./{*}Amount/{*}TotalAmount") != str(gross):
+        raise Review("原始開票檔總金額不符")
+    pdf = render(payload,"thermal",worker.proof_config)
+    return invoice_printer.native_job(invoice_printer.raster_pages(pdf,job["number"],gross,job["buyer"]))
+
+
+def claim(worker,snap,job):
+    """Use the same original/copy ledger as the manual invoice window."""
+    ledger = snap.reference.collection("invoiceProofs").document(job["number"]+"-opened")
+
+    @firestore.transactional
+    def reserve(tx):
+        current = snap.reference.get(transaction=tx)
+        if current.update_time != snap.update_time:
+            raise Review("開票資料已變更")
+        if ledger.get(transaction=tx).exists:
+            return False
+        tx.create(ledger,dict(count=1,format="thermal",openedAt=firestore.SERVER_TIMESTAMP,
+                              openedBy="出貨工作台",delivery="reserved"))
+        return True
+    return ledger if reserve(worker.db.transaction()) else None
+
+
+class ShippingSync:
+    def __init__(self,worker,events,core,reader,cod_channels=(),printer=invoice_printer.printer):
+        self.worker,self.events,self.core,self.read = worker,events,core,reader
+        self.cod_channels = set(cod_channels)
+        self.printer = printer
+        if (self.cod_channels - CHANNELS or not worker.manual_enabled or
+                worker.proof_config.get("thermalProfile") != "Q90EC"):
+            raise Review("請核對其他發票、通路及副機 Q90EC 設定")
+
+    def before_issue(self, sale):
+        # A posted request can wait during a restart. Check it again before allocating a number.
+        key = sale["shippingOrigin"]
+        if not isinstance(key,str) or not re.fullmatch(r"EasyStore:[0-9]{1,30}",key):
+            raise Review("來源單號無效")
+        stored = self.worker.sql.execute(
+            "SELECT created,binding,ref FROM shipping_invoice WHERE order_key=? AND state='waiting'",(key,)).fetchone()
+        if not stored or sale["sourceRef"] != stored[2] or not -5 <= (
+                datetime.now(TZ)-datetime.fromisoformat(stored[0])).total_seconds() <= 300:
+            raise Review("沒有近期符合的出貨送印紀錄，請核對後再開立")
+        try:
+            raw = self.read(key)
+            row = self.core.normalize_es(raw)
+            check_binding(self.core,row,stored[1])
+            if (row["channel"],row["stage"]) not in {("官網","shipped"),("蝦皮","pending")}:
+                raise Review("出貨狀態已改變")
+            expected = new_request(raw,row,reconcile(raw,row),self.cod_channels)
+            expected["requestId"] = sale["requestId"]
+            if manual.command(sale) != manual.command(expected):
+                raise Review("出貨金額、商品或發票需求已變更")
+        except Review:
+            raise
+        except Exception as exc:
+            raise Review("配號前無法重新核對原單，未開票") from exc
+
+    def tick(self):
+        w = self.worker
+        event = self.events.next(w.sql)
+        if not event:
+            return
+        key,created,binding,ref,attempts = event
+        def finish(state,detail=""):
+            with w.sql:
+                w.sql.execute("""UPDATE shipping_invoice SET state=?,detail=?,ref=?,attempts=attempts+1,due=?
+                         WHERE order_key=?""",(state,detail,ref,time.time()+5,key))
+            if state == "review":
+                print("出貨發票待確認",key,detail,flush=True)
+            return state
+        try:
+            age = (datetime.now(TZ)-datetime.fromisoformat(created)).total_seconds()
+            if not -5 <= age <= 1800:
+                raise Review("送印時間超過半小時，請核對原單")
+            raw = self.read(key)
+            row = self.core.normalize_es(raw)
+            if row["key"] != key:
+                raise Review("即時訂單編號不符")
+            if row["channel"] not in CHANNELS:
+                return finish("excluded")
+            check_binding(self.core,row,binding)
+            amounts = reconcile(raw,row)
+            if ref and ref != amounts[0]:
+                raise Review("來源單號已變更")
+            ref,gross,_ = amounts
+            doc = w.status.collection("manualInvoices").document(doc_id(ref))
+            snap = doc.get()
+            if not snap.exists:
+                if w.anchor(snap).get().exists:
+                    raise Review("已有開立回執，請查原單")
+                if ref.startswith("#") and doc.parent.document(doc_id(ref[1:])).get().exists:
+                    raise Review("另有同號官網發票，請人工核對")
+                if row["channel"] == "官網" and row["stage"] != "shipped":
+                    return finish("waiting","等待官網確認整筆出貨")
+                if age > 300 or row["stage"] == "shipped" and row["channel"] == "蝦皮":
+                    raise Review("送印過久或蝦皮已出貨，請先核對原發票")
+                # Atomic create only. A request that raced another desk is read back, never overwritten.
+                doc.create(new_request(raw,row,amounts,self.cod_channels))
+                return finish("waiting","等待原始回執")
+            if snap.to_dict().get("shippingOrigin",key) != key:
+                raise Review("同一來源單號已有其他訂單使用")
+            job = accepted_job(w,snap,gross,ref)
+            if not job:
+                return finish("waiting","等待原始回執")
+            if job.get("carrier") or job.get("donation"):
+                return finish("digital")
+            if row["channel"] == "官網" and row["stage"] != "shipped":
+                return finish("waiting","等待官網確認整筆出貨")
+            data = original_bytes(w,snap,job,gross)
+            with self.printer() as submit:
+                ledger = claim(w,snap,job)
+                if not ledger:
+                    return finish("already_opened","原發票已開啟或送印，未重印")
+                try:
+                    result = submit(data)
+                    ledger.update({"delivery":"submitted","spoolId":result})
+                except Exception:
+                    return finish("review","送印結果不確定，請核對副機，不自動重印")
+            return finish("submitted")
+        except Review as e:
+            return finish("review",str(e))
+        except (KeyError,IndexError,TypeError,ValueError):
+            return finish("review","訂單、回執或感熱列印內容需核對")
+        except Exception:
+            if attempts < 3:
+                return finish("waiting","主機暫時無法核對，稍後重試")
+            return finish("review","請核對平台、回執及副機連線，未重送原單")
+
+
+def configured(worker,config):
+    cfg = config.get("shippingInvoiceSync",{})
+    if cfg.get("enabled") is not True:
+        return None
+    core,read = open_source(cfg)
+    events = Events(Path(os.environ["LOCALAPPDATA"])/"YouziShipping"/"shipping.sqlite3")
+    return ShippingSync(worker,events,core,read,cfg.get("verifiedCodPaperChannels",[]))

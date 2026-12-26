@@ -67,6 +67,13 @@ def render(payload, layout, config, *, test=False, copy=False):
             chosen.append(fragment)
         left=f"{fixed}:**********:{len(chosen)}:{len(items)}:1"
         right="**"+"".join(chosen)
+        if config.get("thermalProfile") == "Q90EC":
+            from thermal_q90ec import render_q90ec
+            return render_q90ec(test=test, field=field, title=title,
+                                period=f"{roc}年{end-1:02}－{end:02}月",
+                                date_time=date_iso+" "+clock, number=number,
+                                code39=f"{roc:03}{end:02}"+number+random, left=left, right=right,
+                                fmt=fmt, items=items, net=net, tax=tax, total=total)
         draw(28.5,6,("測試・" if test else "")+field("Main/Seller/Name")[:15],10,"center",True)
         draw(28.5,14,title,16,"center",True)
         draw(28.5,22,f"{roc}年{end-1:02}－{end:02}月",16,"center",True)

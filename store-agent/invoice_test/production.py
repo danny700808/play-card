@@ -57,6 +57,10 @@ class ProductionWorker(Worker):
             raise
         # One monotonically increasing cursor per seller, period and prefix across all POS devices.
         self.sequence = self.db.collection("posInvoiceSequences").document(self.seller["Identifier"] + self.period + self.prefix)
+        self.shipping_sync = None
+        if config.get("shippingInvoiceSync", {}).get("enabled") is True:
+            from shipping_invoice import configured
+            self.shipping_sync = configured(self,config)
 
     def assert_environment(self):
         if os.environ.get("FIRESTORE_EMULATOR_HOST"):
@@ -78,6 +82,11 @@ class ProductionWorker(Worker):
             manual.validate(snap.id, sale, self.anchor(snap).get().to_dict())
             job = sale["posInvoice"]
             key = f"{snap.id}-{job['revision']}-{job['action']}"
+            if (job["action"] == "issue" and "shippingOrigin" in sale
+                    and not self.sql.execute("SELECT 1 FROM outbox WHERE id=?", (key,)).fetchone()):
+                if not getattr(self,"shipping_sync",None):
+                    raise ValueError("出貨發票連動尚未啟用")
+                self.shipping_sync.before_issue(sale)
             if self.sql.execute("SELECT 1 FROM outbox WHERE id=?", (key,)).fetchone():
                 ident = hashlib.sha256(key.encode()).hexdigest()[:24]
                 saved = self.db.collection("posInvoiceReservations").document(ident).get().to_dict() or {}
@@ -161,6 +170,8 @@ class ProductionWorker(Worker):
         super().run()
         if self.manual_enabled:
             self.process_queue(self.status.collection("manualInvoices"))
+        if getattr(self,"shipping_sync",None):
+            self.shipping_sync.tick()
 
     def heartbeat(self):
         today = datetime.now(timezone(timedelta(hours=8)))
