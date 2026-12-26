@@ -8,6 +8,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from google.cloud import firestore
 from production import ProductionWorker
@@ -16,6 +17,10 @@ import invoice_printer as ip
 sys.path.append(str(Path(__file__).resolve().parent.parent))
 import shipping_core as core
 import shipping_es_fulfill as es
+from shipping_invoice_desk import InvoiceDesk
+
+
+PERSONAL = {"kind":"personal"}
 
 
 def order(n,site="shopee"):
@@ -35,6 +40,18 @@ class GuardTests(unittest.TestCase):
             with self.assertRaises(si.Review):
                 si.reconcile(raw,dict(core.normalize_es(raw),channel=channel))
         self.assertIsNone(si.configured(None,{}))
+        for override in ({},{"deskEnabled":False},{"deskEnabled":1}):
+            settings = dict(enabled=True,verifiedCodPaperChannels=list(si.CHANNELS),**override)
+            self.assertIsNone(si.configured(None,{"shippingInvoiceSync":settings}))
+
+    def test_requires_explicit_selection(self):
+        raw = order(5)
+        row = core.normalize_es(raw)
+        amounts = si.reconcile(raw,row)
+        for choice in (None,{},{"kind":"invalid"},{"kind":"personal","buyer":"12345675"}):
+            with self.subTest(choice=choice),self.assertRaises(si.Review):
+                si.new_request(raw,row,amounts,si.CHANNELS,choice)
+        self.assertEqual(si.new_request(raw,row,amounts,si.CHANNELS,PERSONAL)["posInvoice"]["buyer"],si.CONSUMER)
 
     def test_risky_orders(self):
         for change in (dict(tax_filing={"vat":"12345675"}),dict(note="載具 /ABC0001"),dict(remark="需捐贈"),
@@ -45,19 +62,19 @@ class GuardTests(unittest.TestCase):
             raw=dict(order(1),**change)
             row=core.normalize_es(raw)
             with self.subTest(change=change), self.assertRaises(si.Review):
-                si.new_request(raw,row,si.reconcile(raw,row),si.CHANNELS)
+                si.new_request(raw,row,si.reconcile(raw,row),si.CHANNELS,PERSONAL)
 
     def test_subsidies_and_disabled_channel(self):
         raw=order(3)
         row=core.normalize_es(raw)
         with self.assertRaises(si.Review):
-            si.new_request(raw,row,si.reconcile(raw,row),[])
+            si.new_request(raw,row,si.reconcile(raw,row),[],PERSONAL)
         raw.update(total_discount=50,total_price=1000,total_amount=1000,total_amount_include_transaction=1000)
         row=core.normalize_es(raw)
         match=si.reconcile(raw,row)
         self.assertEqual(match[1],1000)
         with self.assertRaises(si.Review):
-            si.new_request(raw,row,match,si.CHANNELS)
+            si.new_request(raw,row,match,si.CHANNELS,PERSONAL)
 
     def test_printer_guard(self):
         local=dict(pPrinterName=ip.QUEUE,pPortName=ip.SHARE,pDriverName="XP-58C",Status=0)
@@ -104,6 +121,7 @@ class Pairing(unittest.TestCase):
         def fake():
             yield lambda data: self.sent.append(data) or len(self.sent)
         w.shipping_sync=si.ShippingSync(w,si.Events(self.b.db_path),core,self.orders.__getitem__,si.CHANNELS,fake)
+        w.invoice_desk=InvoiceDesk(w)
         self.tick()
 
     def tick(self):
@@ -112,11 +130,14 @@ class Pairing(unittest.TestCase):
                 self.w.sql.execute("UPDATE shipping_invoice SET due=0")
         self.w.run()
 
-    def event(self,raw):
+    def event(self,raw,*,select=False):
         row=core.normalize_es(raw)
         key=row["key"]
         self.orders[key]=raw
         self.b.rows[key]=row
+        if select:
+            choice = {k:row[k] for k in ("key","channel","orderNo")}
+            self.w.invoice_desk.handle("select",dict(choice,kind="personal"),"test")
         if row["channel"]=="官網":
             body={"key":key,"orderNo":row["orderNo"],"receipt":"x"+str(raw["id"]),
                   "lines":[dict(id="1",sku="QA",total=2,before=2,quantity=2)]}
@@ -146,7 +167,7 @@ class Pairing(unittest.TestCase):
     def test_new_and_repeated_label(self):
         for i,site in enumerate(["shopee","sf"],1):
             raw=order(100+i,site)
-            doc=self.event(raw)
+            doc=self.event(raw,select=True)
             self.tick()
             self.assertEqual(doc.get().get("total"),1050)
             self.tick()
@@ -167,7 +188,7 @@ class Pairing(unittest.TestCase):
         for i,mode in enumerate(["company","carrier","donation","opened"]):
             raw=order(120+i)
             row=core.normalize_es(raw)
-            pre=si.new_request(raw,row,si.reconcile(raw,row),si.CHANNELS)
+            pre=si.new_request(raw,row,si.reconcile(raw,row),si.CHANNELS,PERSONAL)
             # The canonical reference was entered in Other Invoices at payment time.
             pre.pop("shippingOrigin")
             pre["operator"]="收款櫃台"
@@ -193,7 +214,7 @@ class Pairing(unittest.TestCase):
             self.assertFalse(list(self.src.glob("*.xml")))
 
     def test_failed_receipt_and_uncertain_spool(self):
-        self.event(order(150))
+        self.event(order(150),select=True)
         self.tick()
         self.tick()
         self.ack("BAD","10001")
@@ -207,14 +228,13 @@ class Pairing(unittest.TestCase):
         good_printer=self.w.shipping_sync.printer
         self.w.shipping_sync.printer=failed
         raw=order(151)
-        doc=self.event(raw)
+        doc=self.event(raw,select=True)
         self.tick()
         self.tick()
         self.ack("UNCERTAIN")
         self.tick()
         self.assertEqual(len(self.sent),1)
         self.assertEqual(self.w.sql.execute("SELECT count(*) FROM shipping_invoice WHERE state='review'").fetchone()[0],2)
-        from shipping_invoice_desk import InvoiceDesk
         desk=InvoiceDesk(self.w)
         row=core.normalize_es(raw)
         b={k:row[k] for k in ("key","channel","orderNo")}
@@ -252,13 +272,64 @@ class Pairing(unittest.TestCase):
 
     def test_cancelled_after_request_before_number(self):
         raw=order(172)
-        doc=self.event(raw)
+        doc=self.event(raw,select=True)
         self.tick()
         self.assertTrue(doc.get().get("invoicePending"))
         raw["is_cancelled"]=True
         self.tick()
         self.assertEqual(doc.get().get("posInvoice")["state"],"failed")
         self.assertFalse(list(self.src.glob("*.xml")))
+        self.assertFalse(self.sent)
+
+    def test_desk_must_be_active_with_fresh_selection(self):
+        for i,mode in enumerate(("missing","expired","disabled","restarted")):
+            doc=self.event(order(210+i),select=mode!="missing")
+            if mode=="expired":
+                with self.w.sql:
+                    self.w.sql.execute("UPDATE shipping_choice SET expires=0")
+            desk=self.w.invoice_desk
+            if mode=="disabled":
+                self.w.invoice_desk=None
+            if mode=="restarted":
+                self.w.shipping_sync.events=si.Events(self.b.db_path)
+            self.tick()
+            self.w.invoice_desk=desk
+            self.assertFalse(doc.get().exists,mode)
+        self.assertFalse(list(self.src.glob("*.xml")))
+
+    def test_unsent_outbox_revalidated_before_dispatch(self):
+        w=self.w
+        for i,mode in enumerate(("cancelled","disabled","restarted")):
+            raw=order(220+i)
+            doc=self.event(raw,select=True)
+            self.tick()
+            with patch.object(w,"assert_environment",side_effect=RuntimeError("before SRC")):
+                with self.assertRaisesRegex(RuntimeError,"before SRC"):
+                    w.process(doc.get())
+            self.assertEqual(w.sql.execute("SELECT dispatched FROM outbox WHERE id=?",
+                             (doc.id+"-1-issue",)).fetchone(),(0,))
+            sync=w.shipping_sync
+            if mode=="cancelled":
+                raw["is_cancelled"]=True
+            elif mode=="disabled":
+                w.shipping_sync=None
+            else:
+                sync.events=si.Events(self.b.db_path)
+            self.tick()
+            self.assertEqual(doc.get().get("posInvoice")["state"],"failed",mode)
+            self.assertFalse(list(self.src.glob("*.xml")))
+            w.shipping_sync=sync
+            self.tick()  # Drain the prior review before the next independent order.
+        self.assertFalse(self.sent)
+
+    def test_read_sent_receipt_when_desk_disabled(self):
+        doc=self.event(order(230),select=True)
+        self.tick()
+        self.tick()
+        self.w.shipping_sync=None
+        self.w.invoice_desk=None
+        self.ack("SENT")
+        self.assertEqual(doc.get().get("posInvoice")["state"],"accepted")
         self.assertFalse(self.sent)
 
     def test_prepaid_missing_original_and_ambiguous(self):
@@ -270,7 +341,6 @@ class Pairing(unittest.TestCase):
         self.assertFalse(self.sent)
 
     def test_manager_selection_and_history(self):
-        from shipping_invoice_desk import InvoiceDesk
         import time,uuid
         w=self.w
         w.invoice_desk=desk=InvoiceDesk(w)

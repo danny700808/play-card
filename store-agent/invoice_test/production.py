@@ -88,22 +88,25 @@ class ProductionWorker(Worker):
             manual.validate(snap.id, sale, self.anchor(snap).get().to_dict())
             job = sale["posInvoice"]
             key = f"{snap.id}-{job['revision']}-{job['action']}"
-            if job["action"] in ("cancel","reissue"):
+            local = self.sql.execute("SELECT dispatched,number,date,payload FROM outbox WHERE id=?",(key,)).fetchone()
+            # A reservation is not proof of dispatch. Recheck before any first write to Turnkey,
+            # including a restart between committing the outbox and writing SRC.
+            sent = local is not None and local[0] == 1
+            if job["action"] in ("cancel","reissue") and not sent:
                 if not getattr(self,"buyer_corrections_enabled",False):
                     raise ValueError("出貨發票更正尚未啟用")
-                # Pending acknowledgements must still be read after a period boundary.
-                if not self.sql.execute("SELECT 1 FROM outbox WHERE id=? AND dispatched=1",(key,)).fetchone():
-                    from shipping_correction import check_period, TZ
-                    check_period(job["date"],datetime.now(TZ))
-            if (job["action"] == "issue" and "shippingOrigin" in sale
-                    and not self.sql.execute("SELECT 1 FROM outbox WHERE id=?", (key,)).fetchone()):
-                if not getattr(self,"shipping_sync",None):
+                from shipping_correction import check_period, TZ
+                check_period(job["date"],datetime.now(TZ))
+            if job["action"] == "issue" and "shippingOrigin" in sale and not sent:
+                if not getattr(self,"shipping_sync",None) or not getattr(self,"invoice_desk",None):
                     raise ValueError("出貨發票連動尚未啟用")
                 self.shipping_sync.before_issue(sale)
-            if self.sql.execute("SELECT 1 FROM outbox WHERE id=?", (key,)).fetchone():
+            if local:
                 ident = hashlib.sha256(key.encode()).hexdigest()[:24]
                 saved = self.db.collection("posInvoiceReservations").document(ident).get().to_dict() or {}
-                if saved.get("station") != self.station or saved.get("command") != manual.command(sale):
+                if (saved.get("station") != self.station or saved.get("command") != manual.command(sale)
+                        or (not sent and saved.get("shippingOrigin") != sale.get("shippingOrigin"))
+                        or local[1:] != (saved.get("number"),saved.get("date"),saved.get("payload"))):
                     raise ValueError("傳輸中原單異動，請核對已保留的開票檔")
         super().process(snap)
 
@@ -160,12 +163,13 @@ class ProductionWorker(Worker):
                 raise RuntimeError("原單已更新，重新讀取")
             if other:
                 manual.validate(snap.id, current, self.anchor(snap).get(transaction=tx).to_dict())
-                if manual.command(current) != manual.command(sale):
+                if manual.command(current) != manual.command(sale) or current.get("shippingOrigin") != sale.get("shippingOrigin"):
                     raise ValueError("草稿已異動，請重新核對")
             existing = source.get(transaction=tx)
             if existing.exists:
                 saved = existing.to_dict()
-                if other and saved.get("command") != manual.command(current):
+                if other and (saved.get("command") != manual.command(current)
+                        or saved.get("shippingOrigin") != current.get("shippingOrigin")):
                     raise ValueError("本次申請與已保留的原始單據不一致")
                 if saved["station"] != self.station:
                     raise RuntimeError("待原傳輸主機確認回執")
@@ -208,6 +212,7 @@ class ProductionWorker(Worker):
             reservation = {"number":number,"date":date,"payload":payload,"station":self.station}
             if other:
                 reservation["command"] = manual.command(current)
+                reservation["shippingOrigin"] = current.get("shippingOrigin")
             tx.create(source, reservation)
             return number,date,payload
         return allocate(self.db.transaction())

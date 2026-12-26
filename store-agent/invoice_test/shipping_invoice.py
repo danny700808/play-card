@@ -82,6 +82,9 @@ def reconcile(raw, row):
 
 def new_request(raw, row, amounts, cod_channels, choice=None):
     """Only allow simple full COD when merchant verified this source has no other issuer."""
+    if (not isinstance(choice,dict) or choice.get("kind") not in ("personal","company")
+            or (choice["kind"] == "personal" and (choice.get("buyer") or choice.get("title")))):
+        raise Review("請先在出貨工作台確認二聯或三聯，未自動開票")
     ref, gross, items = amounts
     if row["paidAmountStatus"] != "pending_collection" or raw.get("cod_type") != 1:
         raise Review("已收款，請核對收款時開立的原發票")
@@ -92,7 +95,7 @@ def new_request(raw, row, amounts, cod_channels, choice=None):
             or raw.get("discount_codes") or raw.get("discount_applications")
             or sum(i["lineTotal"] for i in items) != gross):
         raise Review("折扣、補貼或其他調整需確認開票金額")
-    company = choice and choice["kind"] == "company"
+    company = choice["kind"] == "company"
     notes = str(raw.get("note") or "")+" "+str(raw.get("remark") or "")
     if (any(raw.get(k) for k in ("invoice","invoices","tax_filing","invoice_number","note_attributes",
                                   "carrier_id","donation_code","tax_id","buyer_id","invoice_info"))
@@ -127,6 +130,10 @@ class Events:
     def __init__(self, path):
         self.path = Path(path).resolve()
         self.uri = Path(path).resolve().as_uri()+"?mode=ro"
+        # Do not replay a label printed while the worker/desk was disabled, even if the
+        # previous cursor and a still-valid short-lived selection survived a restart.
+        with closing(sqlite3.connect(self.uri,uri=True,timeout=1)) as db:
+            self.start_id = db.execute("SELECT COALESCE(MAX(id),0) FROM events").fetchone()[0]
 
     def next(self, sql):
         with closing(sqlite3.connect(self.uri,uri=True,timeout=1)) as db, sql:
@@ -137,8 +144,11 @@ class Events:
             latest = db.execute("SELECT COALESCE(MAX(id),0) FROM events").fetchone()[0]
             sql.execute("INSERT OR IGNORE INTO shipping_cursor VALUES (1,?)",(latest,))
             pos = sql.execute("SELECT last_id FROM shipping_cursor WHERE id=1").fetchone()[0]
+            pos = max(pos,self.start_id)
             if latest < pos:
                 raise Review("工作台紀錄已還原，請核對同步起點")
+            sql.execute("""UPDATE shipping_invoice SET state='review',detail='主機重啟前的送印紀錄，請查原發票'
+                           WHERE event_id<=? AND state IN ('new','waiting')""",(self.start_id,))
             for ident,key,created in db.execute("""SELECT id,order_key,created FROM events
                     WHERE id>? AND id<=? AND action='handling-print_requested'
                     AND order_key LIKE 'EasyStore:%' ORDER BY id""",(pos,latest)):
@@ -260,7 +270,9 @@ class ShippingSync:
 
     def choice(self, row):
         desk = getattr(self.worker,"invoice_desk",None)
-        return desk.choice(row) if desk else None
+        if not desk:
+            raise Review("出貨發票選擇尚未啟用，未自動開票")
+        return desk.choice(row)
 
     def before_issue(self, sale):
         # A posted request can wait during a restart. Check it again before allocating a number.
@@ -268,7 +280,8 @@ class ShippingSync:
         if not isinstance(key,str) or not re.fullmatch(r"EasyStore:[0-9]{1,30}",key):
             raise Review("來源單號無效")
         stored = self.worker.sql.execute(
-            "SELECT created,binding,ref FROM shipping_invoice WHERE order_key=? AND state='waiting'",(key,)).fetchone()
+            "SELECT created,binding,ref FROM shipping_invoice WHERE order_key=? AND state='waiting' AND event_id>?",
+            (key,self.events.start_id)).fetchone()
         if not stored or sale["sourceRef"] != stored[2] or not -5 <= (
                 datetime.now(TZ)-datetime.fromisoformat(stored[0])).total_seconds() <= 300:
             raise Review("沒有近期符合的出貨送印紀錄，請核對後再開立")
@@ -367,7 +380,7 @@ class ShippingSync:
 
 def configured(worker,config):
     cfg = config.get("shippingInvoiceSync",{})
-    if cfg.get("enabled") is not True:
+    if cfg.get("enabled") is not True or cfg.get("deskEnabled") is not True:
         return None
     core,read = open_source(cfg)
     events = Events(Path(os.environ["LOCALAPPDATA"])/"YouziShipping"/"shipping.sqlite3")

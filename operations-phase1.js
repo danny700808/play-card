@@ -1858,11 +1858,16 @@ function queueInventorySyncInTransaction(tx,productId,sku,stock,reason){const re
     const courseGroup=byId('opsCourseGroup'),courseToggle=byId('opsCourseMenuToggle'),courseViewActive=isCourseWorkspaceView(state.view);
     if(courseGroup){
       courseGroup.classList.toggle('active',courseViewActive||state.view==='course-announcements');
-      if(courseViewActive||state.view==='course-announcements')courseGroup.classList.add('open');
+      if((courseViewActive||state.view==='course-announcements')&&courseGroup.dataset.lastView!==state.view)courseGroup.classList.add('open');
+      courseGroup.dataset.lastView=state.view;
     }
     if(courseToggle)courseToggle.setAttribute('aria-expanded',courseGroup&&courseGroup.classList.contains('open')?'true':'false');
     const orderGroup=byId('opsOrderGroup'),orderToggle=byId('opsOrderMenuToggle'),orderViewActive=['sync','shipping'].includes(state.view);
-    if(orderGroup){orderGroup.classList.toggle('active',orderViewActive);if(orderViewActive)orderGroup.classList.add('open');}
+    if(orderGroup){
+      orderGroup.classList.toggle('active',orderViewActive);
+      if(orderViewActive&&orderGroup.dataset.lastView!==state.view)orderGroup.classList.add('open');
+      orderGroup.dataset.lastView=state.view;
+    }
     if(orderToggle)orderToggle.setAttribute('aria-expanded',orderGroup&&orderGroup.classList.contains('open')?'true':'false');
     const content=byId('opsContent'); if(!content) return;
     // The product shortcut moves outside opsContent while the manager bar is present.

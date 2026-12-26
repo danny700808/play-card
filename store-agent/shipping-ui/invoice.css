@@ -17,6 +17,10 @@
 .si-fields button{color:#096048;padding-inline:10px}
 .si-msg{color:#106546;font-size:14px;margin:10px 0 0;font-weight:600}
 .si-msg:empty{display:none}
+.si.si-standby{background:#f6f9f8;border-color:#d7e2dd}
+.si-standby .si-dot{color:#855218;background:#ffedc9}
+.si-standby button:disabled,.si-history:disabled{cursor:default;opacity:.75}
+.si-standby button[aria-pressed=true]:disabled{background:#526e65}
 .si-msg.si-error{color:#a82b22}
 .si-actions{justify-content:flex-start;margin:12px 0 0;gap:8px}
 .si .si-link{border-color:transparent;background:transparent;color:#15684f;padding:6px}

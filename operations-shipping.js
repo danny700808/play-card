@@ -10,7 +10,7 @@
     const status=document.getElementById('opsShippingStatus');
     if(status){status.hidden=false;status.textContent='正在載入出貨工作台…';}
     frame.onload=function(){ready=true;if(status)status.hidden=true;};
-    frame.src='shipping-desk.html?embedded=1';
+    frame.src='shipping-desk.html?embedded=1&v=20261226-ship4';
   }
   function connect(){
     if(useRemote()){connectRemote();return;}

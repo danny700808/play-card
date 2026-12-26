@@ -46,6 +46,8 @@ function validateCommand(data) {
   if (body.version!==undefined) text(body.version,160);
   if (body.number!==undefined) text(body.number,10,/^[A-Z]{2}\d{8}$/);
   if (body.revision!==undefined && (!Number.isSafeInteger(body.revision)||body.revision<1)) invalid();
+  if (['return','correct','retry','reprint'].includes(action) && (!body.number || !body.revision))
+    invalid('請先更新原發票號碼與狀態。');
   if (action==='select') {
     if (!['personal','company'].includes(body.kind)) invalid();
     if (body.kind==='personal' && ![body.buyer,body.title].every(v=>v===undefined||v===''))

@@ -2792,7 +2792,7 @@ html,body.ops-body{max-width:100%;overflow-x:hidden}
 .ops-inline-checkout .ops-checkout-fields > .ops-field:only-child {grid-column:1/-1}
 
 /* The sale link and disclosure button are independent touch targets. */
-.ops-sales-row{display:grid;grid-template-columns:minmax(0,1fr) 42px;border-radius:13px;align-items:stretch}
+.ops-sales-row{display:grid;grid-template-columns:minmax(0,1fr) 54px;border-radius:13px;align-items:stretch}
 .ops-sales-row a{min-width:0;padding-right:0}
 .ops-sales-row:has(a.active){background:#fff;color:var(--ops-navy);box-shadow:0 8px 20px rgba(0,0,0,.13)}
 .ops-sales-row a.active{box-shadow:none}
@@ -2800,8 +2800,16 @@ html,body.ops-body{max-width:100%;overflow-x:hidden}
 .ops-sales-row a:not(.active):hover{background:transparent}
 .ops-sales-toggle{border:0;color:rgba(255,255,255,.88);background:transparent;cursor:pointer;border-radius:10px;display:grid;place-items:center;padding:0;font-size:16px}
 .ops-sales-row a.active+.ops-sales-toggle{color:var(--ops-navy)}
-.ops-sales-toggle i{font-style:normal;transform:translateY(-2px);transition:transform .18s ease}
-.ops-sales-toggle[aria-expanded=true] i{transform:rotate(180deg) translateY(-1px)}
+.ops-nav .ops-nav-group-toggle{grid-template-columns:28px minmax(0,1fr) 34px}
+.ops-nav :is(.ops-sales-toggle,.ops-nav-group-toggle){min-height:44px;touch-action:manipulation;transition:background-color .08s ease}
+.ops-nav :is(.ops-sales-toggle,.ops-nav-group-toggle) i{
+  font-size:0;justify-self:center;display:block;width:12px;height:12px;border:solid currentColor;
+  border-width:0 2.5px 2.5px 0;border-radius:1px;pointer-events:none;
+  transform:translateY(-3px) rotate(45deg);transition:transform .09s ease-out
+}
+.ops-nav :is(.ops-sales-toggle,.ops-nav-group-toggle)[aria-expanded=true] i{transform:translateY(3px) rotate(225deg)}
+.ops-nav :is(.ops-sales-toggle,.ops-nav-group-toggle):active{background-color:rgba(100,157,175,.33)}
+@media(prefers-reduced-motion:reduce){.ops-nav :is(.ops-sales-toggle,.ops-nav-group-toggle) i{transition:none}}
 .ops-sales-toggle:hover{background:rgba(100,157,175,.2)}
 .ops-sales-toggle:focus-visible{outline:2px solid #e9a545;outline-offset:-3px}
 /* Keep the icon slot in the grid, shrinking only the visible counter. */

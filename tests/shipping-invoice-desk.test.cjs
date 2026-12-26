@@ -83,12 +83,13 @@ test('offline or disabled hosts receive no commands, expired requests cannot be 
 });
 test('only explicit channel and valid fields are forwarded, no operator spoofing',async()=>{
   const {call,rows}=fixture();
-  const correct={...base,buyer:'12345675',title:'測試樂器行',reason:'統編漏填',evidence:'原聯已收回',
+  const receipt={number:'ZZ00000001',revision:1};
+  const correct={...base,...receipt,buyer:'12345675',title:'測試樂器行',reason:'統編漏填',evidence:'原聯已收回',
             consent:true,paperRecovered:true,neverDelivered:false,queueClear:false,unreported:true};
-  const credit={...web,ref:'R1',quantities:[1,0],reason:'退貨',evidence:'已確認',consent:true,refund:1050};
+  const credit={...web,...receipt,ref:'R1',quantities:[1,0],reason:'退貨',evidence:'已確認',consent:true,refund:1050};
   for(const [act,body] of [['search',{query:'ＺＺ-00000001'}],['search',{query:'#7'}],['detail',base],['correct',correct],
           ['correct',{...correct,neverDelivered:true,paperRecovered:false,queueClear:true}],
-          ['return',credit],['retry',{...web,confirm:true}],['select',{...web,kind:'personal',buyer:'',title:''}]]){
+          ['return',credit],['retry',{...web,...receipt,confirm:true}],['select',{...web,kind:'personal',buyer:'',title:''}]]){
     const req=request(act,body);
     assert.deepEqual(await call(req),pending);
     assert.deepEqual(rows.get(queue+req.requestId).body,body);
@@ -96,7 +97,7 @@ test('only explicit channel and valid fields are forwarded, no operator spoofing
   const bad = [
     request('result',{uid:'a'}),request('document-link',base),request('constructor',base),
     request('search',{query:'  '}),request('search',{query:'12'}),request('detail',{...base,key:'MOMO:1:1'}),
-    request('correct',{...correct,reason:'a'.repeat(21)}),
+    request('correct',{...correct,reason:'a'.repeat(21)}),request('reprint',{...web,confirm:true}),
     request('detail',{...web,channel:'酷澎'}),request('detail',{...base,channel:'LINE'}),
     request('detail',{...base,orderNo:'#1234'}),request('detail',{...base,number:'ZZ0000'}),
     request('detail',{...base,revision:-1}),request('search',{query:'x'.repeat(20000)}),

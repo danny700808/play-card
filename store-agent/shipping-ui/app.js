@@ -650,7 +650,7 @@ async function printOrder(original,shipmentOptions={},printOptions={},batchOwner
     ShippingModel.packingLabel(row);
     let manifest=null,printRow=row;
     const reprinting=ShippingModel.wasPrinted(row)||(row.channel==='蝦皮'&&row.handled);
-    if(!reprinting && window.YouziShippingInvoice?.eligible(row)){
+    if(!reprinting && window.YouziShippingInvoice?.eligible(row) && window.YouziShippingInvoice.needsCheck()){
       directProgress('正在核對這筆訂單的發票選擇…',1);
       await window.YouziShippingInvoice.prepare(row);
       if(!active())return;
@@ -849,7 +849,8 @@ function presentDocument(row,links,recordPrint){
   const combined=row?.documentKinds?.includes('combined');
   $('combinedDocument').hidden=!combined;$('combinedDocument').href=links.combined;
   $('openDocument').onclick=recordPrint;$('combinedDocument').onclick=recordPrint;
-  if(webShipment(row)){
+  const invoicePreview=row?.channel==='蝦皮'&&window.YouziShippingInvoice?.eligible(row);
+  if(webShipment(row)||invoicePreview){
     const button=$('localPrintSlot')||$('documentControls');button.querySelector('[data-es-print]')?.remove();
     const direct=document.createElement('button');direct.className='primary';direct.dataset.esPrint='1';direct.textContent=ShippingModel.wasPrinted(row)?ShippingModel.documentActionLabel(row):'列印貨運單';
     direct.onclick=()=>{$('documentDialog').close();printOrder(row);};button.prepend(direct);
@@ -872,6 +873,11 @@ function presentDocument(row,links,recordPrint){
   $('confirmPrinted').hidden=originalOnly;
   $('confirmPrinted').onclick=originalOnly?null:()=>markHandled(key,'printed');
   $('shipmentOptions').hidden=true;$('documentStatus').textContent='貨運單已備妥。';
+  if(window.YouziShippingInvoice?.eligible(row)&&!ShippingModel.wasPrinted(row)){
+    $('documentStatus').textContent=window.YouziShippingInvoice.available()
+      ?'請使用「列印貨運單」套用訂單上的發票選擇。自行開啟原單或按「已印好」不會連動開票。'
+      :'隨單發票尚未啟用，目前只處理出貨文件。';
+  }
   if(originalOnly)$('documentStatus').textContent=ShippingModel.websiteStatus(row)+'。補印原單不會更新出貨狀態。';
   if(webLabel)$('documentStatus').textContent='酷澎網頁原單尚未送印，請按「開啟原單列印」。';
   $('documentControls').hidden=false;
