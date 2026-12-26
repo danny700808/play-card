@@ -2821,6 +2821,33 @@ html,body.ops-body{max-width:100%;overflow-x:hidden}
 .ops-nav .ops-nav-submenu [data-pending]>span.ops-pending-count>span{min-width:12px;height:12px;font-size:9px}
 .ops-nav [data-pending]>span.ops-pending-count.is-wide>span{font-size:9px;padding:0 1px}
 
+/* Leave the disclosure buttons and badges available while giving each main row a grab area. */
+.ops-nav .ops-sort-header{position:relative;padding-left:26px;column-gap:7px;user-select:none;-webkit-user-select:none}
+.ops-nav .ops-sort-header>.ops-sort-grip{
+  position:absolute;inset:0 auto 0 0;width:26px;height:auto;border-radius:10px;
+  background:none;color:inherit;opacity:.52;cursor:grab;touch-action:none;-webkit-touch-callout:none
+}
+.ops-sort-grip::before{
+  content:"";width:10px;height:15px;
+  background:radial-gradient(circle,currentColor 1.25px,transparent 1.5px) 0 0/5px 5px
+}
+.ops-sort-header:is(:hover,:focus-visible)>.ops-sort-grip{opacity:1}
+.ops-nav.ops-sorting,.ops-nav.ops-sorting *{cursor:grabbing;user-select:none;-webkit-user-select:none}
+.ops-sort-source{opacity:.36}
+.ops-sort-before,.ops-sort-after{position:relative}
+.ops-sort-before::before,.ops-sort-after::after{
+  content:"";position:absolute;left:0;right:0;height:3px;border-radius:4px;
+  pointer-events:none;background:#6ce6be;box-shadow:0 0 5px #6ce6be88;z-index:2
+}
+.ops-sort-before::before{top:-4px}
+.ops-sort-after::after{bottom:-4px}
+.ops-sort-preview{
+  position:fixed;z-index:145;pointer-events:none;display:flex;align-items:center;gap:9px;
+  height:42px;padding:0 14px;background:#e4fff4;color:#105944;border:1px solid #78d6b9;
+  border-radius:11px;box-shadow:0 6px 16px #031a2d45;font-weight:700;opacity:.94
+}
+.ops-sort-preview::before{content:"↕";font-size:19px}
+
 /* Leave room for the last entry on smaller desktops, including when invoices are open. */
 @media screen and (min-width:781px) and (max-height:895px){
   .ops-nav>a,.ops-nav .ops-sales-row>a,.ops-nav .ops-nav-group-toggle{padding-block:6px}

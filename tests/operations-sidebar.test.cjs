@@ -40,3 +40,65 @@ for(const file of ['portal.html','operations-hub.html']){
   }finally{w.close();}
  });
 }
+
+function openMenu(t,file='portal.html',saved={},uid='manager'){
+ const {window:w}=new JSDOM(read(file),{url:'https://danny700808.github.io/play-card/'+file,runScripts:'outside-only',pretendToBeVisual:true});
+ const errors=[];
+ w.addEventListener('error',event=>errors.push(event.message));
+ t.after(()=>{w.close();assert.deepEqual(errors,[]);});
+ Object.assign(w.localStorage,saved);
+ const auth={currentUser:{uid},onAuthStateChanged(){}};
+ w.firebase={auth:()=>auth,app:()=>({functions:()=>({httpsCallable:()=>async()=>({data:{}})})})};
+ const $=s=>w.document.querySelector(s),nav=$('#opsNav'),rows=()=>Array.from(nav.children);
+ const rect=(top,height)=>({top,bottom:top+height,height,left:0,right:220,width:220});
+ $('#opsSidebar').getBoundingClientRect=nav.getBoundingClientRect=()=>rect(0,rows().length*48);
+ for(const el of rows())el.getBoundingClientRect=()=>rect(rows().indexOf(el)*48,48);
+ w.eval(read('operations-sidebar.js'));
+ w.YouziSidebar.start();
+ const pointer=(target,type,y,pointerType='mouse')=>{
+  const event=new w.MouseEvent(type,{bubbles:true,cancelable:true,button:0,buttons:type==='pointerup'?0:1,clientX:pointerType==='touch'?12:62,clientY:y});
+  Object.defineProperties(event,{pointerId:{value:1},pointerType:{value:pointerType},isPrimary:{value:true}});
+  target.dispatchEvent(event);
+ };
+ const key=(target,key,altKey=false)=>target.dispatchEvent(new w.KeyboardEvent('keydown',{bubbles:true,cancelable:true,key,altKey}));
+ return {$,pointer,key,labels:()=>rows().map(el=>el.querySelector('b').textContent),save:()=>({...w.localStorage})};
+}
+
+test('sidebar drag persists the last order across both entry points for only the signed-in account',t=>{
+ const {$,pointer,labels,save}=openMenu(t);
+ const original=labels(),order=$('#opsOrderMenuToggle');
+ pointer(order,'pointerdown',216);
+ pointer(order,'pointermove',6);
+ pointer(order,'pointerup',6);
+ assert.equal(labels()[0],'平台訂單');
+ assert.ok($('#opsNav > #opsOrderGroup:first-child #opsOrderSubmenu a[href="#shipping"]'));
+ const grip=$('#opsNav > a[href="#customers"] .ops-sort-grip');
+ pointer(grip,'pointerdown',120,'touch');
+ pointer(grip,'pointermove',6,'touch');
+ pointer(grip,'pointerup',6,'touch');
+ assert.deepEqual(labels().slice(0,3),['客戶管理','平台訂單','營運總覽']);
+ assert.deepEqual(openMenu(t,'portal.html',save()).labels(),labels());
+ const hub=openMenu(t,'operations-hub.html',save()).labels();
+ assert.ok(hub.includes('私人行事曆'));
+ assert.deepEqual(hub.filter(x=>x!=='私人行事曆'),labels());
+ assert.deepEqual(openMenu(t,'portal.html',save(),'another-manager').labels(),original);
+});
+
+test('sidebar clicks and cancelled drags keep the order and keyboard moves save it',t=>{
+ const {$,pointer,key,labels,save}=openMenu(t);
+ const original=labels(),saved=save(),customer=$('#opsNav > a[href="#customers"]');
+ for(const action of ['click','Escape','pointercancel']){
+  pointer(customer,'pointerdown',72);
+  pointer(customer,'pointermove',action==='click'?70:6);
+  if(action==='Escape')key(customer,'Escape');
+  pointer(customer,action==='pointercancel'?'pointercancel':'pointerup',action==='click'?70:6);
+  assert.deepEqual(labels(),original);
+  assert.deepEqual(save(),saved);
+ }
+ key(customer,'ArrowUp',true);
+ assert.equal(labels()[0],'客戶管理');
+ assert.deepEqual(openMenu(t,'portal.html',save()).labels(),labels());
+ key(customer,'ArrowDown',true);
+ assert.deepEqual(labels(),original);
+ assert.deepEqual(openMenu(t,'portal.html',save()).labels(),original);
+});
