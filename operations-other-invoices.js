@@ -56,11 +56,37 @@ function unpack(s){
     vat:inv.buyer,title:inv.buyerName,code:inv.carrier||inv.donation||'',time:s.createdAt?.toDate?.()||null,inv,
     items:s.items.map(i=>({...i,price:i.unitPrice})),credits:[]};
   if(total(d)!==s.total||d.items.some((r,i)=>r.lineId!==String(i+1)||!amount(r)||amount(r)!==r.lineTotal))throw Error('原單金額或明細有異動，請核對原始發票。');
-  for(const h of inv.history){
-    if(h.code!=='00000'||!h.receipt)throw Error('缺少成功回執，請交由管理者核對。');
-    if(h.action==='issue'&&!d.confirmed&&h.number===inv.number&&h.date===inv.date){d.confirmed=true;continue}
+  const history=inv.history,[first,cancel,replacement]=history;
+  if(history.some(h=>h?.code!=='00000'||!h.receipt||!h.number||!h.date))throw Error('缺少成功回執，請交由管理者核對。');
+  if(first&&first.action!=='issue')throw Error('找不到原開立回執。');
+  const current=h=>h&&h.number===inv.number&&h.date===inv.date;
+  if(cancel?.action==='cancel'){
+    const c=cancel.change;
+    if(cancel.number!==first.number||c?.kind!=='buyer'||c.number!==first.number||c.date!==first.date||
+       c.revision!==1||c.originalTotal!==s.total||c.sourceRef!==d.ref||d.method!==0||
+       !/^[0-9]{8}$/.test(c.newBuyer)||c.newBuyer==='00000000'||!validText(c.newBuyerName,60))
+      throw Error('作廢回執與原發票不符，請核對原單。');
+    d.cancelled=first.number;
+    if(replacement){
+      if(replacement.action!=='reissue'||replacement.number===first.number||!current(replacement)||
+         c.newBuyer!==inv.buyer||c.newBuyerName!==inv.buyerName)
+        throw Error('重開回執、統編或抬頭不符，請核對新發票。');
+      d.confirmed=true;
+    }else if(inv.action!=='reissue'||!current(first)||inv.state==='accepted'){
+      throw Error('原二聯已作廢，尚無可用的新發票。');
+    }
+  }else if(first){
+    if(!current(first))throw Error('原發票號碼或日期與開立回執不符。');
+    d.confirmed=true;
+  }
+  const offset=d.cancelled?3:1;
+  const refs=new Set();
+  for(let i=offset;i<history.length;i++){
+    const h=history[i];
     const c=h.change;
-    if(!d.confirmed||h.action!=='allowance'||!c||c.number!==inv.number||c.date!==inv.date||!Array.isArray(c.lines))throw Error('折讓與原單不符。');
+    if(!d.confirmed||h.action!=='allowance'||!current(c)||c.revision!==i||!Array.isArray(c.lines)||
+       !validText(c.ref,80)||refs.has(norm(c.ref)))throw Error('折讓與原單不符。');
+    refs.add(norm(c.ref));
     const inputs={};
     for(const l of c.lines)inputs[+l.lineId-1]=c.kind==='return'?l.qty:l.lineAmount;
     const expected=quote(d,c.kind,inputs);
@@ -69,7 +95,8 @@ function unpack(s){
     d.credits.push({...c,allowanceNumber:h.number});
   }
   d.pending=!!s.invoicePending||inv.state==='pending';
-  d.blocked=!d.pending&&(inv.state!=='accepted'||!d.confirmed||inv.revision!==inv.history.length);
+  d.blocked=!d.pending&&(inv.state!=='accepted'||!d.confirmed||inv.revision!==history.length||
+    inv.action!==history.at(-1)?.action||s.invoicePending!==false);
   return d;
 }
 function balance(d,i){
@@ -99,7 +126,7 @@ function makeCredit(s,form,operator){
   if(inv.number!==form.number||inv.revision!==form.revision||s.requestId!==form.requestId)throw Error('原單已異動，請重新選取退貨品項。');
   const q=quote(d,form.kind,form.inputs),ref=norm(form.ref);
   if(!q.refund)throw Error('請填寫要退的數量或金額。');
-  if(!validText(ref,80)||d.credits.some(c=>c.ref===ref))throw Error('退貨或退款單號未填寫或已辦理。');
+  if(!validText(ref,80)||d.credits.some(c=>norm(c.ref)===ref))throw Error('退貨或退款單號未填寫或已辦理。');
   if(!form.consent||!validText(form.reason,80)||!validText(form.evidence,80))throw Error('請填寫原因、合意佐證位置，並確認雙方同意。');
   const update=pos.allowance(s,q.lines,q.refund,ref);
   update.posInvoice.change={...q,number:inv.number,date:inv.date,ref,reason:trim(form.reason),evidence:trim(form.evidence),
@@ -140,7 +167,7 @@ async function submitCredit(ctx,d,form){
   });
 }
 
-const nameOf=d=>d.inv.number||d.ref||'待配號 · '+d.requestId.slice(0,8);
+const nameOf=d=>d.inv.number||d.ref||(d.invalid?'待核對':'待配號 · '+d.requestId.slice(0,8));
 const safeError=e=>e.code==='permission-denied'?'請以管理者身分登入後再試。':e.message||'請先重新整理開立紀錄。';
 class InvoiceDesk extends HTMLElement{
   connectedCallback(){this.start?.()}
@@ -320,11 +347,15 @@ function preview(){
 }
 
 function status(d){
+  if(d.cancelled&&!d.confirmed)return pill(d.pending?'已作廢，重開中':'已作廢，重開待核對','');
+  if(d.inv.action==='cancel')return pill(d.pending?'作廢待回執':'作廢待核對','');
+  if(d.inv.action==='reissue'&&!d.pending&&!d.blocked)return pill('已改開三聯');
   return d.pending?pill(d.inv.action==='issue'?'開立待回執':'折讓待回執',''):d.blocked?pill(d.inv.state==='failed'?'檢核失敗':'待人工核對',''):used(d)===total(d)?pill('全額折讓','faint'):used(d)?pill('部分折讓'):pill('平台已確認');
 }
 function historyList(){
-  const list=docs.filter(d=>[nameOf(d),d.ref,d.title,d.vat,...d.items.map(i=>i.name),...d.credits.map(c=>c.ref)].join(' ').toLowerCase().includes(query.toLowerCase().trim()));
-  $('history').innerHTML=list.map(d=>`<article class="rec"><div><b>${esc(nameOf(d))}</b><small>${d.time?.getFullYear()||''} ${stamp(d.time)}</small></div><div class="product">${d.items.map(r=>esc(r.name)+' × '+esc(r.qty)).join('、')}<small>${buyer(d)} ${esc(d.ref)}</small></div><div class="sum"><b>${money(total(d))}</b>${used(d)?'<small>已折讓 '+fmt(used(d))+'</small>':''}</div>
+  const list=docs.filter(d=>[nameOf(d),d.cancelled,d.ref,d.title,d.vat,...d.items.map(i=>i.name),...d.credits.map(c=>c.ref)].join(' ').toLowerCase().includes(query.toLowerCase().trim()));
+  $('history').innerHTML=list.map(d=>d.invalid?`<article class="rec"><b>${esc(nameOf(d))}</b><div class="product">${esc(d.ref)}<small>${esc(d.invalid)}</small></div>${pill('待人工核對','')}</article>`:
+    `<article class="rec"><div><b>${esc(nameOf(d))}</b><small>${d.time?.getFullYear()||''} ${stamp(d.time)}</small></div><div class="product">${d.items.map(r=>esc(r.name)+' × '+esc(r.qty)).join('、')}<small>${buyer(d)} ${esc(d.ref)}</small>${d.cancelled&&d.confirmed?'<small>原二聯 '+esc(d.cancelled)+' 已作廢</small>':''}</div><div class="sum"><b>${money(total(d))}</b>${used(d)?'<small>已折讓 '+fmt(used(d))+'</small>':''}</div>
   ${status(d)}${btn('detail',d.pending||d.blocked?'查看回執':used(d)===total(d)?'查看明細':'發票／退貨','','data-id="'+esc(d.id)+'"')}</article>`).join('')||'<div class="blank">目前沒有符合的開立紀錄。</div>';
   $('history').innerHTML+=`<div class="flex">${btn('history','更新紀錄','text')}${more?btn('more','載入更早的紀錄','text'):''}</div>`;
 }
@@ -338,7 +369,14 @@ async function loadHistory(append=false){
     const snap=await q.limit(51).get({source:'server'});
     if(token!==epoch||!host.isConnected)return;
     const batch=snap.docs.slice(0,50);
-    const rows=batch.map(s=>{const raw=s.data();if(raw.orderKey!==s.id)throw Error('原單識別不符');return unpack(raw)});
+    const rows=batch.map(s=>{
+      const raw=s.data();
+      try{if(raw.orderKey!==s.id)throw Error('原單識別不符');return unpack(raw)}
+      catch(e){
+        // Keep unrelated invoices usable when one receipt chain cannot be verified.
+        return {invalid:safeError(e),id:s.id,ref:raw.sourceRef,inv:{number:raw.posInvoice?.number},items:[],credits:[]};
+      }
+    });
     docs.push(...rows);more=snap.size>50;cursor=batch.at(-1);
     historyList();
   }catch(e){if(token===epoch)$('history').innerHTML=hint(esc(safeError(e)),true)+btn('history','重試')}
@@ -373,8 +411,12 @@ function detail(d){
   const intro=pending?hint('等候傳輸主機處理或平台回執。請稍後按「更新回執」，勿重複送出。',true):d.blocked?hint(esc(inv.error||'回執資料不足，請核對傳輸狀態。')+' 請交由管理者核對原單，勿重複開立。',true):hint('平台已確認。'+(used(d)?'折讓已記錄，仍需另外確認退款。':''));
   const log=d.credits.map((c,i)=>`<div class="log"><b>第 ${i+1} 次${c.kind==='return'?'退貨':'折價'}　− ${money(c.refund)}</b><small>${c.lines.map(l=>esc(l.name)+(l.returnedQty?' × '+esc(l.returnedQty):'')+'（'+fmt(l.lineAmount)+' 元）').join('、')}</small><small>折讓單 ${esc(c.allowanceNumber)} · ${esc(c.ref)} · ${esc(c.reason)}</small></div>`).join('');
   const proofs=!pending&&!d.blocked&&!d.method?(inv.printFormats||[]).filter(f=>['thermal','a4'].includes(f)).map(f=>btn('proof',f==='thermal'?'感熱證明聯':'A4 公司證明聯','',`data-format="${f}"`)).join(''):'';
-  const records=inv.history.map(h=>`<p>${esc(h.date)} · ${esc(h.number)} · ${esc(h.code)}<br>${esc(h.receipt)}</p>`).join('');
-  show('發票明細 · '+esc(nameOf(d)),intro+describe(d,true)+log+(inv.action==='allowance'&&(pending||d.blocked)?rowsum('尚未確認的折讓',money(inv.refund)):'')+
+  const steps={issue:'開立',cancel:'作廢',reissue:'重開',allowance:'折讓'};
+  const records=inv.history.map(h=>`<p>${steps[h.action]} · ${esc(h.date)} · ${esc(h.number)} · ${esc(h.code)}<br>${esc(h.receipt)}</p>`).join('');
+  const correction=d.cancelled?hint('原二聯 '+esc(d.cancelled)+' 已作廢。'+
+    (d.confirmed?'列印及退貨請使用新三聯 '+esc(inv.number)+'。':'尚未確認新三聯，請勿補印、退貨或重複開立。'),!d.confirmed):
+    inv.action==='cancel'?hint('尚未取得作廢成功回執，請先核對原單，勿另開三聯。',true):'';
+  show('發票明細 · '+esc(nameOf(d)),correction+intro+describe(d,true)+log+(inv.action==='allowance'&&(pending||d.blocked)?rowsum('尚未確認的折讓',money(inv.refund)):'')+
     (inv.printError?hint(esc(inv.printError),true):'')+(proofs?'<div class="flex">'+proofs+'</div><small>第一次開啟為正本，之後開啟會標為補印。</small>':'')+
     (records?'<details><summary>查看平台回執</summary>'+records+'</details>':'')+
     '<details><summary>發票資料開錯了？</summary><p>請交由管理者核對原單與申報狀態，依規定更正。請勿以退貨取代更正或直接再開一張。</p></details>',
@@ -494,7 +536,10 @@ root.addEventListener('click',async e=>{
       }
       case 'close':modal.close();break;
       case 'detail':await fresh(b.dataset.id);break;
-      case 'proof':await ctx.proof(reference(ctx.db).doc(focusDoc.id),b.dataset.format);break;
+      case 'proof':
+        if(!focusDoc?.confirmed||focusDoc.pending||focusDoc.blocked||focusDoc.method)throw Error('請先核對發票回執。');
+        await ctx.proof(reference(ctx.db).doc(focusDoc.id),b.dataset.format,
+          {number:focusDoc.inv.number,revision:focusDoc.inv.revision,requestId:focusDoc.requestId});break;
       case 'back':detail(focusDoc);break;
       case 'receipt':await fresh(focusDoc.id);break;
       case 'return':creditStart();break;

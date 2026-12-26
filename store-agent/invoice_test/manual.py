@@ -40,7 +40,7 @@ def _validate(doc_id, sale, anchor):
         expected = "manual-ref-" + quote(checked_text(ref, 48, "來源單號"), safe="~()*!.'-")
     if (doc_id != expected or sale["orderKey"] != expected or sale["source"] != "manual"
             or sale["invoicePending"] is not True or j["state"] != "pending"
-            or j["action"] not in ("issue", "allowance") or j["environment"] != "production"):
+            or j["action"] not in ("issue", "allowance", "cancel", "reissue") or j["environment"] != "production"):
         raise ValueError("其他發票來源或狀態不符")
     checked_text(sale["operator"], 180, "經辦人")
     buyer = buyer_id(j["buyer"])
@@ -69,12 +69,22 @@ def _validate(doc_id, sale, anchor):
         if anchor or h or any(k in j for k in ("number", "date", "change", "newBuyer", "items", "refund")):
             raise ValueError("此原單已開立或已有異動，請勿重複開票")
         return
-    if (not h or h[0]["action"] != "issue" or h[0]["number"] != j["number"] or h[0]["date"] != j["date"]
+    if j["action"] in ("cancel", "reissue"):
+        from shipping_correction import validate_history
+        validate_history(sale,j)
+        if (not anchor or anchor.get("shippingOrigin",sale.get("shippingOrigin")) != sale.get("shippingOrigin")
+                or (j["action"] == "cancel" and anchor.get("accepted") != seal(sale,j))
+                or (j["action"] == "reissue" and anchor.get("cancelled") != command(sale))):
+            raise ValueError("出貨原單或已確認作廢紀錄不符")
+        return
+    # A replacement has a distinct number. Its original issue and cancellation remain in history.
+    base = 2 if [r["action"] for r in h[:3]] == ["issue","cancel","reissue"] else 0
+    if (not h or h[0]["action"] != "issue" or h[base]["number"] != j["number"] or h[base]["date"] != j["date"]
             or any(x["code"] != "00000" or not x["receipt"] for x in h)
             or not anchor or anchor.get("accepted") != seal(sale, j)):
         raise ValueError("原發票或歷次折讓與傳輸主機的回執不符")
     seen = set()
-    for revision, entry in enumerate(h[1:] + [j], 1):
+    for revision, entry in enumerate(h[base+1:] + [j], base+1):
         c = entry["change"]
         ref = checked_text(c["ref"], 80, "退貨單號").upper()
         if (entry["action"] != "allowance" or c["kind"] not in ("return", "price") or ref in seen

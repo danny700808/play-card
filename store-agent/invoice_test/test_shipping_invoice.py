@@ -86,12 +86,13 @@ class Pairing(unittest.TestCase):
         w.station="simulated-host"
         w.status=w.db.collection("opsSettings").document("shippingTest")
         w.manual_enabled=True
+        w.buyer_corrections_enabled=False
         now=datetime.now(si.TZ)
         w.period=f"{now.year:04}{(now.month+1)//2:02}"
         w.first,w.last,w.prefix=101,199,"ZZ"
         w.ranges=(("ZZ",101,199),)
         w.sequence=w.db.collection("posInvoiceSequences").document("demo-shipping")
-        w.sql=sqlite3.connect(":memory:")
+        w.sql=sqlite3.connect(folder/"production-outbox.sqlite3")
         self.addCleanup(w.sql.close)
         w.sql.execute("CREATE TABLE outbox(id TEXT PRIMARY KEY,kind TEXT,number TEXT,date TEXT,payload BLOB,dispatched INTEGER DEFAULT 0)")
         w.assert_environment=lambda:self.assertEqual(w.root,folder)
@@ -128,17 +129,17 @@ class Pairing(unittest.TestCase):
             self.b.record_print_submission(key,"包貨窗口")
         return self.w.status.collection("manualInvoices").document(si.doc_id(row["orderNo"]))
 
-    def ack(self,token,code="00000"):
-        paths=list(self.src.glob("*.xml"))
+    def ack(self,token,code="00000",kind="F0401"):
+        paths=list((self.src.parent.parent/kind/"SRC").glob("*.xml"))
         self.assertEqual(1,len(paths))
-        name=f"{paths[0].name}_12345675_batch_v41-F0401-local_{token}_1"
+        name=f"{paths[0].name}_12345675_batch_v41-{kind}-local_{token}_1"
         for part in ["Pack","SendFile"]:
             target=self.w.root/part/"B2SSTORAGE/BAK"/name
             target.parent.mkdir(parents=True,exist_ok=True)
             target.write_bytes(paths[0].read_bytes())
         reply=self.w.root/"Unpack/BAK/ProcessResult"/(token+".ProcessResult")
         reply.parent.mkdir(parents=True,exist_ok=True)
-        reply.write_text(f"<R><Code>{code}</Code><MessageType>F0401</MessageType><Id>{token}</Id><Parameter0>1</Parameter0></R>")
+        reply.write_text(f"<R><Code>{code}</Code><MessageType>{kind}</MessageType><Id>{token}</Id><Parameter0>1</Parameter0></R>")
         paths[0].unlink()
         self.tick()
 
@@ -203,14 +204,34 @@ class Pairing(unittest.TestCase):
                 self.sent.append(data)
                 raise OSError()
             yield fail
+        good_printer=self.w.shipping_sync.printer
         self.w.shipping_sync.printer=failed
-        self.event(order(151))
+        raw=order(151)
+        doc=self.event(raw)
         self.tick()
         self.tick()
         self.ack("UNCERTAIN")
         self.tick()
         self.assertEqual(len(self.sent),1)
         self.assertEqual(self.w.sql.execute("SELECT count(*) FROM shipping_invoice WHERE state='review'").fetchone()[0],2)
+        from shipping_invoice_desk import InvoiceDesk
+        desk=InvoiceDesk(self.w)
+        row=core.normalize_es(raw)
+        b={k:row[k] for k in ("key","channel","orderNo")}
+        d=desk.handle("detail",b,"test")
+        self.assertIn("送印結果待確認",d["message"])
+        self.assertTrue(d["printed"])
+        self.w.shipping_sync.printer=good_printer
+        cmd=dict(b,number=d["number"],revision=d["revision"],confirm=True)
+        with self.assertRaises(si.Review):
+            desk.handle("reprint",cmd,"test")
+        log=doc.collection("invoiceProofs").document(d["number"]+"-opened")
+        self.assertEqual(log.get().get("delivery"),"uncertain")
+        log.update({"requestedAt":1})
+        desk.handle("reprint",cmd,"test")
+        self.assertEqual(len(self.sent),2)
+        self.assertNotEqual(self.sent[0],self.sent[1])
+        self.assertFalse(list(self.src.glob("*.xml")))
 
     def test_no_backfill_excluded_and_cancelled(self):
         with self.w.sql:
@@ -247,3 +268,74 @@ class Pairing(unittest.TestCase):
             self.tick()
             self.assertFalse(doc.get().exists)
         self.assertFalse(self.sent)
+
+    def test_manager_selection_and_history(self):
+        from shipping_invoice_desk import InvoiceDesk
+        import time,uuid
+        w=self.w
+        w.invoice_desk=desk=InvoiceDesk(w)
+        w.buyer_corrections_enabled=True
+        for kind in ("F0501","G0401"):
+            (w.root/"UpCast/B2SSTORAGE"/kind/"SRC").mkdir(parents=True)
+        for i,channel in enumerate(("sf","shopee")):
+            raw=order(190+i,channel)
+            row=core.normalize_es(raw)
+            target={k:row[k] for k in ("key","channel","orderNo")}
+            self.orders[row["key"]]=raw
+            if i:
+                raw["note"]="請開三聯發票 統編 12345675"
+                with self.assertRaises(ValueError):
+                    desk.handle("select",dict(target,kind="personal"),"test")
+                choice=dict(target,kind="company",buyer="12345675",title="示範公司")
+            else:
+                choice=dict(target,kind="personal")
+            now=int(time.time()*1000)
+            cmd=desk.queue.document(str(uuid.uuid4()))
+            cmd.create(dict(action="select",uid="demo",operator="test",status="pending",body=choice,
+                            requestId=cmd.id,createdAtMs=now,expiresAtMs=now+120000))
+            self.tick()
+            self.assertEqual(cmd.get().get("status"),"done",cmd.get().to_dict())
+            self.assertFalse(list(self.src.glob("*.xml")))
+            doc=self.event(raw)
+            self.tick()
+            self.tick()
+            self.ack("MANAGER"+str(i))
+            state=desk.handle("detail",target,"test")
+            self.assertTrue(state["printed"],state)
+            self.assertEqual(state["kind"],choice["kind"])
+            b=dict(target,revision=1,number=state["number"])
+            if i:
+                self.assertEqual(state["buyer"],"12345675")
+                self.assertEqual(state["title"],"示範公司")
+                continue
+            count=len(self.sent)
+            desk.handle("reprint",dict(b,confirm=True),"test")
+            self.assertEqual(len(self.sent),count+1)
+            self.assertNotEqual(self.sent[0],self.sent[1])
+            with self.assertRaises(si.Review):
+                desk.handle("reprint",dict(b,confirm=True),"test")
+            desk.handle("correct",dict(b,buyer="12345675",title="模擬買方",consent=True,
+                unreported=True,reason="統編更正",evidence="測試",paperRecovered=True,
+                neverDelivered=False,queueClear=False),"test")
+            self.tick()
+            self.ack("CHANGE",kind="F0501")
+            self.assertEqual(desk.handle("detail",target,"test")["state"],"pending")
+            self.tick()
+            self.ack("NEW")
+            new=desk.handle("detail",target,"test")
+            self.assertNotEqual(new["number"],b["number"])
+            self.assertFalse(new["printed"])
+            with self.assertRaises(si.Review):
+                desk.handle("reprint",dict(b,confirm=True),"test")
+            for q in (new["number"],b["number"],row["orderNo"]):
+                self.assertEqual(desk.handle("search",{"query":q},"test")["rows"][0]["invoiceNumber"],new["number"])
+            updated=dict(target,number=new["number"],revision=3)
+            # A missing cached PDF must not block re-rendering a verified original.
+            doc.update({"posInvoice.printFormats":[]})
+            desk.handle("retry",dict(updated,confirm=True),"test")
+            self.assertTrue(desk.handle("detail",target,"test")["printed"])
+            desk.handle("return",dict(updated,quantities=[1,0],refund=500,consent=True,
+                        reason="退貨",ref="TEST1",evidence="已確認"),"test")
+            self.tick()
+            self.ack("CREDIT",kind="G0401")
+            self.assertEqual(desk.handle("detail",target,"test")["items"][0]["qty"],1)

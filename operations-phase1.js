@@ -1885,7 +1885,7 @@ function queueInventorySyncInTransaction(tx,productId,sku,stock,reason){const re
         content.textContent=invoiceSandbox()?'其他發票不使用測試櫃台。':'發票功能尚未載入，請重新整理。';return;
       }
       global.YouziOtherInvoices.mount(content,{db:state.db,operator:userLabel(),stamp:serverTimestamp,
-        proof:(ref,format)=>openInvoiceProof(ref.id,format,ref)});
+        proof:(ref,format,expected)=>openInvoiceProof(ref.id,format,ref,expected)});
       return;
     }
     if(state.view==='course-announcements'&&global.YouziTeacherAnnouncements){global.YouziTeacherAnnouncements.mount(content);return;}
@@ -3648,7 +3648,7 @@ function posCustomerBarV5(){
     const correction=ok&&!sale.returnedAmount?'<details><summary>更正統編或抬頭並重開</summary><form id="invoiceCorrectionForm" data-id="'+attr(sale.id)+'" data-revision="'+Number(inv.revision)+'"><label>更正後買方統編（一般消費者留白）<input class="ops-input" name="buyer" pattern="[0-9]{8}" maxlength="8" value="'+attr(inv.buyer==='0000000000'?'':inv.buyer)+'"></label>'+(live?'<label>更正後買方名稱<input class="ops-input" name="buyerName" maxlength="60" value="'+attr(inv.buyer==='0000000000'?'':inv.buyerName)+'"></label>':'')+'<label>更正原因<input class="ops-input" name="reason" required maxlength="20"></label><button type="submit" class="ops-button">作廢並重開'+(live?'電子':'測試')+'發票</button></form></details>':'';
     openDrawer(live?'銷售單與電子發票':'銷售單與測試發票',sale.saleNo,'<p>銷售金額 '+money(sale.total)+' ・ 已退款 '+money(sale.returnedAmount||0)+'</p><p>'+escapeHtml(labels[inv.action]+' ・ '+message)+'</p><ol>'+history+'</ol>'+escapeHtml(inv.error||inv.printError||'')+proofButtons+printLink+correction+edit+buttons+'<button class="ops-button ghost" data-action="invoice-test-refresh" data-id="'+attr(sale.id)+'">更新回執</button>');
   }
-  async function openInvoiceProof(id,format,originalRef){
+  async function openInvoiceProof(id,format,originalRef,expected){
     const tab=global.open('about:blank','_blank');
     if(!tab)throw Error('請允許開啟列印視窗');
     tab.opener=null;
@@ -3656,6 +3656,9 @@ function posCustomerBarV5(){
       const saleRef=originalRef||state.db.collection(COLLECTIONS.sales).doc(id);
       const pdf=await state.db.runTransaction(async tx=>{
         const sale=(await tx.get(saleRef)).data(),invoice=sale?.posInvoice||sale?.testInvoice;
+        if(expected&&(invoice?.number!==expected.number||invoice?.revision!==expected.revision||
+            sale?.invoicePending!==false||sale.requestId!==expected.requestId))
+          throw Error('發票已異動，請更新回執並核對新發票後再列印。');
         if(!invoice||invoice.state!=='accepted'||invoice.carrier||invoice.donation||!invoice.printFormats?.includes(format))throw Error('這張發票目前無法列印');
         const folder=saleRef.collection('invoiceProofs'),ledger=folder.doc(invoice.number+'-opened');
         const history=await tx.get(ledger),copy=history.exists;

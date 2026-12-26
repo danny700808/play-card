@@ -1,0 +1,214 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const {JSDOM}=require('jsdom');
+const script=fs.readFileSync('store-agent/shipping-ui/invoice.js','utf8');
+const boundary=script.indexOf('// The preview generator');
+assert.ok(boundary>0,'Isolate UI tests from the Firebase bootstrap');
+const tick=()=>new Promise(resolve=>setImmediate(resolve));
+const shopee={key:'EasyStore:41',platform:'EasyStore',orderNo:'261200XY000041',channel:'蝦皮'};
+const web={key:'EasyStore:42',platform:'EasyStore',orderNo:'#1042',channel:'官網'};
+const company={buyer:'12345675',title:'測試樂器企業社'};
+const receipt={number:'ZZ00000008',revision:1,kind:'personal',state:'accepted',paper:true,
+  printed:true,canCorrect:true,canReturn:true,total:1050,items:[
+    {name:'試用琴弦',qty:3,value:1000},{name:'試用琴袋',qty:1,value:50}]};
+const identity=({key,orderNo,channel})=>({key,orderNo,channel});
+
+function fixture(t,options={}) {
+  const dom=new JSDOM('<nav id="workTabs"></nav><main id="detail"></main>',{
+    url:'https://test.invalid/shipping-desk.html?embedded=1',runScripts:'outside-only'
+  });
+  t.after(()=>dom.window.close());
+  const w=dom.window,doc=w.document,calls=[],lookups=[];
+  w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+  w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new w.Event('close'));};
+  w.eval(script.slice(0,boundary)+'\nW.install=install;\n})(window);');
+  const desk=w.install(async (action,body)=>{
+    // Cross the same JSON boundary as an HTTPS callable, without touching the network.
+    const data=JSON.parse(JSON.stringify(body));
+    calls.push({action,body:data});
+    if (options[action])return options[action](data);
+    if (action==='select')return {saved:true,version:'v1'};
+    if (action==='detail')return structuredClone(receipt);
+    if (action==='search')return {rows:[shopee,web]};
+    assert.ok(['correct','return','retry','reprint'].includes(action),'No shipping command from this dialog');
+    return {message:'模擬主機已確認'};
+  },async ban=>{
+    lookups.push(ban);
+    return options.lookup?options.lookup(ban):{ban,name:company.title};
+  });
+  const $=s=>doc.querySelector(s);
+  function mount(r,done=false,locked=false) {
+    $('#detail').innerHTML='<div class="actions"><button>列印貨運單</button></div>';
+    desk.mount(r,done,locked);
+  }
+  function input(k,v,root='') {
+    const el=$(root+' [name="'+k+'"]');
+    assert.ok(el,k);
+    if (el.type==='checkbox')el.checked=v;
+    else el.value=String(v);
+    el.dispatchEvent(new w.Event('input',{bubbles:true}));
+  }
+  async function click(act,root='#detail') {
+    const b=$(root+' [data-si="'+act+'"]');
+    assert.ok(b,act);b.click();await tick();
+  }
+  function submit(){
+    $('dialog form').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
+    return tick();
+  }
+  const sent=action=>calls.filter(x=>x.action===action).map(x=>x.body);
+  return {$,desk,calls,lookups,mount,input,click,submit,sent};
+}
+
+test('default two-part selection sits before the label and never applies to momo, Coupang or LINE',async t=>{
+  const {$,desk,mount,sent}=fixture(t);
+  for(const row of [shopee,web]){
+    mount(row);
+    assert.ok($('.si-panel + .actions'));
+    assert.equal($('[data-si=personal]').getAttribute('aria-pressed'),'true');
+    assert.equal($('[name=buyer]'),null);
+    await desk.prepare(row);
+  }
+  for(const row of [{...shopee,channel:'MOMO'},{...web,channel:'酷澎'},{...web,channel:'LINE'},
+                    {...shopee,platform:'Coupang'},{...web,key:'MOMO:1:1'}]){
+    mount(row);
+    assert.equal($('.si-panel'),null);
+    assert.ok(!desk.eligible(row));
+    await desk.prepare(row);
+  }
+  assert.deepEqual(sent('select'),[shopee,web].map(r=>({...identity(r),kind:'personal',buyer:'',title:''})));
+});
+
+test('company lookup and manual title survive rerender, remain order-scoped and clear on successful submission',async t=>{
+  const {$,desk,mount,input,click,sent,lookups}=fixture(t);
+  mount(shopee);
+  await click('company');
+  input('buyer','123');
+  await click('lookup');assert.deepEqual(lookups,[]);
+  await assert.rejects(desk.prepare(shopee),/統編/);
+  input('buyer',company.buyer);
+  await assert.rejects(desk.prepare(shopee),/抬頭/);
+  assert.deepEqual(sent('select'),[]);
+  await click('lookup');
+  assert.equal($('[name=title]').value,company.title);
+  mount(web);
+  assert.equal($('[name=title]'),null);
+  await click('company');
+  input('buyer','01234567');input('title','另一家測試公司');
+  await desk.prepare(web);
+  mount(shopee,false,true);
+  assert.ok($('fieldset').disabled);
+  assert.equal($('[name=buyer]').value,company.buyer);
+  assert.equal($('[name=title]').value,company.title);
+  await desk.prepare(shopee);
+  mount(shopee);await click('personal');
+  await desk.prepare(shopee);
+  assert.deepEqual(sent('select'),[
+    {...identity(web),kind:'company',buyer:'01234567',title:'另一家測試公司'},
+    {...identity(shopee),kind:'company',...company},
+    {...identity(shopee),kind:'personal',buyer:'',title:'',version:'v1'}
+  ]);
+  desk.submitted(web);
+  mount(web);await desk.prepare(web);
+  assert.deepEqual(sent('select').at(-1),{...identity(web),kind:'personal',buyer:'',title:''});
+});
+
+test('late registry responses cannot overwrite a new buyer or manual edit; unsaved choice blocks printing',async t=>{
+  let finish;
+  const {$,desk,mount,input,click}=fixture(t,{
+    lookup:()=>new Promise(r=>finish=r),select:()=>({saved:false})
+  });
+  mount(web);await click('company');
+  input('buyer',company.buyer);await click('lookup');
+  input('buyer','01234567');input('title','手動確認的抬頭');
+  finish({ban:company.buyer,name:company.title});await tick();
+  assert.equal($('[name=title]').value,'手動確認的抬頭');
+  input('buyer','01111111');assert.equal($('[name=title]').value,'');
+  input('title','新抬頭');
+  await assert.rejects(desk.prepare(web),/尚未確認/);
+});
+
+test('handled search works without the active queue, filters irrelevant channels and opens a historical invoice',async t=>{
+  const {$,desk,submit,input,sent,click}=fixture(t,{search:()=>({rows:[
+    {...web,invoiceNumber:receipt.number,handledAt:'2025-04-01T00:00:00+08:00'},
+    {...web,channel:'MOMO'},{...shopee,platform:'Coupang'}
+  ]})});
+  for(const state of [['pending','蝦皮'],['done','MOMO'],['done','酷澎']]){
+    desk.historyButton(...state);assert.equal($('#si-history'),null);
+  }
+  desk.historyButton('done','全部');
+  $('#si-history').click();
+  input('q','ZZ');await submit();assert.deepEqual(sent('search'),[]);
+  input('q','ZZ-00000008');await submit();
+  assert.deepEqual(sent('search'),[{query:'ZZ-00000008'}]);
+  assert.equal($('.si-results').children.length,1);
+  assert.match($('.si-results').textContent,/2025-04-01/);
+  $('.si-results button').click();await tick();
+  assert.deepEqual(sent('detail'),[identity(web)]);
+  assert.match($('dialog').textContent,/ZZ00000008/);
+  assert.ok($('dialog [data-si=reprint]'));
+  await click('back','dialog');
+  assert.equal($('dialog [name=q]').value,'ZZ-00000008');
+  desk.reset();assert.equal($('#si-history'),null);assert.equal($('dialog').open,false);
+});
+
+for(const [action,printed] of [['reprint',true],['retry',false]]){
+  test('handled '+action+' requires confirmation, sends the original number once and makes no label request',async t=>{
+    let finish;
+    const {$,mount,click,input,submit,calls,sent}=fixture(t,{
+      detail:()=>({...receipt,printed}),[action]:()=>new Promise(r=>finish=r)
+    });
+    mount(shopee,true);await tick();await click(action);
+    assert.match($('dialog').textContent,/Q90EC/);
+    await submit();
+    assert.deepEqual(sent(action),[]);
+    input('confirm',true);
+    await Promise.all([submit(),submit()]);
+    assert.deepEqual(sent(action),[{...identity(shopee),number:receipt.number,revision:1,confirm:true}]);
+    finish({message:'送印完成'});await tick();
+    assert.match($('dialog').textContent,/送印完成/);
+    assert.ok(calls.every(c=>['detail',action].includes(c.action)));
+  });
+}
+
+test('a changed, electronic or unaccepted invoice never silently prints',async t=>{
+  let status=receipt;
+  const {$,mount,click,calls}=fixture(t,{detail:()=>status});
+  mount(web,true);await tick();
+  status={...receipt,paper:false,canCorrect:false};
+  await click('reprint');
+  assert.equal($('dialog form'),null);
+  assert.equal($('#detail [data-si=reprint]'),null);
+  status={state:'pending',message:'等待回執'};
+  await click('detail');
+  assert.match($('dialog').textContent,/等待回執/);
+  assert.equal($('#detail [data-si=retry]'),null);
+  assert.ok(calls.every(c=>c.action==='detail'));
+});
+
+test('correction requires new business information, original disposition, evidence, consent and filing check',async t=>{
+  const {mount,click,input,submit,sent}=fixture(t);
+  mount(shopee,true);await tick();await click('correct');await submit();
+  input('buyer',company.buyer);await click('lookup','dialog');
+  input('paper','none');input('evidence','書面確認 001');
+  input('consent',true);await submit();assert.deepEqual(sent('correct'),[]);
+  input('unreported',true);await submit();
+  assert.deepEqual(sent('correct'),[{...identity(shopee),...company,number:receipt.number,revision:1,
+    reason:'買方需改開統編發票',evidence:'書面確認 001',unreported:true,consent:true,
+    paperRecovered:false,neverDelivered:true,queueClear:true}]);
+});
+
+test('return shows the prorated amount and disallows excessive quantity or missing evidence',async t=>{
+  const {$,mount,input,submit,sent,click}=fixture(t);
+  mount(web,true);await tick();await click('return');
+  input('qty0','4');input('ref','R-001');input('consent',true);await submit();
+  assert.deepEqual(sent('return'),[]);assert.equal($('#si-refund').textContent,'—');
+  input('qty0','2');input('qty1','1');
+  assert.equal($('#si-refund').textContent,'NT$717');
+  await submit();assert.deepEqual(sent('return'),[]);
+  input('evidence','退回物品已點收');await submit();
+  assert.deepEqual(sent('return'),[{...identity(web),number:receipt.number,revision:1,quantities:[2,1],
+    refund:717,reason:'商品退貨',ref:'R-001',consent:true,evidence:'退回物品已點收'}]);
+});

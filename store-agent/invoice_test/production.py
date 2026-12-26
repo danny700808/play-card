@@ -61,6 +61,12 @@ class ProductionWorker(Worker):
         if config.get("shippingInvoiceSync", {}).get("enabled") is True:
             from shipping_invoice import configured
             self.shipping_sync = configured(self,config)
+        self.buyer_corrections_enabled = (self.shipping_sync is not None and
+            config["shippingInvoiceSync"].get("buyerCorrectionsEnabled") is True)
+        self.invoice_desk = None
+        if self.shipping_sync and config["shippingInvoiceSync"].get("deskEnabled") is True:
+            from shipping_invoice_desk import InvoiceDesk
+            self.invoice_desk = InvoiceDesk(self)
 
     def assert_environment(self):
         if os.environ.get("FIRESTORE_EMULATOR_HOST"):
@@ -82,6 +88,13 @@ class ProductionWorker(Worker):
             manual.validate(snap.id, sale, self.anchor(snap).get().to_dict())
             job = sale["posInvoice"]
             key = f"{snap.id}-{job['revision']}-{job['action']}"
+            if job["action"] in ("cancel","reissue"):
+                if not getattr(self,"buyer_corrections_enabled",False):
+                    raise ValueError("出貨發票更正尚未啟用")
+                # Pending acknowledgements must still be read after a period boundary.
+                if not self.sql.execute("SELECT 1 FROM outbox WHERE id=? AND dispatched=1",(key,)).fetchone():
+                    from shipping_correction import check_period, TZ
+                    check_period(job["date"],datetime.now(TZ))
             if (job["action"] == "issue" and "shippingOrigin" in sale
                     and not self.sql.execute("SELECT 1 FROM outbox WHERE id=?", (key,)).fetchone()):
                 if not getattr(self,"shipping_sync",None):
@@ -95,11 +108,29 @@ class ProductionWorker(Worker):
         super().process(snap)
 
     def save(self, snap, new, pending):
-        if snap.reference.parent.id != "manualInvoices" or new.get("state") != "accepted":
+        if snap.reference.parent.id != "manualInvoices":
+            return super().save(snap, new, pending)
+        sale = snap.to_dict()
+        if pending and new.get("action") == "reissue" and sale[self.invoice_field]["action"] == "cancel":
+            # Worker.process reaches this transition only after the matching F0501 success.
+            # Replace the accepted seal: an old snapshot cannot cancel or refund the same invoice.
+            new = dict(new,revision=len(new["history"])+1)
+            new.pop("printFormats",None)
+            new.pop("printError",None)
+            from shipping_correction import validate_history
+            validate_history(sale,new)
+            guard = {"cancelled":manual.command(dict(sale,posInvoice=new))}
+        elif new.get("state") == "accepted":
+            if new["action"] == "reissue":
+                new.pop("change",None)
+                new.pop("reason",None)
+            guard = {"accepted":manual.seal(sale,new)}
+        else:
             return super().save(snap, new, pending)
         # Publish a success only if the trusted snapshot and visible receipt commit together.
+        guard["shippingOrigin"] = sale.get("shippingOrigin")
         batch = self.db.batch()
-        batch.set(self.anchor(snap), {"accepted": manual.seal(snap.to_dict(), new)})
+        batch.set(self.anchor(snap), guard)
         batch.update(snap.reference, {self.invoice_field: new, self.pending_field: pending},
                      option=self.db.write_option(last_update_time=snap.update_time))
         batch.commit()
@@ -108,6 +139,13 @@ class ProductionWorker(Worker):
         other = snap.reference.parent.id == "manualInvoices"
         if other and not self.manual_enabled:
             raise ValueError("其他發票尚未啟用")
+        correction = other and job["action"] in ("cancel","reissue")
+        if correction:
+            if not getattr(self,"buyer_corrections_enabled",False):
+                raise ValueError("出貨發票更正尚未啟用")
+            from shipping_correction import check_period
+            check_period(job["date"],now)
+            check_range(self,now)
         source = self.db.collection("posInvoiceReservations").document(ident)
         kind = TYPES[job["action"]]
         if job.get("environment") != "production":
@@ -133,7 +171,7 @@ class ProductionWorker(Worker):
                     raise RuntimeError("待原傳輸主機確認回執")
                 return saved["number"], saved["date"], saved["payload"]
             allowance_name = None
-            if kind == "G0401":
+            if kind == "G0401" or correction:
                 # The original reservation is shared across counters. Never mint a new
                 # consumer code for an allowance or take it from an editable sale field.
                 date = datetime.strptime(job["date"], "%Y%m%d")
@@ -141,21 +179,29 @@ class ProductionWorker(Worker):
                 index = self.seller["Identifier"] + period + job["number"]
                 used = self.db.collection("posInvoiceNumbers").document(index).get(transaction=tx).to_dict() or {}
                 if used.get("saleId") != snap.id or not used.get("reservation"):
-                    raise ValueError("折讓找不到原單配號，請核對原發票")
+                    raise ValueError("找不到原單配號，請核對原發票")
                 saved = self.db.collection("posInvoiceReservations").document(used["reservation"]).get(transaction=tx).to_dict() or {}
                 if not saved.get("payload"):
-                    raise ValueError("無原發票可供折讓核對")
+                    raise ValueError("無原發票可供核對")
                 allowance_name = original_buyer(saved["payload"], job, self.seller["Identifier"])
-            if kind == "F0401":
+                if correction:
+                    root = ET.fromstring(saved["payload"])
+                    if (root.findtext("./{*}Main/{*}PrintMark") != "Y" or
+                            root.findtext("./{*}Amount/{*}TotalAmount") != str(current["total"])):
+                        raise ValueError("原始開票檔與紙本或總計不符")
+            if kind == "F0401" or correction:
+                # Check that a replacement could be issued before voiding the old one.
+                # Only the actual F0401 reserves a number, after F0501 was accepted.
                 cursor = self.sequence.get(transaction=tx).to_dict() or {}
                 n = max(self.first,cursor.get("next",self.first))
                 if n > self.last: raise TrackError("exhausted","正式字軌已用完")
                 number = f"{self.prefix}{n:08}"
                 used = self.db.collection("posInvoiceNumbers").document(self.seller["Identifier"] + self.period + number)
                 ensure_unused(used.get(transaction=tx).exists)
-                tx.create(used, {"saleId":snap.id,"reservation":ident})
-                tx.set(self.sequence, {"next":n+1})
-            else:
+                if kind == "F0401":
+                    tx.create(used, {"saleId":snap.id,"reservation":ident})
+                    tx.set(self.sequence, {"next":n+1})
+            if kind != "F0401":
                 number = "A" + ident[:15].upper() if kind == "G0401" else job["number"]
             date = now.strftime("%Y%m%d")
             payload = xml_for(current, job, number, now, self.seller, allowance_buyer=allowance_name)
@@ -172,6 +218,8 @@ class ProductionWorker(Worker):
             self.process_queue(self.status.collection("manualInvoices"))
         if getattr(self,"shipping_sync",None):
             self.shipping_sync.tick()
+        if getattr(self,"invoice_desk",None):
+            self.invoice_desk.poll()
 
     def heartbeat(self):
         today = datetime.now(timezone(timedelta(hours=8)))
@@ -195,6 +243,8 @@ class ProductionWorker(Worker):
                          "manualAvailableUntil":int((time.time()+120)*1000),
                          "manualProtocol": 1, "manualInvoicesEnabled": getattr(self, "manual_enabled", False) and enabled,
                          "availableUntil":int((time.time()+120)*1000)}
+        if getattr(self,"invoice_desk",None):
+            public_status.update(shippingDeskEnabled=enabled,shippingDeskAvailableUntil=int((time.time()+120)*1000))
         if not enabled:
             # Publish the block even when the independent audit cannot be read.
             self.status.set(public_status, merge=True)

@@ -354,6 +354,7 @@ function render() {
       return `<div class="order-select-row"><label class="order-check"><input type="checkbox" data-check="${escapeHtml(r.key)}" aria-label="選取訂單 ${escapeHtml(r.orderNo)}" ${checkedOrders.has(r.key)?'checked':''} ${busy||batchRun||!batchEligible(r)?'disabled':''}></label><button class="order-card ${r.key===selected?'selected':''}" data-key="${escapeHtml(r.key)}" aria-pressed="${r.key===selected}"><div class="line"><span class="order-identity">${badge(r)}<span class="order-no">${escapeHtml(r.orderNo)}</span>${paidAmountHtml(r)}</span><span class="order-states"><span class="status ${ShippingModel.isHandled(r)?'done':'pending'}">${escapeHtml(ShippingModel.status(r))}</span>${websiteStatusHtml(r)}</span></div>${deadlineHtml(r)}<div class="order-name">${escapeHtml(items[0]?.name || r.items[0]?.name || '未取得商品明細')}${items.length>1?` 等 ${items.length} 項`:''}</div><div class="line order-meta"><strong>${quantity} 件</strong><span>${escapeHtml(localDay(r.date))}</span></div></button></div>`;
     }).join('')}</section>`;
   }).join(''):'<div class="empty">沒有符合條件的訂單</div>');
+  window.YouziShippingInvoice?.historyButton(activeWork,activeChannel);
   renderBatch();renderDetail();
 }
 function renderDetail() {
@@ -403,6 +404,7 @@ function renderDetail() {
     ${expired?'<p class="block-note">已超過平台出貨期限，仍可嘗試取得及列印貨運單；不需繼續追蹤時，可標記管理人已處理。</p>':''}
     ${row.momoTwoBoxes?'<div class="block-note"><strong>這筆訂單保留了先前的兩箱設定。</strong> 請按「恢復逐單列印」後勾選要印的訂單。</div>':''}
     <div class="actions">${row.momoTwoBoxes&&row.canSelectMomoBoxes?`<button id="momoBoxes" class="quiet" ${busy||batchRun?'disabled':''}>恢復逐單列印</button>`:''}${row.momoTwoBoxes?'':shippingAction}${shopeeViaEasyStore&&row.handled&&shopeePrintUrl?`<a class="action-link" target="_blank" rel="noopener noreferrer" href="${escapeHtml(shopeePrintUrl)}">查看平台原單</a>`:''}<button id="packing" ${row.momoTwoBoxes?'hidden disabled':''} title="先印包貨明細，最後接著印同筆訂單的貨運單" ${busy||originalOnly&&!savedDocument||['cancelled','review'].includes(row.stage)?'disabled':''}>列印包貨明細</button>${savedDocument?'<button id="showDocument" '+(busy?'disabled':'')+'>預覽正式貨運單</button>':''}${!remote&&row.platform==='EasyStore'&&!ShippingModel.websiteOriginal(row)?'<button id="provideDocument">提供貨運單給副機</button>':''}${expired?`<button id="resolveExpired" ${busy?'disabled':''}>管理人已處理</button>`:''}</div><p id="printActionHint" class="print-action-hint" role="alert" hidden></p><div id="directShipmentOptions"></div>`;
+  window.YouziShippingInvoice?.mount(row,ShippingModel.isHandled(row),!!(busy||batchRun));
   renderPrintProgress();
   $('momoBoxes')?.addEventListener('click',async()=>{
     if(busy||batchRun)return;
@@ -648,6 +650,11 @@ async function printOrder(original,shipmentOptions={},printOptions={},batchOwner
     ShippingModel.packingLabel(row);
     let manifest=null,printRow=row;
     const reprinting=ShippingModel.wasPrinted(row)||(row.channel==='蝦皮'&&row.handled);
+    if(!reprinting && window.YouziShippingInvoice?.eligible(row)){
+      directProgress('正在核對這筆訂單的發票選擇…',1);
+      await window.YouziShippingInvoice.prepare(row);
+      if(!active())return;
+    }
     if(reprinting && webShipment(row)){
       if(!ShippingModel.savedDocumentAvailable(row))throw Error('原貨運單尚未通過核對，已停止補印。請重新讀取訂單。');
       directProgress('正在核對並取回原貨運單…',2);
@@ -708,6 +715,7 @@ async function printOrder(original,shipmentOptions={},printOptions={},batchOwner
       }else{
         directProgress(manifest?'已送印，正在更新並核對官網出貨狀態…':'已送交印表機，正在保存處理紀錄，請勿重複列印…',6);
         outcome.recorded=await recordLocalSubmission(row,manifest);
+        if(outcome.recorded)window.YouziShippingInvoice?.submitted(row);
       }
       if(!outcome.recorded)outcome.error='貨運單已送印，但處理紀錄未保存；請先核對，勿重複列印。';
     },{...printOptions,isActive:active,onStatus:directProgress});

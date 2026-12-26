@@ -80,7 +80,7 @@ def reconcile(raw, row):
     return ref, gross, items
 
 
-def new_request(raw, row, amounts, cod_channels):
+def new_request(raw, row, amounts, cod_channels, choice=None):
     """Only allow simple full COD when merchant verified this source has no other issuer."""
     ref, gross, items = amounts
     if row["paidAmountStatus"] != "pending_collection" or raw.get("cod_type") != 1:
@@ -92,16 +92,24 @@ def new_request(raw, row, amounts, cod_channels):
             or raw.get("discount_codes") or raw.get("discount_applications")
             or sum(i["lineTotal"] for i in items) != gross):
         raise Review("折扣、補貼或其他調整需確認開票金額")
+    company = choice and choice["kind"] == "company"
+    notes = str(raw.get("note") or "")+" "+str(raw.get("remark") or "")
     if (any(raw.get(k) for k in ("invoice","invoices","tax_filing","invoice_number","note_attributes",
-                                  "remark","carrier_id","donation_code","tax_id","buyer_id","invoice_info"))
+                                  "carrier_id","donation_code","tax_id","buyer_id","invoice_info"))
             or (raw.get("billing_address") or {}).get("company")
-            or re.search(r"發票|統編|抬頭|統一編號|載具|捐贈|愛心碼|公司|三聯|[0-9]{8}|/[A-Z0-9.+-]{7}|invoice|VAT",
-                         str(raw.get("note") or ""),re.I)):
+            or re.search(r"載具|捐贈|愛心碼|代開|已開|/[A-Z0-9.+-]{7}",notes,re.I)
+            or (not company and (raw.get("remark") or re.search(r"發票|統編|抬頭|統一編號|公司|三聯|[0-9]{8}|invoice|VAT",notes,re.I)))):
         raise Review("請核對代開紀錄、統編、載具、捐贈或備註")
-    if row["channel"] == "官網" and raw.get("note"):
+    if row["channel"] == "官網" and raw.get("note") and not company:
         raise Review("官網留言需確認發票需求")
     job = dict(buyer=CONSUMER,buyerName="消費者",carrier="",donation="",environment="production",
                action="issue",state="pending",revision=1,history=[])
+    if company:
+        from worker import business_name, buyer_id
+        buyer = buyer_id(choice["buyer"])
+        if (buyer == CONSUMER or any(ban != buyer for ban in re.findall(r"(?<![0-9])[0-9]{8}(?![0-9])",notes))):
+            raise Review("買方備註與所選統編不符")
+        job.update(buyer=buyer,buyerName=business_name(buyer,choice["title"],""))
     doc = dict(source="manual",sourceRef=ref,requestId=str(uuid.uuid4()),orderKey=doc_id(ref),
                shippingOrigin=row["key"],
                operator="出貨工作台／"+row["channel"],items=items,total=gross,method=0,
@@ -117,6 +125,7 @@ def doc_id(ref):
 class Events:
     """Watch the existing durable acknowledgement log read-only, never a button click."""
     def __init__(self, path):
+        self.path = Path(path).resolve()
         self.uri = Path(path).resolve().as_uri()+"?mode=ro"
 
     def next(self, sql):
@@ -198,19 +207,28 @@ def accepted_job(worker, snap, gross, ref):
     return job
 
 
-def original_bytes(worker, snap, job, gross):
+def original_bytes(worker, snap, job, gross, *, copy=False):
     from xml.etree import ElementTree as ET
     from proof import render
     from worker import original_buyer
+    issuance = next((f"{index}-{entry['action']}" for index,entry in enumerate(job["history"],1)
+                    if entry["action"] in ("issue","reissue") and entry["number"]==job["number"]
+                    and entry["date"]==job["date"] and entry["code"]=="00000" and entry.get("receipt")),None)
+    if not issuance:
+        raise Review("缺少當前發票的開立回執")
     record = worker.sql.execute("SELECT number,date,payload FROM outbox WHERE id=? AND kind='F0401' AND dispatched=1",
-                                (snap.id+"-1-issue",)).fetchone()
-    if not record or tuple(record[:2]) != (job["number"],job["date"]) or "thermal" not in job.get("printFormats",[]):
-        raise Review("主機沒有相符原始開票檔或感熱版面")
+                                (snap.id+"-"+issuance,)).fetchone()
+    # A missing proof export after issue must not prevent regeneration from
+    # the authenticated, accepted F0401. Never substitute a different layout.
+    if not record or tuple(record[:2]) != (job["number"],job["date"]):
+        raise Review("主機沒有相符原始開票檔")
+    if worker.proof_config.get("thermalProfile") != "Q90EC" or job.get("carrier") or job.get("donation"):
+        raise Review("此發票不可使用目前的紙本列印設定")
     payload = record[2]
     original_buyer(payload, job, worker.seller["Identifier"])
     if ET.fromstring(payload).findtext("./{*}Amount/{*}TotalAmount") != str(gross):
         raise Review("原始開票檔總金額不符")
-    pdf = render(payload,"thermal",worker.proof_config)
+    pdf = render(payload,"thermal",worker.proof_config,copy=copy)
     return invoice_printer.native_job(invoice_printer.raster_pages(pdf,job["number"],gross,job["buyer"]))
 
 
@@ -226,7 +244,7 @@ def claim(worker,snap,job):
         if ledger.get(transaction=tx).exists:
             return False
         tx.create(ledger,dict(count=1,format="thermal",openedAt=firestore.SERVER_TIMESTAMP,
-                              openedBy="出貨工作台",delivery="reserved"))
+                              openedBy="出貨工作台",delivery="reserved",reservedAt=time.time()))
         return True
     return ledger if reserve(worker.db.transaction()) else None
 
@@ -239,6 +257,10 @@ class ShippingSync:
         if (self.cod_channels - CHANNELS or not worker.manual_enabled or
                 worker.proof_config.get("thermalProfile") != "Q90EC"):
             raise Review("請核對其他發票、通路及副機 Q90EC 設定")
+
+    def choice(self, row):
+        desk = getattr(self.worker,"invoice_desk",None)
+        return desk.choice(row) if desk else None
 
     def before_issue(self, sale):
         # A posted request can wait during a restart. Check it again before allocating a number.
@@ -256,7 +278,7 @@ class ShippingSync:
             check_binding(self.core,row,stored[1])
             if (row["channel"],row["stage"]) not in {("官網","shipped"),("蝦皮","pending")}:
                 raise Review("出貨狀態已改變")
-            expected = new_request(raw,row,reconcile(raw,row),self.cod_channels)
+            expected = new_request(raw,row,reconcile(raw,row),self.cod_channels,self.choice(row))
             expected["requestId"] = sale["requestId"]
             if manual.command(sale) != manual.command(expected):
                 raise Review("出貨金額、商品或發票需求已變更")
@@ -305,7 +327,7 @@ class ShippingSync:
                 if age > 300 or row["stage"] == "shipped" and row["channel"] == "蝦皮":
                     raise Review("送印過久或蝦皮已出貨，請先核對原發票")
                 # Atomic create only. A request that raced another desk is read back, never overwritten.
-                doc.create(new_request(raw,row,amounts,self.cod_channels))
+                doc.create(new_request(raw,row,amounts,self.cod_channels,self.choice(row)))
                 return finish("waiting","等待原始回執")
             if snap.to_dict().get("shippingOrigin",key) != key:
                 raise Review("同一來源單號已有其他訂單使用")
@@ -325,6 +347,12 @@ class ShippingSync:
                     result = submit(data)
                     ledger.update({"delivery":"submitted","spoolId":result})
                 except Exception:
+                    # No automated retry once the driver may have accepted bytes.
+                    # Keep the ledger even if updating it fails during a network outage.
+                    try:
+                        ledger.update({"delivery":"uncertain","requestedAt":time.time()})
+                    except Exception:
+                        pass
                     return finish("review","送印結果不確定，請核對副機，不自動重印")
             return finish("submitted")
         except Review as e:
