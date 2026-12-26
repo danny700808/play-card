@@ -6,6 +6,8 @@ history and label intact. Only the exact receipt is retired, never a SKU.
 import json
 import time
 
+import requests
+
 
 def ensure_archive(db):
     db.execute("""CREATE TABLE IF NOT EXISTS es_receipt_archive (
@@ -67,13 +69,17 @@ def reconcile_receipts(w, fresh_rows):
     missing = sorted({p["key"] for p in outstanding} - observed.keys())
     if missing:
         start = getattr(w, "_receipt_cursor", 0) % len(missing)
-        for key in (missing[start:] + missing[:start])[:3]:
+        for offset, key in enumerate((missing[start:] + missing[:start])[:3], 1):
+            w._receipt_cursor = start + offset
             try:
                 observed[key] = w.fresh_es(key)
+            except (requests.RequestException, TimeoutError):
+                # One unavailable store must not stall all channels for three
+                # consecutive timeouts. The next refresh resumes at the next key.
+                break
             except Exception:
                 # Retain the retry. Never log raw platform errors or customer data.
                 continue
-        w._receipt_cursor = start + min(3, len(missing))
     terminal = set()
     with w.lock, w.connect() as db:
         for p in outstanding:

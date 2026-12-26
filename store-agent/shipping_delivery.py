@@ -118,6 +118,8 @@ class DeliveryBridge:
             return {'ok': True}
 
     def read(self, orders, timeout=55, kind='shopee'):
+        if not orders:
+            return {}, 'not-configured'
         # The platform refreshes run in parallel but the paired browser owns one
         # short-lived job at a time. Never overwrite a lookup awaiting its reply.
         if not self.read_lock.acquire(timeout=timeout):

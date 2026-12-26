@@ -4,17 +4,19 @@ import json
 
 def selected_delivery(order):
     pickup = order.get('pickup_address') or {}
-    fees = [f for f in order.get('shipping_fees', []) if not f.get('is_deleted')]
+    fees = [f for f in order.get('shipping_fees') or [] if not f.get('is_deleted')]
     provider = pickup.get('service_provider') or ''
     try:
-        details = json.loads(pickup.get('json') or '{}')
+        raw = pickup.get('json')
+        details = raw if isinstance(raw, dict) else json.loads(raw or '{}')
     except (ValueError, TypeError):
         details = {}
     subtype = details.get('LogisticsSubType') if isinstance(details, dict) else None
     if provider == 'ecpaylogistics-tw':
         method = {'UNIMARTC2C': 'seven', 'UNIMART': 'seven',
-                  'FAMIC2C': 'family', 'FAMI': 'family'}.get(subtype)
-        if method and details.get('CVSStoreID'):
+                  'FAMIC2C': 'family', 'FAMI': 'family'}.get(subtype) if isinstance(subtype, str) else None
+        store_id = details.get('CVSStoreID') if method else None
+        if type(store_id) in (str, int) and store_id and str(store_id).strip():
             return {'shippingMethod': method, 'logisticsProvider': provider,
                     'deliveryMethod': '7-11' if method == 'seven' else '全家',
                     'deliveryMethodSource': 'EasyStore 訂單原始取貨設定',

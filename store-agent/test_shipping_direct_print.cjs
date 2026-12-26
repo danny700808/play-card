@@ -62,6 +62,22 @@ for(const channel of ['蝦皮','MOMO','酷澎','官網','LINE'])test(channel+' p
   assert.equal(h.prints[0].row.orderNo,h.row.orderNo);assert.equal(h.dialogs(),0);
   assert.equal(h.row.handled,true);assert.equal(h.run('activeWork'),'pending');
 });
+test('manager first print cannot skip an unloaded invoice panel or preselect a partial website parcel',async()=>{
+  for(const channel of ['蝦皮','官網']){
+    const h=harness({channel});
+    await h.run("window.ShippingTransport.managesInvoices=true;printOrder(row)");
+    assert.equal(h.prints.length,0);
+    assert.equal(h.calls.length,0);
+    assert.match(h.element('notice').textContent,/尚未載入發票核對功能/);
+  }
+  const h=harness({channel:'官網'});
+  h.row.items[0].quantity=2;
+  h.run("window.YouziShippingInvoice={eligible:()=>true,needsCheck:()=>true,available:()=>true,prepare:()=>{throw Error('should not select')},mount(){},historyButton(){}};shipmentSelections.set(row.key,{'1':1})");
+  await h.run('printOrder(row)');
+  assert.match(h.element('notice').textContent,/官網分批出貨/);
+  assert.equal(h.calls.length,0);
+  assert.equal(h.prints.length,0);
+});
 test('a combined print failure leaves the order pending and never requests a separate label print',async()=>{
   const h=harness({saved:true,printFailure:true});await h.run('printPacking(row)');
   assert.equal(h.prints.length,1);assert.equal(h.row.handled,false);

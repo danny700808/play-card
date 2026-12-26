@@ -5,12 +5,16 @@ const stageNames = {pending:'待出貨',partial:'部分待出貨',label:'可印�
 let data = {orders:[],errors:{},connectors:[]}, selected = '', activeChannel = '全部', activeWork = 'pending', activeLogistics = 'all', busy = false;
 let documentGeneration=0,externalDocumentUrls=[];
 let localMetadataBusy=false,localMetadataTask=null,refreshingOrders=false;
-let metadataEpoch=0;
+let metadataEpoch=0,snapshotEpoch=0,metadataBindings=null;
 function currentHostLogistics(row){
   const age=Date.now()-Date.parse(row.shippingDeadlineVerifiedAt);
-  return row.shippingDeadlineSource==='EasyStore 蝦皮通路後台'&&age>=0&&age<300000&&
-    !!row.deliveryMethod&&!row.deliveryMethodNote&&!row.shippingDeadlineNote&&!!row.shippingDeadlineText&&
-    ['minute','date'].includes(row.shippingDeadlinePrecision)&&Number.isFinite(Date.parse(row.shippingDeadlineAt));
+  if(row.shippingDeadlineSource!=='EasyStore 蝦皮通路後台'||!(age>=0&&age<300000)||
+     !row.deliveryMethod||row.deliveryMethodNote||row.shippingDeadlineNote||!row.shippingDeadlineText)return false;
+  // Older hosts retained the original day-first text but no parsed timestamp.
+  const parsed=ShippingModel.parseShippingDeadline(row.shippingDeadlineText,row.shippingDeadlineVerifiedAt,true);
+  if(!row.shippingDeadlineAt&&!row.shippingDeadlinePrecision)return !!parsed;
+  return ['minute','date'].includes(row.shippingDeadlinePrecision)&&Number.isFinite(Date.parse(row.shippingDeadlineAt))&&
+    (!parsed||(Date.parse(parsed.at)===Date.parse(row.shippingDeadlineAt)&&parsed.precision===row.shippingDeadlinePrecision));
 }
 let directPrintKey='',directPrintStatus='';
 let printProgress=null;
@@ -78,8 +82,22 @@ function localDay(value) {
   return Number.isNaN(date.getTime())?'':date.toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'});
 }
 async function api(path, body) {
-  if(remote)return window.ShippingTransport.api(path,body);
+  if(path!=='/api/orders')snapshotEpoch++;
+  const snapshot=path==='/api/orders'||path==='/api/refresh';
+  const result=remote?await window.ShippingTransport.api(path,body):await localApi(path,body,snapshot);
+  if(!snapshot)return result;
+  // Never clear the working list on a truncated response or a delayed older snapshot.
+  if(!Array.isArray(result?.orders)||result.orders.some(r=>!r?.key||!Array.isArray(r.items)||r.items.some(i=>!i||typeof i!=='object')))
+    throw Error('主機傳回的訂單資料不完整，請重新讀取。');
+  if(result.updated&&!Number.isFinite(Date.parse(result.updated)))
+    throw Error('主機傳回的更新時間不完整，請重新讀取。');
+  if(data.updated&&(!result.updated||Date.parse(result.updated)<Date.parse(data.updated)))
+    throw Error('主機傳回較舊的訂單，請稍後重新讀取。');
+  return {...result,errors:result.errors||{}};
+}
+async function localApi(path,body,snapshot){
   const response = await fetch(path, {headers:{'X-Youzi-Session':sessionToken,...(body===undefined?{}:{'Content-Type':'application/json'})},
+    ...(snapshot?{cache:'no-store',signal:AbortSignal.timeout(body===undefined?30000:180000)}:{}),
     ...(body===undefined?{}:{method:'POST',body:JSON.stringify(body)})});
   const payload = await response.json();
   if (!response.ok) throw new Error(payload.error || '連線失敗');
@@ -110,17 +128,18 @@ function applyLocalMetadata(){
     }
   }
 }
-function refreshLocalMetadata(){
+function refreshLocalMetadata(covered){
   if(localMetadataTask)return localMetadataTask;
-  localMetadataTask=readLocalMetadata().finally(()=>{localMetadataTask=null;});
+  localMetadataTask=readLocalMetadata(covered).finally(()=>{localMetadataTask=null;metadataBindings=null;});
   return localMetadataTask;
 }
-async function readLocalMetadata(){
+async function readLocalMetadata(covered){
   if(localMetadataBusy||!window.YouziLocalMetadata)return;
   const epoch=metadataEpoch;
-  const rows=data.orders.filter(r=>r.platform==='EasyStore'&&r.channel==='蝦皮'&&!currentHostLogistics(r)&&!ShippingModel.isHandled(r)&&!ShippingModel.deadlineExpired(r)&&!r.stale&&!['shipped','cancelled'].includes(r.stage)&&/^\d{1,20}$/.test(String(r.externalId))&&/^[A-Z0-9]{12,24}$/.test(r.orderNo)).slice(0,200);
+  const rows=data.orders.filter(r=>r.platform==='EasyStore'&&r.channel==='蝦皮'&&!currentHostLogistics(r)&&!ShippingModel.isHandled(r)&&!ShippingModel.deadlineExpired(r)&&!r.stale&&!['shipped','cancelled'].includes(r.stage)&&/^\d{1,20}$/.test(String(r.externalId))&&/^[A-Z0-9]{12,24}$/.test(r.orderNo)&&(!covered||covered.get(r.key)!==ShippingModel.metadataBinding(r))).slice(0,200);
   if(!rows.length)return;
   const bindings=new Map(rows.map(r=>[r.key,ShippingModel.metadataBinding(r)]));
+  metadataBindings=bindings;
   const unconfirmed=(seen=new Set())=>{for(const row of data.orders){
     if(seen.has(row.key)||bindings.get(row.key)!==ShippingModel.metadataBinding(row)||row.shippingDeadlineSource!=='本機 EasyStore 蝦皮通路後台')continue;
     localMetadataCache.delete(row.key);row.shippingDeadlineNote='本次未能重新核對，請再次讀取本機 EasyStore。';
@@ -132,15 +151,17 @@ async function readLocalMetadata(){
     const seen=new Set();
     for(const observation of response.results){
       const row=data.orders.find(r=>r.key===observation.key);
-      if(!row||row.stale||ShippingModel.isHandled(row)||!bindings.has(row.key)||bindings.get(row.key)!==ShippingModel.metadataBinding(row))continue;
+      if(!row||row.stale||currentHostLogistics(row)||ShippingModel.isHandled(row)||!bindings.has(row.key)||bindings.get(row.key)!==ShippingModel.metadataBinding(row))continue;
       const patch=ShippingModel.localLogistics(row,observation,response.verifiedAt);if(!patch)continue;
       localMetadataCache.set(row.key,{binding:bindings.get(row.key),patch,verifiedAt:response.verifiedAt});Object.assign(row,patch);
       seen.add(row.key);
     }
     unconfirmed(seen);
-    if(!busy&&!batchRun)render();
-  }catch(error){if(epoch===metadataEpoch){unconfirmed();if(!busy&&!batchRun)render();}}
-  finally{localMetadataBusy=false;}
+  }catch(error){if(epoch===metadataEpoch)unconfirmed();}
+  finally{
+    localMetadataBusy=false;
+    if(epoch===metadataEpoch&&!refreshingOrders&&canPaintSnapshot())render();
+  }
 }
 function packingItems(row) {
   const grouped=new Map();
@@ -197,6 +218,11 @@ function makeManifest(row){
   const lines=shipmentLines(row);
   if(!lines.some(l=>l.quantity>0))throw Error('請選擇本次出貨商品。');
   return {key:row.key,orderNo:row.orderNo,tracking:parcelTracking.get(row.key)??(row.stage==='partial'?'':row.tracking||''),receipt:crypto.randomUUID(),lines};
+}
+function validateInvoiceParcel(row,manifest){
+  if(!webShipment(row)||!manifest)return;
+  if(row.stage==='partial'||manifest.lines.some(l=>l.quantity!==l.total||l.before!==l.total))
+    throw Error('官網分批出貨須另行核對發票，尚未取單或開票。請先核對整筆訂單及已出貨數量。');
 }
 function shipmentLines(row){
   const selected=shipmentSelections.get(row.key)||{};
@@ -271,8 +297,8 @@ function renderBatch(){
   $('selectVisible').indeterminate=rows.some(r=>checkedOrders.has(r.key))&&!$('selectVisible').checked;
   $('selectVisible').disabled=busy||!!batchRun||!rows.length;
   if($('batchMode'))$('batchMode').disabled=busy||!!batchRun;
-  for(const input of $('batchModes')?.querySelectorAll('input')||[])input.disabled=busy||!!batchRun;
-  for(const input of $('orders').querySelectorAll('[data-check]'))input.checked=checkedOrders.has(input.dataset.check);
+  for(const input of $('batchModes')?.querySelectorAll?.('input')||[])input.disabled=busy||!!batchRun;
+  for(const input of $('orders').querySelectorAll?.('[data-check]')||[])input.checked=checkedOrders.has(input.dataset.check);
   $('batchPrint').disabled=busy||!!batchRun||!checkedOrders.size;
   $('clearSelection').disabled=busy||!!batchRun||!checkedOrders.size;
   $('batchPrint').textContent=`批次列印（${checkedOrders.size} 筆）`;
@@ -511,28 +537,40 @@ function provideDocument(row){
   };
   input.click();
 }
+function canPaintSnapshot(){
+  // Replacing the whole detail panel would discard the caret or a company lookup in progress.
+  return !busy&&!batchRun&&!document.hidden&&(!remote||window.ShippingTransport.loggedIn())&&
+    !document.querySelector('dialog[open], #detail input:focus, #detail textarea:focus, #detail select:focus, #detail [data-si="lookup"]:disabled, #directShippingForm');
+}
 async function refresh() {
   if(busy||batchRun||refreshingOrders)return;
+  const session=metadataEpoch;
+  const active=()=>session===metadataEpoch&&(!remote||window.ShippingTransport.loggedIn());
   refreshingOrders=true;
-  busy=true;$('refresh').disabled=true;$('refresh').textContent='更新中，請等待…';renderDetail();notice('');
-  const oldMetadata=localMetadataTask;
+  busy=true;$('refresh').disabled=true;$('refresh').textContent='更新中，請等待…';
+  let hostPending=true;
   try {
+    renderDetail();notice('');
     // Read platform orders immediately. The helper fills display-only gaps.
-    data=await api('/api/refresh',{});
-    metadataEpoch++;
+    const latest=await api('/api/refresh',{});
+    if(!active()){busy=false;return;}
+    data=latest;
     const errors=Object.values(data.errors);
     notice(errors.length?errors.join(' '):'',!!errors.length);
-  }catch(e){notice(e.message,true);refreshingOrders=false;}
-  finally{busy=false;render();}
-  try{
-    if(refreshingOrders){
-      if(oldMetadata)await oldMetadata;
-      await refreshLocalMetadata();
-    }
+    hostPending=false;busy=false;render();
+    $('refresh').textContent='清單已更新，補查蝦皮配送中…';
+    // Reuse a concurrent read only for exactly the same order bindings.
+    const covered=metadataBindings;
+    if(localMetadataTask)await localMetadataTask;
+    if(active())await refreshLocalMetadata(covered);
+  }catch(e){
+    if(hostPending)busy=false;
+    if(!active())return;
+    notice((e.name==='TimeoutError'?'讀取主機逾時。':e.message)+(data.updated?' 目前保留上次讀取的清單。':''),true);
   }finally{
     refreshingOrders=false;$('refresh').disabled=busy||!!batchRun;
     $('refresh').textContent='更新讀取最新訂單';
-    if(!busy&&!batchRun)render();
+    if(active()&&canPaintSnapshot())render();
   }
 }
 function directProgress(message,step){
@@ -650,7 +688,15 @@ async function printOrder(original,shipmentOptions={},printOptions={},batchOwner
     ShippingModel.packingLabel(row);
     let manifest=null,printRow=row;
     const reprinting=ShippingModel.wasPrinted(row)||(row.channel==='蝦皮'&&row.handled);
+    if(!reprinting&&window.ShippingTransport?.managesInvoices&&row.platform==='EasyStore'&&
+       ['官網','蝦皮'].includes(row.channel)&&!window.YouziShippingInvoice?.eligible(row))
+      throw Error('尚未載入發票核對功能或訂單識別不完整，請重新開啟出貨工作台。尚未取單或送印。');
+    if(!reprinting&&webShipment(row)){
+      if(Object.values(receipts()).some(r=>r.key===row.key))throw Error('前次已送印，請按「重試更新出貨狀態」。');
+      manifest=makeManifest(row);
+    }
     if(!reprinting && window.YouziShippingInvoice?.eligible(row) && window.YouziShippingInvoice.needsCheck()){
+      if(window.YouziShippingInvoice.available?.())validateInvoiceParcel(row,manifest);
       directProgress('正在核對這筆訂單的發票選擇…',1);
       await window.YouziShippingInvoice.prepare(row);
       if(!active())return;
@@ -661,8 +707,6 @@ async function printOrder(original,shipmentOptions={},printOptions={},batchOwner
       // Key only. A manifest would create another parcel and allow a fulfillment write.
       links=await api('/api/document-link',{key:row.key});
     }else if(webShipment(row)){
-      if(Object.values(receipts()).some(r=>r.key===row.key))throw Error('前次已送印，請按「重試更新出貨狀態」。');
-      manifest=makeManifest(row);
       links=await api('/api/document-link',manifest);
       printRow={...row,tracking:row.documentType==='postal-address-v1'?'':manifest.tracking,items:row.items.map((i,n)=>({...i,quantity:manifest.lines[n].quantity,remaining:manifest.lines[n].quantity}))};
     }else if(ShippingModel.savedDocumentAvailable(row)){
@@ -685,8 +729,9 @@ async function printOrder(original,shipmentOptions={},printOptions={},batchOwner
       if(!active())return;
       directProgress('貨運單取得流程已回覆，正在讀取最新訂單…',2);
       data=await api('/api/orders');
-      row=data.orders.find(r=>r.key===original.key);
-      if(!row)throw Error('訂單已更新，請重新選取後核對。');
+      const current=data.orders.find(r=>r.key===original.key);
+      if(!current)throw Error('訂單已更新，請重新選取後核對。');
+      row=current;
       directProgress('正在取回正式貨運單的下載連結…',2);
       links=await api('/api/document-link',{key:row.key});
     }
@@ -931,7 +976,7 @@ async function printPacking(row) {
   return printOrder(row, {}, {packingSheet:true});
 }
 $('refresh').addEventListener('click',refresh);
-$('packingLogout')?.addEventListener('click',()=>{printProgress=null;renderPrintProgress();});
+$('packingLogout')?.addEventListener('click',()=>{snapshotEpoch++;metadataEpoch++;localMetadataCache.clear();printProgress=null;renderPrintProgress();});
 $('batchPrint').addEventListener('click',printBatch);
 $('batchStop').addEventListener('click',()=>{if(batchRun){batchRun.stop=true;renderBatch();}});
 $('clearSelection').addEventListener('click',()=>{if(!busy&&!batchRun){checkedOrders.clear();renderBatch();}});
@@ -970,28 +1015,38 @@ $('detail').addEventListener('click',e=>{
   $('imageTitle').textContent=button.dataset.title;
   $('imageDialog').showModal();
 });
-async function initializeWorkbench(){return api('/api/orders').then(payload=>{
+async function initializeWorkbench(){
+  const own=++snapshotEpoch;
+  return api('/api/orders').then(payload=>{
+  if(own!==snapshotEpoch||busy||batchRun||(remote&&!window.ShippingTransport.loggedIn()))return;
   data=payload;
   if(!data.updated){data.orders=[];render();refresh();}
   else{render();notice(Object.values(data.errors).join(' '),!!Object.keys(data.errors).length);refreshLocalMetadata();}
-}).catch(e=>notice(e.message,true));}
+}).catch(e=>{if(own===snapshotEpoch)notice(e.message,true);});}
 if(remote)window.ShippingTransport.ready(initializeWorkbench);
 else initializeWorkbench();
 // Poll while this workbench is visible. Reading orders never creates shipments.
 let pollingSnapshot=false;
 async function pollSnapshot(){
-  if(pollingSnapshot||refreshingOrders||document.hidden||busy||batchRun||document.querySelector('dialog[open]')||remote&&!window.ShippingTransport.loggedIn())return;
+  if(pollingSnapshot||refreshingOrders||!canPaintSnapshot())return;
   // The host already refreshes platforms periodically. Each open browser only
   // reads the resulting snapshot; it must not enqueue another full refresh.
-  const own=documentGeneration,prior=data;
+  const own=documentGeneration,prior=data,epoch=snapshotEpoch;
+  const current=()=>!refreshingOrders&&canPaintSnapshot()&&own===documentGeneration&&prior===data&&epoch===snapshotEpoch;
   pollingSnapshot=true;
-  try{const latest=await api('/api/orders');if(!busy&&!batchRun&&!refreshingOrders&&own===documentGeneration&&prior===data){data=latest;render();}}
-  catch{if(prior===data)window.YouziHealth?.update({...data,agentOnline:false});}
+  try{
+    const latest=await api('/api/orders');
+    if(!current())return;
+    const previousErrors=Object.values(prior.errors||{}).join(' ');
+    data=latest;render();
+    const errors=Object.values(data.errors).join(' ');
+    if(!$('notice').textContent||$('notice').textContent===previousErrors)notice(errors,!!errors);
+  }
+  catch{if(current())window.YouziHealth?.update({...data,agentOnline:false});}
   finally{pollingSnapshot=false;}
 }
 setInterval(pollSnapshot,60000);
 document.addEventListener?.('visibilitychange',()=>{if(!document.hidden&&remote)pollSnapshot();});
-setInterval(()=>{if(!document.hidden&&!busy&&!batchRun&&!document.querySelector('dialog[open]')&&(!remote||window.ShippingTransport.loggedIn()))render();},60000);
 
 
 

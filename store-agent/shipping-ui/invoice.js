@@ -28,8 +28,9 @@ function readCompany(root){
  check(title&&!/^\d{8}$/.test(title)&&title.length<=60,'請核對公司完整抬頭。');
  return {buyer,title};
 }
-function install(api,lookup,mode=()=>'live'){
- const drafts=new Map(),saved=new Map(),cache=new Map();
+function install(api,lookup,mode=()=>'live',recheck=()=>{}){
+ const drafts=new Map(),saved=new Map(),cache=new Map(),reads=new Map();
+ function forget(k){cache.delete(k);reads.delete(k)}
  const available=()=>mode()==='live';
  const statusText=()=>({waiting:'待核准啟用',checking:'核對啟用狀態中',offline:'開票主機未連線',unknown:'無法確認開票狀態'}[mode()]||'尚未啟用');
  let version=0;
@@ -92,6 +93,11 @@ function install(api,lookup,mode=()=>'live'){
        (done?'':'<div class="si-switch"><button type="button" disabled aria-pressed="true">二聯發票</button><button type="button" disabled>改成三聯發票</button></div>')+
        '</div><div class="si-help">'+(mode()==='offline'?'已暫停隨單開票。請核對原發票與主機連線，勿重複操作。':
          done?'啟用後可核對原聯、補印、更正或退貨折讓。補印貨運單不會重開發票。':'目前只列印出貨文件，不會開發票。啟用後預設二聯，可改開三聯並查詢公司抬頭。')+'</div>';
+     if(mode()!=='waiting'){
+       box.querySelector('.si-help').textContent='請先重新查詢開票主機。若無讀取權限，請重新登入管理者帳號。';
+       box.insertAdjacentHTML('beforeend',button('check','重新查詢開票狀態'));
+       box.querySelector('[data-si=check]').onclick=recheck;
+     }
      return;
    }
    if(done){
@@ -100,8 +106,10 @@ function install(api,lookup,mode=()=>'live'){
        box.innerHTML=`<div class="si-row"><div>${summary(d)}</div></div><div class="si-actions">${actions(d)}</div>${hint}`;
        box.onclick=e=>{const act=e.target.closest('[data-si]')?.dataset.si;if(act)open(r,act)};
      };
-     box.dataset.invoiceKey=k;box.paint=paint;paint(cache.get(k));
-     if(!cache.has(k)||!ready(cache.get(k)))fetchDetail(r).then(paint).catch(e=>paint({message:e.message}));
+     const hit=cache.get(k);
+     const fresh=hit&&ready(hit.value)&&Date.now()<hit.until;
+     box.dataset.invoiceKey=k;box.paint=paint;paint(fresh?hit.value:null);
+     if(!fresh)fetchDetail(r).then(paint).catch(e=>{if(!e.superseded)paint({message:e.message})});
      return;
    }
    const s=drafts.get(k)||{kind:'personal',buyer:'',title:''};
@@ -122,7 +130,7 @@ function install(api,lookup,mode=()=>'live'){
  }
  async function prepare(r){
    if(!validSource(r))return;
-   check(available(),'尚未確認開票主機狀態，請重新核對。');
+   check(available(),'尚未確認開票主機狀態，請按「重新查詢開票狀態」，尚未取單。');
    const k=id(r),s=drafts.get(k)||{kind:'personal'};
    if(s.kind==='company'){
      check(validBan(s.buyer)&&s.title&&!/^\d{8}$/.test(s.title),'三聯發票須填寫 8 碼統編和公司抬頭，尚未取單。');
@@ -130,12 +138,23 @@ function install(api,lookup,mode=()=>'live'){
    const b=Object.assign(identity(r),{kind:s.kind,buyer:s.kind==='company'?s.buyer:'',title:s.kind==='company'?s.title:''});
    if(saved.has(k))b.version=saved.get(k);
    const receipt=await api('select',b);
+   check(available(),'開票主機狀態已變更，請先重新核對，尚未取單。');
    check(receipt?.saved===true,'尚未確認發票選擇，請先重新核對。');
    saved.set(k,receipt.version);
  }
- async function fetchDetail(r){
-   const d=await api('detail',identity(r));
-   cache.set(id(r),d);return d;
+ function fetchDetail(r,force=false){
+   const k=id(r);
+   if(!force&&reads.has(k))return reads.get(k);
+   const latest=()=>{
+     if(reads.get(k)!==read)throw Object.assign(Error('發票資料已更新，請重新查詢。'),{superseded:true});
+   };
+   const read=api('detail',identity(r)).then(d=>{
+     latest();
+     cache.set(k,{value:d,until:Date.now()+15000});return d;
+   },e=>{
+     latest();cache.delete(k);throw e;
+   }).finally(()=>{if(reads.get(k)===read)reads.delete(k)});
+   reads.set(k,read);return read;
  }
  function historyButton(work,channel){
    const bar=document.getElementById('workTabs');if(!bar)return;
@@ -172,7 +191,7 @@ function install(api,lookup,mode=()=>'live'){
  async function open(r,act='detail',back){
    const active=frame('發票處理',r,'<p>核對原發票中…</p>',back);
    try{
-     const d=await fetchDetail(r);
+     const d=await fetchDetail(r,true);
      if(!active())return;
      refreshPanel(r,d);
      const goBack=()=>open(r,'detail',back);
@@ -241,11 +260,18 @@ function install(api,lookup,mode=()=>'live'){
          msg(dialog,'主機核對中，請勿重複操作。');
          const result=await api(act,data);
          if(!current())return;
-         cache.delete(id(r));
+         forget(id(r));
          frame('處理結果',r,`<div class="si-summary">${esc(result.message)}</div>${button('again','查看發票狀態','si-main')}`,back);
          dialog.querySelector('[data-si=again]').onclick=goBack;
          fetchDetail(r).then(x=>refreshPanel(r,x)).catch(()=>{});
-       }catch(e){if(current())msg(dialog,e.message,true)}
+       }catch(e){
+         if(current()&&e.uncertain){
+           forget(id(r));
+           refreshPanel(r,{message:e.message});
+           frame('請核對原發票',r,'<p class="si-caution">'+esc(e.message)+'</p>'+button('again','重新查詢原發票','si-main'),back);
+           dialog.querySelector('[data-si=again]').onclick=goBack;
+         }else if(current())msg(dialog,e.message,true);
+       }
        finally{pending=false;if(current())dialog.querySelectorAll('button').forEach(b=>b.disabled=false)}
      };
    }catch(e){if(active())msg(dialog,e.message,true)}
@@ -256,15 +282,15 @@ function install(api,lookup,mode=()=>'live'){
  }
  function submitted(r){
    if(!validSource(r))return;
-   drafts.delete(id(r));saved.delete(id(r));cache.delete(id(r));
+   drafts.delete(id(r));saved.delete(id(r));forget(id(r));
  }
  function reset(){
-   drafts.clear();saved.clear();cache.clear();if(dialog.open)dialog.close();
+   drafts.clear();saved.clear();cache.clear();reads.clear();if(dialog.open)dialog.close();
    document.querySelector('#detail .si-panel')?.remove();document.getElementById('si-history')?.remove();
  }
  return {eligible:validSource,historyButton,mount,prepare,submitted,reset,available,
-   needsCheck:()=>available()||mode()==='offline',
-   invalidate:()=>{cache.clear();if(!pending&&dialog.open)dialog.close()},
+   needsCheck:()=>mode()!=='waiting',
+   invalidate:()=>{cache.clear();reads.clear();if(!pending&&dialog.open)dialog.close()},
    destroy:()=>{reset();dialog.remove()}};
 }
 // The preview generator replaces this bootstrap with an isolated simulator.
@@ -277,38 +303,63 @@ function start(){
  fb.auth().onAuthStateChanged(user=>{
    unsub?.();clearTimeout(expiry);W.YouziShippingInvoice?.destroy();delete W.YouziShippingInvoice;
    if(!user)return;
-   let mode='checking',wasLive=false;
-   const fn=name=>fb.app().functions('asia-east1').httpsCallable(name);
+   let mode='checking',wasLive=false,generation=0;
+   const fn=name=>fb.app().functions('asia-east1').httpsCallable(name,{timeout:20000});
    async function api(action,body){
      check(mode==='live','開票主機未連線，請先核對原單。');
      const requestId=crypto.randomUUID(),call=fn('shippingInvoiceDesk');
-     for(let i=0;i<100;i++){
-       check(fb.auth().currentUser===user,'請重新登入系統。');
-       const {data:p}=await call(i?{action:'result',requestId}:{action,requestId,body});
-       check(fb.auth().currentUser===user,'請重新登入系統。');
-       if(p.status==='done')return p.result;
-       check(p.status==='pending',p.error||'主機尚未確認結果，請重新查詢。');await sleep(900);
+     const deadline=Date.now()+110000;
+     const authenticated=()=>fb.auth().currentUser===user&&desk===W.YouziShippingInvoice;
+     const uncertain=message=>Object.assign(Error(message||'主機尚未確認結果，請重新查詢原發票及待印工作，勿重複送出。'),{uncertain:true});
+     // The initial call may have reached the host even if the response was lost.
+     // Only query the same request ID thereafter. Never enqueue the action again.
+     for(let i=0;i<125&&Date.now()<deadline;i++){
+       if(!authenticated())throw uncertain('請重新登入，核對原發票與待印工作。');
+       let p,timer;
+       try{
+         const limit=Math.min(20000,deadline-Date.now());
+         const expiry=new Promise((_,reject)=>{timer=setTimeout(()=>reject(uncertain()),limit)});
+         const response=await Promise.race([call(i?{action:'result',requestId}:{action,requestId,body}),expiry]);
+         p=response?.data;
+       }catch(e){
+         if(/(permission-denied|unauthenticated|invalid-argument|already-exists)$/.test(e.code||'')){
+           if(i)throw uncertain();
+           throw e;
+         }
+         if(i>=3&&/not-found$/.test(e.code||''))throw uncertain();
+       }finally{clearTimeout(timer)}
+       if(!authenticated()||Date.now()>=deadline)throw uncertain();
+       if(p?.status==='done')return p.result;
+       if(p?.status==='error')throw uncertain(p.error);
+       await sleep(Math.min(900,deadline-Date.now()));
      }
-     throw Error('主機尚未回覆，請查詢原單，勿重複送出。');
+     throw uncertain();
    }
-   const desk=install(api,async ban=>(await fn('invoiceBusinessName')({ban})).data,()=>mode);
+   const desk=install(api,async ban=>(await fn('invoiceBusinessName')({ban})).data,()=>mode,watch);
    W.YouziShippingInvoice=desk;
    function update(next){
      if(fb.auth().currentUser!==user||desk!==W.YouziShippingInvoice||mode===next)return;
      mode=next;desk.invalidate();
      if(typeof render==='function'&&document.getElementById('packingApp')?.hidden===false)render();
    }
-   unsub=fb.firestore().collection('opsSettings').doc('posInvoiceTransport').onSnapshot({includeMetadataChanges:true},snap=>{
-     if(fb.auth().currentUser!==user||desk!==W.YouziShippingInvoice)return;
+   function watch(){
+    if(fb.auth().currentUser!==user||desk!==W.YouziShippingInvoice)return;
+    const own=++generation;
+    unsub?.();clearTimeout(expiry);update('checking');
+    unsub=fb.firestore().collection('opsSettings').doc('posInvoiceTransport').onSnapshot({includeMetadataChanges:true},snap=>{
+     if(own!==generation||fb.auth().currentUser!==user||desk!==W.YouziShippingInvoice)return;
      const p=snap.data(),ms=p?.shippingDeskAvailableUntil-Date.now();
      if(snap.metadata?.fromCache||snap.metadata?.hasPendingWrites){
-       if(mode==='checking')update('unknown');return;
+       update(wasLive?'offline':'unknown');return;
      }
      clearTimeout(expiry);
      if(p?.shippingDeskEnabled===true&&Number.isSafeInteger(p.shippingDeskAvailableUntil)&&ms>0){
        wasLive=true;update('live');expiry=setTimeout(()=>update('offline'),Math.min(125000,ms));
-     }else update(wasLive||p?.shippingDeskEnabled===true?'offline':'waiting');
-   },()=>update(wasLive?'offline':'unknown'));
+     }else if(wasLive||p?.shippingDeskEnabled===true||p?.shippingDeskAvailableUntil!=null)update('offline');
+     else update(p?.shippingDeskEnabled===undefined||p?.shippingDeskEnabled===false?'waiting':'unknown');
+    },()=>{if(own===generation)update(wasLive?'offline':'unknown')});
+   }
+   watch();
  });
 }
 start();

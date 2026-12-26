@@ -1,15 +1,27 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const vm=require('node:vm'),fs=require('node:fs');
 function fixture(results){
-  const waits=[],requests=[],window={};
-  const context={window,location:{search:''},URLSearchParams,AbortSignal,
-    crypto:{randomUUID:()=> 'one-request-id'},localStorage:{getItem:()=> 'session'},
-    document:{getElementById:()=>({})},setTimeout(fn,ms){waits.push(ms);fn();},
-    fetch:async(url,options)=>{const body=JSON.parse(options.body);requests.push(body);
+  const waits=[],requests=[],nodes=new Map();
+  // Model the embedded desk's actual sign-in lifecycle. Storage is not an authorization source.
+  const user={getIdToken:async()=> 'fixture-token'};
+  const auth={currentUser:user,onAuthStateChanged(fn){fn(user);return ()=>{};}};
+  const location={search:'?embedded=1',origin:'https://fixture.invalid'};
+  const window={parent:{location,firebase:{auth:()=>auth}},addEventListener(){}};
+  let now=Date.now();
+  const context={window,location,URLSearchParams,AbortSignal,
+    Date:class extends Date{static now(){return now;}},
+    crypto:{randomUUID:()=> 'one-request-id'},
+    document:{querySelectorAll:()=>[],getElementById(id){if(!nodes.has(id))nodes.set(id,{});return nodes.get(id);}},
+    setTimeout(fn,ms){waits.push(ms);now+=ms;fn();},
+    fetch:async(url,options)=>{
+      assert.equal(options.headers.Authorization,'Bearer fixture-token');
+      const body=JSON.parse(options.body);requests.push(body);
       const result=body.action==='enqueue'?{jobId:'one-job'}:results.shift();
       if(result instanceof Error)throw result;
       return {ok:!result?.httpStatus,status:result?.httpStatus||200,json:async()=>result};}};
   vm.runInNewContext(fs.readFileSync(__dirname+'/../shipping-desk.js','utf8'),context);
+  window.ShippingTransport.ready(()=>{});
+  assert.equal(window.ShippingTransport.loggedIn(),true);
   return {api:window.ShippingTransport.api,waits,requests};
 }
 test('short completed jobs return promptly with only one enqueue',async()=>{

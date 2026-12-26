@@ -14,6 +14,7 @@ import json
 import sqlite3
 import threading
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -51,6 +52,29 @@ class CvsPrintError(ShippingError):
     """A customer-safe reason the host could not verify a store label."""
 
 
+class IncompleteOrders(ShippingError):
+    """An unreadable page must not be treated as a successful empty search."""
+
+
+def check_order_page(platform, payload, orders):
+    if isinstance(payload, dict) and (payload.get("success") is False or payload.get("error") or payload.get("errors")):
+        raise IncompleteOrders()
+    if orders or isinstance(payload, list):
+        return
+    if isinstance(payload, dict):
+        keys = ("orders", "data", "items", "results")
+        if platform != "Coupang":
+            keys += ("result", "list", "listOrder")
+        data = payload.get("data")
+        if any(isinstance(payload.get(k), list) or
+               (k != "data" and isinstance(data, dict) and isinstance(data.get(k), list)) for k in keys):
+            return
+        if (platform == "MOMO" and payload.get("success") is True
+                and str(payload.get("totalOrders")) == "0" and payload.get("listOrder") is None):
+            return
+    raise IncompleteOrders()
+
+
 def sync_error_message(platform, error):
     """Only fixed messages cross to the packing desk, never upstream details."""
     if platform == "Coupang" and isinstance(error, source.CoupangAPIError):
@@ -61,6 +85,10 @@ def sync_error_message(platform, error):
         if error.status_code == 429:
             return "酷澎暫時限制查詢次數，請稍後再讀取；酷澎訂單尚未更新，暫停申請出貨。"
     name = {"Coupang": "酷澎"}.get(platform, platform)
+    if isinstance(error, IncompleteOrders):
+        return f"{name} 回傳的訂單清單不完整，已保留前次資料，暫停此平台出貨。請重新讀取訂單。"
+    if isinstance(error, (requests.Timeout, TimeoutError)):
+        return f"{name} 讀取逾時，已保留前次資料，暫停此平台出貨。請稍後重新讀取訂單。"
     return f"{name} 讀取失敗（{type(error).__name__}）；此平台資料不可用於申請出貨。"
 
 
@@ -288,6 +316,8 @@ class Workbench:
         self.updated = ""
         self.days = 3
         self.images = {}
+        self.image_worker = None
+        self.image_pending = set()
         self.delivery_bridge = DeliveryBridge(self.data_dir)
         self.db_path = self.data_dir / "shipping.sqlite3"
         with self.connect() as db:
@@ -412,32 +442,72 @@ class Workbench:
             self.save_queue()
         return {"ok": True}
 
+    IMAGE_WAIT_SECONDS = 0.5
+
     def refresh_images(self):
-        with self.lock:
-            skus = {i["sku"] for row in self.queue_rows(list(self.rows.values()), pending_only=True) for i in row["items"]
-                    if i["sku"] and not i.get("image")}
         cfg = self.config.get("easystore") or {}
         if not cfg.get("access_token"):
             return
+        with self.lock:
+            skus = {i["sku"] for row in self.queue_rows(list(self.rows.values()), pending_only=True) for i in row["items"]
+                    if i["sku"] and not i.get("image")}
+            if not skus:
+                return
+            # Only pictures can finish late. Readers share one bounded pool,
+            # never holding an order lock while talking to the image API.
+            self.image_pending.update(skus)
+            if not self.image_worker or not self.image_worker.is_alive():
+                self.image_worker = threading.Thread(target=self._fill_images, args=(cfg,),
+                                                     name="shipping-images", daemon=True)
+                self.image_worker.start()
+            worker = self.image_worker
+        worker.join(self.IMAGE_WAIT_SECONDS)
+
+    def _fill_images(self, cfg):
         def lookup(sku):
-            with self.connect() as db:
-                cached = db.execute("SELECT * FROM product_images WHERE sku=?", (sku,)).fetchone()
-            if cached and cached["updated"][:10] == now()[:10]:
-                return sku, json.loads(cached["payload"])
             try:
                 payload = source.es_request("GET", cfg["store_url"].rstrip("/")+"/api/3.0/products.json",
-                    cfg["access_token"], timeout=20, params={"skus": sku, "limit": 100})
+                    cfg["access_token"], timeout=(3, 6), allow_redirects=False, params={"skus": sku, "limit": 100})
                 result = match_product_image(payload, sku)
                 with self.connect() as db:
                     db.execute("INSERT OR REPLACE INTO product_images VALUES (?,?,?)",
                                (sku, json.dumps(result), now()))
-                return sku, result
+                with self.lock:
+                    self.images[sku] = result
             except Exception:
-                return sku, json.loads(cached["payload"]) if cached else {}
+                pass  # A picture failure must not hide or roll back an order.
+
         with ThreadPoolExecutor(max_workers=4) as pool:
-            images = dict(pool.map(lookup, sorted(skus)))
-        with self.lock:
-            self.images.update(images)
+            while True:
+                with self.lock:
+                    if not self.image_pending:
+                        self.image_worker = None
+                        return
+                    batch = self.image_pending.copy()
+                try:
+                    missing, hits = batch.copy(), {}
+                    with self.connect() as db:
+                        for sku in batch:
+                            cached = db.execute("SELECT * FROM product_images WHERE sku=?", (sku,)).fetchone()
+                            if not cached:
+                                continue
+                            try:
+                                picture = json.loads(cached["payload"])
+                                if not isinstance(picture, dict) or picture.get("image") and not safe_image(picture["image"]):
+                                    continue
+                                hits[sku] = {k: picture[k] for k in ("image", "imageSource", "imageProductId") if k in picture}
+                                if str(cached["updated"])[:10] == now()[:10]:
+                                    missing.discard(sku)
+                            except (ValueError, TypeError):
+                                continue
+                    with self.lock:
+                        self.images.update(hits)
+                    list(pool.map(lookup, sorted(missing)))
+                except sqlite3.Error:
+                    pass
+                finally:
+                    with self.lock:
+                        self.image_pending.difference_update(batch)
 
     @contextmanager
     def connect(self):
@@ -497,11 +567,15 @@ class Workbench:
                 params={"page": page, "limit": 100, "sort": "id.asc", "created_at_min": start.isoformat(),
                         "created_at_max": end.isoformat()})
             orders = source.extract_orders(payload)
+            check_order_page("EasyStore", payload, orders)
+            pages = int(payload.get("page_count") or 0) if isinstance(payload, dict) else 0
+            if pages and not orders and (pages > 1 or page > 1):
+                raise IncompleteOrders()
             for order in orders:
                 row = normalize_es(order)
                 raw_orders[row["key"]] = order
                 rows.append(row)
-            if len(orders) < 100 or (payload.get("page_count") and page >= int(payload["page_count"])):
+            if (page >= pages if pages else len(orders) < 100):
                 for old in self.pending_before_refresh('EasyStore'):
                     if old['key'] in raw_orders:
                         continue
@@ -596,9 +670,12 @@ class Workbench:
                     'storeDeliveryType': 'All', 'orderStatus': status,
                     'pageIndex': page, 'maxPerPage': 100})
                 orders = source.extract_orders(payload)
+                check_order_page("MOMO", payload, orders)
                 for order in orders:
                     rows.update((r['key'], r) for r in normalize_momo(order, self.momo_parcel_map(text(order["orderNo"]))))
                 if len(orders) < 100:
+                    if int(payload.get("totalOrders") or 0) > (page-1)*100 + len(orders):
+                        raise IncompleteOrders()
                     break
             else:
                 raise ShippingError('MOMO 超過 30 頁，未完整讀取。')
@@ -684,6 +761,7 @@ class Workbench:
                     params["nextToken"] = token
                 payload = source.coupang_request(cfg, "GET", path, params)
                 orders, token = source.coupang_orders_from_payload(payload)
+                check_order_page("Coupang", payload, orders)
                 orders_for_status.extend(orders)
                 if not token:
                     break
@@ -707,6 +785,8 @@ class Workbench:
                 rows[old['packageId']] = raw
         candidates = self.queue_candidates([normalize_cp(o) for o in rows.values()])
         working = {r['key'] for r in self.queue_rows(candidates, pending_only=True)}
+        # Include handled siblings: a split purchase is still split after one parcel is printed.
+        order_ids = Counter(text(o["orderId"]) for o in rows.values())
         rows = {key:o for key,o in rows.items() if 'Coupang:'+key in working}
         if not rows:
             return []
@@ -720,10 +800,9 @@ class Workbench:
         except Exception:
             claims, complete = [], False
         claimed_orders = {text(c.get("訂單ID")) for c in claims}
-        order_ids = [text(o["orderId"]) for o in rows.values()]
         return [normalize_cp(o, claims_checked=complete,
                     has_payment_claim=text(o["orderId"]) in claimed_orders,
-                    duplicate_order=order_ids.count(text(o["orderId"])) > 1)
+                    duplicate_order=order_ids[text(o["orderId"])] > 1)
                 for o in rows.values()]
 
     def refresh(self, days=3):
@@ -751,8 +830,16 @@ class Workbench:
                 if not cursor or cursor > end:
                     return start
                 return cursor - timedelta(hours=2)
+            started = time.monotonic()
+            timings = {}
+            def timed_read(fn, since, platform):
+                before = time.monotonic()
+                try:
+                    return fn(since, end)
+                finally:
+                    timings[platform] = round((time.monotonic()-before)*1000)
             with ThreadPoolExecutor(max_workers=3) as pool:
-                futures = {pool.submit(fn, discovery_start(name), end): name for name, fn in
+                futures = {pool.submit(timed_read, fn, discovery_start(name), name): name for name, fn in
                            (("EasyStore", self.read_es), ("MOMO", self.read_momo), ("Coupang", self.read_cp))}
                 for future in as_completed(futures):
                     name = futures[future]
@@ -765,8 +852,9 @@ class Workbench:
                             retained = [r for r in self.rows.values() if r['platform']==name and r['key'] not in pending_keys]
                             merged = {r['key']:r for r in retained}
                             merged.update({r['key']:r for r in rows})
+                            checked = {r['key']:r for r in self.queue_rows(list(merged.values()))}
                             self.rows = {k: v for k, v in self.rows.items() if v["platform"] != name}
-                            self.rows.update({r['key']:r for r in self.queue_rows(list(merged.values()))})
+                            self.rows.update(checked)
                             self.refresh_cursors[name] = end.isoformat()
                             self.errors.pop(name, None)
                     except Exception as e:
@@ -778,6 +866,25 @@ class Workbench:
                 self.updated = now()
                 self.days = days
                 self.save_queue()
+                # Keep only coarse local timing, never API responses, IDs or customer data.
+                stats = dict(updated=self.updated, platformMs=timings, failed=sorted(self.errors),
+                             totalMs=round((time.monotonic()-started)*1000),
+                             waitingForPictures=bool(self.image_pending))
+            try:
+                path = self.data_dir / "refresh-timing.json"
+                recent = []
+                if path.is_file() and path.stat().st_size < 65536:
+                    try:
+                        records = json.loads(path.read_text(encoding="utf-8"))
+                        if isinstance(records, list):
+                            recent = records[-95:]
+                    except (ValueError, RecursionError):
+                        pass
+                tmp = path.with_suffix(".tmp")
+                tmp.write_text(json.dumps(recent+[stats]), encoding="utf-8")
+                tmp.replace(path)
+            except OSError:
+                pass
             return self.snapshot()
         finally:
             self.refresh_lock.release()

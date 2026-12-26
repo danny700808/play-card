@@ -188,6 +188,38 @@ test('a changed, electronic or unaccepted invoice never silently prints',async t
   assert.ok(calls.every(c=>c.action==='detail'));
 });
 
+test('panel reads coalesce and a delayed result cannot replace a newer invoice',async t=>{
+  let old;
+  const newer={...receipt,number:'ZZ00000022',revision:2};
+  const {$,mount,click,sent}=fixture(t,{detail:()=>old?newer:new Promise(resolve=>old=resolve)});
+  mount(web,true);mount(web,true);
+  assert.equal(sent('detail').length,1);
+  await click('detail');
+  old(receipt);await tick();
+  assert.match($('.si-panel').textContent,/ZZ00000022/);
+  mount(web,true);
+  assert.match($('.si-panel').textContent,/ZZ00000022/);
+  assert.equal(sent('detail').length,2);
+  const clock=$('.si-panel').ownerDocument.defaultView.Date;
+  const future=clock.now()+16000;
+  clock.now=()=>future;
+  mount(web,true);await tick();
+  assert.equal(sent('detail').length,3);
+});
+
+test('uncertain reprint replaces the submit form with a read-only status query',async t=>{
+  const {$,mount,click,input,submit,sent}=fixture(t,{reprint:()=>{
+    throw Object.assign(Error('請核對待印工作'),{uncertain:true});
+  }});
+  mount(web,true);await tick();await click('reprint');
+  input('confirm',true);await submit();
+  assert.equal($('dialog form'),null);
+  assert.match($('dialog').textContent,/核對待印工作/);
+  await click('again','dialog');
+  assert.equal(sent('reprint').length,1);
+  assert.equal(sent('detail').length,3);
+});
+
 test('correction requires new business information, original disposition, evidence, consent and filing check',async t=>{
   const {mount,click,input,submit,sent}=fixture(t);
   mount(shopee,true);await tick();await click('correct');await submit();

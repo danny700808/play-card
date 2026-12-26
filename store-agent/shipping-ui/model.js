@@ -1,5 +1,9 @@
 (function(root){
   'use strict';
+  function validAmount(value){
+    return (typeof value==='string'||typeof value==='number')&&
+      /^\d{1,12}(?:\.\d{1,2})?$/.test(String(value))&&Number.isFinite(Number(value));
+  }
   const labels={arranged:'已安排出貨',acquired:'已取單',print_requested:'已開啟列印',printed:'已印單',shipped:'已出貨',processed:'已處理',cancelled:'已取消'};
   const model={
     packingLabel(row){
@@ -21,8 +25,7 @@
       // whether already paid or still due on delivery.
       const amount=row.paidAmountStatus==='pending_collection'?row.payableAmount:row.paidAmount;
       const known=['confirmed','pending_collection'].includes(row.paidAmountStatus)&&
-        row.paidCurrency==='TWD'&&(typeof amount==='string'||typeof amount==='number')&&
-        /^\d{1,12}(?:\.\d{1,2})?$/.test(String(amount))&&Number.isFinite(Number(amount));
+        row.paidCurrency==='TWD'&&validAmount(amount);
       // Keep the installed v1 print helper's field names. "confirmed" here
       // validates the label number only; never mutate the order/payment state.
       return {version:'packing-footer-v1',orderNo:row.orderNo,items,
@@ -33,12 +36,11 @@
       if(row.stale)return {text:'實付金額：待更新',confirmed:false,note:'訂單資料尚未更新，請重新讀取後核對。'};
       if(row.paidAmountStatus==='review')return {text:'實付金額：需核對',confirmed:false,note:row.paidAmountNote||'請核對退款或拆單明細。'};
       if(row.paidAmountStatus==='pending_collection'&&row.paidCurrency==='TWD'&&
-        typeof row.payableAmount==='string'&&/^\d{1,12}(?:\.\d{1,2})?$/.test(row.payableAmount)){
+        validAmount(row.payableAmount)){
         return {text:`待收款：NT$${Number(row.payableAmount).toLocaleString('zh-TW',{maximumFractionDigits:2})}`,confirmed:false,note:row.paidAmountNote};
       }
       const raw=row.paidAmount;
-      const valid=(typeof raw==='string'||typeof raw==='number')&&
-        /^\d{1,12}(?:\.\d{1,2})?$/.test(String(raw))&&Number.isFinite(Number(raw));
+      const valid=validAmount(raw);
       const currency=String(row.paidCurrency||'');
       if(row.paidAmountStatus!=='confirmed'||!valid||!/^[A-Z]{3}$/.test(currency)){
         return {text:'實付金額：待確認',confirmed:false,note:row.paidAmountNote||'尚未取得可確認的實付金額，請核對平台付款明細。'};

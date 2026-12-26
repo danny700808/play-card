@@ -55,6 +55,16 @@ class PaymentTests(unittest.TestCase):
         self.assertEqual(result["payableAmount"], "3036")
         self.assertEqual(result["paidAmountStatus"], "pending_collection")
 
+    def test_successful_transactions_are_unique_and_belong_to_this_order(self):
+        tx = dict(id=10, order_id="1", status="success", test=False, paid_at="today",
+                  currency="TWD", amount="150")
+        row = dict(id=1, financial_status="paid", currency_code="TWD")
+        self.assertEqual(easystore_payment(dict(row, transactions=[tx]))["paidAmount"], "150")
+        for transactions in ([tx, dict(tx, id="10")], [dict(tx, order_id=2)], [dict(tx, id=True)]):
+            result = easystore_payment(dict(row, transactions=transactions))
+            self.assertEqual(result["paidAmountStatus"], "review")
+            self.assertIsNone(result["paidAmount"])
+
     def test_refund_test_transaction_and_wrong_currency_do_not_confirm(self):
         tx = dict(id=1, status="success", test=False, paid_at="today", currency="TWD", amount="100")
         row = dict(id=1, financial_status="paid", currency_code="TWD", transactions=[tx])
@@ -103,6 +113,18 @@ class PlatformPayments(unittest.TestCase):
             if mode == "duplicate": raw["listItem"].append(copy.deepcopy(raw["listItem"][0]))
             self.assertIsNone(momo_payment(raw, raw["listItem"])["paidAmount"])
 
+    def test_momo_incomplete_invoice_does_not_erase_valid_buyer_payment(self):
+        raw = self.momo()
+        for item in raw["listItem"]:
+            item["invoiceAmount"] = item["orderAmount"]
+        for incomplete in ("", None, "bad"):
+            raw["listItem"][1]["invoiceAmount"] = incomplete
+            result = normalize_momo(raw)[0]
+            self.assertEqual(result["paidAmount"], "1010")
+            self.assertNotIn("invoiceBuyerAmount", result)
+        raw["listItem"][1].update(orderAmount=None, invoiceAmount=666)
+        self.assertIsNone(normalize_momo(raw)[0]["paidAmount"])
+
     def cp(self):
         return dict(orderId=1, shipmentBoxId=2, paidAt="today", splitShipping=False, isCod=False,
             shippingPrice=money(60), remotePrice=money(20), codDeliveryFee=money(0),
@@ -116,6 +138,17 @@ class PlatformPayments(unittest.TestCase):
         self.assertEqual(result["paidAmount"], "930")
         self.assertEqual(result["invoiceBuyerAmount"], "960")
 
+    def test_cp_invalid_optional_invoice_never_erases_paid_amount_or_skips_claims(self):
+        for extra in ([1], {"invoiceAmountInfo": "{"}, {"invoiceAmountInfo": {"currency":"TWD"}}):
+            raw = dict(self.cp(), extraProperties=extra)
+            result = coupang_payment(raw, claims_checked=True)
+            self.assertEqual(result["paidAmount"], "930")
+            self.assertNotIn("invoiceBuyerAmount", result)
+            self.assertIsNone(coupang_payment(raw, claims_checked=False)["paidAmount"])
+            self.assertIsNone(coupang_payment(raw, claims_checked=True, has_claim=True)["paidAmount"])
+        raw = dict(self.cp(), shippingPrice=money(10**35))
+        self.assertIsNone(coupang_payment(raw, claims_checked=True)["paidAmount"])
+
     def test_cp_uncertain_refunds_split_and_missing_money_are_not_zero(self):
         self.assertIsNone(coupang_payment(self.cp())["paidAmount"])
         for kwargs in ({"has_claim": True}, {"duplicate_order": True}):
@@ -125,6 +158,19 @@ class PlatformPayments(unittest.TestCase):
         raw = self.cp()
         raw["orderItems"][0]["coupangDiscount"] = money(31)
         self.assertIsNone(coupang_payment(raw, claims_checked=True)["paidAmount"])
+
+    def test_read_cp_already_processed_sibling_still_requires_split_review(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            (root/'config.json').write_text(json.dumps({'coupang':{'vendor_id':'TEST'}}))
+            w=Workbench(root/'config.json',root/'data')
+            raw=dict(self.cp(),status='INSTRUCT')
+            with patch('shipping_core.source.coupang_request',return_value={'data':[raw,dict(raw,shipmentBoxId=3)]}), \
+                 patch.object(w,'queue_candidates',side_effect=lambda rows:rows[:1]), \
+                 patch('shipping_core.source.fetch_coupang_return_rows',return_value=([],True,[])):
+                result=w.read_cp(datetime.now(TZ),datetime.now(TZ))
+            self.assertEqual(len(result),1)
+            self.assertEqual(result[0]['paidAmountStatus'],'review')
 
     def test_read_cp_requires_complete_claim_query_and_only_reads_platform(self):
         with tempfile.TemporaryDirectory() as temp:

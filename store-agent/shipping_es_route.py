@@ -5,6 +5,7 @@ uses ONE route, with no redirects, automatic retries or alternate POST.
 """
 import ipaddress
 import json
+import math
 import re
 import threading
 import time
@@ -70,7 +71,8 @@ def _exchange(url, ip, token, *, params=None, timeout=30, payload=None):
     try:
         with urllib3.HTTPSConnectionPool(ip, port=443, server_hostname=_STORE,
                 assert_hostname=_STORE, cert_reqs="CERT_REQUIRED", ca_certs=requests.certs.where(),
-                timeout=urllib3.Timeout(connect=6, read=timeout), retries=False) as pool:
+                timeout=urllib3.Timeout(connect=6, read=timeout, total=None if writing else timeout),
+                retries=False) as pool:
             response = pool.urlopen("POST" if writing else "GET", path,
                 headers={"Host":_STORE, "Accept":"application/json", "Content-Type":"application/json",
                          "EasyStore-Access-Token":token},
@@ -96,26 +98,45 @@ def _active():
 
 
 def order_read(source, method, url, token, timeout=30, **kwargs):
-    if (method != "GET" or not _READ.fullmatch(url) or set(kwargs) - {"params"}
-            or requests.utils.get_environ_proxies(url)):
+    if method != "GET" or not _READ.fullmatch(url):
         return source.es_request(method, url, token, timeout=timeout, **kwargs)
+    if set(kwargs) - {"params"} or requests.utils.get_environ_proxies(url):
+        # Custom merchant headers must never follow a redirect, even behind a proxy.
+        kwargs["allow_redirects"] = False
+        return source.es_request(method, url, token, timeout=timeout, **kwargs)
+
+    # Share a per-read budget across routes. Reserve time for DNS and a
+    # second GET rather than stacking two independent 30 s read timeouts.
+    deadline = time.monotonic() + timeout
+    def remaining():
+        left = math.ceil(deadline - time.monotonic())
+        if left <= 0:
+            raise requests.ReadTimeout("官網讀取訂單逾時。") from None
+        return left
+
+    first_read = min(18, timeout)
     ip = _active()
     if ip:
         try:
-            return _exchange(url, ip, token, timeout=timeout, **kwargs)
+            return _exchange(url, ip, token, timeout=first_read, **kwargs)
         except requests.exceptions.SSLError:
             raise
         except requests.ConnectionError:
             with _lock:
-                _routes.pop(_STORE, None)
-            return source.es_request(method, url, token, timeout=(5,timeout), allow_redirects=False, **kwargs)
+                if _routes.get(_STORE, (None,))[0] == ip:
+                    _routes.pop(_STORE, None)
+            left = remaining()
+            connect = min(5, left / 2)
+            return source.es_request(method, url, token, timeout=(connect, left-connect),
+                                     allow_redirects=False, **kwargs)
     try:
-        return source.es_request(method, url, token, timeout=(5,timeout), allow_redirects=False, **kwargs)
+        return source.es_request(method, url, token, timeout=(5,first_read), allow_redirects=False, **kwargs)
     except (requests.ConnectTimeout, requests.ReadTimeout):
-        pass
+        if remaining() < 8:  # DNS itself may take 3 s to connect and 4 s to read.
+            raise
     ip, ttl = _lookup(_STORE)
     expires = time.monotonic() + min(ttl,60)
-    result = _exchange(url, ip, token, timeout=timeout, **kwargs)
+    result = _exchange(url, ip, token, timeout=remaining(), **kwargs)
     if isinstance(result, dict) and ("order" in result or "orders" in result):
         with _lock:
             _routes[_STORE] = (ip, expires)

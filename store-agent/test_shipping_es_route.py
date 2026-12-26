@@ -60,6 +60,44 @@ class RouteTests(unittest.TestCase):
                 lookup.assert_not_called()
                 exchange.assert_not_called()
 
+    def test_slow_dns_and_retry_share_the_original_read_budget(self):
+        clock = Mock(return_value=100.0)
+        def timeout(*args, **kwargs):
+            self.assertEqual(kwargs["timeout"], (5, 18))
+            clock.return_value += 19
+            raise requests.ReadTimeout()
+        def dns(host):
+            clock.return_value += 4
+            return IP, 15
+        self.source.es_request.side_effect = timeout
+        with patch.object(route.time, "monotonic", clock), patch.object(route, "_lookup", dns), \
+                patch.object(route, "_exchange", return_value={"orders":[]}) as retry:
+            self.assertEqual(route.order_read(self.source, "GET", LIST, TOKEN), {"orders":[]})
+            retry.assert_called_once_with(LIST, IP, TOKEN, timeout=7)
+
+    def test_no_extra_route_after_read_budget_exhausted(self):
+        clock = Mock(return_value=100.0)
+        def timeout(*args, **kwargs):
+            clock.return_value += 31
+            raise requests.ReadTimeout()
+        self.source.es_request.side_effect = timeout
+        with patch.object(route.time, "monotonic", clock), patch.object(route, "_lookup") as lookup:
+            with self.assertRaises(requests.ReadTimeout):
+                route.order_read(self.source, "GET", ORDER, TOKEN)
+            lookup.assert_not_called()
+
+    def test_cached_route_failure_reserves_remaining_time_for_normal_read(self):
+        clock = Mock(return_value=100.0)
+        route._routes[HOST] = (IP, 160)
+        def timeout(*args, **kwargs):
+            clock.return_value += 18
+            raise requests.ConnectionError()
+        with patch.object(route.time, "monotonic", clock), patch.object(route, "_exchange", timeout):
+            route.order_read(self.source, "GET", ORDER, TOKEN)
+            self.source.es_request.assert_called_once_with("GET", ORDER, TOKEN, timeout=(5, 7),
+                                                          allow_redirects=False)
+            self.assertNotIn(HOST, route._routes)
+
     def test_fallback_is_confined_to_https_store_order_gets(self):
         for method, url in (("POST", LIST), ("GET", ORDER.replace("https:", "http:")),
                             ("GET", ORDER.replace(HOST, HOST + ".invalid")),
@@ -193,6 +231,7 @@ class RouteTests(unittest.TestCase):
                 patch.object(requests, "post", return_value=Mock(status_code=200)) as post:
             with self.assertRaises(requests.ConnectTimeout):
                 route.order_read(self.source, "GET", ORDER, TOKEN)
+            self.assertFalse(self.source.es_request.call_args.kwargs["allow_redirects"])
             self.assertEqual(route.submit_once(FULFILL, TOKEN, PAYLOAD), 200)
             post.assert_called_once()
             lookup.assert_not_called()

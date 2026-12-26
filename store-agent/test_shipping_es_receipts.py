@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+import requests
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
@@ -66,6 +67,28 @@ class ReceiptArchiveTests(unittest.TestCase):
         with patch.object(self.w, "fresh_es", return_value=dict(self.order, stage="shipped")):
             self.assertEqual(reconcile_receipts(self.w, []), {self.key})
         self.assertEqual(pending_receipts(self.w), [])
+        self.post.assert_not_called()
+
+    def test_network_outage_pauses_old_receipts_and_resumes_without_skipping(self):
+        extra = [dict(self.p, receipt=str(uuid4()), key="EasyStore:22345", orderNo="#223"),
+                 dict(self.p, receipt=str(uuid4()), key="EasyStore:32345", orderNo="#323")]
+        import json
+        with self.w.connect() as db:
+            for body in extra:
+                db.execute("INSERT INTO es_print_sync VALUES (?,?,?,?)",
+                           (body["receipt"], body["key"], json.dumps(body), "sent"))
+        with patch.object(self.w, "fresh_es", side_effect=requests.ReadTimeout()) as get:
+            self.assertFalse(reconcile_receipts(self.w, []))
+            get.assert_called_once_with(self.key)
+        self.assertEqual(pending_receipts(self.w), [self.p, *extra])
+        with patch.object(self.w, "fresh_es", side_effect=[
+                dict(self.order, key=extra[0]["key"], orderNo="#223", stage="shipped"),
+                dict(self.order, key=extra[1]["key"], orderNo="#323", stage="pending"),
+                self.order]) as get:
+            self.assertEqual(reconcile_receipts(self.w, []), {extra[0]["key"]})
+            self.assertEqual([c.args[0] for c in get.call_args_list],
+                             [extra[0]["key"],extra[1]["key"],self.key])
+        self.assertEqual(pending_receipts(self.w), [self.p, extra[1]])
         self.post.assert_not_called()
 
     def test_cancelled_on_explicit_retry_does_not_come_back(self):

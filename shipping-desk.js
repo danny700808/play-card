@@ -16,22 +16,43 @@
     if($('documentFrame'))$('documentFrame').src='about:blank';
   }
   async function request(action,body={},auth=token,timeout=120000){
-    if(embedded){
-      const user=systemAuth&&systemAuth.currentUser;
-      if(!user||user!==systemUser)throw Error('系統登入已失效，請重新登入系統。');
-      auth=await user.getIdToken();
-      if(systemAuth.currentUser!==user||systemUser!==user)throw Error('系統登入已變更，請重新開啟出貨工作台。');
-    }
-    let response;
-    try{response=await fetch(ENDPOINT,{method:'POST',headers:{'Content-Type':'application/json',...(auth?{Authorization:'Bearer '+auth}:{})},
-      body:JSON.stringify({action,...body}),signal:AbortSignal.timeout(timeout),cache:'no-store'});}
-    catch(cause){const error=Error('連線暫時中斷，尚未確認主機結果。');error.retryable=true;throw error;}
-    let payload;
-    try{payload=await response.json();}catch(cause){const error=Error('未收到完整的主機回應。');error.retryable=response.ok||[408,429,500,502,503,504].includes(response.status);throw error;}
+    // Race each wait, not the whole operation: a late token must never resume a write.
+    const deadline=Date.now()+timeout,signal=AbortSignal.timeout(timeout),session=generation;
+    const uncertain=action==='enqueue'?' 請先讀取最新訂單確認結果，勿重複送出。':'';
+    const expired=()=>signal.aborted||Date.now()>=deadline;
+    const notSent=()=>Object.assign(Error('等待登入憑證逾時，本次請求尚未送出。'),{retryable:action==='result'});
+    let onAbort,response,payload;
+    const timeoutPromise=new Promise((_,reject)=>{
+      onAbort=()=>reject(signal.reason);
+      signal.addEventListener('abort',onAbort,{once:true});
+    });
+    try{
+      if(embedded){
+        const user=systemAuth&&systemAuth.currentUser;
+        if(!user||user!==systemUser)throw Error('系統登入已失效，請重新登入系統。');
+        try{auth=await Promise.race([user.getIdToken(),timeoutPromise]);}
+        catch(error){throw expired()?notSent():error;}
+        if(session!==generation||systemAuth.currentUser!==user||systemUser!==user)throw Error('系統登入已變更，請重新開啟出貨工作台。');
+      }
+      const options={method:'POST',headers:{'Content-Type':'application/json',...(auth?{Authorization:'Bearer '+auth}:{})},
+        body:JSON.stringify({action,...body}),signal,cache:'no-store'};
+      if(expired())throw notSent();
+      try{
+        response=await Promise.race([fetch(ENDPOINT,options),timeoutPromise]);
+        if(expired())throw signal.reason;
+        payload=await Promise.race([response.json(),timeoutPromise]);
+        if(expired()||!payload||typeof payload!=='object'||(response.ok&&action==='enqueue'&&!payload.jobId))throw Error();
+      }catch(cause){
+        const message=expired()?'等待主機回應逾時，尚未確認結果。':response?'未收到完整的主機回應。':'連線暫時中斷，尚未確認主機結果。';
+        const error=Error(message+uncertain);
+        error.retryable=action==='result'&&(!response||response.ok||[408,429,500,502,503,504].includes(response.status));throw error;
+      }
+    }finally{signal.removeEventListener('abort',onAbort);}
     if(!response.ok){
       if(response.status===401&&action!=='login')locked(embedded?'系統登入已失效，請重新登入系統。':'登入已失效，請重新輸入密碼。');
-      const error=Error(payload.error||'連線失敗，請稍後再試。');
-      error.retryable=[408,429,500,502,503,504].includes(response.status);throw error;
+      const transient=[408,429,500,502,503,504].includes(response.status);
+      const error=Error((payload.error||'連線失敗。')+(transient?uncertain:''));
+      error.retryable=action==='result'&&transient;throw error;
     }
     return payload;
   }
@@ -40,13 +61,14 @@
     if(data.agentOnline!==undefined){el.textContent=data.agentOnline?'主機已連線':'主機未連線';el.classList.toggle('offline',!data.agentOnline);}
   }
   window.ShippingTransport={
+    managesInvoices:embedded,
     loggedIn:()=>!!token,
     async api(path,body){
       const ownGeneration=generation;
       if(!token)throw Error('請先登入包貨窗口。');
-      if(path==='/api/orders'){const r=await request('orders');if(generation!==ownGeneration)throw Error('已登出。');status(r);return r;}
+      if(path==='/api/orders'){const r=await request('orders',{},token,20000);if(generation!==ownGeneration)throw Error('已登出。');status(r);return r;}
       const command=path.replace('/api/','');
-      const {jobId}=await request('enqueue',{command,body,requestId:crypto.randomUUID()});
+      const {jobId}=await request('enqueue',{command,body,requestId:crypto.randomUUID()},token,30000);
       const until=Date.now()+180000;
       let polls=0,connectionFailures=0;
       while(Date.now()<until){

@@ -69,8 +69,11 @@ def easystore_payment(order):
         if successful:
             seen, amount = set(), Decimal(0)
             for t in successful:
-                ident = t.get("id")
-                if (not ident or ident in seen or t.get("test") is not False
+                # List and detail payloads may encode the same id as a number or a string.
+                ident = str(t.get("id") or "").strip()
+                if t.get("order_id") not in (None, "") and str(t["order_id"]) != str(order.get("id")):
+                    return review_payment("付款紀錄的訂單編號不符，請核對平台付款明細。")
+                if (type(t.get("id")) not in (int, str) or not ident or ident in seen or t.get("test") is not False
                         or t.get("currency") != currency or not t.get("paid_at")
                         or t.get("kind", "sale") not in ("sale", "capture")
                         or t.get("type", "payment") not in ("payment", "sale", "capture")):
@@ -123,12 +126,16 @@ def momo_payment(order, group_items, split=False, unallocated_freight=()):
             "MOMO 客人實付：子訂單金額加總，含運費列及已分攤折扣，不再乘數量。"
             + ("此為本包裹分攤金額，勿重複計入整張訂單。" if split else "整筆訂單只計一次。"),
             "MOMO.OrderQuery.listItem.orderAmount", "parcel" if split else "order", key)
-        if all(i.get("invoiceAmount") is not None for i in group_items):
-            result["invoiceBuyerAmount"] = format(sum(
-                (decimal_amount(i["invoiceAmount"]) for i in group_items), Decimal(0)), "f")
-        return result
     except (ValueError, KeyError, TypeError):
         return unknown_payment("MOMO 實付明細缺少金額，暫不加總。")
+    # Optional invoice metadata is independent of the verified buyer payment.
+    if all(i.get("invoiceAmount") is not None for i in group_items):
+        try:
+            result["invoiceBuyerAmount"] = format(sum(
+                (decimal_amount(i["invoiceAmount"]) for i in group_items), Decimal(0)), "f")
+        except ValueError:
+            result["paidAmountNote"] += " MOMO 發票金額欄位不完整，未列入實付計算。"
+    return result
 
 
 def cp_money(value):
@@ -174,11 +181,16 @@ def coupang_payment(order, claims_checked=False, has_claim=False, duplicate_orde
             "酷澎付款明細：商品付款金額－全部優惠＋預付運費及偏遠運費；不扣賣家手續費。本包裹只計一次。",
             "Coupang.ordersheets.payment_breakdown", "parcel",
             "Coupang:" + str(order["shipmentBoxId"]))
-        invoice = (order.get("extraProperties") or {}).get("invoiceAmountInfo")
+    except (ValueError, TypeError, KeyError, InvalidOperation):
+        return unknown_payment("酷澎付款明細缺漏或金額格式異常，暫不推算。")
+    # Do not fail the whole channel or discard a validated payment on bad invoice JSON.
+    try:
+        extra = order.get("extraProperties")
+        invoice = extra.get("invoiceAmountInfo") if isinstance(extra, dict) else None
         if isinstance(invoice, str):
             invoice = json.loads(invoice)
         if isinstance(invoice, dict) and invoice.get("currency") == "TWD":
             result["invoiceBuyerAmount"] = format(decimal_amount(invoice.get("invoiceAmountToBuyer")), "f")
-        return result
-    except (ValueError, TypeError, KeyError):
-        return unknown_payment("酷澎付款明細缺漏或金額格式異常，暫不推算。")
+    except (ValueError, RecursionError):
+        result["paidAmountNote"] += " 酷澎發票金額欄位不完整，未列入實付計算。"
+    return result
