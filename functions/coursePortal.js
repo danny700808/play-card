@@ -12127,6 +12127,115 @@ async function tuitionPeriodReversalWrites(tx, period, operationId) {
   return {writes,attendance};
 }
 
+// A cancelled collection is a ledger correction, never a refund or a period deletion.
+// Prepare writes only after checking the current ledger, receipts and linked request.
+async function prepareTuitionTransactionChange(tx, data, period, payments, receipts, stamp) {
+  const cancelling = data.action === 'cancel-transaction';
+  const periodId = sourceId(period), studentId = clean(period.studentId);
+  const rows = (period.transactions || []).map(row => ({...row}));
+  const expected = data.expected || {}, requestedIndex = Number(data.transactionIndex);
+  // A newly recorded payment may be appended locally but sorted by ID in Firestore.
+  const byId = clean(expected.id) ? rows.findIndex(row=>clean(row.id)===clean(expected.id)) : -1;
+  const index = byId >= 0 && data.transactionCount != null ? byId : requestedIndex;
+  const stale = () => { throw new HttpsError('aborted','繳費紀錄已變更，請重新載入後再修正。'); };
+  if (!Number.isInteger(requestedIndex) || !rows[requestedIndex] || data.transactionIndex == null ||
+      ((cancelling || data.studentId != null) && studentId !== clean(data.studentId)) ||
+      ((cancelling || data.transactionCount != null) && data.transactionCount !== rows.length)) stale();
+  const old = rows[index], id = clean(old.id), refund = old.type === 'refund';
+  const oldDate = dateKey(clean(old.date || old.created).slice(0,10));
+  const oldMethod = clean(old.method || old.payType || old.paymentMethod) || '未註明';
+  const oldNote = clean(old.note || old.remark);
+  const value = row => cents(transactionAmount(row) || Math.abs(Number(row.money || 0)));
+  const previous = value(old);
+  if (expected.amount == null || !Number.isFinite(Number(expected.amount))) stale();
+  // Old imports have positional IDs and may omit both the date and the method.
+  if ((id || 'transaction_'+(index+1)) !== clean(expected.id) || oldDate !== clean(expected.date) ||
+      (oldMethod !== (clean(expected.method) || '未註明')) || previous !== cents(expected.amount) ||
+      (expected.note != null && clean(expected.note) !== oldNote) ||
+      (expected.type && expected.type !== (refund ? 'refund' : 'payment')) ||
+      old.active === false || ['cancelled','voided'].includes(old.status) ||
+      (id && rows.some((row,i)=>i!==index && clean(row.id)===id))) stale();
+  if (cancelling && (refund || (old.type && old.type !== 'payment')))
+    throw new HttpsError('failed-precondition','只能取消收費，退款紀錄請使用修正功能。');
+  const ledger = id && payments.find(doc => clean(doc.data().id || doc.id) === id);
+  if (ledger) {
+    const entry=ledger.data();
+    if (entry.active === false || entry.status !== 'confirmed' || (entry.studentId && clean(entry.studentId)!==studentId) ||
+        value(entry)!==previous || (entry.type==='refund')!==refund) stale();
+  }
+  const writes = [];
+  const put = (collection,key,fields) => writes.push({ref:db.collection(collection).doc(key),value:fields});
+  const amount = cancelling ? 0 : Number(data.amount);
+  const date = dateKey(data.date), method = clean(data.method).slice(0,80);
+  const note = data.note == null ? oldNote : clean(data.note).slice(0,2000);
+  if (!cancelling && ((!date && (oldDate || clean(data.date))) || !method || !Number.isFinite(amount) || amount<=0))
+    throw new HttpsError('invalid-argument','請確認日期、付款方式及大於零的金額。');
+  const delta = cents(amount) - previous;
+  const invalidate = cancelling || delta !== 0 || date !== oldDate || method !== oldMethod;
+  const fields = {amount,date,method,note,...(old.remark && !note ? {remark:''} : {}),
+    ...(invalidate ? {receiptId:'',receiptNo:'',receiptImageUrl:''} : {})};
+  if (cancelling) rows.splice(index,1);
+  else rows[index] = {...old,...fields,correctedAt:nowText()};
+  // The period stores gross receipts. Keep any imported total without line items.
+  const sum = (list,isRefund) => list.reduce((n,row)=>n+((row.type==='refund')===isRefund?value(row):0),0);
+  const gross = Math.max(sum(period.transactions,false),cents(Math.max(0,tuitionBasePaidAmount(period,false))));
+  const paid = gross + (refund ? 0 : delta);
+  if (paid < sum(rows,true)) throw new HttpsError('failed-precondition','修改或取消後收費會低於已退款金額，請先核對退款紀錄。');
+  const patch = {id:periodId,studentId,active:true,transactions:rows,paidAmount:paid/100,receivedAmount:paid/100,
+    absorbedTransactionIds:[...new Set([...(period.absorbedTransactionIds || []),...payments.map(doc=>doc.id)])],updatedAt:stamp};
+  const voided = {active:false,status:'voided',voidedAt:stamp,voidReason:data.action,correctionId:data.operationId};
+  if (ledger) put(TUITION_TRANSACTIONS,ledger.id,{...(cancelling?voided:fields),updatedAt:stamp});
+  if (invalidate && !refund) {
+    const receiptsById = new Map(receipts.map(doc=>[doc.id,doc]));
+    // A combined receipt is indexed under its FIRST period only.
+    if (id) {
+      const shared = await tx.get(db.collection(TUITION_RECEIPTS).where('transactionIds','array-contains',id));
+      for (const doc of shared.docs) {
+        const r=doc.data(), slot=r.transactionIds.indexOf(id);
+        if (r.periodIds?.[slot]===periodId && r.studentId===studentId) receiptsById.set(doc.id,doc);
+      }
+    }
+    const invalidated = new Set();
+    for (const doc of receiptsById.values()) {
+      const r = doc.data();
+      if (r.active===false || r.status==='voided') continue;
+      const same = id && (clean(r.transactionId)===id || r.transactionIds?.includes(id));
+      // Never use an old array position to void a different identified receipt.
+      const legacy = !clean(r.transactionId) && !r.transactionIds?.length && r.transactionIndex!=null &&
+        Number(r.transactionIndex)===index && (!r.amount || cents(r.amount)===previous) &&
+        (!r.paymentDate || !oldDate || r.paymentDate===oldDate);
+      if (same || legacy) {
+        invalidated.add(doc.id);
+        put(TUITION_RECEIPTS,doc.id,{...voided,updatedAt:stamp});
+        const notices=await tx.get(db.collection('notificationQueue').where('tuitionReceiptId','==',doc.id));
+        for (const notice of notices.docs) if (notice.data().status==='待發送')
+          put('notificationQueue',notice.id,{status:'已取消',cancelledAt:stamp,cancelReason:data.action});
+      } else if (cancelling && r.periodId===periodId && Number(r.transactionIndex)>index) {
+        put(TUITION_RECEIPTS,doc.id,{transactionIndex:Number(r.transactionIndex)-1});
+      }
+    }
+    const requestId=clean(old.paymentRequestId || (ledger && ledger.data().paymentRequestId));
+    if (requestId) {
+      const request=(await tx.get(db.collection(TUITION_PAYMENT_REQUESTS).doc(requestId))).data();
+      if (request && request.active!==false && request.status!=='cancelled') {
+        if (request.studentId!==studentId || !['confirmed','payment_due'].includes(request.status)) stale();
+        const confirmed=cents(request.confirmedAmount)+delta;
+        const due=cents(request.expectedAmount)-confirmed;
+        if (confirmed<0 || due<0) throw new HttpsError('failed-precondition','金額超過原繳費單範圍，請核對後再試。');
+        const update={confirmedAmount:confirmed/100,remainingAmount:due/100,updatedAt:stamp,
+          status:due===0?'confirmed':request.checkoutVersion && !confirmed?'cancelled':'payment_due'};
+        if (!request.checkoutVersion && due>0) update.targetPeriodId=periodId;
+        if (!cancelling) update.paymentDate=date;
+        if (!confirmed) Object.assign(update,{paymentDate:'',confirmedAt:null,confirmedAtText:''});
+        if (invalidated.has(request.latestReceiptId))
+          Object.assign(update,{latestReceiptId:'',latestReceiptNo:'',latestReceiptImageUrl:''});
+        put(TUITION_PAYMENT_REQUESTS,requestId,update);
+      }
+    }
+  }
+  return {patch,index,writes};
+}
+
 async function adminManageTuitionPeriod(data) {
   const periodId = clean(data.periodId), operationId = clean(data.operationId);
   if (!/^[A-Za-z0-9_-]{1,180}$/.test(periodId) || !/^[A-Za-z0-9_-]{1,160}$/.test(operationId)) throw new HttpsError('invalid-argument', '期別識別碼無效。');
@@ -12141,7 +12250,7 @@ async function adminManageTuitionPeriod(data) {
     const receipts = await tx.get(db.collection(TUITION_RECEIPTS).where('periodId', '==', periodId));
     assertScheduleWritable(version);
     if (audit.exists) {
-      if (audit.data().periodId !== periodId || audit.data().action !== data.action) throw new HttpsError('already-exists', '操作識別碼已使用。');
+      if (audit.data().periodId !== periodId || audit.data().action !== data.action || (data.studentId && clean(audit.data().before?.studentId)!==clean(data.studentId))) throw new HttpsError('already-exists', '操作識別碼已使用。');
       return {ok:true, duplicate:true, periodId};
     }
     const bases = mirror.docs.filter(doc => doc.data().sourceActive !== false).map(doc => doc.data().source || {});
@@ -12158,27 +12267,15 @@ async function adminManageTuitionPeriod(data) {
       payments.docs.forEach(doc => tx.set(db.collection(TUITION_TRANSACTIONS).doc(doc.id), {active:false, status:'voided', voidedAt:stamp, voidReason:'period-deleted'}, {merge:true}));
       reversal.writes.forEach(row => tx.set(db.collection(row.collection).doc(row.id),row.value,{merge:true}));
     } else {
-      const rows = (period.transactions || []).map(row => Object.assign({}, row));
-      targetIndex = Number(data.transactionIndex);
-      const old = rows[targetIndex], expected = data.expected || {};
-      if (!Number.isInteger(targetIndex) || !old || clean(old.id) !== clean(expected.id) || transactionAmount(old) !== Number(expected.amount) || clean(old.date) !== clean(expected.date) || clean(old.method) !== clean(expected.method)) throw new HttpsError('aborted', '繳費紀錄已變更，請重新載入後再修正。');
-      const amount = Number(data.amount), date = dateKey(data.date), method = clean(data.method).slice(0,80);
-      if (!date || cents(amount) <= 0) throw new HttpsError('invalid-argument', '請填寫有效日期與大於零的金額。');
-      rows[targetIndex] = Object.assign({}, old, {amount,date,method,receiptId:'',receiptNo:'',receiptImageUrl:'',correctedAt:nowText()});
-      const net = rows.reduce((sum,row)=>sum+(row.type==='refund'?-1:1)*transactionAmount(row),0);
-      if (net < 0) throw new HttpsError('failed-precondition', '修正後收費不可小於已退款金額。');
-      const basePaid = tuitionBasePaidAmount(period);
-      const paidAmount = Math.max(0, basePaid + (old.type==='refund'?0:amount-transactionAmount(old)));
-      patch = {id:periodId,studentId:period.studentId,active:true,transactions:rows,paidAmount,receivedAmount:paidAmount,absorbedTransactionIds:payments.docs.map(doc=>doc.id),updatedAt:stamp};
-      // Keep the standalone transaction consistent for accounting exports too.
-      const ledger = payments.docs.find(doc=>doc.id===clean(old.id));
-      if (ledger) tx.set(db.collection(TUITION_TRANSACTIONS).doc(ledger.id), {amount,date,method,receiptId:'',receiptNo:'',receiptImageUrl:'',updatedAt:stamp}, {merge:true});
+      const change = await prepareTuitionTransactionChange(tx, data, period, payments.docs, receipts.docs, stamp);
+      patch = change.patch;
+      targetIndex = change.index;
+      for (const {ref, value} of change.writes) tx.set(ref, value, {merge:true});
     }
-    receipts.docs.forEach(doc => {
-      const receipt=doc.data();
-      const target=(period.transactions||[])[targetIndex];
-      if(data.action==='delete-period' || (target && ((clean(target.id)&&clean(receipt.transactionId)===clean(target.id)) || Number(receipt.transactionIndex)===targetIndex))) tx.set(db.collection(TUITION_RECEIPTS).doc(doc.id), {active:false,status:'voided',voidedAt:stamp,voidReason:data.action}, {merge:true});
-    });
+    if (data.action === 'delete-period') {
+      for (const doc of receipts.docs) tx.set(db.collection(TUITION_RECEIPTS).doc(doc.id),
+        {active:false,status:'voided',voidedAt:stamp,voidReason:data.action}, {merge:true});
+    }
     tx.set(ref,patch,{merge:true});
     tx.create(auditRef,{periodId,action:data.action,before,attendanceBefore:jsonValue(reversal.attendance),transactionIndex:targetIndex,createdAt:stamp,source:'manager-period-correction'});
     tx.set(versionRef,{version:Number(version.exists&&version.data().version||0)+1,updatedAt:stamp,updatedBy:'manager-period-correction'},{merge:true});
@@ -12274,7 +12371,7 @@ async function finishDeskReceipt({pendingReceipt,...result}) {
 }
 
 async function adminSaveTuitionPeriods(data) {
-  if (data.action === 'delete-period' || data.action === 'correct-transaction') return adminManageTuitionPeriod(data);
+  if (['delete-period','correct-transaction','cancel-transaction'].includes(data.action)) return adminManageTuitionPeriod(data);
   const input = Array.isArray(data.periods) ? data.periods : [];
   const operationId = clean(data.operationId);
   if (!/^[A-Za-z0-9_-]{1,160}$/.test(operationId) || !input.length || input.length > 24) throw new HttpsError('invalid-argument', '期別儲存資料不完整。');

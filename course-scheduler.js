@@ -1055,12 +1055,72 @@
     runUiOperation('正在撤銷本期繳費、簽到與薪資…',null,async function(){var result=await window.YouziCoursePreviewData.saveTuitionPeriods({action:'delete-period',periodId:id,operationId:uid('void_period')});await refreshTuitionAfterCorrection(period,result);toast('本期已刪除','本期繳費、簽到與相關薪資已撤銷；需要時請重新收費與補簽。');});
   }
   function correctTuitionTransaction(id,index){
-    if(!writable('修正繳費紀錄'))return;var period=periodById(id),row=(period.transactions||[])[index];if(!row)return;
-    var date=window.prompt('第 '+period.periodNo+' 期：修正繳費日期（YYYY-MM-DD）',row.date||todayKey());if(date===null)return;
-    var amount=window.prompt('修正'+(row.type==='refund'?'退款':'收費')+'金額',String(row.amount));if(amount===null)return;
-    var method=window.prompt('修正付款方式',row.method||'現金');if(method===null)return;
-    if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Number(amount))||Number(amount)<=0){toast('資料不正確','請輸入日期與大於零的金額。','error');return;}
-    runUiOperation('正在修正本期繳費紀錄…',null,async function(){var result=await window.YouziCoursePreviewData.saveTuitionPeriods({action:'correct-transaction',periodId:id,operationId:uid('correct_tx'),transactionIndex:index,expected:{id:row.id||'',date:row.date||'',amount:row.amount,method:row.method||''},date:date,amount:Number(amount),method:method});await refreshTuitionAfterCorrection(period,result);toast('繳費紀錄已修正','金額與欠費已重新計算；舊收據作廢，可重新開立。');});
+    if(operationRunning||!writable('修正繳費紀錄'))return;
+    var period=periodById(id),row=(period.transactions||[])[index],dialog=$('tuitionCorrectionDialog');
+    if(!row||!dialog||dialog.open)return;
+    var form=$('tuitionCorrectionForm'),fields=form.elements,refund=row.type==='refund',busy=false,revoking=false;
+    var expected={id:row.id||'',type:refund?'refund':'payment',date:row.date||'',amount:row.amount,method:row.method||'未註明',note:row.note||''};
+    var originalCount=period.transactions.length,studentId=period.studentId,originalTitle=refund?'修正退款紀錄':'修正收費紀錄';
+    var find=function(selector){return dialog.querySelector(selector);},error=find('[data-correction-error]');
+    var revoke=find('[data-revoke]'),back=find('[data-return]'),confirmRevoke=find('[data-confirm-revoke]');
+    var method=fields.paymentMethod,other=fields.otherMethod;
+    function message(text){error.textContent=text;error.hidden=!text;if(text)error.scrollIntoView({block:'nearest'});}
+    function setMode(isRevoking){
+      revoking=isRevoking;message('');
+      $('tuitionCorrectionTitle').textContent=revoking?'確認取消這次收費？':originalTitle;
+      find('[data-correction-fields]').hidden=find('[data-edit-actions]').hidden=revoking;
+      find('[data-correction-warning]').hidden=find('[data-revoke-actions]').hidden=!revoking;
+      find('.correction-body').scrollTop=0;
+      if(dialog.open)(revoking?back:revoke).focus();
+    }
+    function methodChanged(){
+      other.required=method.value==='__other__';find('[data-other-method]').hidden=!other.required;
+    }
+    function setBusy(flag){
+      busy=flag;form.setAttribute('aria-busy',String(flag));
+      Array.from(fields).forEach(function(input){input.disabled=flag;});
+      find('[type=submit]').textContent=flag?'儲存中…':'確認修改';
+      confirmRevoke.textContent=flag?'取消收費中…':'確認取消收費';
+    }
+    form.reset();setMode(false);setBusy(false);
+    $('tuitionCorrectionWho').textContent=[studentById(studentId).name,subjectById(period.subjectId).name,'第 '+period.periodNo+' 期'].filter(Boolean).join(' · ');
+    $('tuitionCorrectionOriginal').textContent=[expected.date||'未填日期',(refund?'退款 ':'收費 ')+money(expected.amount),expected.method].join('　');
+    fields.paymentDate.value=expected.date;fields.paymentDate.required=!!expected.date;
+    fields.amount.value=expected.amount;fields.note.value=expected.note;
+    method.value=expected.method;
+    if(!method.value||method.value==='__other__'){method.value='__other__';other.value=expected.method;}
+    method.onchange=methodChanged;methodChanged();
+    revoke.hidden=refund;find('[data-correction-help]').hidden=refund;
+    dialog.oncancel=function(event){if(busy)event.preventDefault();else if(revoking){event.preventDefault();setMode(false);}};
+    dialog.querySelectorAll('[data-correction-close]').forEach(function(button){button.onclick=function(){if(!busy)dialog.close();};});
+    revoke.onclick=function(){if(!refund&&!busy)setMode(true);};
+    back.onclick=function(){if(!busy)setMode(false);};
+    function submit(cancel){
+      if(busy||operationRunning||cancel!==revoking||(cancel&&refund))return;
+      var payload={action:cancel?'cancel-transaction':'correct-transaction',periodId:id,studentId:studentId,transactionIndex:index,
+        transactionCount:originalCount,operationId:uid(cancel?'cancel_tx':'correct_tx'),expected:expected};
+      var receiptChanged=false;
+      if(!cancel){
+        var value=method.value==='__other__'?clean(other.value):method.value;
+        if(!value){message('請填寫付款方式。');other.focus();return;}
+        Object.assign(payload,{date:fields.paymentDate.value,amount:Number(fields.amount.value),method:value,note:clean(fields.note.value)});
+        receiptChanged=payload.amount!==Number(expected.amount)||payload.method!==expected.method||payload.date!==expected.date;
+        if(!receiptChanged&&payload.note===clean(expected.note)){dialog.close();return;}
+      }
+      message('');setBusy(true);
+      runUiOperation(cancel?'正在取消這次收費…':'正在儲存修改…',null,async function(){
+        var result;
+        try{result=await window.YouziCoursePreviewData.saveTuitionPeriods(payload);}
+        catch(e){setBusy(false);message(clean(e&&e.message)||'無法確認儲存結果，請重新載入後核對。');return;}
+        dialog.close();
+        await refreshTuitionAfterCorrection(period,result);
+        if(cancel)toast('已取消這次收費','本期餘額已更新，可從「收費／退款」重新登記。');
+        else toast(refund?'退款紀錄已修正':'收費紀錄已修正',receiptChanged&&!refund?'本期餘額已更新，原收據已作廢，可重新開立。':'修改已儲存。');
+      });
+    }
+    form.onsubmit=function(event){event.preventDefault();submit(false);};
+    confirmRevoke.onclick=function(){submit(true);};
+    dialog.showModal();
   }
   function renderStudentModal(){
     var student=studentById(currentStudentId);$('studentTabs').innerHTML='';

@@ -32,7 +32,7 @@ function fixture() {
           async get(ref) {
             assert.equal(writesStarted, false, 'Firestore requires every read before the first write');
             if (ref.key) return snapshot(ref.key, staged.get(ref.key));
-            const docs = [...staged].filter(([key, row]) => key.startsWith(ref.name+'/') && (ref.op === 'in' ? ref.value.includes(readField(row, ref.field)) : readField(row, ref.field) === ref.value)).map(([key, row]) => snapshot(key, row));
+            const docs = [...staged].filter(([key, row]) => key.startsWith(ref.name+'/') && (ref.op === 'in' ? ref.value.includes(readField(row, ref.field)) : ref.op === 'array-contains' ? readField(row,ref.field)?.includes(ref.value) : readField(row, ref.field) === ref.value)).map(([key, row]) => snapshot(key, row));
             return { docs };
           },
           set(ref, row, options) { writesStarted = true; staged.set(ref.key, options && options.merge ? { ...staged.get(ref.key), ...structuredClone(row) } : structuredClone(row)); },
@@ -60,7 +60,7 @@ function fixture() {
     mirrorRows: async () => [{ id: 'student1' }]
   };
   vm.createContext(context);
-  for (const name of ['attendanceLessonUnits','attendanceAllocations','attendanceRowsMatch','mergePortalAttendanceRows','attendanceLineage','attendanceOperationId','attendanceLessonLockId','attendanceChangePayload','tuitionPeriodReversalWrites','firstFiniteNumber','transactionAmount','tuitionBasePaidAmount','mergePortalTuitionRows','adminManageTuitionPeriod','adminSaveTuitionPeriods','adminRecordTuitionTransaction']) vm.runInContext(extract(name), context);
+  for (const name of ['attendanceLessonUnits','attendanceAllocations','attendanceRowsMatch','mergePortalAttendanceRows','attendanceLineage','attendanceOperationId','attendanceLessonLockId','attendanceChangePayload','tuitionPeriodReversalWrites','firstFiniteNumber','transactionAmount','tuitionBasePaidAmount','mergePortalTuitionRows','prepareTuitionTransactionChange','adminManageTuitionPeriod','adminSaveTuitionPeriods','adminRecordTuitionTransaction']) vm.runInContext(extract(name), context);
   return { context, put: (key, value) => records.set(key, value), get: key => records.get(key), rows: prefix => [...records].filter(([key]) => key.startsWith(prefix+'/')), fail: () => { failCreate = true; } };
 }
 
@@ -96,4 +96,81 @@ test('failed cascade rolls back attendance, payroll and payments together',async
 test('cross-period attendance fails closed without altering either period',async()=>{
  const f=seeded();f.put('attendance/a1',{studentId:'student1',periodId:'p1',status:'attended',periodAllocations:[{periodId:'p1',lessonUnits:0.5},{periodId:'p2',lessonUnits:0.5}]});
  await assert.rejects(f.context.adminSaveTuitionPeriods({action:'delete-period',periodId:'p1',operationId:'del1'}),/跨期/);assert.equal(f.get('periods/p1'),undefined);
+});
+
+const cancelPayment=(extra={})=>({action:'cancel-transaction',operationId:'cancelA',studentId:'student1',
+  periodId:'p1',transactionCount:1,transactionIndex:0,expected:base.transactions[0],...extra});
+test('cancel only the selected collection, leaving lessons, payroll and the other students unchanged',async()=>{
+  const f=seeded(), act=f.context.adminSaveTuitionPeriods;
+  f.put('payroll/old',{periodId:'p1',amount:1680});
+  f.put('attendance/old',{periodId:'p1',lessonNo:1});
+  f.put('periods/p2',{...base,id:'p2',periodNo:29,studentId:'student2'});
+  f.put('notificationQueue/n1',{tuitionReceiptId:'r1',status:'待發送'});
+  f.put('notificationQueue/n2',{tuitionReceiptId:'r1',status:'已發送'});
+  const result=await act(cancelPayment());
+  assert.deepEqual(Array.from(result.payrollScopes),[]);
+  const period=f.get('periods/p1');
+  assert.equal(period.active,true);assert.equal(period.transactions.length,0);
+  assert.equal(period.paidAmount,0);assert.equal(period.receivedAmount,0);
+  assert.equal(f.get('transactions/pay1').status,'voided');assert.equal(f.get('receipts/r1').active,false);
+  assert.equal(f.get('notificationQueue/n1').status,'已取消');assert.equal(f.get('notificationQueue/n2').status,'已發送');
+  assert.equal(f.get('attendance/old').lessonNo,1);assert.equal(f.get('payroll/old').amount,1680);
+  assert.equal(f.get('periods/p2').paidAmount,2800);
+  assert.equal(f.get('coursePortalTuitionCorrections/cancelA').before.transactions[0].amount,2800);
+  assert.equal((await act(cancelPayment())).duplicate,true);
+  const reloaded=f.context.mergePortalTuitionRows([base],[period],[f.get('transactions/pay1')])[0];
+  assert.equal(reloaded.paidAmount,0);assert.equal(reloaded.transactions.length,0);
+  // A new collection with the same amount and a different method is counted just once.
+  f.context.prepareDeskReceipt=async()=>null;
+  await f.context.adminRecordTuitionTransaction({id:'newpay',type:'payment',periodId:'p1',date:'2026-09-19',method:'轉帳',amount:2800});
+  const updated=f.context.mergePortalTuitionRows([base],[period],f.rows('transactions').map(([,v])=>v))[0];
+  assert.equal(updated.transactions.length,1);assert.equal(updated.transactions[0].method,'轉帳');assert.equal(updated.paidAmount,2800);
+});
+test('multiple receipts and same-day instalments are isolated by ID, not date or index',async()=>{
+  const f=seeded();f.put('transactions/pay2',{...f.get('transactions/pay1'),id:'pay2'});
+  f.put('receipts/r2',{periodId:'p1',transactionId:'pay2',transactionIndex:0,status:'issued',active:true});
+  await f.context.adminSaveTuitionPeriods(cancelPayment({transactionCount:2}));
+  assert.equal(f.get('periods/p1').paidAmount,2800);assert.equal(f.get('periods/p1').transactions[0].id,'pay2');
+  assert.equal(f.get('receipts/r2').active,true);assert.equal(f.get('transactions/pay2').active,true);
+  await assert.rejects(f.context.adminSaveTuitionPeriods(cancelPayment({operationId:'again'})),/變更/);
+});
+test('legacy payments without date, method or ID can be cancelled without losing a second receipt',async()=>{
+  const f=fixture();f.put('mirror/m',{source:{...base,transactions:[{amount:1000},{amount:1800}]}});
+  f.put('receipts/r',{periodId:'p1',transactionIndex:1,amount:1800,status:'issued',active:true});
+  await f.context.adminSaveTuitionPeriods(cancelPayment({transactionCount:2,expected:{id:'transaction_1',amount:1000,date:'',method:'未註明'}}));
+  assert.equal(f.get('periods/p1').paidAmount,1800);assert.equal(f.get('receipts/r').transactionIndex,0);
+  assert.equal(f.get('receipts/r').active,true);
+});
+test('cancelling a later allocation invalidates its combined receipt but does not touch other periods',async()=>{
+  const f=seeded();f.put('periods/earlier',{paidAmount:1200});
+  f.put('receipts/combined',{transactionId:'other',transactionIds:['other','pay1'],periodIds:['earlier','p1'],
+    periodId:'earlier',studentId:'student1',status:'issued',active:true});
+  await f.context.adminSaveTuitionPeriods(cancelPayment());
+  assert.equal(f.get('periods/earlier').paidAmount,1200);assert.equal(f.get('receipts/combined').status,'voided');
+});
+test('reopen the linked student balance without creating a refund or a second bill',async()=>{
+  const f=fixture();f.put('periods/p1',{...base,transactions:[],paidAmount:0});
+  f.put('transactions/pay1',{...base.transactions[0],periodId:'p1',paymentRequestId:'req',studentId:'student1',status:'confirmed'});
+  f.put('requests/req',{studentId:'student1',status:'confirmed',confirmedAmount:2800,expectedAmount:2800,formalPeriodId:'p1'});
+  await f.context.adminSaveTuitionPeriods(cancelPayment());
+  assert.equal(f.get('requests/req').remainingAmount,2800);assert.equal(f.get('requests/req').status,'payment_due');
+  assert.equal(f.get('requests/req').targetPeriodId,'p1');assert.equal(f.rows('transactions').length,1);
+});
+test('reject stale edits, another student, removal of refund or insufficient remaining cash; audit failures roll back',async()=>{
+  const f=seeded(), act=f.context.adminSaveTuitionPeriods;
+  for(const extra of [{studentId:'other'},{transactionCount:2},{expected:{...base.transactions[0],note:'other'}}])
+    await assert.rejects(act(cancelPayment(extra)),/變更/);
+  const refund={type:'refund',id:'refund1',amount:200,date:'2026-09-18',method:'現金'};
+  f.put('mirror/m1',{source:{...base,transactions:[base.transactions[0],refund]}});
+  await assert.rejects(act(cancelPayment({transactionCount:2})),/已退款/);
+  await assert.rejects(act(cancelPayment({transactionCount:2,transactionIndex:1,expected:refund})),/只能取消收費/);
+  f.put('mirror/m1',{source:base});f.fail();
+  await assert.rejects(act(cancelPayment()),/create failed/);
+  assert.equal(f.get('transactions/pay1').active,true);assert.equal(f.get('receipts/r1').active,true);assert.equal(f.get('periods/p1'),undefined);
+});
+test('editing only the note preserves a valid receipt and updates both ledger copies',async()=>{
+  const f=seeded();
+  await f.context.adminSaveTuitionPeriods(cancelPayment({action:'correct-transaction',...base.transactions[0],note:'補註'}));
+  assert.equal(f.get('periods/p1').transactions[0].note,'補註');assert.equal(f.get('transactions/pay1').note,'補註');
+  assert.equal(f.get('receipts/r1').status,'issued');
 });

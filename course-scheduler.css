@@ -462,3 +462,39 @@ body.embedded-in-operations .data-mode{margin-top:0}
 :is(#tuitionForm,#transactionForm) .tuition-payment-highlight input,:is(#tuitionForm,#transactionForm) .tuition-payment-highlight select{border-color:#cba864;background:#fff;font-weight:700}
 :is(#tuitionForm,#transactionForm) .tuition-payment-highlight input:focus,:is(#tuitionForm,#transactionForm) .tuition-payment-highlight select:focus{border-color:#9b6515;box-shadow:0 0 0 3px #b7791f26}
 @media(max-width:520px){#transactionForm .tuition-payment-highlight{padding:9px;min-width:0}}
+
+/* Native modal keeps a payment correction above either the student or lesson details. */
+dialog.tuition-correction{margin:auto;width:min(530px,calc(100vw - 24px));max-width:none;max-height:92dvh;padding:0;border:0;border-radius:18px;background:#fff;color:#162723;box-shadow:0 18px 64px #071e1940;font:inherit;overflow:hidden}
+.tuition-correction::backdrop{background:rgba(8,28,24,.54)}
+.tuition-correction [hidden]{display:none!important}
+.tuition-correction form{display:flex;flex-direction:column;max-height:92vh;max-height:92dvh}
+.tuition-correction header,.tuition-correction footer{display:flex;align-items:center;gap:10px;padding:16px 22px;flex-wrap:wrap}
+.tuition-correction header{justify-content:space-between;align-items:flex-start;border-bottom:1px solid #d9e5df}
+.tuition-correction header>div{flex:1;min-width:0;overflow-wrap:anywhere}
+.tuition-correction h2{margin:0;font-size:20px;line-height:1.4}
+.tuition-correction p{margin:4px 0 0;font-size:14px;line-height:1.55;color:#50675f}
+.tuition-correction .correction-body{padding:18px 22px;overflow:auto;overscroll-behavior:contain}
+.tuition-correction .correction-original{display:flex;align-items:baseline;gap:12px;padding:12px 14px;margin-bottom:16px;background:#edf6f2;color:#144f3c;border-radius:10px;font-size:14px;line-height:1.6;overflow-wrap:anywhere}
+.tuition-correction .correction-original b{flex:none}
+.tuition-correction .form-grid{gap:14px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.tuition-correction .field label{font-size:14px;line-height:1.4;margin-bottom:5px}
+.tuition-correction .field :is(input,select,textarea){box-sizing:border-box;width:100%;min-width:0;min-height:44px;font:inherit;font-size:16px;color:#172f28;padding:9px 10px}
+.tuition-correction .field textarea{min-height:66px;resize:vertical}
+.tuition-correction .field :is(input,select,textarea):focus{border-color:#18745b;box-shadow:0 0 0 3px #18745b20}
+.tuition-correction p.correction-help{font-size:13px;margin:0}
+.tuition-correction .correction-warning{padding:14px;border-radius:10px;background:#fff4f0;color:#992d26;font-size:15px;line-height:1.55}
+.tuition-correction .correction-warning p{margin-top:8px;color:#603f3b}
+.tuition-correction [role=alert]{margin-top:12px;color:#a32f27;font-weight:bold}
+.tuition-correction footer{justify-content:flex-end;border-top:1px solid #dae4df}
+.tuition-correction footer .btn{min-height:42px;font-size:14px}
+.tuition-correction footer .correction-revoke{margin-right:auto;color:#aa332e;background:#fff;border-color:#e4b4af}
+.tuition-correction footer .correction-revoke:hover{background:#fff3f1}
+.tuition-correction [data-confirm-revoke]{background:#ac3831;color:white}
+@media(max-width:520px){
+  .tuition-correction header,.tuition-correction footer,.tuition-correction .correction-body{padding:13px 14px}
+  .tuition-correction footer{gap:8px}
+  .tuition-correction footer .btn{flex:1;padding:8px}
+  .tuition-correction footer .correction-revoke{flex-basis:100%}
+  .tuition-correction .form-grid{gap:10px;grid-template-columns:1fr}
+  .tuition-correction .correction-original{padding:10px;gap:8px;margin-bottom:12px;font-size:13px}
+}

@@ -188,6 +188,48 @@
     <div class="modal"><div class="modal-head"><div><h2 id="lessonActionTitle">課堂處理</h2><p>作廢不改變學費；退款會建立退款紀錄並結束所選堂數。</p></div><button class="modal-close" type="button" data-close-modal="lessonActionModal">×</button></div><div class="modal-body"><input id="lessonActionPeriodId" type="hidden"><input id="lessonActionSlotNo" type="hidden"><div id="lessonActionBody"></div></div><div class="modal-foot spread" id="lessonActionFoot"><button class="btn outline" type="button" data-close-modal="lessonActionModal">取消</button><div><button class="btn secondary" type="button" data-lesson-action="void">作廢這一堂</button> <button class="btn danger" type="button" data-lesson-action="refund">退款這一堂</button></div></div></div>
   </div>
 
+  <dialog class="tuition-correction" id="tuitionCorrectionDialog" aria-labelledby="tuitionCorrectionTitle" aria-describedby="tuitionCorrectionWho tuitionCorrectionOriginal">
+    <form id="tuitionCorrectionForm">
+      <header>
+        <div>
+          <h2 id="tuitionCorrectionTitle">修正收費紀錄</h2>
+          <p id="tuitionCorrectionWho"></p>
+        </div>
+        <button type="button" class="modal-close" data-correction-close aria-label="關閉視窗">×</button>
+      </header>
+      <div class="correction-body">
+        <div class="correction-original"><b>原紀錄</b><span id="tuitionCorrectionOriginal"></span></div>
+        <div class="form-grid" data-correction-fields>
+          <div class="field"><label for="tuitionCorrectionDate">日期</label><input id="tuitionCorrectionDate" name="paymentDate" type="date"></div>
+          <div class="field"><label for="tuitionCorrectionAmount">金額（元）</label><input id="tuitionCorrectionAmount" name="amount" type="number" min="0.01" step="0.01" inputmode="decimal" required></div>
+          <div class="field full"><label for="tuitionCorrectionMethod">付款方式</label>
+            <select id="tuitionCorrectionMethod" name="paymentMethod" required>
+              <option>現金</option><option>轉帳</option><option>線上轉帳</option><option value="__other__">其他（自行輸入）</option>
+            </select>
+          </div>
+          <div class="field full" data-other-method hidden><label for="tuitionOtherMethod">其他付款方式</label><input id="tuitionOtherMethod" name="otherMethod" maxlength="80"></div>
+          <div class="field full"><label for="tuitionCorrectionNote">備註</label><textarea id="tuitionCorrectionNote" name="note" rows="2" maxlength="2000"></textarea></div>
+          <p class="field full correction-help" data-correction-help>更改日期、金額或付款方式會作廢原收據。</p>
+        </div>
+        <div class="correction-warning" data-correction-warning hidden>
+          <strong>只撤銷上方這筆收費，不會實際退款。</strong>
+          <p>系統會重算本期餘額，並作廢這筆收費的收據。若是合併收據，整張收據都會作廢。</p>
+          <p>期別、其他收費、簽到及老師薪資都會保留。需要重登時，請點本期的「收費／退款」。</p>
+        </div>
+        <p role="alert" data-correction-error hidden></p>
+      </div>
+      <footer data-edit-actions>
+        <button class="btn outline correction-revoke" type="button" data-revoke>取消這次收費</button>
+        <button class="btn outline" type="button" data-correction-close>不儲存</button>
+        <button class="btn primary" type="submit">確認修改</button>
+      </footer>
+      <footer data-revoke-actions hidden>
+        <button class="btn outline" type="button" data-return>返回修改</button>
+        <button class="btn danger" type="button" data-confirm-revoke>確認取消收費</button>
+      </footer>
+    </form>
+  </dialog>
+
   <div class="modal-backdrop" id="transactionModal" role="dialog" aria-modal="true" aria-labelledby="transactionModalTitle">
     <div class="modal"><div class="modal-head"><div><h2 id="transactionModalTitle">新增收費／退款</h2><p id="transactionHelp">先選退款堂數，系統帶入建議金額；實際退費金額可自行修改，儲存時會同步更新課堂狀態。</p></div><button class="modal-close" type="button" data-close-modal="transactionModal">×</button></div>
     <form id="transactionForm"><div class="modal-body"><input id="transactionPeriodId" type="hidden"><input id="transactionPreferredSlot" type="hidden"><div class="form-grid two">
