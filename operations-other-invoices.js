@@ -3,6 +3,12 @@
 'use strict';
 const pos=global.YouziPosInvoice;
 const methods=['紙本證明聯','手機條碼','自然人憑證','捐贈'];
+const deliveryHelp=[
+  '客人要拿紙本時選這項。開立成功後，從發票明細開啟證明聯列印。',
+  '客人說「存載具」並出示手機條碼時，掃描或輸入以 / 開頭的條碼，不用印紙本。',
+  '客人出示自然人憑證條碼時，掃描或輸入卡上的條碼即可。不用插卡或輸入密碼。',
+  '客人要捐發票時，輸入指定團體的捐贈碼。捐的是發票，不會多收錢。'
+];
 const row=()=>({name:'',qty:'1',price:''});
 const blank=()=>({company:false,vat:'',title:'',method:0,code:'',ref:'',items:[row()]});
 const trim=s=>String(s??'').trim();
@@ -142,12 +148,12 @@ class InvoiceDesk extends HTMLElement{
 }
 function setup(host,ctx){
   const root=host.attachShadow({mode:'open'}),$=id=>root.getElementById(id);
-  root.innerHTML=`<link rel="stylesheet" href="operations-other-invoices.css?v=20261226-1">
+  root.innerHTML=`<link rel="stylesheet" href="operations-other-invoices.css?v=20261226-2">
     <div class="wrap"><div id="transport" class="banner amber" role="status">正在核對正式開票服務…</div>
     <div id="page"></div><dialog id="modal" aria-labelledby="modalTitle"></dialog><div role="status" id="notice"></div></div>`;
   const modal=$('modal');
   let draft=blank(),view='new',query='',timer,focusDoc,credit,docs=[],cursor=null,more=false,epoch=0,busy=false,online=false;
-  let opKey=null,stopReady,expiry;
+  let opKey=null,stopReady,expiry,lookupVersion=0;
   const opStore='other-invoice-v1:'+ctx.operator;
   function recover(){
     try{opKey=sessionStorage.getItem(opStore)}catch{}
@@ -210,7 +216,7 @@ const hint=(s,amber=false)=>`<div class="banner ${amber?'amber':''}">${ic('info'
 const title=(icon,t)=>`<div class="title">${ic(icon)}<h2>${t}</h2></div>`;
 const options=(labels,v)=>labels.map((s,i)=>`<option value="${i}" ${i===v?'selected':''}>${s}</option>`).join('');
 const rowsum=(name,val,cl='')=>`<div class="between ${cl}"><span>${name}</span><b>${val}</b></div>`;
-const type=d=>d.company?'公司發票':'個人發票';
+const type=d=>d.company?'三聯發票（電子）':'個人發票';
 const channel=d=>d.company?'紙本證明聯':methods[d.method];
 const buyer=d=>esc(d.company?d.title+' · '+d.vat:'個人 · '+channel(d));
 function notify(s){$('notice').textContent=s;clearTimeout(timer);timer=setTimeout(()=>$('notice').textContent='',3800)}
@@ -240,10 +246,55 @@ function go(v){
 }
 function identity(){
   const d=draft;
+  lookupVersion++;
   const field=(key,label,pl,attrs='',cl='')=>`<label class="${cl}">${label}<input id="${key}" data-field="${key}" value="${esc(d[key])}" autocomplete="off" placeholder="${pl}" ${attrs}></label>`;
-  $('identity').innerHTML=`<div class="chooser" role="group" aria-label="發票類型">${[false,true].map(co=>btn(co?'company':'personal',ic(co?'company':'person')+(co?'公司發票':'個人發票'),co===d.company?'chosen':'','aria-pressed="'+(co===d.company)+'"')).join('')}</div>
-    <div class="fields">${d.company?field('vat','公司統編','8 碼統一編號','inputmode="numeric" maxlength="8"')+field('title','公司抬頭','請填完整登記名稱','maxlength="60"'):`<label>發票交付方式<select id="method">${options(methods,d.method)}</select></label>${d.method?field('code',d.method===3?'捐贈碼':methods[d.method]+'號碼',['','/ 加 7 碼英數或符號','2 個英文字母加 14 碼數字','3 至 8 碼數字'][d.method],'maxlength="'+[0,8,16,8][d.method]+'"'):''}`}
-    ${field('ref','來源單號<small>選填</small>','例如維修單、租借單號','maxlength="48"',d.company||d.method?'span':'')}</div>`;
+  $('identity').innerHTML=`<div class="chooser" role="group" aria-label="發票類型">${[false,true].map(co=>btn(co?'company':'personal',ic(co?'company':'person')+(co?'三聯發票':'個人發票'),co===d.company?'chosen':'','aria-pressed="'+(co===d.company)+'"')).join('')}</div>
+    <div class="fields">${d.company?`
+      <div class="vat-fields span">
+        ${field('vat','買方統編','8 碼統一編號','inputmode="numeric" maxlength="8" required')}
+        <div class="company-name">
+          <div class="name-label"><label for="title">公司抬頭</label>${btn('lookupName',ic('search')+'依統編查詢','lookup-name','aria-controls="title lookupStatus"')}</div>
+          <input id="title" data-field="title" value="${esc(d.title)}" autocomplete="off" placeholder="可查詢或手動填寫完整名稱" maxlength="60" required>
+        </div>
+      </div>
+      <div class="field-help span" id="lookupStatus" role="status">有統編報帳時選這項。這裡開的是電子發票，無須印三張。只有統編也可以查抬頭。</div>`:`<label>發票交付方式<select id="method">${options(methods,d.method)}</select></label>${d.method?field('code',d.method===3?'捐贈碼':methods[d.method]+'號碼',['','/ 加 7 碼英數或符號','2 個英文字母加 14 碼數字','3 至 8 碼數字'][d.method],'maxlength="'+[0,8,16,8][d.method]+'"'):''}`}
+    ${!d.company&&d.method?'<div class="field-help span" role="status">'+deliveryHelp[d.method]+'</div>':''}
+    ${field('ref','來源單號<small>選填</small>','例如維修單、租借單號','maxlength="48"',d.company||d.method?'span':'')}
+    ${!d.company&&!d.method?'<div class="field-help span" role="status">'+deliveryHelp[0]+'</div>':''}</div>`;
+}
+function useName(name){
+  draft.title=name;
+  $('title').value=name;
+  $('title').removeAttribute('aria-invalid');
+  $('lookupStatus').textContent='已帶入財政部稅籍名稱，請和客人核對統編及抬頭。';
+  preview();
+}
+async function lookupName(button){
+  const ban=draft.vat,info=$('lookupStatus'),version=++lookupVersion;
+  if(!/^[0-9]{8}$/.test(ban)||ban==='00000000'){
+    info.textContent='請先輸入 8 碼買方統編。';
+    $('vat').setAttribute('aria-invalid','true');$('vat').focus();return;
+  }
+  const current=()=>host.isConnected&&button.isConnected&&draft.company&&draft.vat===ban&&version===lookupVersion;
+  info.textContent='正在查詢財政部營業稅籍…';
+  button.disabled=true;
+  try{
+    const queryName=global.firebase.app().functions('asia-east1').httpsCallable('invoiceBusinessName',{timeout:16000});
+    const {data}=await queryName({ban});
+    if(!current())return;
+    if(data?.ban!==ban||typeof data.name!=='string'||!validText(data.name,60)||/^\d{8}$/.test(trim(data.name)))throw Error();
+    const name=trim(data.name);
+    if(!trim(draft.title)||trim(draft.title)===name){useName(name);return}
+    info.textContent='稅籍名稱為「'+name+'」，與已填抬頭不同。';
+    const apply=document.createElement('button');
+    apply.type='button';apply.className='text';apply.textContent='改用稅籍名稱';
+    apply.onclick=()=>{if(current())useName(name)};
+    info.append(apply);
+  }catch(err){
+    if(!current())return;
+    info.textContent=err.code==='functions/not-found'?'查無營業稅籍。請核對統編，或向客人確認完整抬頭後手動填寫。':
+      err.code==='functions/permission-denied'?'請以管理者身分登入後查詢。':'暫時無法核對稅籍，請重試或手動填寫抬頭。';
+  }finally{if(current())button.disabled=false}
 }
 function lines(){
   $('lines').innerHTML=draft.items.map((r,i)=>{
@@ -382,7 +433,18 @@ root.addEventListener('input',e=>{
   const el=e.target,k=el.dataset;
   el.removeAttribute('aria-invalid');
   if(k.key){draft.items[k.index][k.key]=el.value;preview()}
-  else if(k.field){draft[k.field]=el.value;preview()}
+  else if(k.field){
+    if(k.field==='vat'||k.field==='title'){
+      lookupVersion++;
+      root.querySelector('[data-act="lookupName"]').disabled=false;
+      const changed=k.field==='vat'&&draft.vat!==el.value;
+      if(changed&&draft.vat.length===8&&draft.title){
+        draft.title='';$('title').value='';
+        $('lookupStatus').textContent='統編已變更，請重新查詢或輸入對應的抬頭。';
+      }else $('lookupStatus').textContent='請核對統編和抬頭。這裡開的是電子發票，無須印三張。';
+    }
+    draft[k.field]=el.value;preview()
+  }
   else if(el.id==='search'){query=el.value;historyList()}
   else if(k.return!==undefined){credit.inputs[k.return]=el.value;credit.consent=false;$('agree').checked=false;calc()}
   else if(['returnRef','reason','evidence'].includes(el.id)){credit[el.id==='returnRef'?'ref':el.id]=el.value;dialogError('')}
@@ -410,6 +472,7 @@ root.addEventListener('click',async e=>{
     switch(a){
       case 'new':case 'history':go(a);break;
       case 'more':await loadHistory(true);break;
+      case 'lookupName':return lookupName(b);
       case 'personal':case 'company':draft.company=a==='company';identity();preview();if(draft.company)$('vat').focus();break;
       case 'reset':show('重新填寫','<p>是否清除未送出的草稿？已建立的發票不受影響。</p>',btn('close','保留')+btn('clear','清空草稿','primary'));break;
       case 'clear':draft=blank();go('new');$('name0').focus();break;

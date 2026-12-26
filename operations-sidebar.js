@@ -23,7 +23,11 @@
       const missing=values&&ready.length!==parts.length;
       const title=el.querySelector('b').textContent;
       const desc=(count?'待處理 '+count+' 件':'')+(missing?(count?'，部分數字未更新':'待處理件數暫時無法讀取'):'');
-      icon.textContent=count?(count>999?'999+':String(count)):icons.get(icon);
+      if(count){
+        const dot=document.createElement('span');
+        dot.textContent=count>999?'999+':String(count);
+        icon.replaceChildren(dot);
+      }else icon.textContent=icons.get(icon);
       icon.setAttribute('aria-hidden','true');
       icon.classList.toggle('ops-pending-count',count>0);
       icon.classList.toggle('is-wide',count>=100);

@@ -156,3 +156,11 @@ dialog{max-height:90dvh}
 @media(max-width:1280px){.layout{grid-template-columns:minmax(0,1fr) 273px}.grid{grid-template-columns:16px minmax(90px,1fr) 50px 75px 64px 29px;gap:6px}.line input{padding:8px}.card{padding:16px}.summary{padding:16px 12px}}
 @media(max-width:1100px){.layout{grid-template-columns:1fr}.head{flex-wrap:wrap}.rec{grid-template-columns:1fr 1fr}.summary{max-width:540px;margin:auto}}
 @media(max-width:560px){.line{grid-template-columns:20px minmax(0,1fr) minmax(0,1.3fr) minmax(70px,1fr) 30px}}
+
+.vat-fields{display:grid;grid-template-columns:minmax(120px,1fr) minmax(190px,2fr);gap:14px;align-items:end}
+.company-name{min-width:0}
+.name-label{display:flex;align-items:center;justify-content:space-between;gap:4px;margin-bottom:6px}
+.lookup-name{padding:3px 8px;min-height:30px;gap:4px;font-size:13px;white-space:nowrap;background:#edf9f2;color:var(--green);border-color:#b6d9c9}
+.lookup-name svg{width:14px;height:14px}
+.field-help{font-size:13px;color:#476358;line-height:1.55;margin-top:-4px;overflow-wrap:anywhere}
+@media(max-width:560px){.vat-fields{grid-template-columns:minmax(0,1fr);gap:10px}.lookup-name{min-height:36px}}

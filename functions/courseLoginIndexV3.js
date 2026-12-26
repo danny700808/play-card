@@ -22,3 +22,4 @@ require('./enrollment').register(exports);
 require('./parttimeOnboarding').register(exports);
 exports.shippingPickingList = require('./shippingPicking').shippingPickingList;
 require('./operationsSidebar').register(exports);
+require('./invoiceBusinessName').register(exports);
