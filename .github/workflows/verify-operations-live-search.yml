@@ -6,6 +6,14 @@ on:
       - main
     paths:
       - "operations-phase1.js"
+      - "operations-shipping.js"
+      - "operations-sidebar.js"
+      - "functions/shippingInvoiceDesk.js"
+      - "shipping-desk.html"
+      - "store-agent/shipping-ui/invoice.*"
+      - "store-agent/shipping-ui/app.js"
+      - "tests/shipping-invoice*.cjs"
+      - "tests/operations-sidebar.test.cjs"
       - "functions/productAiResearch.js"
       - "functions/productListingPublish.js"
       - "functions/productListingSourceCleanup.js"
@@ -49,6 +57,8 @@ jobs:
           cache-dependency-path: functions/package-lock.json
       - name: Install Functions dependencies
         run: npm ci --prefix functions --omit=dev
+      - name: Install browser test dependency outside the deployed application
+        run: npm install --prefix "$RUNNER_TEMP/operations-tests" --ignore-scripts --no-audit --no-fund jsdom@26.1.0
       - name: Check JavaScript syntax
         run: |
           set -euo pipefail
@@ -92,10 +102,16 @@ jobs:
           node -e "const fs=require('fs');const row=JSON.parse(fs.readFileSync(process.argv[1],'utf8'));if(row.version!==process.env.EXTENSION_VERSION)throw new Error('Packaged package version mismatch');" "$package_dir/$EXTENSION_DIR/package.json"
           diff -qr "$EXTENSION_DIR" "$package_dir/$EXTENSION_DIR"
       - name: Run operations, bridge and extension tests
+        env:
+          NODE_PATH: ${{ runner.temp }}/operations-tests/node_modules
         run: >-
           node --test
           tests/operations-live-search.test.js
           tests/operations-pos-performance.test.js
+          tests/operations-other-corrections.test.cjs
+          tests/operations-sidebar.test.cjs
+          tests/operations-shipping-mobile.test.cjs
+          tests/shipping-invoice*.cjs
           tests/product-platform-presence-ui.test.js
           tests/shopee-autofill-handoff.test.js
           tests/shopee-extension-v2-package.test.js
