@@ -1422,6 +1422,28 @@ html,body.ops-body{max-width:100%;overflow-x:hidden}
 .ops-v8-sales-search-grid .ops-pos-products{display:grid;grid-template-columns:1fr;gap:8px;max-height:520px;overflow:auto;padding-right:3px}
 .ops-v8-pos-item{grid-template-columns:54px minmax(0,1fr) auto!important;min-height:70px;text-align:left}
 .ops-v8-pos-item>strong{font-size:14px;color:var(--ops-green-2);white-space:nowrap}
+/* Desktop POS: keep row-major search order and use the space available beside the cart. */
+@media screen and (min-width:781px){
+  .ops-v8-sales-search-grid{container-type:inline-size}
+  #posSearchResults{grid-template-columns:repeat(2,minmax(0,1fr));align-content:start}
+  #posSearchResults>:not(.ops-v8-pos-item){grid-column:1/-1}
+  #posSearchResults>.ops-v8-pos-item{
+    display:grid;grid-template-columns:54px minmax(0,1fr)!important;
+    grid-template-areas:"photo title" "photo price" "stock stock";
+    align-items:center;align-content:center;gap:3px 8px;min-height:70px;padding:8px
+  }
+  #posSearchResults .ops-v8-pos-item>:is(img,.ops-pos-no-image){grid-area:photo;width:54px;height:54px;border-radius:9px}
+  #posSearchResults .ops-v8-pos-item>div:not(.ops-pos-no-image){display:contents}
+  #posSearchResults .ops-v8-pos-item b{grid-area:title;font-size:13px;line-height:1.35;overflow-wrap:anywhere}
+  #posSearchResults .ops-v8-pos-item small{grid-area:stock;margin:0;line-height:1.4;overflow-wrap:anywhere}
+  #posSearchResults .ops-v8-pos-item>strong{grid-area:price;line-height:1.3}
+  @container (min-width:660px){
+    #posSearchResults>.ops-v8-pos-item{
+      grid-template-columns:54px minmax(0,1fr) auto!important;
+      grid-template-areas:"photo title price" "photo stock price"
+    }
+  }
+}
 .ops-v8-sales-search-empty,.ops-v8-cart-empty{min-height:120px;padding:24px;border:1px dashed #cfdde4;border-radius:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;color:var(--ops-muted)}
 .ops-v8-sales-search-empty b,.ops-v8-cart-empty b{color:var(--ops-text);margin-bottom:4px}
 .ops-v8-sales-cart-card .ops-cart{display:grid;gap:8px}
