@@ -490,7 +490,7 @@ const DEFAULT_PLATFORM_FEE_SETTINGS = {
     media:['實體圖與影片','搜尋商品後直接拍照、錄影或選檔；保存完成會自動排入待上架。'],
     sales:['現場銷售',''],
     'other-invoices':['其他發票',''],
-    customers:['客戶會員','會員、老師與一般客戶共用同一份客戶資料。'],
+    customers:['客戶管理','會員、老師與一般客戶共用同一份客戶資料。'],
     receivables:['應收帳款','應收帳款會連回客戶與原始銷售。'],
     expenses:['營運支出','按月登錄水電、薪資、勞健保與其他費用，並查看每日攤提。'],
     purchases:['庫存作業',''],
@@ -1852,6 +1852,7 @@ function queueInventorySyncInTransaction(tx,productId,sku,stock,reason){const re
     if(!PAGE_META[state.view]) state.view='overview';
     const meta=PAGE_META[state.view]; setText('opsPageTitle',meta[0]); setText('opsPageSubtitle',meta[1]);
     const pageClock=byId('opsPageClock'); if(pageClock) pageClock.classList.toggle('hidden',state.view!=='sales');
+    global.YouziSidebar?.showView(state.view);
     const navView=(state.view==='purchase-entry'||state.view==='stocktake')?'purchases':state.view;
     queryAll('#opsNav a[data-view]').forEach(function(a){ a.classList.toggle('active',a.dataset.view===navView); });
     const courseGroup=byId('opsCourseGroup'),courseToggle=byId('opsCourseMenuToggle'),courseViewActive=isCourseWorkspaceView(state.view);
@@ -9671,6 +9672,7 @@ function rerenderKeepingFocus(id,value){
     state.user=user; setText('opsUserChip',userLabel());
     try{state.db=initDb();}catch(error){showAlert(errorMessage(error),'error');html('opsContent',emptyHtml('Firebase初始化失敗',errorMessage(error)));return;}
     try{await requireOperationsReadAuth();}catch(error){showAlert(errorMessage(error),'error');html('opsContent',emptyHtml('尚未完成登入確認',errorMessage(error))+'<button type="button" class="ops-btn" id="opsAuthRetryBtn">重新確認登入</button>');byId('opsAuthRetryBtn').addEventListener('click',function(){global.location.reload();});return;}
+    global.YouziSidebar?.start();
     if(!payrollOnlyBoot && global.YouziPosInvoice){
       global.YouziPosInvoice.readyDocument(state.db).onSnapshot(snapshot=>{
         const wasReady=global.YouziPosInvoice.ready(state.invoiceTransport);

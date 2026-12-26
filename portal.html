@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#173247">
   <title>營運中心</title>
   <link rel="icon" type="image/svg+xml" sizes="any" href="youzi-portal-icon.svg">
-<link rel="stylesheet" href="operations-phase1.css?v=20261218-member-installment-1">
+<link rel="stylesheet" href="operations-phase1.css?v=20261226-sidebar-1">
   <link rel="stylesheet" href="mobile-layout.css?v=20260802-mobile-overview-week-v1">
   <link rel="stylesheet" href="operations-mobile-home-v1.css?v=20261213-order-thumbs">
   <link rel="stylesheet" href="operations-mobile-pos-v4.css?v=20261209-compact">
@@ -22,45 +22,50 @@
         <div class="ops-brand-logo"><img src="yuzu-logo-green.png" alt="柚子樂器 YOU ZI MUSIC"></div>
       </div>
       <nav class="ops-nav" id="opsNav">
-        <a href="enrollment-admin.html"><span>報</span><div><b>招生／線上報名</b></div></a>
         <a href="#overview" data-view="overview"><span>⌂</span><div><b>營運總覽</b></div></a>
+        <a href="#customers" data-view="customers"><span>人</span><div><b>客戶管理</b></div></a>
+        <div class="ops-nav-group" id="opsSalesGroup">
+          <div class="ops-sales-row">
+            <a href="#sales" data-view="sales" data-pending="salesGroup"><span>＄</span><div><b>現場銷售</b></div></a>
+            <button class="ops-sales-toggle" id="opsSalesMenuToggle" type="button" aria-label="現場銷售子選單" aria-controls="opsSalesSubmenu" aria-expanded="false"><i aria-hidden="true">⌄</i></button>
+          </div>
+          <div class="ops-nav-submenu" id="opsSalesSubmenu">
+            <a href="#other-invoices" data-view="other-invoices" data-pending="manual"><span>票</span><div><b>其他發票</b></div></a>
+          </div>
+        </div>
+        <a href="#products" data-view="products"><span>▦</span><div><b>商品資訊</b></div></a>
+        <div class="ops-nav-group" id="opsOrderGroup">
+          <button class="ops-nav-group-toggle" id="opsOrderMenuToggle" data-pending="shipping" type="button" aria-expanded="false" aria-controls="opsOrderSubmenu">
+            <span>↻</span><div><b>平台訂單</b></div><i aria-hidden="true">⌄</i>
+          </button>
+          <div class="ops-nav-submenu" id="opsOrderSubmenu">
+            <a href="#sync" data-view="sync"><span>單</span><div><b>訂單總覽</b></div></a>
+            <a href="#shipping" data-view="shipping" data-pending="shipping"><span>▤</span><div><b>出貨工作台</b></div></a>
+          </div>
+        </div>
+        <a data-pending="enrollment" href="enrollment-admin.html"><span>報</span><div><b>招生／線上報名</b></div></a>
         <div class="ops-nav-group" id="opsCourseGroup">
-          <button class="ops-nav-group-toggle" id="opsCourseMenuToggle" type="button" aria-expanded="false" aria-controls="opsCourseSubmenu">
+          <button class="ops-nav-group-toggle" id="opsCourseMenuToggle" data-pending="courses" type="button" aria-expanded="false" aria-controls="opsCourseSubmenu">
             <span>課</span><div><b>課務管理</b></div><i aria-hidden="true">⌄</i>
           </button>
           <div class="ops-nav-submenu" id="opsCourseSubmenu">
             <a href="#course-calendar" data-view="course-calendar"><span>日</span><div><b>課程日表</b></div></a>
             <a href="#course-students" data-view="course-students"><span>生</span><div><b>學生與學費</b></div></a>
-            <a href="#course-calendar" data-stopped-review><span>核</span><div><b>停課欠費審核</b></div></a>
-            <a href="student-messages-admin.html"><span>訊</span><div><b>學生與家長留言</b></div></a>
-            <a href="pass-review-admin.html"><span>證</span><div><b>上課證核對管理</b></div></a>
-            <a href="teacher-applications-admin.html"><span>審</span><div><b>教務申請審核</b></div></a>
+            <a href="#course-calendar" data-stopped-review data-pending="stopped"><span>核</span><div><b>停課欠費審核</b></div></a>
+            <a href="student-messages-admin.html" data-pending="messages"><span>訊</span><div><b>學生與家長留言</b></div></a>
+            <a href="pass-review-admin.html" data-pending="passes"><span>證</span><div><b>上課證核對管理</b></div></a>
+            <a href="teacher-applications-admin.html" data-pending="applications"><span>審</span><div><b>教務申請審核</b></div></a>
             <a href="#course-teachers" data-view="course-teachers"><span>師</span><div><b>老師薪資</b></div></a>
             <a href="#course-settings" data-view="course-settings"><span>設</span><div><b>系統設定</b></div></a>
             <a href="#course-announcements" data-view="course-announcements"><span>告</span><div><b>公告與停課</b></div></a>
           </div>
         </div>
-        <a href="#sales" data-view="sales"><span>＄</span><div><b>現場銷售</b></div></a>
-        <a href="#other-invoices" data-view="other-invoices"><span>票</span><div><b>其他發票</b></div></a>
-        <div class="ops-nav-group" id="opsOrderGroup">
-          <button class="ops-nav-group-toggle" id="opsOrderMenuToggle" type="button" aria-expanded="false" aria-controls="opsOrderSubmenu">
-            <span>↻</span><div><b>平台訂單</b></div><i aria-hidden="true">⌄</i>
-          </button>
-          <div class="ops-nav-submenu" id="opsOrderSubmenu">
-            <a href="#sync" data-view="sync"><span>單</span><div><b>訂單總覽</b></div></a>
-            <a href="#shipping" data-view="shipping"><span>▤</span><div><b>出貨工作台</b></div></a>
-          </div>
-        </div>
-        <a href="#products" data-view="products"><span>▦</span><div><b>商品資訊</b></div></a>
         <a href="#purchases" data-view="purchases"><span>⇧</span><div><b>庫存作業</b></div></a>
-        <a href="#receivables" data-view="receivables"><span>帳</span><div><b>應收帳款</b></div></a>
-        <a href="#customers" data-view="customers"><span>人</span><div><b>客戶會員</b></div></a>
-        <a href="#rentals" data-view="rentals"><span>♫</span><div><b>租賃營運</b></div></a>
+        <a data-pending="receivables" href="#receivables" data-view="receivables"><span>帳</span><div><b>應收帳款</b></div></a>
+        <a data-pending="rentals" href="#rentals" data-view="rentals"><span>♫</span><div><b>租賃營運</b></div></a>
         <a href="#expenses" data-view="expenses"><span>支</span><div><b>營運支出</b></div></a>
+        <a href="settings.html" data-pending="management"><span>管</span><div><b>管理工作</b></div></a>
       </nav>
-      <div class="ops-sidebar-footer">
-        <a class="ops-back-admin" href="settings.html">管理工作區 <span aria-hidden="true">↗</span></a>
-      </div>
     </aside>
 
     <main class="ops-main">
@@ -122,7 +127,8 @@
 <link rel="stylesheet" href="operations-same-variant.css?v=20261220-1">
 <script src="operations-same-variant.js?v=20261222-deals-r12"></script>
 <script src="operations-other-invoices.js?v=20261226-1"></script>
-<script src="operations-phase1.js?v=20261226-other-invoice1"></script>
+<script src="operations-sidebar.js?v=20261226-1"></script>
+<script src="operations-phase1.js?v=20261226-sidebar-1"></script>
   <script src="unified-line-binding-link-v1.js?v=20260805-unified-line-v1"></script>
   <script src="operations-sync-anomaly-recheck-v1.js?v=20260805-sync-anomaly-recheck-v1"></script>
   <script src="store-agent/shipping-ui/model.js?v=20261120-active-batch-v9"></script>

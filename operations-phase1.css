@@ -2517,9 +2517,9 @@ html,body.ops-body{max-width:100%;overflow-x:hidden}
 .ops-nav-group-toggle:hover,.ops-nav-group.open>.ops-nav-group-toggle,.ops-nav-group.active>.ops-nav-group-toggle{
   background:rgba(255,255,255,.09);color:#fff
 }
-.ops-nav-group.open>.ops-nav-group-toggle i,.ops-nav-group.active>.ops-nav-group-toggle i{transform:rotate(180deg)}
+.ops-nav-group.open>.ops-nav-group-toggle i{transform:rotate(180deg)}
 .ops-nav-submenu{display:none;margin:0 0 3px 19px;padding-left:10px;border-left:1px solid rgba(255,255,255,.18);gap:3px}
-.ops-nav-group.open .ops-nav-submenu,.ops-nav-group.active .ops-nav-submenu{display:grid}
+.ops-nav-group.open .ops-nav-submenu{display:grid}
 .ops-nav .ops-nav-submenu a{grid-template-columns:24px minmax(0,1fr);padding:7px 8px;border-radius:10px;gap:7px}
 .ops-nav .ops-nav-submenu a>span{width:24px;height:24px;border-radius:7px;font-size:11px}
 .ops-nav .ops-nav-submenu a b{font-size:12px}
@@ -2790,3 +2790,21 @@ html,body.ops-body{max-width:100%;overflow-x:hidden}
 .ops-inline-checkout .ops-deferred-balance:has(input:out-of-range) .ops-balance-due {background:#fff2ea;color:#993d14}
 .ops-inline-checkout .ops-choice-grid [data-name="orderType"] {line-height:1.4;white-space:normal}
 .ops-inline-checkout .ops-checkout-fields > .ops-field:only-child {grid-column:1/-1}
+
+/* The sale link and disclosure button are independent touch targets. */
+.ops-sales-row{display:grid;grid-template-columns:minmax(0,1fr) 42px;border-radius:13px;align-items:stretch}
+.ops-sales-row a{min-width:0;padding-right:0}
+.ops-sales-row:has(a.active){background:#fff;color:var(--ops-navy);box-shadow:0 8px 20px rgba(0,0,0,.13)}
+.ops-sales-row a.active{box-shadow:none}
+.ops-sales-row:not(:has(a.active)):hover,#opsSalesGroup.open .ops-sales-row:not(:has(a.active)){background:rgba(255,255,255,.09)}
+.ops-sales-row a:not(.active):hover{background:transparent}
+.ops-sales-toggle{border:0;color:rgba(255,255,255,.88);background:transparent;cursor:pointer;border-radius:10px;display:grid;place-items:center;padding:0;font-size:16px}
+.ops-sales-row a.active+.ops-sales-toggle{color:var(--ops-navy)}
+.ops-sales-toggle i{font-style:normal;transform:translateY(-2px);transition:transform .18s ease}
+.ops-sales-toggle[aria-expanded=true] i{transform:rotate(180deg) translateY(-1px)}
+.ops-sales-toggle:hover{background:rgba(100,157,175,.2)}
+.ops-sales-toggle:focus-visible{outline:2px solid #e9a545;outline-offset:-3px}
+.ops-nav [data-pending]>span.ops-pending-count{background:#c33433;color:#fff;border:1px solid #ffa69e;border-radius:999px;min-width:24px;height:24px;justify-self:center;font-size:12px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums}
+.ops-nav [data-pending]>span.ops-pending-count.is-wide{font-size:10px}
+.ops-nav .ops-nav-submenu [data-pending]>span.ops-pending-count{font-size:11px;height:22px}
+.ops-nav .ops-nav-submenu [data-pending]>span.ops-pending-count.is-wide{font-size:9px}

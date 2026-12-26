@@ -60,7 +60,7 @@ test('transaction checks readiness again, deduplicates across counters, writes o
 });
 test('both entry pages link after POS and before platform, no synthetic receipts',()=>{
  for(const file of ['portal.html','operations-hub.html']){
-   const data=read(file); assert.match(data,/data-view="sales".*\r?\n\s*<a href="#other-invoices"/);
+   const data=read(file); assert.match(data,/id="opsSalesGroup"[\s\S]*?data-view="sales"[\s\S]*?id="opsSalesSubmenu">\s*<a href="#other-invoices"/);
    assert.ok(data.indexOf('operations-other-invoices.js')>data.indexOf('operations-invoice-live.js'));
    assert.ok(data.indexOf('operations-phase1.js')>data.indexOf('operations-other-invoices.js'));
  }
