@@ -8,8 +8,9 @@ for(const file of ['portal.html','operations-hub.html']){
   const w=dom.window,d=w.document,$=s=>d.querySelector(s);
   try{
    const labels=[...$('#opsNav').children].map(el=>el.querySelector('b').textContent);
-   assert.deepEqual(labels.slice(0,6),['營運總覽','現場銷售','商品資訊','平台訂單','招生／線上報名','課務管理']);
-   assert.deepEqual(labels.slice(-3),['營運支出','客戶管理','管理工作']);
+   assert.deepEqual(labels.slice(0,7),['營運總覽','客戶管理','現場銷售','商品資訊','平台訂單','招生／線上報名','課務管理']);
+   assert.deepEqual(labels.slice(-2),['營運支出','管理工作']);
+   assert.equal($('#opsNav').children[1].hash,'#customers');
    assert.equal(labels.filter(x=>x==='客戶管理').length,1);
    assert.equal($('#opsNav > a[href="settings.html"]').className,'');
    assert.equal($('.ops-sidebar-footer'),null);
