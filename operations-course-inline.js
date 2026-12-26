@@ -5,7 +5,7 @@
 
   var VERSION = '20260917-room-subject-v1';
   var TEMPLATE_URL = 'operations-course-inline-template.html?v=20261128-payroll-student&collection=20261211-desktop-v1&rentalRoom=20261212-v2&settings=20261212-v1&feeSplit=20261212-v5&paymentFrame=20261216-v1&tuitionCorrection=20261226-v1';
-  var RUNTIME_URL = 'operations-course-inline-runtime.js?v=20261128-teacher-roster&collection=20261211-desktop-v1&rentalRoom=20261212-v2&settings=20261212-v1&feeSplit=20261212-v5&roomOrder=20261213-v1&calendarDay=20261219-v1&stopped=20261219-v2&passReview=20261219-v1&solo=20261219-v1&guzheng=20261223-v1&tuitionCorrection=20261226-v1';
+  var RUNTIME_URL = 'operations-course-inline-runtime.js?v=20261128-teacher-roster&collection=20261211-desktop-v1&rentalRoom=20261212-v2&settings=20261212-v1&feeSplit=20261212-v5&roomOrder=20261213-v1&calendarDay=20261219-v1&stopped=20261219-v2&passReview=20261219-v1&solo=20261219-v1&guzheng=20261223-v1&tuitionCorrection=20261226-v1&rewardLine=20261226-v1';
   var STYLE_URL = 'course-scheduler.css?v=20261128-teacher-phone&collection=20261211-desktop-v1&rentalRoom=20261212-v2&settings=20261212-v1&feeSplit=20261212-v5&paymentFrame=20261216-v1&solo=20261219-v1&tuitionCorrection=20261226-v1';
   var DB_NAME = 'youzi-course-scheduler';
   var STORE_NAME = 'formalSnapshots';

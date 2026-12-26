@@ -1330,6 +1330,8 @@
     var previousDate='',table='<div class="table-wrap"><table class="payroll-detail-table"><thead><tr><th>日期</th><th>學生</th><th>授課／收費方案</th><th>本堂學費</th><th>拆帳方式</th><th>老師實領</th></tr></thead><tbody>'+rows.map(function(row){var dayStart=previousDate&&previousDate!==row.date,studentId=row.studentId||(state.students.find(function(student){return student.name===row.studentName;})||{}).id||'',student=studentId?'<button type="button" class="student-link" data-payroll-student="'+esc(studentId)+'">'+esc(row.studentName||studentById(studentId).name||'未命名學生')+'</button>':esc(row.studentName||'未命名學生'),collected=Object.prototype.hasOwnProperty.call(row,'collectedAmount')?numberOf(row.collectedAmount):numberOf(row.lessonPrice),payAdjustment=numberOf(row.teacherPayAdjustment),payDetail=payAdjustment?'<small class="payroll-special-adjustment">原拆帳 '+money(numberOf(row.baseTeacherAmount))+(payAdjustment>0?' ＋ ':' － ')+money(Math.abs(payAdjustment))+'<br>'+esc(row.teacherPayAdjustmentReason||'本堂特殊調整')+'</small>':'';previousDate=row.date;return '<tr class="'+(dayStart?'payroll-day-start':'')+'"><td>'+esc(row.date)+'</td><td>'+student+(row.soloLesson?'<small class="payroll-special-adjustment">單人上課・'+esc(row.soloLesson.memberName)+'</small>':'')+'</td><td>'+esc(payrollPlanText(row))+(row.payrollPeriodError?'<small>方案重算待確認：'+esc(row.payrollPeriodError)+'</small>':'')+'</td><td>'+money(row.lessonPrice)+'</td><td>'+esc(splitText(row))+'</td><td><b>'+money(row.teacherAmount)+'</b>'+payDetail+'</td></tr>';}).join('')+'</tbody></table></div>';
     var adjustmentTable='<section class="settings-card teacher-adjustment-history"><h3>獎勵／扣薪紀錄</h3><p>選擇上方月份即可查看過去資料；每筆原因與金額都會保留。</p>'+(adjustments.length?'<div class="table-wrap"><table class="payroll-detail-table"><thead><tr><th>日期</th><th>類型</th><th>原因</th><th>金額</th></tr></thead><tbody>'+adjustments.map(function(row){var signed=signedTeacherAdjustment(row);return '<tr><td>'+esc(row.date)+'</td><td><span class="tag '+(signed<0?'red':'green')+'">'+esc(teacherAdjustmentLabel(row))+'</span></td><td>'+esc(row.note||'未填原因')+'</td><td><b>'+(signed<0?'－':'＋')+money(Math.abs(signed))+'</b></td></tr>';}).join('')+'</tbody></table></div>':'<div class="empty-state"><h3>這個月份沒有獎勵或扣薪</h3><p>新增後會在這裡保留明細。</p></div>')+'</section>';
     $('teacherPayrollBody').innerHTML=summary+(rows.length?table:'<div class="empty-state"><h3>這個月份沒有實際簽到課程</h3><p>只有排課、沒有老師簽到，或已註銷的課程不會列入課堂薪資。</p></div>')+adjustmentTable;
+    if(window.YouziCoursePreviewData&&window.YouziCoursePreviewData.mountRewardNotices)
+      window.YouziCoursePreviewData.mountRewardNotices($('teacherPayrollBody'),adjustments,teacher.name);
   }
 
   function openTeacherAdjustment(teacherId){
@@ -1337,7 +1339,7 @@
     $('teacherAdjustmentForm').reset();$('teacherAdjustmentTeacherId').value=teacher.id;$('teacherAdjustmentRequestId').value=uid('teacher_adjustment');
     var selectedMonth=$('teacherPayrollModal').classList.contains('open')&&$('teacherPayrollMonth').value?$('teacherPayrollMonth').value:'',today=todayKey();
     $('teacherAdjustmentDate').value=selectedMonth&&selectedMonth!==today.slice(0,7)?selectedMonth+'-01':today;$('teacherAdjustmentType').value='reward';
-    $('teacherAdjustmentTitle').textContent=teacher.name+'・新增獎勵／扣薪';$('teacherAdjustmentSubtitle').textContent='可補登過去日期；儲存後會列入該月份薪資並永久保留。';openModal('teacherAdjustmentModal');
+    $('teacherAdjustmentTitle').textContent=teacher.name+'・新增獎勵／扣薪';$('teacherAdjustmentSubtitle').textContent='儲存後會列入所選月份薪資。登記獎勵時，系統會透過 LINE 通知老師本人。';openModal('teacherAdjustmentModal');
   }
 
   async function submitTeacherAdjustment(event){
@@ -1350,7 +1352,7 @@
       var result=await window.YouziCoursePreviewData.saveTeacherAdjustment({requestId:$('teacherAdjustmentRequestId').value,teacherId:teacherId,date:date,type:type,amount:amount,note:note}),row=result.adjustment;
       upsert(state.teacherAdjustments,row);save(teacher.name+'・'+(type==='deduction'?'扣薪 ':'獎勵 ')+money(amount));closeModal('teacherAdjustmentModal');
       if($('teacherPayrollModal').classList.contains('open')&&currentTeacherId===teacherId){$('teacherPayrollMonth').value=date.slice(0,7);renderTeacherPayroll();}renderTeachers();
-      toast(result.duplicate?'沒有重複新增':'薪資異動已儲存',(type==='deduction'?'扣薪 ':'獎勵 ')+money(amount)+' 已列入 '+date.slice(0,7)+' 薪資。');
+      toast(result.duplicate?'沒有重複新增':'薪資異動已儲存',(type==='deduction'?'扣薪 ':'獎勵 ')+money(amount)+' 已列入 '+date.slice(0,7)+' 薪資。'+(result.lineStatus&&window.YouziCoursePreviewData.rewardLineLabel?window.YouziCoursePreviewData.rewardLineLabel(result.lineStatus):''));
     }catch(error){var message=clean(error&&error.message||'老師薪資異動儲存失敗');if(message.indexOf('密碼')>=0||message.indexOf('permission-denied')>=0)clearMigrationPin();toast('儲存失敗',message.slice(0,220),'error');}
     finally{if(attendanceUpdater)attendanceUpdater.invalidate();operationRunning=false;$('operationProgress').classList.add('hidden');operationButton($('teacherAdjustmentSubmitBtn'),false);}
   }

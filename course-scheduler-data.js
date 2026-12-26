@@ -111,7 +111,7 @@
 
   function normalizeTeacherAdjustments(payload){
     return array(payload.teacherAdjustments).map(function(row,index){
-      return {id:safeId('teacher-adjustment',row.id,index),teacherId:clean(row.teacherId),date:dateKey(row.date),type:clean(row.type),amount:numberOf(row.amount),note:clean(row.note)};
+      return {id:safeId('teacher-adjustment',row.id,index),rewardLineStatus:clean(row.rewardLineStatus),teacherId:clean(row.teacherId),date:dateKey(row.date),type:clean(row.type),amount:numberOf(row.amount),note:clean(row.note)};
     }).filter(function(row){return row.teacherId&&row.date;});
   }
 
@@ -745,6 +745,45 @@
     return result;
   }
 
+  function rewardLineLabel(status){
+    return ({sent:'LINE 已送出',pending:'LINE 待傳送',sending:'LINE 傳送中',failed:'LINE 未送出',
+      unbound:'LINE 未綁定或未啟用',conflict:'請核對 LINE 綁定或獎勵資料',review:'請向老師確認是否收到，避免重複通知',
+      uncertain:'LINE 發送結果待確認',ineligible:'此筆無法補發'})[status]||'';
+  }
+
+  function mountRewardNotices(body,rows,teacherName){
+    var cells=body.querySelectorAll('.teacher-adjustment-history tbody tr td:nth-child(3)');
+    rows.forEach(function(row,index){
+      var cell=cells[index],status=row.rewardLineStatus;
+      if(!cell||!rewardLineLabel(status)||!['reward','teacher_bonus'].includes(row.type))return;
+      var info=document.createElement('small');
+      info.style.display='block';
+      info.setAttribute('role','status');
+      cell.appendChild(info);
+      function render(){
+        info.textContent=rewardLineLabel(row.rewardLineStatus);
+        if(!['failed','pending','unbound','conflict','uncertain','sending'].includes(row.rewardLineStatus))return;
+        var button=document.createElement('button');
+        button.type='button';button.className='btn outline';button.style.margin='4px 0 0 6px';
+        button.textContent=['sending','uncertain'].includes(row.rewardLineStatus)?'確認並重試':'補發 LINE';
+        button.onclick=async function(){
+          if(button.disabled||!global.confirm([teacherName+'・獎勵通知',row.date+'　＋'+row.amount.toLocaleString('zh-TW')+' 元',row.note,
+            '確認補發 LINE 給老師本人？不會再次計入薪資。'].join('\n')))return;
+          button.disabled=true;button.textContent='確認中…';
+          try{
+            var result=await courseAdminMutation('coursePortalAdminSaveTeacherAdjustment',{
+              action:'retryRewardLine',teacherId:row.teacherId,adjustmentId:row.id
+            });
+            row.rewardLineStatus=result.lineStatus||'uncertain';
+          }catch(error){row.rewardLineStatus='uncertain';}
+          render();
+        };
+        info.appendChild(button);
+      }
+      render();
+    });
+  }
+
   async function saveTeacherAdjustment(options){
     options=options||{};
     var teacherId=clean(options.teacherId),date=dateKey(options.date),type=clean(options.type),note=clean(options.note),requestId=clean(options.requestId);
@@ -812,5 +851,7 @@
     return call(AUTO_LOAD_FUNCTION_NAME,{scope:'stopped-tuition-reminder',stopId:stopId,action:version?'send':'preview',version:version||'',confirm:Boolean(version)});
   }
   global.YouziCoursePreviewData={stoppedReminder:stoppedReminder,loadSettingsCatalog:loadSettingsCatalog,loadTeacherStudentNames:loadTeacherStudentNames,loadStudentDirectory:loadStudentDirectory,loadScheduleCatalog:loadScheduleCatalog,studentCourseFollowups:studentCourseFollowups,payrollTransfer:payrollTransfer,loadRecentStudents:loadRecentStudents,timeOperationClient:timeOperationClient,refreshWorkspaceSlice:refreshWorkspaceSlice,applyWorkspaceSlice:applyWorkspaceSlice,createAttendanceUpdater:createAttendanceUpdater,refreshAttendance:refreshAttendance,applyAttendanceSnapshot:applyAttendanceSnapshot,loadCalendarFollowupState:loadCalendarFollowupState,stoppedCourseReceivables:stoppedCourseReceivables,activeIrregularCourses:activeIrregularCourses,isIrregularPlaceholder:isIrregularPlaceholder,loadIrregularCourses:loadIrregularCourses,load:load,loadPublished:loadPublished,loadTeacherPayrollMonth:loadTeacherPayrollMonth,sync:sync,voidLessonSlot:voidLessonSlot,saveLessonSettings:saveLessonSettings,saveLeaveReason:saveLeaveReason,saveSchedule:saveSchedule,setAttendance:setAttendance,recordTuitionTransaction:recordTuitionTransaction,saveTuitionPeriods:saveTuitionPeriods,saveStudent:saveStudent,saveRoomSettings:saveRoomSettings,saveTeacherSubjects:saveTeacherSubjects,saveSubjectCatalog:saveSubjectCatalog,saveFeePlan:saveFeePlan,mapSubjectSuggestion:mapSubjectSuggestion,saveTeacherAdjustment:saveTeacherAdjustment,loadPortalRentals:loadPortalRentals,cancelPortalRental:cancelPortalRental,ensureTuitionReceipt:ensureTuitionReceipt,buildState:buildState};
+  global.YouziCoursePreviewData.mountRewardNotices=mountRewardNotices;
+  global.YouziCoursePreviewData.rewardLineLabel=rewardLineLabel;
   global.YouziCoursePreviewData.mountSoloAttendance=mountSoloAttendance;
 })(window);

@@ -12026,36 +12026,45 @@ function normalizeAdminTeacherAdjustment(data, teacher) {
 }
 
 async function adminSaveTeacherAdjustment(data) {
+  const rewardLine = require('./teacherRewardLine');
+  if (data.action === 'retryRewardLine') {
+    const id = clean(data.adjustmentId), teacherId = clean(data.teacherId);
+    if (!/^(manual|bonus)-[A-Za-z0-9_-]{1,120}$/.test(id) || !teacherId)
+      throw new HttpsError('invalid-argument', '請重新選擇獎勵紀錄。');
+    const ref = db.collection('coursePortalTeacherAdjustments').doc(id);
+    const lineStatus = await rewardLine.notify({db, FieldValue, ref, teacherId});
+    return {ok:true, lineStatus, message:rewardLine.label(lineStatus)};
+  }
   const teacherId = clean(data && data.teacherId);
   const teachers = await mirrorRowsIncludingInactive('teachers');
   const teacher = teachers.find((row) => sourceId(row) === teacherId);
   const adjustment = normalizeAdminTeacherAdjustment(data, teacher);
   const ref = db.collection('coursePortalTeacherAdjustments').doc(adjustment.id);
-  let duplicate = false;
   const createdAtText = nowText();
-  await db.runTransaction(async (tx) => {
+  const reward = adjustment.type === 'reward';
+  const result = await db.runTransaction(async tx => {
     const snapshot = await tx.get(ref);
     if (snapshot.exists) {
       const existing = snapshot.data() || {};
-      const sameRequest = ['requestId', 'teacherId', 'date', 'type', 'note'].every((key) =>
+      const sameRequest = ['requestId', 'teacherId', 'date', 'type', 'note'].every(key =>
         clean(existing[key]) === clean(adjustment[key])
       ) && Number(existing.amount || 0) === adjustment.amount;
       if (!sameRequest) throw new HttpsError('already-exists', '這個操作識別碼已被其他薪資異動使用。');
-      duplicate = true;
-      return;
+      return {duplicate:true, status:existing.rewardLineStatus || '', createdAtText:existing.createdAtText || createdAtText};
     }
-    tx.set(ref, Object.assign({}, adjustment, {
-      createdAt: FieldValue.serverTimestamp(),
-      createdAtText,
-      updatedAt: FieldValue.serverTimestamp(),
-      updatedBy: 'course-scheduler-admin'
-    }));
+    tx.set(ref, {...adjustment, ...(reward ? {rewardLineStatus:'pending'} : {}),
+      createdAt: FieldValue.serverTimestamp(), createdAtText,
+      updatedAt: FieldValue.serverTimestamp(), updatedBy: 'course-scheduler-admin'});
+    return {duplicate:false, status:'', createdAtText};
   });
+  const lineStatus = reward && !result.duplicate
+    ? await rewardLine.notify({db, FieldValue, ref, teacherId}) : result.status;
   return {
-    ok: true,
-    duplicate,
-    adjustment: Object.assign({}, adjustment, { createdAtText }),
-    message: duplicate ? '這筆薪資異動先前已儲存，未重複新增。' : '老師薪資異動已儲存。'
+    ok:true, duplicate:result.duplicate,
+    adjustment:{...adjustment, createdAtText:result.createdAtText, ...(lineStatus ? {rewardLineStatus:lineStatus} : {})},
+    ...(lineStatus ? {lineStatus} : {}),
+    message:(result.duplicate ? '這筆薪資異動先前已儲存，未重複新增。' : '老師薪資異動已儲存。') +
+      (lineStatus ? rewardLine.label(lineStatus) + '。' : '')
   };
 }
 

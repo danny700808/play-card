@@ -206,7 +206,7 @@
       approve.disabled=busy||!ok;
       byId('eduImpact').textContent=ok?'核准後將從當月薪資扣除 '+money(input.value)+'。':'請輸入 1 至 1,000,000 元的整數。';
       if(!input.value)byId('eduImpact').textContent='填寫核定金額後才可核准。';
-      if(ok&&current.type==='reward')byId('eduImpact').textContent='核准後將加計當月獎勵 '+money(input.value)+'。';
+      if(ok&&current.type==='reward')byId('eduImpact').textContent='核准後將加計當月獎勵 '+money(input.value)+'，並透過 LINE 通知老師本人。';
     }
     function inspect(item){
       current=item;

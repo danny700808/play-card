@@ -1,6 +1,7 @@
 'use strict';
 
 const {createHash}=require('node:crypto');
+const rewardLine=require('./teacherRewardLine');
 const {HttpsError}=require('firebase-functions/v2/https');
 const clean=value=>typeof value==='string'?value.trim():'';
 const digest=value=>createHash('sha256').update(value).digest('hex');
@@ -16,7 +17,7 @@ function requestId(value){
   if(!/^[a-zA-Z0-9_-]{1,120}$/.test(clean(value)))fail('找不到這筆申請。');
   return clean(value);
 }
-function createTeacherApplications({db,FieldValue,requireSession,requireManager,studentFor,teacherNames,today,nowText}){
+function createTeacherApplications({db,FieldValue,requireSession,requireManager,studentFor,teacherNames,today,nowText,notifyReward=rewardLine.notify}){
   const requests=()=>db.collection('coursePortalTeacherBonusRequests');
   const timestamp=()=>FieldValue.serverTimestamp();
 
@@ -101,7 +102,9 @@ function createTeacherApplications({db,FieldValue,requireSession,requireManager,
     const reason=clean(data.returnReason);
     if(!approve&&reason.length>200)fail('退回原因請勿超過 200 字。');
     const ref=requests().doc(id),entry=db.collection('coursePortalTeacherAdjustments').doc('bonus-'+id);
-    await db.runTransaction(async tx=>{
+    // A directory outage should not block payroll approval.
+    const names=approve?await teacherNames().catch(()=>({})):{};
+    const approvedTeacher=await db.runTransaction(async tx=>{
       const snap=await tx.get(ref);
       if(!snap.exists)fail('找不到申請。','not-found');
       const r=snap.data();
@@ -114,12 +117,18 @@ function createTeacherApplications({db,FieldValue,requireSession,requireManager,
         Object.assign(patch,{approvedAmount:value,approvedAt:timestamp(),approvedAtText:text,adjustmentId:entry.id});
         // Use one positive magnitude. Both payroll readers apply the deduction sign.
         tx.set(entry,{id:entry.id,teacherId:r.teacherId,month:date.slice(0,7),date,type:deduction?'deduction':'teacher_bonus',
-          ...(!deduction?{studentId:clean(r.studentId),studentName:clean(r.studentName)}:{}),
+          ...(!deduction?{studentId:clean(r.studentId),studentName:clean(r.studentName),
+            teacherName:clean(names[r.teacherId]?.name),rewardLineStatus:'pending'}:{}),
           amount:value,note:clean(r.description),source:'teacher-bonus-request',requestId:id,active:true,
           createdAt:timestamp(),createdAtText:text,updatedBy:reviewer});
       }else patch.returnReason=reason;
       tx.set(ref,patch,{merge:true});
+      return approve&&!deduction?r.teacherId:'';
     });
+    if(approvedTeacher){
+      const lineStatus=await notifyReward({db,FieldValue,ref:entry,teacherId:approvedTeacher});
+      return {ok:true,lineStatus,message:'已核准並計入老師當月薪資。'+rewardLine.label(lineStatus)+'。'};
+    }
     return {ok:true,message:approve?'已核准並計入老師當月薪資。':'已退回申請，未計入薪資。'};
   }
   return {teacher,inbox,review};
