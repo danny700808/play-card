@@ -1,15 +1,19 @@
 """Process invoices from the live operations POS on the authorized Turnkey workstation."""
 import argparse
+import hashlib
 import json
 import os
 import re
 import sqlite3
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
 from google.cloud import firestore
-from worker import CONSUMER, TYPES, Worker, xml_for
+import manual
+from track_guard import TrackError, check_range, load_ranges, ensure_unused
+from worker import TYPES, Worker, buyer_id, original_buyer, seller_profile, xml_for
 
 PROJECT = "youzi-c1b74"
 
@@ -25,7 +29,7 @@ class ProductionWorker(Worker):
             raise ValueError("請先確認上線核准及本櫃台可獨占使用的正式字軌")
         self.root = Path(config["turnkeyDirectory"]).resolve(strict=True)
         self.data = settings.parent.resolve()
-        self.seller = config["seller"]
+        self.seller = seller_profile(config.get("seller"), live=True)
         self.prefix, self.period = config["prefix"], config["period"]
         self.first, self.last = config["firstUnused"], config["last"]
         if not (re.fullmatch("[A-Z]{2}",self.prefix) and re.fullmatch(r"\d{4}0[1-6]",self.period)
@@ -44,7 +48,13 @@ class ProductionWorker(Worker):
         self.sql = sqlite3.connect(self.data / "production-outbox.sqlite3")
         self.sql.execute("CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY, kind TEXT, number TEXT, date TEXT, payload BLOB, dispatched INTEGER DEFAULT 0)")
         self.sql.execute("CREATE UNIQUE INDEX IF NOT EXISTS issued_numbers ON outbox(number) WHERE kind='F0401'")
+        self.manual_enabled = config.get("manualInvoicesEnabled") is True
         self.status = self.db.collection("opsSettings").document("posInvoiceTransport")
+        try:
+            self.ranges=load_ranges(self.data / "invoice-ranges.csv", self.seller["Identifier"], self.period, "正式")
+        except TrackError as exc:
+            self.report_track_error(exc)
+            raise
         # One monotonically increasing cursor per seller, period and prefix across all POS devices.
         self.sequence = self.db.collection("posInvoiceSequences").document(self.seller["Identifier"] + self.period + self.prefix)
 
@@ -57,13 +67,43 @@ class ProductionWorker(Worker):
             if not (self.root / "UpCast" / "B2SSTORAGE" / kind / "SRC").is_dir():
                 raise RuntimeError("正式 Turnkey 存證目錄未備妥")
 
+    def anchor(self, snap):
+        return self.db.collection("posInvoiceReservations").document("confirmed-" + snap.id)
+
+    def process(self, snap):
+        if snap.reference.parent.id == "manualInvoices":
+            sale = snap.to_dict()
+            if not self.manual_enabled:
+                raise ValueError("其他發票尚未啟用")
+            manual.validate(snap.id, sale, self.anchor(snap).get().to_dict())
+            job = sale["posInvoice"]
+            key = f"{snap.id}-{job['revision']}-{job['action']}"
+            if self.sql.execute("SELECT 1 FROM outbox WHERE id=?", (key,)).fetchone():
+                ident = hashlib.sha256(key.encode()).hexdigest()[:24]
+                saved = self.db.collection("posInvoiceReservations").document(ident).get().to_dict() or {}
+                if saved.get("station") != self.station or saved.get("command") != manual.command(sale):
+                    raise ValueError("傳輸中原單異動，請核對已保留的開票檔")
+        super().process(snap)
+
+    def save(self, snap, new, pending):
+        if snap.reference.parent.id != "manualInvoices" or new.get("state") != "accepted":
+            return super().save(snap, new, pending)
+        # Publish a success only if the trusted snapshot and visible receipt commit together.
+        batch = self.db.batch()
+        batch.set(self.anchor(snap), {"accepted": manual.seal(snap.to_dict(), new)})
+        batch.update(snap.reference, {self.invoice_field: new, self.pending_field: pending},
+                     option=self.db.write_option(last_update_time=snap.update_time))
+        batch.commit()
+
     def reserve(self, snap, sale, job, ident, now):
+        other = snap.reference.parent.id == "manualInvoices"
+        if other and not self.manual_enabled:
+            raise ValueError("其他發票尚未啟用")
         source = self.db.collection("posInvoiceReservations").document(ident)
         kind = TYPES[job["action"]]
         if job.get("environment") != "production":
             raise ValueError("發票環境不符")
-        if not job.get("buyerName") or (job.get("buyer") != CONSUMER and not re.fullmatch(r"\d{8}",job["buyer"])):
-            raise ValueError("買方資料不完整")
+        buyer_id(job.get("buyer"))
 
         @firestore.transactional
         def allocate(tx):
@@ -71,40 +111,84 @@ class ProductionWorker(Worker):
             latest = current.get(self.invoice_field, {})
             if not current.get(self.pending_field) or latest != job:
                 raise RuntimeError("原單已更新，重新讀取")
+            if other:
+                manual.validate(snap.id, current, self.anchor(snap).get(transaction=tx).to_dict())
+                if manual.command(current) != manual.command(sale):
+                    raise ValueError("草稿已異動，請重新核對")
             existing = source.get(transaction=tx)
             if existing.exists:
                 saved = existing.to_dict()
+                if other and saved.get("command") != manual.command(current):
+                    raise ValueError("本次申請與已保留的原始單據不一致")
                 if saved["station"] != self.station:
                     raise RuntimeError("待原傳輸主機確認回執")
                 return saved["number"], saved["date"], saved["payload"]
+            allowance_name = None
+            if kind == "G0401":
+                # The original reservation is shared across counters. Never mint a new
+                # consumer code for an allowance or take it from an editable sale field.
+                date = datetime.strptime(job["date"], "%Y%m%d")
+                period = f"{date.year:04}{(date.month+1)//2:02}"
+                index = self.seller["Identifier"] + period + job["number"]
+                used = self.db.collection("posInvoiceNumbers").document(index).get(transaction=tx).to_dict() or {}
+                if used.get("saleId") != snap.id or not used.get("reservation"):
+                    raise ValueError("折讓找不到原單配號，請核對原發票")
+                saved = self.db.collection("posInvoiceReservations").document(used["reservation"]).get(transaction=tx).to_dict() or {}
+                if not saved.get("payload"):
+                    raise ValueError("無原發票可供折讓核對")
+                allowance_name = original_buyer(saved["payload"], job, self.seller["Identifier"])
             if kind == "F0401":
                 cursor = self.sequence.get(transaction=tx).to_dict() or {}
                 n = max(self.first,cursor.get("next",self.first))
-                if n > self.last: raise ValueError("正式字軌已用完")
+                if n > self.last: raise TrackError("exhausted","正式字軌已用完")
                 number = f"{self.prefix}{n:08}"
                 used = self.db.collection("posInvoiceNumbers").document(self.seller["Identifier"] + self.period + number)
-                if used.get(transaction=tx).exists: raise ValueError("正式發票號碼重複，請核對配號")
+                ensure_unused(used.get(transaction=tx).exists)
                 tx.create(used, {"saleId":snap.id,"reservation":ident})
                 tx.set(self.sequence, {"next":n+1})
             else:
                 number = "A" + ident[:15].upper() if kind == "G0401" else job["number"]
             date = now.strftime("%Y%m%d")
-            payload = xml_for(current, job, number, now, self.seller)
-            tx.create(source, {"number":number,"date":date,"payload":payload,"station":self.station})
+            payload = xml_for(current, job, number, now, self.seller, allowance_buyer=allowance_name)
+            reservation = {"number":number,"date":date,"payload":payload,"station":self.station}
+            if other:
+                reservation["command"] = manual.command(current)
+            tx.create(source, reservation)
             return number,date,payload
         return allocate(self.db.transaction())
 
+    def run(self):
+        super().run()
+        if self.manual_enabled:
+            self.process_queue(self.status.collection("manualInvoices"))
+
     def heartbeat(self):
-        from datetime import datetime
-        today = datetime.now()
-        period = f"{today.year}{(today.month+1)//2:02}"
+        today = datetime.now(timezone(timedelta(hours=8)))
         seq = self.sequence.get().to_dict() or {}
-        enabled = period == self.period and seq.get("next",self.first) <= self.last
+        enabled = True
+        try:
+            check_range(self, today)
+            if seq.get("next", self.first) > self.last:
+                raise TrackError("exhausted", "正式字軌已用完")
+            self.heartbeat_alert = None
+        except TrackError as err:
+            enabled = False
+            previous = getattr(self, "heartbeat_alert", None)
+            if not previous or previous["code"] != err.code:
+                self.heartbeat_alert = self.log_track_error(err)
+        # A merged leaf clears only this station's transient alarm, including after restart.
+        # Do not expose the station name or touch the separate transaction alert.
+        station_key = "s" + hashlib.sha256(str(self.station).encode("utf-8")).hexdigest()[:32]
         public_status = {"environment":"production", "enabled":enabled,
+                         "heartbeatAlerts":{station_key:self.heartbeat_alert},
+                         "manualAvailableUntil":int((time.time()+120)*1000),
+                         "manualProtocol": 1, "manualInvoicesEnabled": getattr(self, "manual_enabled", False) and enabled,
                          "availableUntil":int((time.time()+120)*1000)}
+        if not enabled:
+            # Publish the block even when the independent audit cannot be read.
+            self.status.set(public_status, merge=True)
         if time.monotonic() >= getattr(self, "audit_due", 0):
             from audit import reconcile, unmatched_local
-            from datetime import timedelta
             rows = []
             for day in (today - timedelta(days=1), today):
                 rows.extend(reconcile(self.root, day.strftime("%Y%m%d")))
@@ -117,7 +201,8 @@ class ProductionWorker(Worker):
             }
             self.status.collection("dailyAudit").document(today.strftime("%Y%m%d")).set(public_status["audit"])
             self.audit_due = time.monotonic() + 300
-        self.status.set(public_status, merge=True)
+        if enabled or "audit" in public_status:
+            self.status.set(public_status, merge=True)
 
 
 if __name__ == "__main__":

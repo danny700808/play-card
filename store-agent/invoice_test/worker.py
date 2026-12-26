@@ -8,11 +8,12 @@ import secrets
 import sqlite3
 import time
 from urllib.request import Request, urlopen
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
+from track_guard import TrackError, check_issue, check_range, load_ranges
 from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 
@@ -43,16 +44,88 @@ def divide(total, weights):
 def unit(amount, qty):
     return format((Decimal(amount)/Decimal(qty)).quantize(Decimal("0.0000001")).normalize(), "f")
 
-def party(parent, tag, ban, seller, buyer_name=None):
-    person = ET.SubElement(parent, tag)
-    if tag == "Seller":
-        fields(person, [(key, seller[key]) for key in ("Identifier", "Name", "Address", "PersonInCharge", "TelephoneNumber", "FacsimileNumber") if seller.get(key)])
-    else:
-        fields(person, [("Identifier", ban), ("Name", buyer_name or ("測試消費者" if ban == CONSUMER else "測試買受人"))])
+SELLER_LENGTHS = {"Name": 60, "Address": 100, "PersonInCharge": 30,
+                  "TelephoneNumber": 26, "FacsimileNumber": 26}
+PLACEHOLDERS = {"消費者", "測試消費者", "測試買方", "測試買受人"}
+
+
+def checked_text(value, limit, label):
+    if not isinstance(value, str):
+        raise ValueError(f"{label}須為文字")
+    value = value.strip()
+    if not value or len(value) > limit or re.search(r"[\x00-\x1f\ufffe\uffff\ud800-\udfff]", value):
+        raise ValueError(f"{label}空白、過長或含無效字元")
+    return value
+
+
+def seller_profile(seller, *, live=False):
+    """MIG 4.1 party fields. Omit an unavailable fax; keep phone numbers as text."""
+    if not isinstance(seller, dict):
+        raise ValueError("缺少賣方資料")
+    ban = checked_text(seller.get("Identifier"), 8, "賣方統編")
+    if not re.fullmatch("[0-9]{8}", ban) or ban == "00000000":
+        raise ValueError("賣方統編錯誤")
+    result = {"Identifier": ban}
+    for key, limit in SELLER_LENGTHS.items():
+        raw = seller.get(key)
+        if key == "FacsimileNumber" and (raw is None or isinstance(raw, str) and not raw.strip()):
+            continue
+        value = checked_text(raw, limit, "賣方 " + key)
+        if key in ("TelephoneNumber", "FacsimileNumber"):
+            if not re.fullmatch(r"[+()0-9# .\-轉分機]+", value) or len(re.findall("[0-9]", value)) < 6:
+                raise ValueError("請核對賣方電話或傳真")
+        result[key] = value
+    if live and (result["PersonInCharge"] == "測試負責人" or result["TelephoneNumber"] == "0200000000"
+                 or result["Address"] == "臺中市豐原區驗證路1號"):
+        raise ValueError("不可使用驗證站的模擬賣方資料開立正式發票")
+    return result
+
+
+def buyer_id(value):
+    if value == CONSUMER:
+        return value
+    if not isinstance(value, str) or not re.fullmatch("[0-9]{8}", value) or value == "00000000":
+        raise ValueError("請核對買方統一編號")
+    return value
+
+
+def business_name(ban, name, carrier):
+    if carrier and (name is None or isinstance(name, str) and not name.strip()):
+        return ban
+    name = checked_text(name, 60, "買方稅籍名稱")
+    if name in PLACEHOLDERS or (re.fullmatch("[0-9]{8}", name) and (not carrier or name != ban)):
+        raise ValueError("請核對買方稅籍名稱與統編")
+    return name
+
+
+def consumer_code(random_number):
+    # Draw uniformly from 0001..9999 excluding this invoice's anti-forgery number.
+    skip = int(random_number)
+    value = 1 + secrets.randbelow(9998 if skip else 9999)
+    if skip and value >= skip:
+        value += 1
+    return f"{value:04}"
+
+
+def party(parent, tag, profile):
+    fields(ET.SubElement(parent, tag), profile.items())
+
+
+def original_buyer(payload, job, seller_id):
+    main = ET.fromstring(payload).find("./{*}Main")
+    if (main is None or main.findtext("{*}InvoiceNumber") != job.get("number")
+            or main.findtext("{*}InvoiceDate") != job.get("date")
+            or main.findtext("{*}Seller/{*}Identifier") != seller_id
+            or main.findtext("{*}Buyer/{*}Identifier") != job.get("buyer")):
+        raise ValueError("折讓買賣方或原發票不符")
+    return checked_text(main.findtext("{*}Buyer/{*}Name"), 60, "原發票買方名稱")
+
 
 def delivery_fields(job, buyer):
     carrier = job.get("carrier", "")
     donation = job.get("donation", "")
+    if not isinstance(carrier, str) or not isinstance(donation, str):
+        raise ValueError("載具或捐贈碼須為文字")
     if carrier:
         if re.fullmatch(r"/[0-9A-Z.+-]{7}", carrier):
             kind = "3J0002"
@@ -70,26 +143,40 @@ def delivery_fields(job, buyer):
         values.append(("NPOBAN", donation))
     return values
 
-def xml_for(sale, job, number, now, seller):
+def xml_for(sale, job, number, now, seller, *, allowance_buyer=None):
     action = job["action"]
     kind = TYPES[action]
     date, clock = now.strftime("%Y%m%d"), now.strftime("%H:%M:%S")
     root = ET.Element({"F0401":"Invoice","F0501":"CancelInvoice","G0401":"Allowance"}[kind],
                       xmlns=f"urn:GEINV:eInvoiceMessage:{kind}:4.1")
-    buyer = job.get("buyer") or CONSUMER
-    buyer_name = job.get("newBuyerName",job.get("buyerName")) if kind=="F0401" else job.get("buyerName")
-    if job.get("environment")=="production" and not buyer_name:
-        raise ValueError("缺少正式買方名稱")
+    buyer = buyer_id(job.get("buyer", CONSUMER))
+    seller = seller_profile(seller, live=job.get("environment") == "production")
     if kind=="F0501":
+        # For a correction, check the replacement before cancelling the original.
+        # BuyerId on the cancellation itself must always refer to the original.
+        if "newBuyer" in job or "newBuyerName" in job:
+            replacement = buyer_id(job.get("newBuyer"))
+            delivery_fields(job, replacement)
+            if replacement != CONSUMER:
+                business_name(replacement, job.get("newBuyerName"), job.get("carrier"))
         fields(root,[("CancelInvoiceNumber",job["number"]),("InvoiceDate",job["date"]),("BuyerId",buyer),
                      ("SellerId",seller["Identifier"]),("CancelDate",date),("CancelTime",clock),("CancelReason",job["reason"])])
     elif kind=="F0401":
-        buyer = job.get("newBuyer",buyer)
+        corrected = action == "reissue" and "newBuyer" in job
+        if corrected:
+            buyer = buyer_id(job["newBuyer"])
+        random_number = f"{secrets.randbelow(10000):04}"
+        if buyer == CONSUMER:
+            # The sale stores no personal query code. Each new immutable XML owns one.
+            buyer_name = consumer_code(random_number)
+        else:
+            name = job.get("newBuyerName" if corrected else "buyerName")
+            buyer_name = business_name(buyer, name, job.get("carrier"))
         main = ET.SubElement(root,"Main")
         fields(main,[("InvoiceNumber",number),("InvoiceDate",date),("InvoiceTime",clock)])
-        party(main,"Seller",seller["Identifier"],seller)
-        party(main,"Buyer",buyer,seller,buyer_name)
-        fields(main,[("InvoiceType","07"),*delivery_fields(job,buyer),("RandomNumber",f"{secrets.randbelow(10000):04}")])
+        party(main, "Seller", seller)
+        party(main, "Buyer", {"Identifier": buyer, "Name": buyer_name})
+        fields(main,[("InvoiceType","07"),*delivery_fields(job,buyer),("RandomNumber",random_number)])
         details = ET.SubElement(root,"Details")
         total = int(sale["total"])
         amounts = divide(total,[i["lineTotal"] for i in sale["items"]])
@@ -104,8 +191,8 @@ def xml_for(sale, job, number, now, seller):
     else:
         main=ET.SubElement(root,"Main")
         fields(main,[("AllowanceNumber",number),("AllowanceDate",date)])
-        party(main,"Seller",seller["Identifier"],seller)
-        party(main,"Buyer",buyer,seller,buyer_name)
+        party(main, "Seller", seller)
+        party(main, "Buyer", {"Identifier": buyer, "Name": checked_text(allowance_buyer, 60, "原發票買方名稱")})
         fields(main,[("AllowanceType","2")])
         details=ET.SubElement(root,"Details")
         amount=int(job["refund"])
@@ -142,13 +229,20 @@ class Worker:
         if settings.is_file():
             self.proof_config.update(json.loads(settings.read_text(encoding="utf-8-sig")))
         self.data=data
-        self.seller=json.loads((data/"seller.json").read_text(encoding="utf8"))
+        self.seller=seller_profile(json.loads((data/"seller.json").read_text(encoding="utf-8-sig")))
         data.mkdir(parents=True,exist_ok=True)
         self.sql=sqlite3.connect(data/"invoice-outbox.sqlite3")
         self.sql.execute("CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY, kind TEXT, number TEXT, date TEXT, payload BLOB, dispatched INTEGER DEFAULT 0)")
         self.sql.execute("CREATE UNIQUE INDEX IF NOT EXISTS issued_numbers ON outbox(number) WHERE kind='F0401'")
         self.db=firestore.Client(project=PROJECT)
         self.prefix,self.first,self.last,self.period=prefix,first,last,period
+
+        self.status=self.db.collection("opsSettings").document("posInvoiceTransport")
+        try:
+            self.ranges=load_ranges(data / "invoice-ranges.csv", self.seller["Identifier"], self.period, "驗證")
+        except TrackError as exc:
+            self.report_track_error(exc)
+            raise
 
     def next_number(self):
         self.sql.execute("CREATE TABLE IF NOT EXISTS blank_numbers(number TEXT PRIMARY KEY)")
@@ -158,21 +252,27 @@ class Worker:
         for n in range(self.first,self.last+1):
             number=f"{self.prefix}{n:08}"
             if number not in used:return number
-        raise ValueError("這期測試字軌已用完")
+        raise TrackError("exhausted", "這期測試字軌已用完")
+
+    def allowance_name(self, job):
+        if job["action"] != "allowance":
+            return None
+        row = self.sql.execute("SELECT payload FROM outbox WHERE kind='F0401' AND number=? AND date=?",
+                               (job["number"], job["date"])).fetchone()
+        if not row:
+            raise ValueError("找不到原發票，請由原傳輸主機核對折讓")
+        return original_buyer(row[0], job, self.seller["Identifier"])
 
     def reserve(self,snap,sale,job,ident,now):
         kind=TYPES[job["action"]]
         number=self.next_number() if kind=="F0401" else ("A"+ident[:15].upper() if kind=="G0401" else job["number"])
         date=now.strftime("%Y%m%d")
-        payload=xml_for(sale,job,number,now,self.seller)
+        payload=xml_for(sale,job,number,now,self.seller, allowance_buyer=self.allowance_name(job))
         return number,date,payload
 
     def sent_batch(self, filename, kind, payload):
         # Turnkey names a batch after its first input, even when it contains several invoices.
         sent_root=self.root/"SendFile/B2SSTORAGE/BAK"
-        single=next(sent_root.rglob(filename+"_*_1"),None)
-        if single:
-            return single
         batch_root=self.root/"Pack/B2SSTORAGE/BAK"
         expected=ET.fromstring(payload)
         ns="{urn:GEINV:eInvoiceMessage:"+kind+":4.1}"
@@ -184,10 +284,19 @@ class Worker:
         original=content(expected)
         for packed in sorted(batch_root.rglob("*_"+self.seller["Identifier"]+"_*_"+ "v41-"+kind+"-*"),reverse=True):
             count=packed.name.rsplit("_",1)[-1]
-            if not count.isdigit() or int(count)<2:continue
+            if not count.isdigit() or int(count)<1:continue
+            # Even a single-item batch must contain the specific reserved XML.
+            if int(count)==1 and not packed.name.startswith(filename+"_"):continue
             sent=sent_root/packed.relative_to(batch_root)
             if not sent.is_file():continue
-            parts=ET.fromstring(b"<batch>"+packed.read_bytes()+b"</batch>")
+            raw=packed.read_bytes().removeprefix(b"\xef\xbb\xbf").strip()
+            if raw.startswith(b"<?xml"):
+                raw=raw.partition(b"?>")[2]
+            try:
+                parts=ET.fromstring(b"<batch>"+raw+b"</batch>")
+            except ET.ParseError:
+                # A damaged archive cannot confirm this sale.
+                continue
             if len(parts)==int(count) and any(part.findtext(path)==identifier and content(part)==original for part in parts):
                 return sent
         return None
@@ -200,14 +309,21 @@ class Worker:
         key=f"{snap.id}-{job['revision']}-{action}"
         ident=hashlib.sha256(key.encode()).hexdigest()[:24]
         filename=f"POS_{ident}.xml"
-        now=datetime.now()
+        now=datetime.now(timezone(timedelta(hours=8)))
         with self.sql:
             self.sql.execute("BEGIN IMMEDIATE")
             row=self.sql.execute("SELECT number,date,payload,dispatched FROM outbox WHERE id=?",(key,)).fetchone()
             if not row:
-                if kind=="F0401" and now.strftime("%Y")+f"{(now.month+1)//2:02}"!=self.period:
-                    raise ValueError("字軌期別與今天不符")
+                if action in ("cancel","reissue"):
+                    original=datetime.strptime(job["date"],"%Y%m%d")
+                    if original.date()>now.date() or (original.year,(original.month-1)//2)!=(now.year,(now.month-1)//2):
+                        self.finish(snap,job,"review","原發票已跨期或日期異常，請交由會計核對")
+                        return
+                if kind=="F0401":
+                    check_range(self, now)
                 number,date,payload=self.reserve(snap,sale,job,ident,now)
+                if kind=="F0401":
+                    check_issue(self,key,number,date,payload,now)
                 self.sql.execute("INSERT INTO outbox(id,kind,number,date,payload) VALUES(?,?,?,?,?)",(key,kind,number,date,payload))
                 row=(number,date,payload,0)
         number,date,payload,dispatched=row
@@ -216,6 +332,8 @@ class Worker:
             self.finish(snap,job,"failed","Turnkey 本機檢核失敗："+filename)
             return
         if not dispatched:
+            if kind=="F0401":
+                check_issue(self,key,number,date,payload,now)
             self.assert_environment()
             src=work/"SRC"/filename
             if not src.exists() and not any((work/"BAK").rglob(filename)):
@@ -245,14 +363,20 @@ class Worker:
             self.finish(snap,job,"failed",f"{code} {reply.findtext('.//{*}Description')}")
             return
         history=job.get("history",[])+[dict(action=action,number=number,date=date,code=code,receipt=receipt.name)]
+        if action in ("cancel","allowance") and job.get("change"):
+            history[-1]["change"]=job["change"]
         new=dict(job,history=history)
         if action=="cancel":
             new.update(action="reissue",state="pending")
         else:
             new.update(state="accepted")
             if kind=="F0401":
-                if "newBuyerName" in job:new["buyerName"]=job["newBuyerName"]
-                new.update(number=number,date=date,buyer=job.get("newBuyer",job.get("buyer") or CONSUMER))
+                main = ET.fromstring(payload).find("./{*}Main")
+                buyer = main.findtext("{*}Buyer/{*}Identifier")
+                new.update(number=number, date=date, buyer=buyer,
+                           buyerName="" if buyer == CONSUMER else main.findtext("{*}Buyer/{*}Name"))
+                new.pop("newBuyer", None)
+                new.pop("newBuyerName", None)
                 self.attach_proofs(snap,new,payload)
             if kind=="G0401":new["allowanceNumber"]=number
         self.save(snap,new,action=="cancel")
@@ -298,8 +422,26 @@ class Worker:
         self.save(snap,dict(job,state=state,error=error),False)
 
     def run(self):
-        for snap in self.db.collection("opsStoreSales").where(filter=FieldFilter(self.pending_field,"==",True)).stream():
+        self.process_queue(self.db.collection("opsStoreSales"))
+
+    def log_track_error(self, error):
+        # No buyer, order or credential fields go into the shared alert.
+        alarm = {"code":error.code, "message":str(error), "period":self.period,
+                 "time":int(time.time()*1000)}
+        with (self.data/"invoice-alerts.jsonl").open("a",encoding="utf8") as log:
+            log.write(json.dumps(alarm,ensure_ascii=False)+"\n")
+        return alarm
+
+    def report_track_error(self, error):
+        # A blocked transaction needs review even after a later healthy heartbeat.
+        self.status.set({"trackAlert":self.log_track_error(error)},merge=True)
+
+    def process_queue(self, collection):
+        for snap in collection.where(filter=FieldFilter(self.pending_field,"==",True)).stream():
             try:self.process(snap)
+            except TrackError as err:
+                self.report_track_error(err)
+                self.finish(snap,snap.to_dict()[self.invoice_field],"review",str(err))
             except ValueError as err:self.finish(snap,snap.to_dict()[self.invoice_field],"failed",str(err))
 
 if __name__=="__main__":
