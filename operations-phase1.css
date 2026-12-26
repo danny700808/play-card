@@ -2818,3 +2818,23 @@ html,body.ops-body{max-width:100%;overflow-x:hidden}
   .ops-nav>a,.ops-nav .ops-sales-row>a,.ops-nav .ops-nav-group-toggle{padding-block:6px}
   .ops-nav{gap:3px}
 }
+
+/* The checkout shortcuts have larger targets than the payment-method switches. */
+#checkoutFormInline .ops-choice-grid.ops-invoice-options{gap:8px}
+#checkoutFormInline .ops-invoice-options button,
+#checkoutFormInline .ops-invoice-options .ops-radio-tile span{
+  min-height:56px;min-width:0;padding:10px 4px;border-radius:11px;font-size:17px;line-height:1.35;font-weight:800;
+  touch-action:manipulation
+}
+#checkoutFormInline .ops-invoice-options button:focus-visible,
+#checkoutFormInline .ops-invoice-options input:focus-visible+span{outline:3px solid #198368;outline-offset:2px}
+#checkoutFormInline .ops-invoice-options button:not(:disabled):hover{background:#def3ea;border-color:#19755d}
+#checkoutFormInline .ops-invoice-options button:disabled,
+#checkoutFormInline .ops-invoice-options input:disabled+span{cursor:not-allowed;opacity:.55}
+#checkoutFormInline .ops-invoice-options button[data-mode="none"]{background:#16644f;color:#fff;border-color:#16644f}
+#checkoutFormInline .ops-invoice-options button[data-mode="none"]:hover{background:#114b3c}
+.ops-v8-sales-page[aria-busy="true"] .ops-invoice-options button{opacity:.6}
+@media(max-width:560px){
+  #checkoutFormInline .ops-choice-grid.ops-invoice-options{gap:5px}
+  #checkoutFormInline .ops-invoice-options .ops-radio-tile span{min-height:52px;font-size:clamp(14px,4vw,16px);padding-inline:2px}
+}

@@ -2,12 +2,12 @@
 (function (global) {
 'use strict';
 const pos=global.YouziPosInvoice;
-const methods=['紙本證明聯','手機條碼','自然人憑證','捐贈'];
+const methods=['紙本發票','載具條碼','自然人憑證','捐贈'];
 const deliveryHelp=[
   '客人要拿紙本時選這項。開立成功後，從發票明細開啟證明聯列印。',
-  '客人說「存載具」並出示手機條碼時，掃描或輸入以 / 開頭的條碼，不用印紙本。',
-  '客人出示自然人憑證條碼時，掃描或輸入卡上的條碼即可。不用插卡或輸入密碼。',
-  '客人要捐發票時，輸入指定團體的捐贈碼。捐的是發票，不會多收錢。'
+  '客人要存載具時，請掃描或輸入手機上以 / 開頭的條碼。開票上傳成功後，客人可在統一發票兌獎 App 查詢。',
+  '請掃描或輸入客人出示的自然人憑證條碼。不用插卡或輸入密碼。',
+  '請輸入客人指定的捐贈碼。發票會捐給該碼對應的受贈團體，不會多收錢。'
 ];
 const row=()=>({name:'',qty:'1',price:''});
 const blank=()=>({company:false,vat:'',title:'',method:0,code:'',ref:'',items:[row()]});
@@ -216,8 +216,8 @@ const hint=(s,amber=false)=>`<div class="banner ${amber?'amber':''}">${ic('info'
 const title=(icon,t)=>`<div class="title">${ic(icon)}<h2>${t}</h2></div>`;
 const options=(labels,v)=>labels.map((s,i)=>`<option value="${i}" ${i===v?'selected':''}>${s}</option>`).join('');
 const rowsum=(name,val,cl='')=>`<div class="between ${cl}"><span>${name}</span><b>${val}</b></div>`;
-const type=d=>d.company?'三聯發票（電子）':'個人發票';
-const channel=d=>d.company?'紙本證明聯':methods[d.method];
+const type=d=>d.company?'三聯發票（電子）':'二聯發票';
+const channel=d=>d.company?'紙本發票':methods[d.method];
 const buyer=d=>esc(d.company?d.title+' · '+d.vat:'個人 · '+channel(d));
 function notify(s){$('notice').textContent=s;clearTimeout(timer);timer=setTimeout(()=>$('notice').textContent='',3800)}
 
@@ -248,7 +248,7 @@ function identity(){
   const d=draft;
   lookupVersion++;
   const field=(key,label,pl,attrs='',cl='')=>`<label class="${cl}">${label}<input id="${key}" data-field="${key}" value="${esc(d[key])}" autocomplete="off" placeholder="${pl}" ${attrs}></label>`;
-  $('identity').innerHTML=`<div class="chooser" role="group" aria-label="發票類型">${[false,true].map(co=>btn(co?'company':'personal',ic(co?'company':'person')+(co?'三聯發票':'個人發票'),co===d.company?'chosen':'','aria-pressed="'+(co===d.company)+'"')).join('')}</div>
+  $('identity').innerHTML=`<div class="chooser" role="group" aria-label="發票類型">${[false,true].map(co=>btn(co?'company':'personal',ic(co?'company':'person')+(co?'三聯發票':'二聯發票'),co===d.company?'chosen':'','aria-pressed="'+(co===d.company)+'"')).join('')}</div>
     <div class="fields">${d.company?`
       <div class="vat-fields span">
         ${field('vat','買方統編','8 碼統一編號','inputmode="numeric" maxlength="8" required')}
@@ -257,8 +257,8 @@ function identity(){
           <input id="title" data-field="title" value="${esc(d.title)}" autocomplete="off" placeholder="可查詢或手動填寫完整名稱" maxlength="60" required>
         </div>
       </div>
-      <div class="field-help span" id="lookupStatus" role="status">有統編報帳時選這項。這裡開的是電子發票，無須印三張。只有統編也可以查抬頭。</div>`:`<label>發票交付方式<select id="method">${options(methods,d.method)}</select></label>${d.method?field('code',d.method===3?'捐贈碼':methods[d.method]+'號碼',['','/ 加 7 碼英數或符號','2 個英文字母加 14 碼數字','3 至 8 碼數字'][d.method],'maxlength="'+[0,8,16,8][d.method]+'"'):''}`}
-    ${!d.company&&d.method?'<div class="field-help span" role="status">'+deliveryHelp[d.method]+'</div>':''}
+      <div class="field-help span" id="lookupStatus" role="status">有統編報帳時選這項。這裡開的是電子發票，無須印三張。只有統編也可以查抬頭。</div>`:`<label>發票交付方式<select id="method">${options(methods,d.method)}</select></label>${d.method?field('code',d.method===3?'捐贈碼':d.method===2?'自然人憑證條碼':'手機載具條碼',['','/ 加 7 碼英數或符號','2 個英文字母加 14 碼數字','3 至 8 碼數字'][d.method],'maxlength="'+[0,8,16,8][d.method]+'"'):''}`}
+    ${!d.company&&d.method?'<div class="field-help span" role="status">'+deliveryHelp[d.method]+(d.method===3?' <a href="https://www.einvoice.nat.gov.tw/portal/btc/btc603w/search" target="_blank" rel="noopener noreferrer">查詢受贈團體</a>':'')+'</div>':''}
     ${field('ref','來源單號<small>選填</small>','例如維修單、租借單號','maxlength="48"',d.company||d.method?'span':'')}
     ${!d.company&&!d.method?'<div class="field-help span" role="status">'+deliveryHelp[0]+'</div>':''}</div>`;
 }

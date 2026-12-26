@@ -166,3 +166,38 @@ test('collecting a preorder never delivers it, handing it over cannot re-collect
  await assert.rejects(deliver(),/已完成交貨/);
  assert.equal(h.dbRows.get('products/p1').currentStock,8);
 });
+function desktopHarness(opts){
+ const {JSDOM}=require('jsdom'),h=harness(opts),ctx=h.ctx;
+ const dom=new JSDOM('<div class="ops-v8-sales-page"><form id="checkoutFormInline"><input name="orderType" value="sale"><input name="paymentMethod" value="轉帳"><input name="paymentStatus" value="paid"><input name="discount" value="10"><button type="button">僅結帳</button></form></div>');
+ const w=dom.window,form=w.document.querySelector('form'),errors=[];
+ Object.assign(ctx,{FormData:w.FormData,global:{matchMedia:()=>({matches:true})},selectedCustomer:()=>null,query:(s,p)=>p.querySelector(s),byId:id=>w.document.getElementById(id),
+   toast:(...a)=>errors.push(a),errorMessage:e=>e.message,attr:String,openDrawer:()=>assert.fail('unexpected drawer')});
+ Object.assign(h.state,{checkoutInvoiceMode:'company',checkoutOrderType:'sale',checkoutInvoiceBuyer:'11111111',checkoutInvoiceName:'old'});
+ vm.runInContext(['desktopSalesCheckout','openDesktopCheckoutReview','handleSubmit'].map(code).join('\n'),ctx);
+ return {...h,form,errors,close:()=>w.close()};
+}
+test('direct checkout commits once without issuing an invoice, review or success popup',async t=>{
+ const h=desktopHarness({retry:true});t.after(h.close);
+ const first=h.ctx.openDesktopCheckoutReview('none');
+ assert.equal(h.form.parentElement.inert,true);assert.equal(h.state.processingPayment,true);
+ await h.ctx.openDesktopCheckoutReview('none');await first;
+ assert.deepEqual(h.errors,[]);assert.equal(h.stats().commits,1);assert.equal(h.state.sales.length,1);
+ assert.equal(h.state.sales[0].total,240);assert.equal(h.state.sales[0].paymentMethod,'轉帳');
+ assert.equal(h.state.sales[0].receivedAmount,240);assert.equal(h.state.sales[0].posInvoice,undefined);
+ assert.equal(h.state.sales[0].testInvoice,undefined);assert.equal(h.state.sales[0].invoicePending,undefined);
+ assert.equal(h.state.inventory.length,2);assert.equal(h.state.cart.length,0);assert.match(h.state.lastCheckoutNote,/已結帳/);
+ assert.equal(h.state.processingPayment,false);
+});
+test('unexpected enter, wrong total, or connection failure never silently clears the cart',async t=>{
+ const h=desktopHarness({fail:true});t.after(h.close);
+ await h.ctx.handleSubmit(h.form);assert.equal(h.stats().reads,0);
+ assert.match(h.errors.pop()[1],/請點選/);
+ h.state.checkoutInvoiceMode='none';await h.ctx.handleSubmit(h.form,249);assert.match(h.errors.pop()[1],/總額已變更/);
+ await h.ctx.openDesktopCheckoutReview('none');assert.match(h.errors.pop()[1],/offline/);
+ assert.equal(h.state.cart.length,2);assert.equal(h.state.sales.length,0);
+ assert.equal(h.state.processingPayment,false);assert.equal(h.form.parentElement.inert,false);
+});
+test('an invoice cannot be stored on a carrier and donated at the same time', async()=>{
+ const h=harness();await assert.rejects(h.submit({invoiceMode:'personal',invoiceCarrier:'/ABC1234',invoiceDonation:'1234'}),/擇一/);
+ assert.equal(h.stats().reads,0);assert.equal(h.stats().commits,0);
+});

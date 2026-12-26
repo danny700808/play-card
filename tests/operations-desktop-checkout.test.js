@@ -9,11 +9,12 @@ function harness({desktop=true,preorder=false,member=false,ready=true}={}){
  vm.createContext(ctx);vm.runInContext(['selectCheckoutType','checkoutAmounts','checkoutBalanceText','desktopSalesCheckout','desktopCheckoutActions','openDesktopCheckoutReview','invoiceSandbox','invoiceCheckoutFields','posChoiceButtons','renderInlineCheckout'].map(code).join('\n'),ctx);
  return {ctx,values,drawer:()=>drawer};
 }
-test('desktop sale has payment choices and next-step actions without a redundant status or immediate submit',()=>{
+test('desktop sale has clearly labelled no-invoice and invoice choices without implicit form submission',()=>{
  const h=harness({member:true}),html=h.ctx.renderInlineCheckout();
  assert.doesNotMatch(html,/收款狀態|data-name="paymentStatus"|type="submit"/);
  assert.match(html,/name="paymentStatus" value="paid"/);
  for(const mode of ['none','personal','company'])assert.match(html,new RegExp('data-mode="'+mode+'"'));
+ assert.match(html,/僅結帳<\/button>.*二聯發票<\/button>.*三聯發票<\/button>/);assert.doesNotMatch(html,/個人發票|公司發票/);
  assert.match(html,/實際收到的現金/);assert.match(html,/額外折扣/);
 });
 test('preorder blocks payment fields until a member is selected, and offers both member entry paths',()=>{
@@ -35,7 +36,10 @@ test('company next step carries payment amounts and requires company details; no
 });
 test('unavailable invoices cannot advance and switching to no invoice removes the prior invoice intent',()=>{
  const h=harness({ready:false});assert.match(h.ctx.desktopCheckoutActions(false),/data-mode="company" disabled/);assert.throws(()=>h.ctx.openDesktopCheckoutReview('company'),/尚未就緒/);
- h.ctx.state.checkoutInvoiceMode='company';h.ctx.openDesktopCheckoutReview('none');assert.equal(h.ctx.state.checkoutInvoiceMode,'none');assert.doesNotMatch(h.drawer().html,/name="invoiceBuyer"/);
+ let direct;
+ h.ctx.handleSubmit=(_,total)=>direct=total;h.ctx.state.checkoutInvoiceMode='company';h.ctx.state.invoiceDelivery={carrier:'/ABC1234'};
+ h.ctx.openDesktopCheckoutReview('none');assert.equal(h.ctx.state.checkoutInvoiceMode,'none');
+ assert.equal(h.drawer(),undefined);assert.equal(direct,550);assert.equal(h.ctx.state.invoiceDelivery.carrier,undefined);
 });
 test('mobile keeps its existing inline checkout and member collection status choices',()=>{
  const h=harness({desktop:false,member:true}),html=h.ctx.renderInlineCheckout();assert.match(html,/收款狀態/);assert.match(html,/type="submit"/);assert.doesNotMatch(html,/pos-checkout-next/);
@@ -72,8 +76,8 @@ test('switching from an auto-discount to installments resets cash, switching fro
  Object.assign(s,{checkoutDiscount:55,checkoutActualCash:'545'});
  h.ctx.selectCheckoutType('installment');assert.equal(s.checkoutDiscount,55);
 });
-test('review shows only the installment amount as paid for any invoice choice',()=>{
- for(const mode of ['none','personal','company']){
+test('invoice reviews show only the installment amount as paid',()=>{
+ for(const mode of ['personal','company']){
   const h=harness({member:true});
   h.ctx.selectCheckoutType('installment');
   Object.assign(h.values,{orderType:'installment',paymentStatus:'partial'});
@@ -103,4 +107,34 @@ test('a named customer keeps their identity on a cash sale but needs membership 
  assert.match(h.ctx.renderInlineCheckout(),/name="customerId" value="member1"/);
  h.ctx.selectCheckoutType('installment');
  assert.match(h.ctx.renderInlineCheckout(),/請先選擇或新增會員/);
+});
+test('installment without invoice validates the partial receipt then skips the drawer',()=>{
+ const h=harness({member:true});h.ctx.selectCheckoutType('installment');
+ Object.assign(h.values,{orderType:'installment',paymentStatus:'partial',receivedAmount:'580'});
+ let direct;h.ctx.handleSubmit=(_,total)=>direct=total;
+ assert.throws(()=>h.ctx.openDesktopCheckoutReview('none'),/實收/);assert.equal(direct,undefined);
+ h.values.receivedAmount='125';h.ctx.openDesktopCheckoutReview('none');
+ assert.equal(direct,550);assert.equal(h.drawer(),undefined);
+});
+test('both invoice choices keep explicit review and carrier scanner Enter cannot submit',()=>{
+ const h=harness();
+ for(const [mode,label] of [['personal','二聯發票'],['company','三聯發票']]){
+   h.ctx.openDesktopCheckoutReview(mode);assert.equal(h.drawer().title,label);
+   assert.match(h.drawer().html,/載具條碼/);assert.equal(h.drawer().html.includes('name="invoiceDonation"'),mode==='personal');
+ }
+ const {JSDOM}=require('jsdom'),dom=new JSDOM('<form id="desktopCheckoutReviewForm"><input name="invoiceCarrier"><input name="invoiceDonation"><button>完成</button></form>');
+ const w=dom.window;
+ try{
+   vm.runInContext(code('stopInvoiceScanSubmit'),h.ctx);
+   w.document.addEventListener('keydown',h.ctx.stopInvoiceScanSubmit,true);
+   for(const el of w.document.querySelectorAll('input,button')){
+     const event=new w.KeyboardEvent('keydown',{bubbles:true,cancelable:true,key:'Enter'});
+     el.dispatchEvent(event);assert.equal(event.defaultPrevented,el.tagName==='INPUT');
+   }
+ }finally{w.close()}
+});
+test('mobile receipt choices are renamed and remain a selection until confirmation',()=>{
+ const h=harness({desktop:false}),html=h.ctx.renderInlineCheckout();
+ assert.match(html,/ops-invoice-options/);assert.match(html,/僅結帳.*二聯發票.*三聯發票/);
+ assert.doesNotMatch(html,/個人發票|公司發票/);assert.match(html,/確認結帳/);
 });

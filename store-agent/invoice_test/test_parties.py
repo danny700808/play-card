@@ -47,6 +47,25 @@ class InvoiceParties(unittest.TestCase):
             name = x.findtext(".//{*}Buyer/{*}Name")
             self.assertRegex(name, r"^[0-9]{4}$" if new == worker.CONSUMER else "^新抬頭$")
 
+    def test_delivery_fields_match_the_customers_choice(self):
+        for code, kind in [("/TEST001", "3J0002"), ("AB12345678901234", "CQ0001")]:
+            x = self.invoice(carrier=code)
+            self.assertEqual(x.findtext(".//{*}CarrierType"), kind)
+            self.assertEqual(x.findtext(".//{*}CarrierId1"), code)
+            self.assertEqual(x.findtext(".//{*}CarrierId2"), code)
+            self.assertEqual(x.findtext(".//{*}PrintMark"), "N")
+            self.assertEqual(x.findtext(".//{*}DonateMark"), "0")
+            self.assertIsNone(x.find(".//{*}NPOBAN"))
+        x = self.invoice(donation="0123")
+        self.assertEqual(x.findtext(".//{*}DonateMark"), "1")
+        self.assertEqual(x.findtext(".//{*}NPOBAN"), "0123")
+        self.assertEqual(x.findtext(".//{*}PrintMark"), "N")
+        self.assertIsNone(x.find(".//{*}CarrierType"))
+        x = self.invoice()
+        self.assertEqual(x.findtext(".//{*}PrintMark"), "Y")
+        self.assertEqual(x.findtext(".//{*}DonateMark"), "0")
+        self.assertIsNone(x.find(".//{*}CarrierType"))
+
     def test_business_with_carrier_fallback_and_tax(self):
         for raw, exp in [(None, "12345675"), (" ", "12345675"), (" 甲商行 ", "甲商行")]:
             x = self.invoice("12345675", carrier="/TEST001", buyerName=raw)

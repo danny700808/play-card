@@ -389,7 +389,7 @@ const DEFAULT_PLATFORM_FEE_SETTINGS = {
     mediaSelectedProductId:'',
     productMergeSelection:[],
     posSearch:'',
-    salesMode:'product',
+    salesMode:'product',lastCheckoutNote:'',
     selectedCustomerId:'',
     posCustomerMode:'walkin',
     posMemberSearch:'',
@@ -3626,13 +3626,13 @@ function posCustomerBarV5(){
       const sandbox=invoiceSandbox();
       const ready=sandbox||global.YouziPosInvoice?.ready(state.invoiceTransport);
       const mode=state.checkoutInvoiceMode||(ready?'personal':'none');
-      const choices=[...(!sandbox?[['none','僅結帳']]:[]),['personal','個人發票（無統編）'],['company','公司發票（有統編）']];
+      const choices=[...(!sandbox?[['none','僅結帳']]:[]),['personal','二聯發票'],['company','三聯發票']];
       const options=choices.map(([value,label])=>'<label class="ops-radio-tile"><input type="radio" name="invoiceMode" value="'+value+'" '+(mode===value?'checked ':'')+(!ready&&value!=='none'?'disabled':'')+'><span>'+label+'</span></label>').join('');
       const buyer=mode==='company'?'<div class="ops-checkout-fields"><label>公司統編<input class="ops-input" name="invoiceBuyer" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" required value="'+attr(state.checkoutInvoiceBuyer)+'"></label><label>公司抬頭<input class="ops-input" name="invoiceBuyerName" maxlength="60" required value="'+attr(state.checkoutInvoiceName)+'"></label></div>':'';
-      const delivery=ready&&mode!=='none'?'<div class="ops-checkout-fields"><label>載具條碼（選填）<input class="ops-input" name="invoiceCarrier" autocapitalize="characters" maxlength="16" value="'+attr(state.invoiceDelivery?.carrier||'')+'" placeholder="手機條碼或自然人憑證條碼"></label>'+(mode==='personal'?'<label>捐贈碼（選填）<input class="ops-input" name="invoiceDonation" inputmode="numeric" pattern="[0-9]{3,8}" maxlength="8" value="'+attr(state.invoiceDelivery?.donation||'')+'"></label>':'')+'</div>':'';
+      const delivery=ready&&mode!=='none'?'<div class="ops-checkout-fields"><label>載具條碼（選填）<input class="ops-input" name="invoiceCarrier" autocapitalize="characters" maxlength="16" autocomplete="off" value="'+attr(state.invoiceDelivery?.carrier||'')+'" placeholder="掃描或輸入載具條碼"></label>'+(mode==='personal'?'<label>捐贈碼（選填）<input class="ops-input" name="invoiceDonation" inputmode="numeric" pattern="[0-9]{3,8}" maxlength="8" value="'+attr(state.invoiceDelivery?.donation||'')+'"></label>':'')+'</div><p class="ops-payment-hint">'+(mode==='personal'?'留白開紙本發票。存載具和捐贈請擇一填寫，捐贈碼由客人指定。':'留白開紙本發票。')+'</p>':'';
       const audit=state.invoiceTransport?.audit;
       const auditMessage=!sandbox&&audit&&(audit.review||audit.missing)?'<p role="alert">發票對帳待核對：逐批回執或日彙總 '+Number(audit.review||0)+' 批，昨日尚未傳出的單據 '+Number(audit.missing||0)+' 筆。請查看 Turnkey 傳輸紀錄。</p>':'';
-      return (sandbox?'<input type="hidden" name="invoiceTest" value="yes">':'')+'<div class="ops-checkout-block" role="group" aria-label="電子發票"><b>電子發票</b><div class="ops-choice-grid">'+options+'</div>'+buyer+delivery+auditMessage+(!ready?'<p>正式開票服務尚未啟用或已離線，目前僅能結帳。</p>':'')+'</div>';
+      return (sandbox?'<input type="hidden" name="invoiceTest" value="yes">':'')+'<div class="ops-checkout-block" role="group" aria-label="電子發票"><b>結帳與電子發票</b><div class="ops-choice-grid ops-invoice-options">'+options+'</div>'+buyer+delivery+auditMessage+(!ready?'<p>正式開票服務尚未啟用或已離線，目前僅能結帳。</p>':'')+'</div>';
     }
   }
   function invoiceDetail(sale){
@@ -3684,10 +3684,16 @@ function posCustomerBarV5(){
   function desktopCheckoutActions(preorder){
     if(preorder)return '<div class="ops-desktop-checkout-next"><button type="button" class="ops-button primary wide" data-action="pos-checkout-next" data-mode="preorder">下一步：核對預購與訂金</button></div>';
     const ready=invoiceSandbox()||global.YouziPosInvoice?.ready(state.invoiceTransport);
-    return '<section class="ops-desktop-checkout-next" aria-label="結帳與電子發票"><h3>結帳與電子發票</h3><div class="ops-choice-grid">'+[['none','僅結帳'],['personal','個人發票'],['company','公司發票']].map(function(item){return '<button type="button" data-action="pos-checkout-next" data-mode="'+item[0]+'" '+(!ready&&item[0]!=='none'?'disabled':'')+'>'+item[1]+' →</button>';}).join('')+'</div><small>'+(ready?'選擇後進入下一步，核對完成才會建立交易。':'開票服務尚未就緒，目前可選擇僅結帳。')+'</small></section>';
+    const buttons=[['none','僅結帳'],['personal','二聯發票'],['company','三聯發票']].map(function([mode,label]){
+      const disabled=!ready&&mode!=='none';
+      return '<button type="button" data-action="pos-checkout-next" data-mode="'+mode+'" '+(disabled?'disabled':'')+'>'+label+'</button>';
+    }).join('');
+    return '<section class="ops-desktop-checkout-next" aria-label="結帳與電子發票"><h3>結帳與電子發票</h3>'+
+      '<div class="ops-choice-grid ops-invoice-options">'+buttons+'</div><small>「僅結帳」會直接完成交易，不開發票。'+
+      (ready?'二聯免統編，三聯請填統編。':'開票服務尚未就緒。')+'</small></section>';
   }
   function openDesktopCheckoutReview(mode){
-    if(!['none','personal','company','preorder'].includes(mode))return;
+    if(state.processingPayment||!['none','personal','company','preorder'].includes(mode))return;
     const form=byId('checkoutFormInline');if(!form||!form.reportValidity())return;
     const data=new FormData(form),preorder=data.get('orderType')==='preorder',installment=data.get('orderType')==='installment';
     if(preorder!==(mode==='preorder'))throw Error('交易方式已變更，請重新選擇下一步');
@@ -3700,14 +3706,18 @@ function posCustomerBarV5(){
     const subtotal=sum(state.cart,function(item){return item.qty*item.unitPrice;}),discount=Number(data.get('discount')||0);
     const {total,amount,valid,due}=checkoutAmounts(subtotal,discount,data.get('receivedAmount'),preorder||installment);
     if(!valid||discount>subtotal)throw Error('請確認本次實收與折扣，金額不可超過訂單總額');
+    if(mode==='none'){
+      state.invoiceDelivery={};state.checkoutInvoiceBuyer='';state.checkoutInvoiceName='';
+      return handleSubmit(form,total);
+    }
     const balance=(preorder||installment)?'<div class="ops-summary-line"><span>'+(preorder?'本次訂金':'本次實收')+'</span><b>'+money(amount)+'</b></div>'+
       '<div class="ops-summary-line"><span>'+(preorder?'待收尾款':'剩餘應收')+'</span><b>'+money(due)+'</b></div>'+
       '<p class="ops-payment-hint">'+(preorder?'預購待交貨，交貨時才扣庫存。':'本次交貨並扣庫存。')+(due>0?'餘額將列入這位會員的應收帳款。':'已收清，不另建應收帳款。')+'</p>':'';
     const buyer=mode==='company'?'<div class="ops-checkout-fields"><div class="ops-field"><label>公司統編</label><input class="ops-input" name="invoiceBuyer" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" required value="'+attr(state.checkoutInvoiceBuyer||'')+'"></div><div class="ops-field"><label>公司抬頭</label><input class="ops-input" name="invoiceBuyerName" maxlength="60" required value="'+attr(state.checkoutInvoiceName||'')+'"></div></div>':'';
-    const delivery=mode==='personal'||mode==='company'?'<div class="ops-checkout-fields"><div class="ops-field"><label>載具條碼（選填）</label><input class="ops-input" name="invoiceCarrier" autocapitalize="characters" maxlength="16" value="'+attr(state.invoiceDelivery?.carrier||'')+'"></div>'+(mode==='personal'?'<div class="ops-field"><label>捐贈碼（選填）</label><input class="ops-input" name="invoiceDonation" inputmode="numeric" pattern="[0-9]{3,8}" maxlength="8" value="'+attr(state.invoiceDelivery?.donation||'')+'"></div>':'')+'</div>':'';
+    const delivery=mode==='personal'||mode==='company'?'<div class="ops-checkout-fields"><div class="ops-field"><label for="reviewCarrier">載具條碼（選填）</label><input id="reviewCarrier" placeholder="掃描或輸入載具條碼" class="ops-input" name="invoiceCarrier" autocapitalize="characters" maxlength="16" autocomplete="off" value="'+attr(state.invoiceDelivery?.carrier||'')+'"></div>'+(mode==='personal'?'<div class="ops-field"><label for="reviewDonation">捐贈碼（選填）</label><input id="reviewDonation" placeholder="客人指定的團體代碼" class="ops-input" name="invoiceDonation" inputmode="numeric" pattern="[0-9]{3,8}" maxlength="8" value="'+attr(state.invoiceDelivery?.donation||'')+'"></div>':'')+'</div><p class="ops-payment-hint">'+(mode==='personal'?'留白開紙本發票。存載具和捐贈請擇一填寫，捐贈碼由客人指定。':'留白開紙本發票。')+'</p>':'';
     const items=state.cart.map(function(item){return '<div class="ops-summary-line"><span>'+escapeHtml(item.name)+' × '+formatNumber(item.qty)+'</span><b>'+money(item.qty*item.unitPrice)+'</b></div>';}).join('');
-    const title=preorder?'核對預購與訂金':installment?'核對會員分期':mode==='company'?'公司發票':mode==='personal'?'個人發票':'僅結帳';
-    openDrawer(title,'核對資料後按完成，才會建立這筆交易。','<form id="desktopCheckoutReviewForm">'+hidden+'<input type="hidden" name="reviewTotal" value="'+total+'"><input type="hidden" name="invoiceMode" value="'+(preorder?'none':mode)+'">'+(invoiceSandbox()&&mode!=='none'&&!preorder?'<input type="hidden" name="invoiceTest" value="yes">':'')+'<div class="ops-summary-list"><div class="ops-summary-line"><span>客戶</span><b>'+escapeHtml(c&&state.posCustomerMode==='member'?c.name:'門市散客')+'</b></div><div class="ops-summary-line"><span>付款方式</span><b>'+escapeHtml(data.get('paymentMethod'))+'</b></div>'+items+'<div class="ops-summary-line"><span>折扣</span><b>'+money(discount)+'</b></div><div class="ops-summary-line total"><span>'+(preorder||installment?'訂單總額':'應收金額')+'</span><b>'+money(total)+'</b></div>'+balance+'</div>'+buyer+delivery+'<div class="ops-drawer-footer"><button type="button" class="ops-button ghost" data-action="drawer-close">返回修改</button><button type="submit" class="ops-button primary">'+(preorder?'完成預購':mode==='none'?(installment?'確認分期並交貨':'完成結帳'):'完成並開立發票')+'</button></div></form>');
+    const title=preorder?'核對預購與訂金':installment?'核對會員分期':mode==='company'?'三聯發票':'二聯發票';
+    openDrawer(title,'核對資料後按完成，才會建立這筆交易。','<form id="desktopCheckoutReviewForm">'+hidden+'<input type="hidden" name="reviewTotal" value="'+total+'"><input type="hidden" name="invoiceMode" value="'+(preorder?'none':mode)+'">'+(invoiceSandbox()&&mode!=='none'&&!preorder?'<input type="hidden" name="invoiceTest" value="yes">':'')+'<div class="ops-summary-list"><div class="ops-summary-line"><span>客戶</span><b>'+escapeHtml(c&&state.posCustomerMode==='member'?c.name:'門市散客')+'</b></div><div class="ops-summary-line"><span>付款方式</span><b>'+escapeHtml(data.get('paymentMethod'))+'</b></div>'+items+'<div class="ops-summary-line"><span>折扣</span><b>'+money(discount)+'</b></div><div class="ops-summary-line total"><span>'+(preorder||installment?'訂單總額':'應收金額')+'</span><b>'+money(total)+'</b></div>'+balance+'</div>'+buyer+delivery+'<div class="ops-drawer-footer"><button type="button" class="ops-button ghost" data-action="drawer-close">返回修改</button><button type="submit" class="ops-button primary">'+(preorder?'完成預購':'完成並開立發票')+'</button></div></form>');
   }
   function selectCheckoutType(value){
     const next=['installment','preorder'].includes(value)?value:'sale';
@@ -3884,7 +3894,7 @@ function renderSalesV5(){
     let main='';
     if(state.salesMode==='product'||usageMode){
       const productHtml=posSearchResultsHtml();
-      const cartHtml=state.cart.length?state.cart.map(function(item,index){const product=catalogById(item.productId),lineTotal=Math.max(1,Number(item.qty||1))*Math.max(0,Number(item.unitPrice||0));return '<div class="ops-cart-row ops-cart-row-detailed"><div class="ops-cart-product-info"><b>'+escapeHtml(item.name)+'</b><small>編號 '+escapeHtml(item.sku||'')+'・庫存 '+formatNumber(product?product.currentStock:item.currentStock)+'</small></div><label class="ops-cart-value-field"><span>數量</span><input class="ops-quantity-spinner" aria-label="數量" title="使用上下箭頭調整數量" type="number" inputmode="numeric" min="1" step="1" value="'+item.qty+'" data-cart-qty="'+index+'"></label><label class="ops-cart-value-field"><span>單價</span><input class="ops-cart-price-editor" aria-label="本次成交單價" title="只修改本次交易，不會改變商品主檔售價" type="number" inputmode="decimal" min="0" step="1" value="'+item.unitPrice+'" data-cart-price="'+index+'"></label><div class="ops-cart-line-total"><span>小計</span><strong data-cart-line-total="'+index+'">'+money(lineTotal)+'</strong></div><button class="ops-icon-button" aria-label="移除商品" data-action="cart-remove" data-index="'+index+'">×</button></div>';}).join(''):'<div class="ops-v8-cart-empty"><b>尚未選商品</b></div>';
+      const cartHtml=state.cart.length?state.cart.map(function(item,index){const product=catalogById(item.productId),lineTotal=Math.max(1,Number(item.qty||1))*Math.max(0,Number(item.unitPrice||0));return '<div class="ops-cart-row ops-cart-row-detailed"><div class="ops-cart-product-info"><b>'+escapeHtml(item.name)+'</b><small>編號 '+escapeHtml(item.sku||'')+'・庫存 '+formatNumber(product?product.currentStock:item.currentStock)+'</small></div><label class="ops-cart-value-field"><span>數量</span><input class="ops-quantity-spinner" aria-label="數量" title="使用上下箭頭調整數量" type="number" inputmode="numeric" min="1" step="1" value="'+item.qty+'" data-cart-qty="'+index+'"></label><label class="ops-cart-value-field"><span>單價</span><input class="ops-cart-price-editor" aria-label="本次成交單價" title="只修改本次交易，不會改變商品主檔售價" type="number" inputmode="decimal" min="0" step="1" value="'+item.unitPrice+'" data-cart-price="'+index+'"></label><div class="ops-cart-line-total"><span>小計</span><strong data-cart-line-total="'+index+'">'+money(lineTotal)+'</strong></div><button class="ops-icon-button" aria-label="移除商品" data-action="cart-remove" data-index="'+index+'">×</button></div>';}).join(''):'<div class="ops-v8-cart-empty" role="status"><b>'+(!usageMode&&state.lastCheckoutNote?escapeHtml(state.lastCheckoutNote):'尚未選商品')+'</b></div>';
       main='<div class="ops-v8-sales-workspace"><section class="ops-card ops-v8-sales-search-card"><div class="ops-v8-section-head"><div><h2>商品搜尋</h2></div><span class="ops-tag '+(usageMode?'yellow':'green')+'">'+(usageMode?'扣庫存':'主要操作')+'</span></div><div class="ops-toolbar ops-v8-sales-searchbar"><input class="ops-input grow ops-pos-search" id="posSearch" type="search" inputmode="search" autocomplete="off" autocapitalize="off" enterkeyhint="search" spellcheck="false" placeholder="商品編號／名稱" value="'+attr(state.posSearch)+'"><button class="ops-button ghost" data-action="pos-clear-search">清除</button></div><div class="ops-v8-sales-search-grid">'+posNumberPadHtml()+'<div class="ops-pos-products" id="posSearchResults">'+productHtml+'</div></div></section><section class="ops-card ops-v8-sales-cart-card"><div class="ops-v8-section-head"><div><h2>'+(usageMode?'本次內部耗用／報廢':'本次銷售')+'</h2></div><button class="ops-button small ghost" data-action="cart-clear">清空</button></div><div class="ops-cart">'+cartHtml+'</div>'+(state.cart.length?'<div class="ops-summary-line total ops-v8-cart-subtotal"><span>'+(usageMode?'帳面收入':'商品金額')+'</span><b id="cartSubtotal">'+money(cartSubtotal)+'</b></div>':'')+(usageMode?renderStockUsageForm():renderInlineCheckout())+'</section></div>';
     }else{
       main='<div class="ops-v8-sales-income-mode">'+renderDirectIncomeV5(state.salesMode)+'</div>';
@@ -7446,7 +7456,7 @@ executionPolicy:{workflowVersion:PRODUCT_LISTING_WORKFLOW_VERSION,imageStandardV
   }
   async function autoInitProducts(){ return openImport(); }
 
-  function addCartProduct(id){const p=catalogById(id);if(!p||!p.initialized)return;const usageMode=state.salesMode==='usage',existing=state.cart.find(function(x){return x.productId===id;});if(existing){existing.qty+=1;if(usageMode)existing.unitPrice=0;}else state.cart.push({productId:id,name:p.originalName||p.name,sku:p.sku,imageUrl:productDisplayImage(p),qty:1,unitPrice:usageMode?0:Number(p.storePrice||0),currentStock:p.currentStock});state.posSearch='';render();setTimeout(function(){const input=byId('posSearch');if(input)input.focus();},0);}
+  function addCartProduct(id){const p=catalogById(id);if(!p||!p.initialized)return;state.lastCheckoutNote='';const usageMode=state.salesMode==='usage',existing=state.cart.find(function(x){return x.productId===id;});if(existing){existing.qty+=1;if(usageMode)existing.unitPrice=0;}else state.cart.push({productId:id,name:p.originalName||p.name,sku:p.sku,imageUrl:productDisplayImage(p),qty:1,unitPrice:usageMode?0:Number(p.storePrice||0),currentStock:p.currentStock});state.posSearch='';render();setTimeout(function(){const input=byId('posSearch');if(input)input.focus();},0);}
   function openCustomer(id){const row=id?state.customers.find(function(x){return x.id===id;}):null;const c=row||{id:'',name:'',phone:'',email:'',customerType:'general',memberNo:'',pricingTier:'retail',externalTeacherId:'',pointBalance:0,creditLimit:0,note:'',enabled:true};openDrawer(row?'編輯客戶':'新增客戶','先建立關係；點數與老師價格公式之後再設定。','<form id="customerForm" data-id="'+attr(c.id)+'"><div class="ops-form-grid"><div class="ops-field"><label class="ops-required">姓名／名稱</label><input class="ops-input" name="name" value="'+attr(c.name)+'" required></div><div class="ops-field"><label>電話</label><input class="ops-input" name="phone" value="'+attr(c.phone)+'"></div><div class="ops-field"><label>Email</label><input class="ops-input" type="email" name="email" value="'+attr(c.email)+'"></div><div class="ops-field"><label>客戶身分</label><select class="ops-select" name="customerType"><option value="general">一般客戶</option><option value="member">會員</option><option value="teacher">老師</option><option value="organization">機構</option></select></div><div class="ops-field"><label>會員編號</label><input class="ops-input" name="memberNo" value="'+attr(c.memberNo)+'" placeholder="留白會自動產生"></div><div class="ops-field"><label>價格層級</label><select class="ops-select" name="pricingTier"><option value="retail">一般售價</option><option value="teacher">老師價（規則待設定）</option><option value="custom">自訂價格（規則待設定）</option></select></div><div class="ops-field"><label>外聘老師資料 ID</label><input class="ops-input" name="externalTeacherId" value="'+attr(c.externalTeacherId)+'"></div><div class="ops-field"><label>信用額度</label><input class="ops-input" type="number" min="0" step="1" name="creditLimit" value="'+c.creditLimit+'"></div><div class="ops-field full"><label>備註</label><textarea class="ops-textarea" name="note">'+escapeHtml(c.note)+'</textarea></div></div><div class="ops-drawer-footer"><button class="ops-button ghost" type="button" data-action="drawer-close">取消</button><button class="ops-button primary" type="submit">儲存客戶</button></div></form>');query('#customerForm [name="customerType"]').value=c.customerType;query('#customerForm [name="pricingTier"]').value=c.pricingTier;}
   async function saveCustomer(form){const id=clean(form.dataset.id),data=new FormData(form),type=clean(data.get('customerType')),payload={name:clean(data.get('name')),phone:clean(data.get('phone')),email:clean(data.get('email')),customerType:type,memberNo:clean(data.get('memberNo'))||(type==='member'||type==='teacher'?uid('MEM'):''),pricingTier:clean(data.get('pricingTier')),externalTeacherId:clean(data.get('externalTeacherId')),creditLimit:numberOrNull(data.get('creditLimit'))||0,note:clean(data.get('note')),enabled:true,updatedAt:serverTimestamp(),updatedBy:userLabel(),version:VERSION};if(!payload.name)throw new Error('請填寫姓名或名稱');let ref;if(id){ref=state.db.collection(COLLECTIONS.customers).doc(id);await ref.set(payload,{merge:true});}else{payload.pointBalance=0;payload.createdAt=serverTimestamp();payload.createdBy=userLabel();ref=await state.db.collection(COLLECTIONS.customers).add(payload);}await writeAudit(id?'更新客戶':'新增客戶','customer',ref.id,payload.name);closeDrawer();toast('客戶已儲存',payload.name,'success');await loadAll(true);}
   function checkoutDrawer(){const subtotal=sum(state.cart,function(x){return x.qty*x.unitPrice;}),options='<option value="">現場散客</option>'+state.customers.filter(function(x){return x.enabled;}).map(function(x){return '<option value="'+attr(x.id)+'">'+escapeHtml(x.name)+'｜'+escapeHtml(customerTypeName(x.customerType))+(x.memberNo?'｜'+escapeHtml(x.memberNo):'')+'</option>';}).join('');openDrawer('現場銷售結帳','','<form id="checkoutForm"><div class="ops-summary-list"><div class="ops-summary-line"><span>商品數量</span><b>'+sum(state.cart,function(x){return x.qty;})+' 件</b></div><div class="ops-summary-line total"><span>應收金額</span><b>'+money(subtotal)+'</b></div></div><div class="ops-form-grid" style="margin-top:15px"><div class="ops-field"><label class="ops-required">成交時間</label><input class="ops-input" type="datetime-local" name="soldAt" value="'+inputDateTime(new Date())+'" required></div><div class="ops-field"><label>客戶／會員</label><select class="ops-select" name="customerId">'+options+'</select></div><div class="ops-field"><label class="ops-required">付款方式</label><select class="ops-select" name="paymentMethod" required><option>現金</option><option>信用卡</option><option>轉帳</option><option>LINE Pay</option><option>其他</option></select></div><div class="ops-field"><label>收款狀態</label><select class="ops-select" name="paymentStatus"><option value="paid">已收清</option><option value="partial">部分收款</option><option value="unpaid">未收款</option></select></div><div class="ops-field"><label>本次已收金額</label><input class="ops-input" type="number" min="0" step="1" name="receivedAmount" placeholder="已收清可留白"></div><div class="ops-field"><label>折扣</label><input class="ops-input" type="number" min="0" step="1" name="discount" value="0"></div><div class="ops-field full"><label>備註</label><textarea class="ops-textarea" name="note"></textarea></div></div><div class="ops-callout">點數先記錄為 0；老師價只連結價格層級，尚未自動改價。</div><div class="ops-drawer-footer"><button class="ops-button ghost" type="button" data-action="drawer-close">取消</button><button class="ops-button primary" type="submit">確認銷售並扣庫存</button></div></form>');}
@@ -7488,9 +7498,13 @@ executionPolicy:{workflowVersion:PRODUCT_LISTING_WORKFLOW_VERSION,imageStandardV
     });
     mergeCatalog();
   }
-  async function saveCheckoutV4(form){
+  async function saveCheckoutV4(form,directTotal){
     if(!state.cart.length)throw new Error('銷售清單是空的');
     const data=new FormData(form),orderType=clean(data.get('orderType'))||'sale',preorder=orderType==='preorder',installment=orderType==='installment',discount=Math.max(0,numberOrNull(data.get('discount'))||0),soldAt=new Date(),customerId=clean(data.get('customerId')),paymentChoice=installment?'partial':clean(data.get('paymentStatus'))||'paid',requestedPoints=preorder||installment?0:Math.max(0,Math.floor(numberOrNull(data.get('pointsToRedeem'))||0)),earnPointsEnabled=!installment&&!preorder&&data.get('earnPointsEnabled')==='true';
+    if(directTotal!==undefined){
+      data.set('reviewTotal',String(directTotal));
+      data.set('invoiceMode','none');
+    }
     if(!['sale','installment','preorder'].includes(orderType))throw Error('請重新選擇交易方式');
     if((installment||preorder)&&!customerId)throw new Error('請先選擇或新增會員');
     if((installment||preorder)&&state.selectedCustomerId!=null&&customerId!==state.selectedCustomerId)throw Error('會員已變更，請重新核對');
@@ -7503,6 +7517,7 @@ executionPolicy:{workflowVersion:PRODUCT_LISTING_WORKFLOW_VERSION,imageStandardV
     const buyer=invoiceMode==='personal'?'':clean(data.get('invoiceBuyer'));
     const buyerName=invoiceMode==='personal'?'':clean(data.get('invoiceBuyerName'));
     const carrier=clean(data.get('invoiceCarrier')),donation=clean(data.get('invoiceDonation'));
+    if((liveCheckout||testCheckout)&&carrier&&donation)throw Error('請選擇存入載具或捐贈發票，兩者擇一。');
     if((liveCheckout||testCheckout)&&invoiceMode==='company'&&!buyer)throw Error('請填寫八碼公司統編');
     if(!preorder&&!testCheckout&&!liveCheckout&&state.checkoutInvoiceMode&&state.checkoutInvoiceMode!=='none')throw Error('開票狀態已變動，請重新選擇結帳方式');
     if(liveCheckout && (invoiceSandbox() || !global.YouziPosInvoice))throw Error('正式開票服務尚未就緒');
@@ -7544,7 +7559,10 @@ executionPolicy:{workflowVersion:PRODUCT_LISTING_WORKFLOW_VERSION,imageStandardV
     applyCheckoutChanges(changes);
     const installmentBalance=installment&&state.receivables.find(function(row){return row.saleId===saleRef.id;});
     const message=preorder?'收款與交貨分開追蹤':installment?(installmentBalance?'剩餘應收 '+money(installmentBalance.outstandingAmount)+'，後續請至應收帳款收款':'已收清'):'';
-    writeAudit(preorder?'建立預購成交單':installment?'會員分期交貨':'完成現場銷售',preorder?'preorder':'storeSale',saleRef.id,saleNo);state.invoiceDelivery={};state.checkoutInvoiceMode='';state.checkoutInvoiceBuyer='';state.checkoutInvoiceName='';state.cart=[];state.posSearch='';state.selectedCustomerId='';state.posCustomerMode='walkin';state.posMemberSearch='';state.posMemberPickerOpen=false;state.checkoutPaymentMethod='現金';state.checkoutPaymentStatus='paid';state.checkoutOrderType='sale';state.checkoutDiscount=0;state.checkoutPoints=0;state.checkoutPointsTouched=false;state.checkoutEarnPoints=false;state.checkoutActualCash='';state.checkoutCashAutoDiscount=false;state.checkoutReceived='';toast(preorder?'預購成交已記錄':installment?'會員分期已記錄':'現場銷售完成',message?saleNo+'｜'+message:saleNo,'success');closeDrawer();render();saveFastStateCache();if(withInvoice)await refreshInvoiceDetail(saleRef.id);
+    writeAudit(preorder?'建立預購成交單':installment?'會員分期交貨':'完成現場銷售',preorder?'preorder':'storeSale',saleRef.id,saleNo);state.invoiceDelivery={};state.checkoutInvoiceMode='';state.checkoutInvoiceBuyer='';state.checkoutInvoiceName='';state.cart=[];state.posSearch='';state.selectedCustomerId='';state.posCustomerMode='walkin';state.posMemberSearch='';state.posMemberPickerOpen=false;state.checkoutPaymentMethod='現金';state.checkoutPaymentStatus='paid';state.checkoutOrderType='sale';state.checkoutDiscount=0;state.checkoutPoints=0;state.checkoutPointsTouched=false;state.checkoutEarnPoints=false;state.checkoutActualCash='';state.checkoutCashAutoDiscount=false;state.checkoutReceived='';
+    state.lastCheckoutNote=!preorder&&!withInvoice?(installment?'分期已記錄':'已結帳')+' · '+saleNo+(message?' · '+message:''):'';
+    if(!state.lastCheckoutNote)toast(preorder?'預購成交已記錄':installment?'會員分期已記錄':'現場銷售完成',message?saleNo+'｜'+message:saleNo,'success');
+    closeDrawer();render();saveFastStateCache();if(withInvoice)await refreshInvoiceDetail(saleRef.id);
   }
   async function saveStockUsage(form){
     if(!state.cart.length)throw new Error('耗用清單是空的');
@@ -8999,7 +9017,11 @@ async function finishPlatformOrderSync(task){
     if(action==='sales-history-toggle'){state.salesHistoryExpanded=!state.salesHistoryExpanded;if(!state.salesHistoryExpanded){state.saleInvoiceSearch='';state.saleInvoiceFrom='';state.saleInvoiceTo='';}return renderKeepingViewport();}
     if(action==='pos-customer-mode'){const mode=el.dataset.mode||'walkin';if(mode==='walkin'){state.posCustomerMode='walkin';state.checkoutReceived='';state.selectedCustomerId='';state.posMemberSearch='';state.posMemberPickerOpen=false;state.checkoutPaymentStatus='paid';state.checkoutPoints=0;state.checkoutPointsTouched=false;state.checkoutEarnPoints=true;}else{const alreadyMember=state.posCustomerMode==='member';state.posCustomerMode='member';state.posMemberPickerOpen=alreadyMember?!state.posMemberPickerOpen:true;}return renderKeepingViewport();}
     if(action==='pos-member-select'){if(state.selectedCustomerId!==el.dataset.id)state.checkoutReceived='';state.selectedCustomerId=el.dataset.id||'';state.posCustomerMode='member';state.posMemberPickerOpen=false;state.checkoutPaymentStatus='paid';state.checkoutPoints=0;state.checkoutPointsTouched=false;state.checkoutEarnPoints=true;return renderKeepingViewport();}
-    if(action==='pos-checkout-next')return openDesktopCheckoutReview(el.dataset.mode);
+    if(action==='pos-checkout-next'){
+      if(el.disabled||!el.isConnected)return;
+      try{return openDesktopCheckoutReview(el.dataset.mode)}
+      catch(error){return toast('無法結帳',errorMessage(error),'error')}
+    }
     if(action==='pos-preorder-member'){state.posCustomerMode='member';state.posMemberPickerOpen=true;renderKeepingViewport();const input=byId('posMemberSearch');if(input){input.scrollIntoView({block:'center'});input.focus();}return;}
     if(action==='pos-choice'){
       const name=el.dataset.name,value=el.dataset.value;
@@ -9243,12 +9265,15 @@ async function finishPlatformOrderSync(task){
     if(action==='open-import') return openImport();
     if(action==='confirm-import') return importProducts();
   }
-  async function handleSubmit(form){
+  async function handleSubmit(form,directTotal){
     if(form.id==='productDockForm')return submitProductSearchAgain();
     const isPayment=['checkoutFormInline','desktopCheckoutReviewForm','receivablePaymentForm','preorderPaymentForm','preorderFulfillmentForm'].includes(form.id);
     if(isPayment&&state.processingPayment)return;
     if(isPayment)state.processingPayment=true;
+    const direct=form.id==='checkoutFormInline'&&directTotal!==undefined;
+    const workspace=direct?form.closest('.ops-v8-sales-page'):null;
     const submit=query('[type="submit"]',form); if(submit) submit.disabled=true;
+    if(workspace){workspace.inert=true;workspace.setAttribute('aria-busy','true');}
     try{
       if(form.id==='invoiceCorrectionForm'){
         if(!invoiceSandbox()){
@@ -9263,7 +9288,15 @@ async function finishPlatformOrderSync(task){
       else if(form.id==='productPlatformStatusForm') await saveProductPlatformStatus(form);
       else if(form.id==='productListingCaseForm') await saveProductListingCase(form,false);
       else if(form.id==='labelPrintForm') await saveLabelPrint(form);
-      else if(form.id==='checkoutFormInline'){if(desktopSalesCheckout())throw Error('請先選擇結帳方式，再於下一步完成交易');await saveCheckoutV4(form);}
+      else if(form.id==='checkoutFormInline'){
+        // Only a deliberate click on the desktop no-invoice button can take the direct path.
+        if(direct){
+          if(!desktopSalesCheckout()||form!==byId('checkoutFormInline')||state.checkoutInvoiceMode!=='none'||
+             !Number.isFinite(directTotal)||directTotal<0||form.elements.orderType?.value==='preorder'||
+             form.elements.invoiceMode||form.elements.invoiceTest||form.elements.invoiceLive)throw Error('交易方式已變更，請重新選擇結帳方式');
+        }else if(desktopSalesCheckout())throw Error('請點選僅結帳、二聯發票或三聯發票');
+        await saveCheckoutV4(form,directTotal);
+      }
       else if(form.id==='desktopCheckoutReviewForm')await saveCheckoutV4(form);
       else if(form.id==='preorderPaymentForm') await saveReceivablePayment(form);
       else if(form.id==='preorderFulfillmentForm') await savePreorderFulfillment(form);
@@ -9293,7 +9326,10 @@ async function finishPlatformOrderSync(task){
       else if(form.id==='customOperatingExpensePlanForm') await saveCustomOperatingExpensePlan(form);
       else if(form.id==='expenseForm') await saveExpense(form);
     }catch(error){ if(!error.productSaveCancelled)toast('無法儲存',errorMessage(error),'error'); if(submit) submit.disabled=false; }
-    finally{if(isPayment)state.processingPayment=false;}
+    finally{
+      if(workspace){workspace.inert=false;workspace.removeAttribute('aria-busy');}
+      if(isPayment)state.processingPayment=false;
+    }
   }
 
 
@@ -9346,7 +9382,14 @@ function rerenderKeepingFocus(id,value){
     setText('inlineCheckoutTotal',money(amounts.total));
   }
 
+  function stopInvoiceScanSubmit(event){
+    // Keyboard scanners often append Enter. Only the cashier should confirm payment.
+    if(event.key==='Enter'&&!event.isComposing&&event.target.matches?.(
+      '#checkoutFormInline [name="invoiceCarrier"],#checkoutFormInline [name="invoiceDonation"],#desktopCheckoutReviewForm [name="invoiceCarrier"],#desktopCheckoutReviewForm [name="invoiceDonation"]'
+    ))event.preventDefault();
+  }
   function bindEvents(){
+    document.addEventListener('keydown',stopInvoiceScanSubmit,true);
     if(global.BroadcastChannel){
       const rewardChannel=new global.BroadcastChannel('youzi-store-rewards');
       rewardChannel.onmessage=event=>{if(event.data==='updated')refreshStoreRewards();};

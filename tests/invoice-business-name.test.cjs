@@ -47,9 +47,11 @@ function desk(t,lookup){
 test('personal help follows delivery selection, customer only needs to supply the ID for lookup',async t=>{
  let calls=0;
  const {$,act,input}=desk(t,args=>{calls++;assert.deepEqual({...args},{ban:id});return {data}});
+ assert.deepEqual([...$('#method').options].map(el=>el.textContent),['紙本發票','載具條碼','自然人憑證','捐贈']);
  for(const [k,text] of ['列印','存載具','不用插卡','不會多收錢'].entries()){
    input('method',k);assert.ok($('.field-help').textContent.includes(text));
  }
+ assert.equal($('.field-help a').hostname,'www.einvoice.nat.gov.tw');
  act('company');assert.match($('[data-act="company"]').textContent,/三聯發票/);
  act('lookupName');assert.equal(calls,0);
  input('vat',id);assert.equal(calls,0);act('lookupName');await tick();
