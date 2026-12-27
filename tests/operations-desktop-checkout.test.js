@@ -6,7 +6,7 @@ function harness({desktop=true,preorder=false,member=false,ready=true}={}){
  const values={orderType:preorder?'preorder':'sale',customerId:member?'member1':'',paymentMethod:'轉帳',paymentStatus:preorder?'partial':'paid',discount:'50',pointsToRedeem:'0',earnPointsEnabled:'false',receivedAmount:'200'};
  let drawer;
  const ctx={state:{cart:[{productId:'p1',name:'測試琴弦',qty:2,unitPrice:300}],checkoutOrderType:values.orderType,posCustomerMode:member?'member':'walkin',checkoutPaymentMethod:'轉帳',checkoutPaymentStatus:'unpaid',checkoutPoints:0,checkoutDiscount:50,checkoutReceived:'200',checkoutActualCash:''},global:{matchMedia:()=>({matches:desktop}),YouziPosInvoice:{ready:()=>ready}},sum:(a,f)=>a.reduce((n,x)=>n+f(x),0),selectedCustomer:()=>customer,membershipRuleForDate:()=>({}),maxRedeemablePoints:()=>20,pointDiscount:n=>n,catalogById:()=>({}),calculatePreparedRewardPoints:()=>0,clean:v=>String(v??'').trim(),attr:v=>String(v??''),escapeHtml:v=>String(v??''),formatNumber:v=>v,money:v=>'NT$ '+v,byId:()=>({reportValidity:()=>true}),FormData:class {get(k){return values[k]??null;}entries(){return Object.entries(values);}},openDrawer:(title,subtitle,html)=>{drawer={title,subtitle,html};}};
- vm.createContext(ctx);vm.runInContext(['selectCheckoutType','checkoutAmounts','checkoutBalanceText','desktopSalesCheckout','desktopCheckoutActions','openDesktopCheckoutReview','invoiceSandbox','invoiceCheckoutFields','posChoiceButtons','renderInlineCheckout'].map(code).join('\n'),ctx);
+ vm.createContext(ctx);vm.runInContext(['selectCheckoutType','checkoutAmounts','checkoutBalanceText','desktopSalesCheckout','desktopCheckoutActions','openDesktopCheckoutReview','invoiceSandbox','invoiceCheckoutFields','posChoiceButtons','posPaymentMethods','posPaymentButtons','selectCheckoutPaymentMethod','renderInlineCheckout'].map(code).join('\n'),ctx);
  return {ctx,values,drawer:()=>drawer};
 }
 test('desktop sale has clearly labelled no-invoice and invoice choices without implicit form submission',()=>{
@@ -137,4 +137,58 @@ test('mobile receipt choices are renamed and remain a selection until confirmati
  const h=harness({desktop:false}),html=h.ctx.renderInlineCheckout();
  assert.match(html,/ops-invoice-options/);assert.match(html,/僅結帳.*二聯發票.*三聯發票/);
  assert.doesNotMatch(html,/個人發票|公司發票/);assert.match(html,/確認結帳/);
+});
+
+test('Culture Points is a fourth payment option on both layouts, with no cash shortcut or stale cash discount',()=>{
+ for(const desktop of [true,false]){
+  const {ctx}=harness({desktop});
+  const {JSDOM}=require('jsdom');
+  const before=JSDOM.fragment(ctx.renderInlineCheckout());
+  const buttons=before.querySelectorAll('[data-name="paymentMethod"]');
+  assert.deepEqual(Array.from(buttons,b=>b.textContent),['現金','信用卡','轉帳','文化幣']);
+  assert.equal(before.querySelectorAll('[data-name="orderType"]').length,3);
+  Object.assign(ctx.state,{checkoutActualCash:'350',checkoutCashAutoDiscount:true,checkoutDiscount:250});
+  ctx.renderKeepingViewport=()=>{};
+  vm.runInContext(code('handleAction'),ctx);
+  ctx.handleAction(buttons[3].dataset.action,buttons[3]);
+  const after=JSDOM.fragment(ctx.renderInlineCheckout());
+  assert.equal(after.querySelector('input[name="paymentMethod"]').value,'文化幣');
+  assert.equal(after.querySelector('[data-name="paymentMethod"][aria-pressed="true"]').textContent,'文化幣');
+  assert.equal(after.querySelector('#checkoutCash'),null);
+  assert.equal(after.querySelector('#inlineCheckoutTotal').textContent,'NT$ 600');
+  assert.match(after.textContent,/確認文化幣收款成功/);
+  ctx.selectCheckoutPaymentMethod('現金');
+  assert.equal(JSDOM.fragment(ctx.renderInlineCheckout()).querySelector('#checkoutCash').value,'');
+  ctx.state.checkoutDiscount=50;
+  ctx.selectCheckoutPaymentMethod('文化幣');
+  assert.equal(JSDOM.fragment(ctx.renderInlineCheckout()).querySelector('#inlineCheckoutTotal').textContent,'NT$ 550');
+ }
+});
+test('Culture Points stays selected in invoice reviews, sale edits and income forms',()=>{
+ const h=harness(),ctx=h.ctx;
+ ctx.selectCheckoutPaymentMethod('文化幣');
+ h.values.paymentMethod='文化幣';
+ for(const mode of ['personal','company']){
+  ctx.openDesktopCheckoutReview(mode);
+  assert.match(h.drawer().html,/付款方式<\/span><b>文化幣<\/b>/);
+  assert.match(h.drawer().html,/name="paymentMethod" value="文化幣"/);
+ }
+ vm.runInContext(['posPaymentOptions','openSaleEdit','renderDirectIncomeV5','openIncomeEdit','directIncomeLabel'].map(code).join('\n'),ctx);
+ Object.assign(ctx,{inputDateTime:()=>'',dateFrom:()=>null});
+ Object.assign(ctx.state,{customers:[],salesReturns:[],sales:[{id:'s1',items:[],paymentStatus:'paid',paymentMethod:'文化幣'}],incomes:[{id:'i1',paymentMethod:'文化幣',amount:300}]});
+ const {JSDOM}=require('jsdom');
+ ctx.openSaleEdit('s1');
+ assert.equal(JSDOM.fragment(h.drawer().html).querySelector('[name="paymentMethod"]:checked').value,'文化幣');
+ assert.equal(JSDOM.fragment(ctx.renderDirectIncomeV5('other')).querySelector('[data-name="paymentMethod"].active').textContent,'文化幣');
+ ctx.openIncomeEdit('i1');
+ const select=JSDOM.fragment(h.drawer().html).querySelector('select[name="paymentMethod"]');
+ assert.deepEqual(Array.from(select.options,o=>o.value),['現金','信用卡','轉帳','文化幣','LINE Pay','其他']);
+ assert.equal(select.value,'文化幣');
+ Object.assign(ctx,{lower:v=>String(v||'').toLowerCase(),dateText:()=>'2026-12-27',dateTimeText:()=>'',numberOrNull:Number});
+ vm.runInContext(['renderSalesHistoryV7','statusTag'].map(code).join('\n'),ctx);
+ ctx.state.sales.push({id:'s2',items:[],paymentStatus:'paid',paymentMethod:'現金'});
+ ctx.state.saleInvoiceSearch='文化幣';
+ const history=JSDOM.fragment(ctx.renderSalesHistoryV7()).querySelectorAll('tbody tr');
+ assert.equal(history.length,2);
+ for(const row of history)assert.match(row.cells[4].textContent,/文化幣/);
 });

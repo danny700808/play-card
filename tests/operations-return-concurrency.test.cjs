@@ -56,3 +56,11 @@ test('failed commit changes no refund, inventory, or order fields',async()=>{
   await assert.rejects(a.save(),/transaction rejected/);
   assert.deepEqual([...db.rows],before);
 });
+
+test('Culture Points return keeps the original payment method on the refund and income ledger',async()=>{
+ const db=database();db.rows.get('sales/s1').paymentMethod='文化幣';
+ await client(db).save();
+ assert.equal(returns(db)[0].refundMethod,'文化幣');
+ const refunds=[...db.rows].filter(([path])=>path.startsWith('incomes/')).map(([,row])=>row);
+ assert.deepEqual(refunds.map(r=>[r.paymentMethod,r.amount]),[['文化幣',-100]]);
+});

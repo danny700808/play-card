@@ -72,8 +72,9 @@ test('preorder tracker is mobile friendly and cache versions are bumped', () => 
   assert.match(css, /\.ops-preorder-tracking-board/);
   assert.match(css, /\.ops-preorder-tracking-drawer/);
   assert.match(css, /@media\(max-width:620px\)[\s\S]*\.ops-preorder-identity,\.ops-preorder-finance-grid,\.ops-preorder-status-summary\{grid-template-columns:1fr\}/);
-  for (const html of [portal, hub]) {
-    assert.match(html, /operations-phase1\.css\?v=20261218-member-installment-1/);
-    assert.match(html, /operations-phase1\.js\?v=20261218-member-installment-1/);
+  for (const pattern of [/operations-phase1\.css\?v=(\d{8})-[\w-]+/, /operations-phase1\.js\?v=(\d{8})-[\w-]+/]) {
+    const asset = portal.match(pattern);
+    assert.ok(asset && Number(asset[1]) >= 20261227, 'use a cache version that includes the current checkout');
+    assert.equal(hub.match(pattern)?.[0], asset[0], 'both POS entrances must load the same asset');
   }
 });

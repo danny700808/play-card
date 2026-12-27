@@ -201,3 +201,20 @@ test('an invoice cannot be stored on a carrier and donated at the same time', as
  const h=harness();await assert.rejects(h.submit({invoiceMode:'personal',invoiceCarrier:'/ABC1234',invoiceDonation:'1234'}),/擇一/);
  assert.equal(h.stats().reads,0);assert.equal(h.stats().commits,0);
 });
+
+test('Culture Points sale records the full receipt once, exports the method and defaults the next checkout to cash',async()=>{
+ const h=harness({retry:true});
+ h.state.checkoutPaymentMethod='文化幣';
+ await h.submit({paymentMethod:'文化幣'});
+ const sale=h.dbRows.get('sales/'+h.state.sales[0].id);
+ assert.equal(sale.paymentMethod,'文化幣');
+ assert.equal(sale.total,250);assert.equal(sale.receivedAmount,250);
+ assert.equal(h.stats().commits,1);assert.equal(h.state.sales.length,1);
+ assert.equal(h.state.checkoutPaymentMethod,'現金');
+ let csv;
+ Object.assign(h.state,{incomes:[],expenses:[]});
+ Object.assign(h.ctx,{rangeRows:rows=>rows,dateText:()=>'',dateTimeText:()=>'',downloadBlob:(_,text)=>{csv=text;}});
+ vm.runInContext(['csvCell','exportFinance'].map(code).join('\n'),h.ctx);
+ h.ctx.exportFinance();
+ assert.match(csv,/"現場銷售","[^"]+","250","80","文化幣"/);
+});
