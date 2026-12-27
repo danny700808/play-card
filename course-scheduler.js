@@ -1293,9 +1293,18 @@
     var subjectId=$('tuitionSubject').value,teacherSelected=existing&&existing.teacherId||$('tuitionTeacher').value,planSelected=existing&&existing.planId||$('tuitionPlan').value;
     var teachers=state.teachers.filter(function(row){return row.id===teacherSelected||row.active!==false&&(!subjectId||(row.subjectIds||[]).indexOf(subjectId)>=0);}).sort(bySort);
     var plans=state.feePlans.filter(function(row){return !/^trial-one-/.test(row.id)&&(row.id===planSelected||row.active!==false&&row.listed!==false)&&(!subjectId||row.subjectId===subjectId);}).sort(bySort);
-    if(subjectId&&trialPeriodEditable(periodById($('tuitionId').value)))plans.unshift(trialTuitionPlan(subjectId));
+    var offerTrial=subjectId&&trialPeriodEditable(periodById($('tuitionId').value));
+    if(offerTrial)plans.unshift(trialTuitionPlan(subjectId));
     fillSelect($('tuitionTeacher'),teachers,function(row){return row.name;},function(row){return row.id;},'不指定固定老師');
     fillSelect($('tuitionPlan'),plans,function(row){return row.id==='trial-one-'+subjectId?'免費體驗（1 堂・老師有薪）':row.name+'・'+money(row.amount)+'／'+row.lessonCount+' 堂';},function(row){return row.id;},'請選擇收費方案');
+    // 提示只在尚未選擇時顯示。展開後首列是體驗，續期保留原方案。
+    if(offerTrial){
+      var hint=$('tuitionPlan').options[0];
+      hint.hidden=true;
+      hint.disabled=true;
+      hint.defaultSelected=true;
+      hint.selected=true;
+    }
     if(teacherSelected&&teachers.some(function(row){return row.id===teacherSelected;}))$('tuitionTeacher').value=teacherSelected;
     if(planSelected&&plans.some(function(row){return row.id===planSelected;}))$('tuitionPlan').value=planSelected;
     renderTuitionSnapshot();
