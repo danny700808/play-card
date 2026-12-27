@@ -172,6 +172,32 @@
     <div class="modal extra-large"><div class="modal-head event-head"><div><span class="event-type-badge" id="eventTypeBadge">固定課</span><div class="event-title-row"><h2 id="eventModalTitle">課程明細</h2><div id="eventStudentEditActions" class="event-student-edit-actions"></div></div><p id="eventModalSubtitle"></p></div><button class="modal-close" type="button" data-close-modal="eventModal">×</button></div><div class="modal-body" id="eventModalBody"></div><div class="modal-foot spread" id="eventModalFoot"></div></div>
   </div>
 
+  <div class="modal-backdrop" id="schoolSponsoredModal" role="dialog" aria-modal="true" aria-labelledby="schoolSponsoredTitle">
+    <div class="modal">
+      <div class="modal-head">
+        <div><h2 id="schoolSponsoredTitle">教室招待</h2><p id="schoolSponsoredLesson"></p></div>
+        <button class="modal-close" type="button" data-close-modal="schoolSponsoredModal" aria-label="關閉">×</button>
+      </div>
+      <form id="schoolSponsoredForm" novalidate>
+        <div class="modal-body">
+          <div class="snapshot-box"><b>本堂學生免費，不扣堂數</b>老師照常簽到，簽到後才計薪。老師端不顯示招待資訊。</div>
+          <div class="field">
+            <label for="schoolSponsoredAmount">老師實領總額（元）</label>
+            <input id="schoolSponsoredAmount" type="number" min="1" max="1000000" step="1" inputmode="numeric" required disabled placeholder="請輸入正整數" aria-describedby="schoolSponsoredDefault schoolSponsoredError">
+            <small id="schoolSponsoredDefault" role="status"></small>
+            <small>由教室全額負擔，本堂不再加減特殊老師費用。</small>
+          </div>
+          <div id="schoolSponsoredError" class="validation-box has-conflict" role="alert" hidden></div>
+        </div>
+        <div class="modal-foot">
+          <button class="btn danger" id="schoolSponsoredCancel" type="button" hidden>撤銷招待</button>
+          <button class="btn outline" type="button" data-close-modal="schoolSponsoredModal">關閉</button>
+          <button class="btn primary" type="submit" id="schoolSponsoredSave" disabled>儲存招待</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <div class="modal-backdrop" id="teacherPayOverrideModal" role="dialog" aria-modal="true" aria-labelledby="teacherPayOverrideTitle">
     <div class="modal"><div class="modal-head"><div><h2 id="teacherPayOverrideTitle">預設本堂特殊老師費用</h2><p>現在先設定；只有老師實際簽到後才會計入薪資。</p></div><button class="modal-close" type="button" data-close-modal="teacherPayOverrideModal">×</button></div><form id="teacherPayOverrideForm"><div class="modal-body"><input id="teacherPayOverrideEventId" type="hidden"><div class="form-grid two"><div class="field"><label>調整方式</label><select id="teacherPayOverrideType"><option value="none">不調整</option><option value="increase">增加老師費用</option><option value="decrease">減少老師費用</option></select></div><div class="field"><label>調整金額</label><input id="teacherPayOverrideAmount" type="number" min="0" step="1" value="0"></div><div class="field full"><label>原因／備註</label><textarea id="teacherPayOverrideReason" placeholder="例如：臨時增加教學準備、特殊代課安排"></textarea></div></div><div class="snapshot-box" id="teacherPayOverridePreview"></div></div><div class="modal-foot"><button class="btn outline" type="button" data-close-modal="teacherPayOverrideModal">取消</button><button class="btn primary" type="submit">儲存本堂設定</button></div></form></div>
   </div>

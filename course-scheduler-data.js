@@ -99,6 +99,7 @@
         periodId:clean(row.periodId||row.tuitionPeriodId||row.studentPayment),
         payoutLabel:clean(row.payoutLabel),expectedPayDate:clean(row.expectedPayDate),payoutBatchMonth:clean(row.payoutBatchMonth),attendanceSignedAt:clean(row.attendanceSignedAt),
         payrollPeriodError:clean(row.payrollPeriodError),planName:clean(row.planName||row.feePlanName||row.chargeName),planSnapshot:clone(row.planSnapshot||{}),
+        schoolSponsored:row.schoolSponsored===true,schoolSponsoredPay:row.schoolSponsored===true?numberOf(row.schoolSponsoredPay):0,
         payrollCalculation:clone(row.payrollCalculation||{}),specialLesson:row.specialLesson===true,soloLesson:row.soloLesson?clone(row.soloLesson):null,
         date:dateKey(row.date||row.occurredAt),occurredAt:clean(row.occurredAt),startTime:clean(row.startTime),endTime:clean(row.endTime),durationMinutes:Number(row.durationMinutes)||0,lessonUnits:Number(row.lessonUnits)||1,
         lessonPrice:numberOf(row.lessonPrice),splitType:clean(row.splitType),splitValue:numberOf(row.splitValue),
@@ -198,7 +199,7 @@
 
   function courseEvent(course,date,status,resolvePeriod){
     var action=clean(course.portalAction),special=course.specialLesson===true||action==='teacher_gift'||clean(course.type)==='teacher_gift',type=portalVisualType(course);
-    return {id:safeId('course',course.id,0)+'@'+date,sourceId:clean(course.sourceId||course.id),portalChangeId:clean(course.portalChangeId),sourceCourseId:clean(course.fixedCourseId||course.id),seriesId:clean(course.seriesId||course.fixedCourseId||course.id),date:date,roomId:clean(course.roomId),start:clean(course.start||course.startTime),duration:Math.max(30,numberOf(course.duration||course.durationMinutes)||60),type:type,portalAction:action,soloMembers:clone(array(course.soloMembers)),soloLesson:status==='attended'&&course.date===date&&course.soloLesson?clone(course.soloLesson):null,specialLesson:special,specialLessonPrice:numberOf(course.specialLessonPrice),specialTeacherPay:numberOf(course.specialTeacherPay),teacherPayAdjustment:numberOf(course.teacherPayAdjustment),teacherPayAdjustmentReason:clean(course.teacherPayAdjustmentReason),frequency:numberOf(course.frequencyWeeks)>=2?'biweekly':type==='fixed'?'weekly':'once',studentIds:unique(course.studentIds),studentNames:studentNamesFor(course),teacherId:clean(course.teacherId),subjectId:clean(course.subjectId),subjectName:clean(course.subjectName),resourceIds:sharedResourceIdsFor(course),tuitionPeriodId:clean(course.tuitionPeriodId)||resolvePeriod(course),renterStudentId:clean(course.renterStudentId),clientName:clean(course.clientName),clientPhone:clean(course.clientPhone),rentalFee:numberOf(course.rentalFee),rentalPaymentStatus:clean(course.rentalPaymentStatus),trialName:clean(course.trialName),trialPhone:clean(course.trialPhone),trialFee:numberOf(course.trialFee),status:clean(status)||'scheduled',note:clean(course.note),readOnly:true,source:clean(course.source)||'injiaoyun-migration'};
+    return {id:safeId('course',course.id,0)+'@'+date,sourceId:clean(course.sourceId||course.id),portalChangeId:clean(course.portalChangeId),sourceCourseId:clean(course.fixedCourseId||course.id),seriesId:clean(course.seriesId||course.fixedCourseId||course.id),date:date,roomId:clean(course.roomId),start:clean(course.start||course.startTime),duration:Math.max(30,numberOf(course.duration||course.durationMinutes)||60),type:type,portalAction:action,soloMembers:clone(array(course.soloMembers)),soloLesson:status==='attended'&&course.date===date&&course.soloLesson?clone(course.soloLesson):null,specialLesson:special,specialLessonPrice:numberOf(course.specialLessonPrice),specialTeacherPay:numberOf(course.specialTeacherPay),schoolSponsored:course.schoolSponsored===true&&course.date===date,schoolSponsoredPay:course.schoolSponsored===true&&course.date===date?numberOf(course.schoolSponsoredPay):0,teacherPayAdjustment:numberOf(course.teacherPayAdjustment),teacherPayAdjustmentReason:clean(course.teacherPayAdjustmentReason),frequency:numberOf(course.frequencyWeeks)>=2?'biweekly':type==='fixed'?'weekly':'once',studentIds:unique(course.studentIds),studentNames:studentNamesFor(course),teacherId:clean(course.teacherId),subjectId:clean(course.subjectId),subjectName:clean(course.subjectName),resourceIds:sharedResourceIdsFor(course),tuitionPeriodId:clean(course.tuitionPeriodId)||resolvePeriod(course),renterStudentId:clean(course.renterStudentId),clientName:clean(course.clientName),clientPhone:clean(course.clientPhone),rentalFee:numberOf(course.rentalFee),rentalPaymentStatus:clean(course.rentalPaymentStatus),trialName:clean(course.trialName),trialPhone:clean(course.trialPhone),trialFee:numberOf(course.trialFee),status:clean(status)||'scheduled',note:clean(course.note),readOnly:true,source:clean(course.source)||'injiaoyun-migration'};
   }
 
   // 請假要保留成半透明藍色固定課；只有真正取消／停課才不顯示。
@@ -283,9 +284,11 @@
       var normalized=Object.assign({id:safeId('event',row.id,index),seriesId:'',date:'',roomId:'',start:'',duration:60,type:'fixed',frequency:'once',studentIds:[],studentNames:[],teacherId:'',subjectId:'',tuitionPeriodId:'',clientName:'',rentalFee:0,note:'',status:'scheduled',readOnly:true},row,{date:dateKey(row.date),start:clean(row.start||row.startTime),duration:Math.max(1,numberOf(row.duration||row.durationMinutes)||60),studentIds:unique(row.studentIds),studentNames:studentNamesFor(row),tuitionPeriodId:clean(row.tuitionPeriodId)});
       normalized.portalAction=clean(row.portalAction);
       normalized.specialLesson=row.specialLesson===true||normalized.portalAction==='teacher_gift'||clean(row.type)==='teacher_gift';
+      normalized.schoolSponsored=row.schoolSponsored===true;
+      normalized.schoolSponsoredPay=normalized.schoolSponsored?numberOf(row.schoolSponsoredPay):0;
       normalized.type=portalVisualType(row);
       normalized.resourceIds=sharedResourceIdsFor(normalized);
-      return normalized;
+      return lessonFieldsFor(normalized,normalized);
     });
     var coveredDates=unique(array(payload.dataQuality&&payload.dataQuality.auditCoveredDates).map(dateKey).filter(Boolean));
     if(!coveredDates.length&&auditedEvents.length)coveredDates=unique(auditedEvents.map(function(row){return row.date;}));
@@ -302,7 +305,7 @@
     var eventBySourceDate=new Map();events.forEach(function(event){eventBySourceDate.set(clean(event.sourceCourseId)+'|'+event.date,event);});
     var rows=array(payload.attendance).map(function(row,index){
       var event=eventBySourceDate.get(clean(row.sourceCourseId)+'|'+dateKey(row.date)),periodId=clean(row.periodId||row.tuitionPeriodId),status=clean(row.status)||'attended';
-      return {id:safeId('attendance',row.id,index),eventId:clean(row.eventId)||(event&&event.id)||'',studentId:clean(row.studentId)||(event&&event.studentIds[0])||'',periodId:periodId,soloLesson:row.soloLesson?clone(row.soloLesson):null,status:status,date:dateKey(row.date)||(event&&event.date)||'',late:row.late===true,attendanceRecordedAt:row.late===true?clean(row.attendanceRecordedAt||row.attendanceRecordedAtText).replace(/\//g,'-'):'',lessonNo:numberOf(row.lessonNo),lessonUnits:Number(row.lessonUnits)||1,periodAllocations:row.periodAllocations||[],startTime:clean(row.startTime),durationMinutes:Number(row.durationMinutes)||60,teacherId:clean(row.teacherId)||(event&&event.teacherId)||'',deducted:row.deducted===true&&Boolean(periodId),reasonId:clean(row.reasonId),reconciliationStatus:clean(row.reconciliationStatus)||(periodId?'linked-explicit-payment':'unmatched-no-explicit-payment')};
+      return {id:safeId('attendance',row.id,index),eventId:clean(row.eventId)||(event&&event.id)||'',studentId:clean(row.studentId)||(event&&event.studentIds[0])||'',periodId:periodId,schoolSponsored:row.schoolSponsored===true,schoolSponsoredPay:row.schoolSponsored===true?numberOf(row.schoolSponsoredPay):0,soloLesson:row.soloLesson?clone(row.soloLesson):null,status:status,date:dateKey(row.date)||(event&&event.date)||'',late:row.late===true,attendanceRecordedAt:row.late===true?clean(row.attendanceRecordedAt||row.attendanceRecordedAtText).replace(/\//g,'-'):'',lessonNo:numberOf(row.lessonNo),lessonUnits:Number(row.lessonUnits)||1,periodAllocations:row.periodAllocations||[],startTime:clean(row.startTime),durationMinutes:Number(row.durationMinutes)||60,teacherId:clean(row.teacherId)||(event&&event.teacherId)||'',deducted:row.deducted===true&&Boolean(periodId),reasonId:clean(row.reasonId),reconciliationStatus:clean(row.reconciliationStatus)||(periodId?'linked-explicit-payment':'unmatched-no-explicit-payment')};
     });
     // 課表事件不是簽到證據；沒有原始簽到資料時保持空白，不自行產生扣堂紀錄。
     return rows;
@@ -345,6 +348,17 @@
     }).filter(Boolean);
   }
 
+  // Match the manager's lesson settings guard when a schedule identifier was reused.
+  function lessonFieldsFor(event,fields){
+    if(!fields.schoolSponsorStudentId)return fields;
+    var ids=unique(array(event.studentIds).concat([event.studentId]));
+    if(ids.length===1&&ids[0]===fields.schoolSponsorStudentId&&event.subjectId===fields.schoolSponsorSubjectId&&
+        !event.specialLesson&&['fixed','single'].includes(event.type)&&event.portalAction!=='teacher_gift')return fields;
+    var rest=Object.assign({},fields);
+    ['schoolSponsored','schoolSponsoredPay','schoolSponsorStudentId','schoolSponsorSubjectId'].forEach(function(key){delete rest[key];});
+    return rest;
+  }
+
   function buildState(payload,anchorDate){
     payload=payload&&typeof payload==='object'?payload:{};
     var partial=payload.scope==='calendar-bootstrap',anchor=dateKey(anchorDate)||todayKey(),range=payload.calendarRange||{};
@@ -360,7 +374,14 @@
     });
     var earliest=events.reduce(function(value,row){return Math.min(value,timeToMin(row.start));},10*60),latest=events.reduce(function(value,row){return Math.max(value,timeToMin(row.start)+numberOf(row.duration));},22*60);
     var visibleWeekdays=events.reduce(function(counts,row){var date=new Date(row.date+'T12:00:00'),day=['sun','mon','tue','wed','thu','fri','sat'][date.getDay()];counts[day]=(counts[day]||0)+1;return counts;},{sun:0,mon:0,tue:0,wed:0,thu:0,fri:0,sat:0});
-    events=events.map(function(event){var matches=array(payload.lessonSettings).filter(function(setting){return setting.date===event.date&&(!setting.teacherId||setting.teacherId===event.teacherId)&&[event.id,event.sourceId,event.sourceCourseId,event.seriesId,event.portalChangeId,event.portalBookingId].some(function(id){return array(setting.eventIds).indexOf(id)>=0;});});return Object.assign.apply(Object,[{},event].concat(matches.map(function(setting){return setting.fields||{};})));});
+    events=events.map(function(event){
+      if(event.active===false||cancelledCourseStatus(event.status))return event;
+      var ids=[event.id,event.__id,event.sourceId,event.sourceCourseId,event.courseId,event.fixedCourseId,event.seriesId,event.portalChangeId,event.portalBookingId].filter(Boolean);
+      var matches=array(payload.lessonSettings).filter(function(setting){
+        return setting.date===event.date&&(!setting.teacherId||setting.teacherId===event.teacherId)&&ids.some(function(id){return array(setting.eventIds).includes(id);});
+      });
+      return Object.assign.apply(Object,[{},lessonFieldsFor(event,event)].concat(matches.map(function(setting){return lessonFieldsFor(event,setting.fields||{});})));
+    });
     return {version:3,stoppedCourseReceivables:clone(array(payload.stoppedCourseReceivables)),irregularCourses:clone(array(payload.irregularCourses)),currentDate:anchor,settings:{startHour:Math.max(6,Math.min(10,Math.floor(earliest/60))),endHour:Math.min(24,Math.max(22,Math.ceil(latest/60))),interval:30,defaultLessons:4},rooms:rooms,subjects:subjects.rows,teachers:teachers,feePlans:feePlans,students:students,tuitionPeriods:periods,events:events,attendance:attendance,leaveReasons:normalizeLeaveReasons(payload),teacherPayroll:normalizeTeacherPayroll(payload),teacherAdjustments:normalizeTeacherAdjustments(payload),clipboard:null,readOnly:true,dataMode:'migration',dataMeta:{partial:partial,runId:clean(payload.runId),loadedAt:clean(payload.loadedAt),version:clean(payload.version),counts:payload.counts||{},dataQuality:Object.assign({},payload.dataQuality||{},{visibleEventWeekdays:visibleWeekdays}),rangeStart:rangeStart,rangeEnd:rangeEnd}};
   }
 
@@ -584,6 +605,63 @@
     state.tuitionPeriods=next.tuitionPeriods;state.attendance=next.attendance;state.teacherPayroll=next.teacherPayroll;state.teacherAdjustments=next.teacherAdjustments;state.events=next.events;state.dataMeta=next.dataMeta;
     if(Array.isArray(payload.irregularCourses))state.irregularCourses=payload.irregularCourses;
     if(Array.isArray(payload.stoppedCourseReceivables))state.stoppedCourseReceivables=payload.stoppedCourseReceivables;
+  }
+
+  // Both administrative calendars use the same one-lesson preview and versioned write.
+  async function mountSchoolSponsored(modal,request,ui){
+    var form=modal.querySelector('form'),amount=modal.querySelector('#schoolSponsoredAmount'),hint=modal.querySelector('#schoolSponsoredDefault');
+    var submit=modal.querySelector('#schoolSponsoredSave'),cancel=modal.querySelector('#schoolSponsoredCancel'),error=modal.querySelector('#schoolSponsoredError');
+    var version='',saving=false;
+    function current(){return form.onsubmit===onSubmit&&modal.classList.contains('open');}
+    function displayError(message){error.textContent=message;error.hidden=false;}
+    function lock(busy){submit.disabled=amount.disabled=cancel.disabled=busy;}
+    function onSubmit(event){event.preventDefault();commit(true);}
+    function commit(enabled){
+      if(!current()||!version||saving)return;
+      if(!ui.canEdit()){displayError('請在電腦上重新開啟未簽到的單人課。');return;}
+      var pay=enabled?Number(amount.value):0;
+      if(enabled&&(!Number.isSafeInteger(pay)||pay<=0||pay>1000000)){
+        displayError('請輸入 1 至 1,000,000 元的正整數。');amount.focus();return;
+      }
+      if(!enabled&&(cancel.hidden||!global.confirm('撤銷本堂教室招待，恢復原收費、扣堂與計薪方式？')))return;
+      error.hidden=true;
+      saving=ui.run(enabled?'正在儲存教室招待…':'正在撤銷教室招待…',enabled?submit:cancel,async function(){
+        try{
+          if(!ui.canEdit())throw new Error('課程狀態已變動，請重新開啟課程確認。');
+          var result=await global.YouziCoursePreviewData.saveLessonSettings(Object.assign({},request,{
+            schoolSponsored:enabled,schoolSponsoredPay:pay,sponsorVersion:version
+          }));
+          var fields=result&&result.fields;
+          if(!result||result.ok!==true||!fields||fields.schoolSponsored!==enabled||Number(fields.schoolSponsoredPay)!==pay){
+            throw new Error('尚未確認招待設定，請重新開啟課程核對。');
+          }
+          ui.saved({schoolSponsored:enabled,schoolSponsoredPay:pay});
+        }catch(err){
+          if(!current())throw err;
+          displayError(clean(err&&err.message)||'儲存失敗，請重新開啟課程核對。');
+        }finally{saving=false;if(current())lock(false);}
+      });
+      if(saving)lock(true);
+    }
+    form.onsubmit=onSubmit;
+    cancel.onclick=function(){commit(false);};
+    lock(true);error.hidden=cancel.hidden=true;error.textContent='';
+    amount.value='';hint.textContent='正在讀取本堂原方案…';
+    try{
+      var preview=await global.YouziCoursePreviewData.saveLessonSettings(Object.assign({},request,{preview:true}));
+      if(!current())return;
+      if(!preview||preview.ok!==true||!clean(preview.sponsorVersion))throw new Error('無法確認本堂設定，請重新開啟課程。');
+      if(!ui.canEdit())throw new Error('課程狀態已變動，請重新開啟課程確認。');
+      version=preview.sponsorVersion;
+      var configured=preview.schoolSponsored===true,base=numberOf(preview.defaultPay);
+      amount.value=configured?preview.schoolSponsoredPay:base>0?base:'';
+      hint.textContent=base>0?'原方案預設 $'+base.toLocaleString('zh-TW')+'，可修改本堂金額。':'沒有可用的原方案金額，請手動輸入本堂實領金額。';
+      cancel.hidden=!configured;
+      lock(false);
+      amount.focus();amount.select();
+    }catch(err){
+      if(current()){hint.textContent='';displayError(clean(err&&err.message)||'無法取得本堂設定，請重試。');}
+    }
   }
 
   function soloAttendanceMembers(event,student){
@@ -850,7 +928,7 @@
     await ensureTeacherPayrollManagerAuth();
     return call(AUTO_LOAD_FUNCTION_NAME,{scope:'stopped-tuition-reminder',stopId:stopId,action:version?'send':'preview',version:version||'',confirm:Boolean(version)});
   }
-  global.YouziCoursePreviewData={stoppedReminder:stoppedReminder,loadSettingsCatalog:loadSettingsCatalog,loadTeacherStudentNames:loadTeacherStudentNames,loadStudentDirectory:loadStudentDirectory,loadScheduleCatalog:loadScheduleCatalog,studentCourseFollowups:studentCourseFollowups,payrollTransfer:payrollTransfer,loadRecentStudents:loadRecentStudents,timeOperationClient:timeOperationClient,refreshWorkspaceSlice:refreshWorkspaceSlice,applyWorkspaceSlice:applyWorkspaceSlice,createAttendanceUpdater:createAttendanceUpdater,refreshAttendance:refreshAttendance,applyAttendanceSnapshot:applyAttendanceSnapshot,loadCalendarFollowupState:loadCalendarFollowupState,stoppedCourseReceivables:stoppedCourseReceivables,activeIrregularCourses:activeIrregularCourses,isIrregularPlaceholder:isIrregularPlaceholder,loadIrregularCourses:loadIrregularCourses,load:load,loadPublished:loadPublished,loadTeacherPayrollMonth:loadTeacherPayrollMonth,sync:sync,voidLessonSlot:voidLessonSlot,saveLessonSettings:saveLessonSettings,saveLeaveReason:saveLeaveReason,saveSchedule:saveSchedule,setAttendance:setAttendance,recordTuitionTransaction:recordTuitionTransaction,saveTuitionPeriods:saveTuitionPeriods,saveStudent:saveStudent,saveRoomSettings:saveRoomSettings,saveTeacherSubjects:saveTeacherSubjects,saveSubjectCatalog:saveSubjectCatalog,saveFeePlan:saveFeePlan,mapSubjectSuggestion:mapSubjectSuggestion,saveTeacherAdjustment:saveTeacherAdjustment,loadPortalRentals:loadPortalRentals,cancelPortalRental:cancelPortalRental,ensureTuitionReceipt:ensureTuitionReceipt,buildState:buildState};
+  global.YouziCoursePreviewData={mountSchoolSponsored:mountSchoolSponsored,stoppedReminder:stoppedReminder,loadSettingsCatalog:loadSettingsCatalog,loadTeacherStudentNames:loadTeacherStudentNames,loadStudentDirectory:loadStudentDirectory,loadScheduleCatalog:loadScheduleCatalog,studentCourseFollowups:studentCourseFollowups,payrollTransfer:payrollTransfer,loadRecentStudents:loadRecentStudents,timeOperationClient:timeOperationClient,refreshWorkspaceSlice:refreshWorkspaceSlice,applyWorkspaceSlice:applyWorkspaceSlice,createAttendanceUpdater:createAttendanceUpdater,refreshAttendance:refreshAttendance,applyAttendanceSnapshot:applyAttendanceSnapshot,loadCalendarFollowupState:loadCalendarFollowupState,stoppedCourseReceivables:stoppedCourseReceivables,activeIrregularCourses:activeIrregularCourses,isIrregularPlaceholder:isIrregularPlaceholder,loadIrregularCourses:loadIrregularCourses,load:load,loadPublished:loadPublished,loadTeacherPayrollMonth:loadTeacherPayrollMonth,sync:sync,voidLessonSlot:voidLessonSlot,saveLessonSettings:saveLessonSettings,saveLeaveReason:saveLeaveReason,saveSchedule:saveSchedule,setAttendance:setAttendance,recordTuitionTransaction:recordTuitionTransaction,saveTuitionPeriods:saveTuitionPeriods,saveStudent:saveStudent,saveRoomSettings:saveRoomSettings,saveTeacherSubjects:saveTeacherSubjects,saveSubjectCatalog:saveSubjectCatalog,saveFeePlan:saveFeePlan,mapSubjectSuggestion:mapSubjectSuggestion,saveTeacherAdjustment:saveTeacherAdjustment,loadPortalRentals:loadPortalRentals,cancelPortalRental:cancelPortalRental,ensureTuitionReceipt:ensureTuitionReceipt,buildState:buildState};
   global.YouziCoursePreviewData.mountRewardNotices=mountRewardNotices;
   global.YouziCoursePreviewData.rewardLineLabel=rewardLineLabel;
   global.YouziCoursePreviewData.mountSoloAttendance=mountSoloAttendance;

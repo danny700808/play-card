@@ -63,6 +63,15 @@ a{color:inherit;text-decoration:none}
 .event-compact-summary small{display:block;color:var(--muted);font-size:11px}
 .event-compact-summary b{display:block;margin-top:2px;font-size:14px;overflow-wrap:anywhere}
 .event-note{margin:9px 0 0;padding:8px 10px;border-radius:9px;background:#f4f7f5;color:var(--muted);font-size:13px}
+.event-command-row [data-school-sponsored]{background:#e5f4ee;color:#135b47;border-color:#9bcebe;white-space:normal}
+.event-command-row [data-school-sponsored].configured{background:#14634e;color:#fff;border-color:#14634e}
+#schoolSponsoredModal .modal{width:min(480px,100%)}
+#schoolSponsoredModal .snapshot-box{margin:0 0 18px;line-height:1.7}
+#schoolSponsoredModal .snapshot-box b{font-size:16px}
+#schoolSponsoredAmount{font-weight:800;font-size:20px}
+#schoolSponsoredCancel{margin-right:auto}
+#schoolSponsoredModal [hidden]{display:none}
+@media(max-width:780px){.event-command-row [data-school-sponsored],#schoolSponsoredModal.open{display:none!important}}
 .event-command-row [data-solo-control]{background:#fff5df;color:#77400e;border-color:#d5a958}
 .event-command-row button[hidden],.solo-lesson-form[hidden]{display:none}
 .status-actions.event-command-row.choosing-solo{display:none}
