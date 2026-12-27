@@ -29,7 +29,7 @@ test('concurrent reads are shared per request, never between accounts; failures 
     assert.equal(await memoPortalRead('bad',()=>42),42);
   })();
 });
-test('overview loads only selected student, never tuition or contact book; sparse next lesson extends range', async () => {
+test('overview loads only selected trial eligibility, never payments or contact book; sparse next lesson extends range', async () => {
   const calls=[];
   const overview=context('studentPortalOverview', {
     requireSession:async()=>({role:'student'}), activeStudentBindingsForSession:async()=>[{studentId:'a'},{studentId:'b'}],
@@ -37,6 +37,7 @@ test('overview loads only selected student, never tuition or contact book; spars
     addDays:(day,n)=>String(n), mirrorRowsIncludingInactive:async()=>[{id:'a',name:'A'},{id:'b',name:'B'}],
     reconcileStudentSuspensionsForNewSchedules:async ids=>{assert.deepEqual(Array.from(ids),['b']);return [];},
     scheduleBundle:async(start,end,teacher,options)=>{calls.push({start,end,options});return {maps:{teachers:{},subjects:{}},fixedCourses:[],temporaryCourses:[],resourceEvents:start==='2026-09-10'?[{id:'first'}]:[{id:'second'}]};},
+    familyTrialPeriods:async id=>{assert.equal(id,'b');return [];},familyTrialLabels:()=>new Map(),
     nextStudentLessons:events=>events, activeLearningStudentIds:()=>new Set(['b']), sourceId:r=>r.id,
     eventStudentIds:()=>['b'],eventTeacherId:()=>'',eventSubjectId:()=>'',eventDate:()=>'',eventStart:()=>'',eventEnd:()=>'',
     HttpsError:class extends Error{constructor(code,message){super(message);this.code=code;}}

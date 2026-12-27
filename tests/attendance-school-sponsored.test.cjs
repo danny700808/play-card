@@ -224,71 +224,38 @@ test('invalid manager price, conflicting gift flags or concurrent setting change
 
 const settings = overrides => api.settings({kind:'schoolSponsored', date:'2026-12-27',
   teacherId:'teacher', studentId:'student',...overrides});
-const preview = () => settings({preview:true});
-const save = ({sponsorVersion},pay) => settings({sponsorVersion,schoolSponsored:pay!==null,schoolSponsoredPay:pay});
 
-test('manager preview uses the original split despite full discount and voids; save and teacher check-in lock the price',async()=>{
-  const event = setup({schoolSponsored:false,schoolSponsoredPay:0,teacherPayAdjustment:0,tuitionPeriodId:'p1'});
-  const original = period();
-  const first = await preview();
-  assert.equal(first.defaultPay,420);
-  assert.equal(first.schoolSponsored,false);
-  assert.deepEqual(rows('LessonSettings'),[]);
-  await assert.rejects(save(first,0));
-  await assert.rejects(save(first,45.5));
-  await save(first,first.defaultPay);
-  const enabled = await preview();
-  assert.equal(enabled.schoolSponsored,true);
-  assert.equal(enabled.schoolSponsoredPay,420);
-  await assert.rejects(save(first,560),/已變更/);
-  await assert.rejects(settings({kind:'teacherPay',amount:80,reason:'conflict'}));
-  api.use(event);
-  await api.run({});
-  verify(420);
-  // Even if the client and visible schedule still claim this is unsigned,
-  // the atomic lesson lock must prevent changes after the teacher signs.
-  await assert.rejects(save(enabled,540),/已簽到/);
-  await assert.rejects(save(enabled,null),/已簽到/);
-  assert.equal(rows('LessonSettings')[0].fields.schoolSponsoredPay,420);
-  assert.deepEqual(rows('TuitionPeriods'),[original]);
-});
+function legacySettings(pay) {
+  memory.rows.set('coursePortalLessonSettings/legacy',{date:'2026-12-27',teacherId:'teacher',eventIds:['lesson','course'],
+    fields:{schoolSponsorStudentId:'student',schoolSponsorSubjectId:'guitar',schoolSponsored:true,schoolSponsoredPay:pay}});
+}
 
-test('manager can change a manual price or disable sponsorship before signing; no price is inferred without a period',async()=>{
+test('retired manager entry cannot write, previously saved lessons still pay once and leave paid periods alone',async()=>{
   const event = setup({schoolSponsored:false,schoolSponsoredPay:0,teacherPayAdjustment:0});
-  const first = await preview();
-  assert.equal(first.defaultPay,null);
-  await save(first,450);
-  await save(await preview(),525);
-  assert.equal((await preview()).schoolSponsoredPay,525);
+  const original=period();
+  await assert.rejects(settings({preview:true}),/免費體驗/);
+  await assert.rejects(settings({schoolSponsored:true,schoolSponsoredPay:420}),/免費體驗/);
+  assert.equal(rows('LessonSettings').length,0);
+  legacySettings(420);
   for (const other of [{date:'2026-12-28'},{teacherId:'other'},{studentIds:['other']},
     {studentIds:['student','other']},{subjectId:'other'},{type:'trial'},{specialLesson:true}]) {
     api.use({...event,...other});
     assert.notEqual((await api.bundle()).events[0].schoolSponsored,true);
   }
-  api.use(event);
-  await save(await preview(),null);
-  const disabled = await preview();
-  assert.equal(disabled.schoolSponsored,false);
-  assert.equal(disabled.schoolSponsoredPay,0);
-  await assert.rejects(api.run({schoolSponsored:true,schoolSponsoredPay:999}),/找不到/);
-  assert.deepEqual(records(),[]);
-  await save(disabled,525);
-  api.use(event);
-  await api.run({});
-  verify(525);
-  assert.deepEqual(rows('TuitionPeriods'),[]);
+  api.use(event);await api.run({});verify(420);
+  assert.deepEqual(rows('TuitionPeriods'),[original]);
 });
 
-test('same-day cancellation unlocks settings; disabling then signing restores normal single deduction and salary',async()=>{
+test('ordinary re-sign after a historical override does not retain its pay calculation',async()=>{
   const event = setup({schoolSponsored:false,schoolSponsoredPay:0,teacherPayAdjustment:0,tuitionPeriodId:'p1'});
   const ordinary = period({discount:0});
-  await save(await preview(),565);
+  legacySettings(565);
   await api.run({});
   assert.equal(salaries()[0].teacherAmount,565);
   event.status='attended';
   await api.cancel({});
   event.status='scheduled';
-  await save(await preview(),null);
+  memory.rows.delete('coursePortalLessonSettings/legacy');
   await api.run({});
   assert.equal(records().length,1);
   assert.equal(records()[0].deducted,true);

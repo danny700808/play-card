@@ -391,3 +391,4 @@ body.teacher-course-app.teacher-more-open{overflow:hidden}
   .teacher-course-app .lesson-overlap-placement .lesson .lesson-subject { display:block; }
   .teacher-course-app .lesson-overlap-placement .lesson .lesson-separator { display:none; }
 }
+.teacher-course-app .intro-trial-label.paid-trial-label{background:#d7f5e9;color:#084e3b}

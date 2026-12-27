@@ -98,7 +98,7 @@
         const action = request.status === 'needs_resubmission' ? '重新回報' : '馬上繳費';
         mark = `<button class="yc-due yc-pay-now" type="button" data-pay-tuition="${escape(request.id)}" aria-label="第 ${num} 期，${label}，${action}"><span>${label}</span><b>${action}</b></button>`;
       } else mark = `<span class="yc-due">${label}</span>`;
-    } else if (due === 0 && Number(period.expectedAmount)===0) mark = '免繳費';
+    } else if (due === 0 && Number(period.expectedAmount)===0) mark = period.freeTrial && !readOnly ? '免費體驗' : '免繳費';
     const count=Math.max(1,Number(period.lessonCount)||4);
     const used=Math.round((Number(period.usedCount)||0)*100)/100;
     const numberedLessons=[];
@@ -116,8 +116,9 @@
     if(readOnly) requests=(payload.periods||[]).filter(p=>(!p.studentId || p.studentId===student.id) && p.paymentState)
       .map(p=>({studentId:student.id,subjectId:p.subjectId,targetPeriodId:p.id,status:p.paymentState}));
     const periods = (payload.periods || []).filter(p => !p.studentId || p.studentId === student.id);
+    const freeLessons = readOnly ? [] : (payload.freeTrialLessons || []).filter(r=>r.studentId===student.id);
     const subjects = new Map();
-    for (const item of [...periods, ...requests]) {
+    for (const item of [...periods, ...requests, ...freeLessons]) {
       if (!subjects.has(item.subjectId) || subjects.get(item.subjectId)==='課程') {
         subjects.set(item.subjectId,item.subjectName || '課程');
       }
@@ -132,12 +133,14 @@
       onSelect(id);
       const own = requests.filter(r=>r.studentId===student.id && r.subjectId===id);
       const list = periods.filter(p => p.subjectId===id).sort(displayOrder);
+      const trials = freeLessons.filter(r=>r.subjectId===id);
       const ledger = host.querySelector('.yc-ledger');
       ledger.innerHTML = `<table class="yc-info" aria-label="學生資料">${columns}
         <thead><tr><th scope="col">姓名</th><th scope="col">課程項目</th><th scope="col">備註</th></tr></thead>
         <tbody><tr><td>${escape(student.name)}</td><td>${escape(subjects.get(id))}</td><td></td></tr></tbody></table>` +
         list.map(p => term(p,payload.lessons||[],own.find(r=>r.targetPeriodId===p.id),readOnly)).join('') +
-        (!list.length ? '<p class="pass-info">目前尚無上課證紀錄</p>' : '');
+        trials.map(r=>`<p class="pass-info yc-trial"><strong>免費體驗</strong>　${escape(r.date)} ${escape(r.startTime)}　已簽到</p>`).join('') +
+        (!list.length && !trials.length ? '<p class="pass-info">目前尚無上課證紀錄</p>' : '');
       const next = readOnly ? [] : own.filter(r=>!r.targetPeriodId && !list.some(p=>Number(p.periodNo)===Number(r.nextPeriodNo)));
       const actions = host.querySelector('.pass-actions');
       actions.innerHTML = next.map(r => {
@@ -171,7 +174,7 @@
             const due=Number(p.outstandingAmount);
             const paid=Number(p.paidAmount)>0;
             const pending=p.paymentState==='pending_review' || own.some(r=>r.targetPeriodId===p.id && r.status==='pending_review');
-            const label=p.passOfficeReview?'待教室核帳':due===0 && Number(p.expectedAmount)===0?'免繳':
+            const label=p.passOfficeReview?'待教室核帳':due===0 && Number(p.expectedAmount)===0?(p.freeTrial&&!readOnly?'免費體驗':'免繳'):
               due===0 && paid?'已繳清':pending?'待確認':paid?'未繳清':'未繳';
             const style=due===0?'':pending?'fee-wait':'fee-open';
             return `<section class="fee-history"><strong>第 ${periodNumber(p)} 期　學費 ${money(p.expectedAmount)}</strong>

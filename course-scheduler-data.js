@@ -607,63 +607,6 @@
     if(Array.isArray(payload.stoppedCourseReceivables))state.stoppedCourseReceivables=payload.stoppedCourseReceivables;
   }
 
-  // Both administrative calendars use the same one-lesson preview and versioned write.
-  async function mountSchoolSponsored(modal,request,ui){
-    var form=modal.querySelector('form'),amount=modal.querySelector('#schoolSponsoredAmount'),hint=modal.querySelector('#schoolSponsoredDefault');
-    var submit=modal.querySelector('#schoolSponsoredSave'),cancel=modal.querySelector('#schoolSponsoredCancel'),error=modal.querySelector('#schoolSponsoredError');
-    var version='',saving=false;
-    function current(){return form.onsubmit===onSubmit&&modal.classList.contains('open');}
-    function displayError(message){error.textContent=message;error.hidden=false;}
-    function lock(busy){submit.disabled=amount.disabled=cancel.disabled=busy;}
-    function onSubmit(event){event.preventDefault();commit(true);}
-    function commit(enabled){
-      if(!current()||!version||saving)return;
-      if(!ui.canEdit()){displayError('請在電腦上重新開啟未簽到的單人課。');return;}
-      var pay=enabled?Number(amount.value):0;
-      if(enabled&&(!Number.isSafeInteger(pay)||pay<=0||pay>1000000)){
-        displayError('請輸入 1 至 1,000,000 元的正整數。');amount.focus();return;
-      }
-      if(!enabled&&(cancel.hidden||!global.confirm('撤銷本堂教室招待，恢復原收費、扣堂與計薪方式？')))return;
-      error.hidden=true;
-      saving=ui.run(enabled?'正在儲存教室招待…':'正在撤銷教室招待…',enabled?submit:cancel,async function(){
-        try{
-          if(!ui.canEdit())throw new Error('課程狀態已變動，請重新開啟課程確認。');
-          var result=await global.YouziCoursePreviewData.saveLessonSettings(Object.assign({},request,{
-            schoolSponsored:enabled,schoolSponsoredPay:pay,sponsorVersion:version
-          }));
-          var fields=result&&result.fields;
-          if(!result||result.ok!==true||!fields||fields.schoolSponsored!==enabled||Number(fields.schoolSponsoredPay)!==pay){
-            throw new Error('尚未確認招待設定，請重新開啟課程核對。');
-          }
-          ui.saved({schoolSponsored:enabled,schoolSponsoredPay:pay});
-        }catch(err){
-          if(!current())throw err;
-          displayError(clean(err&&err.message)||'儲存失敗，請重新開啟課程核對。');
-        }finally{saving=false;if(current())lock(false);}
-      });
-      if(saving)lock(true);
-    }
-    form.onsubmit=onSubmit;
-    cancel.onclick=function(){commit(false);};
-    lock(true);error.hidden=cancel.hidden=true;error.textContent='';
-    amount.value='';hint.textContent='正在讀取本堂原方案…';
-    try{
-      var preview=await global.YouziCoursePreviewData.saveLessonSettings(Object.assign({},request,{preview:true}));
-      if(!current())return;
-      if(!preview||preview.ok!==true||!clean(preview.sponsorVersion))throw new Error('無法確認本堂設定，請重新開啟課程。');
-      if(!ui.canEdit())throw new Error('課程狀態已變動，請重新開啟課程確認。');
-      version=preview.sponsorVersion;
-      var configured=preview.schoolSponsored===true,base=numberOf(preview.defaultPay);
-      amount.value=configured?preview.schoolSponsoredPay:base>0?base:'';
-      hint.textContent=base>0?'原方案預設 $'+base.toLocaleString('zh-TW')+'，可修改本堂金額。':'沒有可用的原方案金額，請手動輸入本堂實領金額。';
-      cancel.hidden=!configured;
-      lock(false);
-      amount.focus();amount.select();
-    }catch(err){
-      if(current()){hint.textContent='';displayError(clean(err&&err.message)||'無法取得本堂設定，請重試。');}
-    }
-  }
-
   function soloAttendanceMembers(event,student){
     if(!event||event.specialLesson||!['fixed','single'].includes(event.type)||array(event.studentIds).length!==1)return [];
     var ids=array(student&&student.memberIds),names=array(student&&student.memberNames);
@@ -928,7 +871,7 @@
     await ensureTeacherPayrollManagerAuth();
     return call(AUTO_LOAD_FUNCTION_NAME,{scope:'stopped-tuition-reminder',stopId:stopId,action:version?'send':'preview',version:version||'',confirm:Boolean(version)});
   }
-  global.YouziCoursePreviewData={mountSchoolSponsored:mountSchoolSponsored,stoppedReminder:stoppedReminder,loadSettingsCatalog:loadSettingsCatalog,loadTeacherStudentNames:loadTeacherStudentNames,loadStudentDirectory:loadStudentDirectory,loadScheduleCatalog:loadScheduleCatalog,studentCourseFollowups:studentCourseFollowups,payrollTransfer:payrollTransfer,loadRecentStudents:loadRecentStudents,timeOperationClient:timeOperationClient,refreshWorkspaceSlice:refreshWorkspaceSlice,applyWorkspaceSlice:applyWorkspaceSlice,createAttendanceUpdater:createAttendanceUpdater,refreshAttendance:refreshAttendance,applyAttendanceSnapshot:applyAttendanceSnapshot,loadCalendarFollowupState:loadCalendarFollowupState,stoppedCourseReceivables:stoppedCourseReceivables,activeIrregularCourses:activeIrregularCourses,isIrregularPlaceholder:isIrregularPlaceholder,loadIrregularCourses:loadIrregularCourses,load:load,loadPublished:loadPublished,loadTeacherPayrollMonth:loadTeacherPayrollMonth,sync:sync,voidLessonSlot:voidLessonSlot,saveLessonSettings:saveLessonSettings,saveLeaveReason:saveLeaveReason,saveSchedule:saveSchedule,setAttendance:setAttendance,recordTuitionTransaction:recordTuitionTransaction,saveTuitionPeriods:saveTuitionPeriods,saveStudent:saveStudent,saveRoomSettings:saveRoomSettings,saveTeacherSubjects:saveTeacherSubjects,saveSubjectCatalog:saveSubjectCatalog,saveFeePlan:saveFeePlan,mapSubjectSuggestion:mapSubjectSuggestion,saveTeacherAdjustment:saveTeacherAdjustment,loadPortalRentals:loadPortalRentals,cancelPortalRental:cancelPortalRental,ensureTuitionReceipt:ensureTuitionReceipt,buildState:buildState};
+  global.YouziCoursePreviewData={stoppedReminder:stoppedReminder,loadSettingsCatalog:loadSettingsCatalog,loadTeacherStudentNames:loadTeacherStudentNames,loadStudentDirectory:loadStudentDirectory,loadScheduleCatalog:loadScheduleCatalog,studentCourseFollowups:studentCourseFollowups,payrollTransfer:payrollTransfer,loadRecentStudents:loadRecentStudents,timeOperationClient:timeOperationClient,refreshWorkspaceSlice:refreshWorkspaceSlice,applyWorkspaceSlice:applyWorkspaceSlice,createAttendanceUpdater:createAttendanceUpdater,refreshAttendance:refreshAttendance,applyAttendanceSnapshot:applyAttendanceSnapshot,loadCalendarFollowupState:loadCalendarFollowupState,stoppedCourseReceivables:stoppedCourseReceivables,activeIrregularCourses:activeIrregularCourses,isIrregularPlaceholder:isIrregularPlaceholder,loadIrregularCourses:loadIrregularCourses,load:load,loadPublished:loadPublished,loadTeacherPayrollMonth:loadTeacherPayrollMonth,sync:sync,voidLessonSlot:voidLessonSlot,saveLessonSettings:saveLessonSettings,saveLeaveReason:saveLeaveReason,saveSchedule:saveSchedule,setAttendance:setAttendance,recordTuitionTransaction:recordTuitionTransaction,saveTuitionPeriods:saveTuitionPeriods,saveStudent:saveStudent,saveRoomSettings:saveRoomSettings,saveTeacherSubjects:saveTeacherSubjects,saveSubjectCatalog:saveSubjectCatalog,saveFeePlan:saveFeePlan,mapSubjectSuggestion:mapSubjectSuggestion,saveTeacherAdjustment:saveTeacherAdjustment,loadPortalRentals:loadPortalRentals,cancelPortalRental:cancelPortalRental,ensureTuitionReceipt:ensureTuitionReceipt,buildState:buildState};
   global.YouziCoursePreviewData.mountRewardNotices=mountRewardNotices;
   global.YouziCoursePreviewData.rewardLineLabel=rewardLineLabel;
   global.YouziCoursePreviewData.mountSoloAttendance=mountSoloAttendance;

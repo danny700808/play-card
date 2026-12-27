@@ -255,7 +255,7 @@ for (const file of ['operations-course-inline-runtime.js','course-scheduler.js']
       }
     }
     load('course-scheduler-data.js',['clean','numberOf','array','safeId','dateKey','clone','planSnapshot','normalizeTransactions','normalizePeriods']);
-    load(file,['periodNetExpectedAmount','periodPaid','periodRefunded','periodBalance','tuitionTableHtml']);
+    load(file,['periodNetExpectedAmount','periodPaid','periodRefunded','periodBalance','isTrialPeriod','trialPeriodEditable','tuitionTableHtml']);
     const html=status=>{
       const row={...unpaid,passPayment:status?{status,amount:2800,paidDate:input.paidDate}:undefined};
       c.state.tuitionPeriods=c.normalizePeriods({tuitionPeriods:[row]},[]);

@@ -178,7 +178,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-functions-compat.js"></script>
 <script src="course-lesson-units.js?v=20261009-duration-v1"></script>
   <script src="student-attendance-feedback.js?v=20261223-family2"></script>
-  <script src="student-class-pass.js?v=20261223-card3"></script>
+  <script src="student-class-pass.js?v=20261227-trial1"></script>
   <script src="course-portal-common.js?v=20261009-duration-v1"></script>
   <script src="student-messages.js?v=20261224-line-reply"></script>
   <script>
@@ -452,7 +452,9 @@
         const date = new Date(row.date+'T12:00:00+08:00');
         const day = date.toLocaleDateString('zh-TW',{weekday:'long',timeZone:'Asia/Taipei'});
         const solo=row.soloLesson ? `<span class="yc-solo-note">${window.StudentClassPass.soloLabel(row.soloLesson)}</span>` : '';
-        return `<div class="upcoming-course-row"><strong>${P.escapeHtml(row.date)}（${day}）${P.escapeHtml(row.startTime)}～${P.escapeHtml(row.endTime)}</strong><span>${P.escapeHtml(row.subjectName)} · ${P.escapeHtml(row.teacherName)}</span>${solo}</div>`;
+        const trial=row.freeTrial === true || row.freeTrialStudentIds?.includes(studentId)
+          ? '<span class="yc-solo-note">免費體驗</span>' : '';
+        return `<div class="upcoming-course-row"><strong>${P.escapeHtml(row.date)}（${day}）${P.escapeHtml(row.startTime)}～${P.escapeHtml(row.endTime)}</strong><span>${P.escapeHtml(row.subjectName)} · ${P.escapeHtml(row.teacherName)}</span>${trial}${solo}</div>`;
       }).join('') || '<p class="lesson-empty">目前沒有排定的課程。</p>';
     }
 

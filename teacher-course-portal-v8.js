@@ -733,7 +733,11 @@
     const subjectLabel = !subject ? '' : paired
       ? `<span class="lesson-separator">・</span><span class="lesson-subject">${subject}</span>`
       : '・' + subject;
-    return `<button class="${classes}" type="button" data-event="${escapeHtml(event.id)}"><span class="lesson-time">${escapeHtml(event.startTime)}～${escapeHtml(event.endTime)}${event.lessonPlanLabel?.includes('免費試上') ? `<span class="intro-trial-label">${escapeHtml(event.lessonPlanLabel)}</span>` : ''}${groupLabel ? `<em>${groupLabel}</em>` : ''}</span><strong class="lesson-student-subject"><span>${escapeHtml(names)}${subjectLabel}</span></strong><small class="lesson-room-status" title="${escapeHtml(details)}">${fullRoom}<span class="lesson-room-name">${escapeHtml(shortRoom)}</span>${stateLabel ? `<span class="lesson-state">${shortRoom ? '・' : ''}${escapeHtml(stateLabel)}</span>` : ''}${pendingNote}</small></button>`;
+    const trialTag = event.lessonPlanLabel === '體驗・有給薪'
+      ? '<span class="intro-trial-label paid-trial-label">體驗・有給薪</span>'
+      : event.lessonPlanLabel?.includes('免費試上')
+        ? `<span class="intro-trial-label">${escapeHtml(event.lessonPlanLabel)}</span>` : '';
+    return `<button class="${classes}" type="button" data-event="${escapeHtml(event.id)}"><span class="lesson-time">${escapeHtml(event.startTime)}～${escapeHtml(event.endTime)}${trialTag}${groupLabel ? `<em>${groupLabel}</em>` : ''}</span><strong class="lesson-student-subject"><span>${escapeHtml(names)}${subjectLabel}</span></strong><small class="lesson-room-status" title="${escapeHtml(details)}">${fullRoom}<span class="lesson-room-name">${escapeHtml(shortRoom)}</span>${stateLabel ? `<span class="lesson-state">${shortRoom ? '・' : ''}${escapeHtml(stateLabel)}</span>` : ''}${pendingNote}</small></button>`;
   }
 
   function overlapGroups(rows) {
@@ -1752,7 +1756,7 @@ let inactivityChecked='';
       !row.soloLesson && row.own !== false && !row.halfHourPlan &&
       Number(row.attendanceUnitMinutes) !== 30 && Number(row.lessonUnitMinutes) !== 30 &&
       !['trial', 'trial_lesson'].includes(clean(row.type).toLowerCase()) &&
-      !/試上|免費/.test(clean(row.lessonPlanLabel));
+      !/試上|免費|體驗・有給薪/.test(clean(row.lessonPlanLabel));
   }
 
   function openQuickForLesson(row) {

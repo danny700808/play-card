@@ -61,12 +61,55 @@ function fixture() {
     mirrorRows: async () => [{ id: 'student1' }]
   };
   vm.createContext(context);
+  for (const name of ['isPaidTrialPeriod','normalizeTrialPeriod','checkTrialPeriodChanges','tuitionUsedCount','tuitionPeriodAvailable']) vm.runInContext(extract(name),context);
   for (const name of ['tuitionLessonCount','attendanceAllocations','applyPortalAttendanceToPeriods','mergePortalAttendanceRows','firstFiniteNumber','transactionAmount','tuitionBasePaidAmount','mergePortalTuitionRows','adminSaveTuitionPeriods','adminRecordTuitionTransaction']) vm.runInContext(extract(name), context);
   return { context, put: (key, value) => records.set(key, value), get: key => records.get(key), rows: prefix => [...records].filter(([key]) => key.startsWith(prefix+'/')), fail: () => { failCreate = true; } };
 }
 function request() {
   return { operationId: 'op1', periods: [{ id: 'p1', studentId: 'student1', teacherId: 'teacher1', subjectId: 'guitar', planId: 'group3600', periodNo: 1, startDate: '2026-09-07', lessonCount: 4, expectedAmount: 3600, discount: 0, planSnapshot: { name: '雙人班', splitType: 'ratio', splitValue: 0.6 }, transactions: [] }] };
 }
+function trialRequest(pay=525) {
+  const data=request(), row=data.periods[0];
+  Object.assign(row,{planId:'trial-one-guitar',expectedAmount:0,lessonCount:1,
+    planSnapshot:{id:'trial-one-guitar',name:'免費體驗',lessonCount:1,amount:0,splitType:'fixed',splitValue:pay}});
+  return data;
+}
+test('one paid trial uses a manager-entered wage, no receipt, one slot and no payment',async()=>{
+  const f=fixture(),data=trialRequest();
+  await f.context.adminSaveTuitionPeriods(data);
+  await f.context.adminSaveTuitionPeriods(data);
+  const row=f.get('periods/p1');
+  assert.deepEqual([row.expectedAmount,row.lessonCount,row.discount,row.planSnapshot.splitType,row.planSnapshot.splitValue,row.planSnapshot.name],[0,1,0,'fixed',525,'免費體驗']);
+  assert.equal(f.rows('transactions').length,0);
+  await assert.rejects(f.context.adminRecordTuitionTransaction({id:'x',periodId:row.id,date:row.startDate,amount:1,type:'payment',method:'現金'}),/免費體驗/);
+  const other=trialRequest();other.operationId='other';
+  Object.assign(other.periods[0],{periodNo:2,id:'p2'});
+  await assert.rejects(f.context.adminSaveTuitionPeriods(other),/編輯原期別/);
+  const edit=trialRequest(610);edit.edit=true;
+  await f.context.adminSaveTuitionPeriods(edit);assert.equal(f.get('periods/p1').planSnapshot.splitValue,610);
+  f.put('attendance/a',{active:true,deducted:true,status:'attended',studentId:'student1',periodId:'p1',lessonUnits:1});
+  await assert.rejects(f.context.adminSaveTuitionPeriods(edit),/本期已有/);
+  await f.context.adminSaveTuitionPeriods(other);
+  assert.equal(f.rows('periods').length,2);
+});
+test('reject invalid trials, same-day legacy overrides and edits that would hide payments',async()=>{
+  const f=fixture();
+  for (const wage of [0,-1,1.2,1000001]) await assert.rejects(f.context.adminSaveTuitionPeriods(trialRequest(wage)));
+  for (const change of [{lessonCount:2},{discount:10},{expectedAmount:10},{teacherId:''},{subjectId:'drums'},{transactions:[{amount:70}]}]) {
+    const draft=trialRequest();Object.assign(draft.periods[0],change);
+    await assert.rejects(f.context.adminSaveTuitionPeriods(draft));
+  }
+  const many=trialRequest();many.periods.push({...many.periods[0],id:'p2',periodNo:2});
+  await assert.rejects(f.context.adminSaveTuitionPeriods(many));
+  f.put('coursePortalLessonSettings/old',{date:'2026-09-07',teacherId:'teacher1',fields:{schoolSponsored:true,schoolSponsorStudentId:'student1',schoolSponsorSubjectId:'guitar'}});
+  await assert.rejects(f.context.adminSaveTuitionPeriods(trialRequest()),/當天已有/);
+  assert.equal(f.rows('periods').length,0);
+  await f.context.adminSaveTuitionPeriods(request());
+  f.put('transactions/paid',{periodId:'p1',type:'payment',amount:3600,active:true,status:'confirmed'});
+  const edit=trialRequest();edit.edit=true;edit.periods[0].startDate='2026-10-12';
+  await assert.rejects(f.context.adminSaveTuitionPeriods(edit),/收退款/);
+  assert.equal(f.get('periods/p1').expectedAmount,3600);
+});
 test('new tuition is persisted unpaid with four lessons and the group split', async () => {
   const f = fixture(); await f.context.adminSaveTuitionPeriods(request());
   assert.equal(f.get('periods/p1').lessonCount, 4);

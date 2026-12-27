@@ -5382,7 +5382,15 @@ async function scheduleBundleUncached(startDate, endDate, ownTeacherId, options 
     maps.students = indexById(students);
   }
   const managerPairs = options.adminDelta ? indexById(await readCourseGroups()) : {};
-  const resourceEvents = validBase.map((row) => resourceEvent(row, maps, recurringLineages));
+  const resourceEvents = validBase.map(row => {
+    const event = resourceEvent(row, maps, recurringLineages);
+    if (options.familySchedule) {
+      // Internal eligibility flags only. Do not copy a payroll amount to a family schedule.
+      if (row.schoolSponsored) Object.defineProperty(event,'schoolSponsored',{value:true});
+      if (row.specialLesson) Object.defineProperty(event,'specialLesson',{value:true});
+    }
+    return event;
+  });
   return {
     rooms,
     subjects,
@@ -5448,7 +5456,11 @@ function teacherLessonPlanLabels(events, studentData) {
   for (const [id, data] of Object.entries(studentData)) remaining.set(id, data.periods.map(p => ({...p})));
   const labels = new Map();
   for (const event of events.slice().sort((a,b) => (a.date+' '+a.startTime).localeCompare(b.date+' '+b.startTime))) {
-    if (event.schoolSponsored || event.specialLesson || event.portalAction === 'teacher_gift') continue;
+    if (event.specialLesson || event.portalAction === 'teacher_gift' || event.type === 'teacher_gift') continue;
+    if (event.schoolSponsored) {
+      labels.set(event, '體驗・有給薪');
+      continue;
+    }
     const selected=[];let complete=true;
     for (const studentId of event.studentIds || []) {
       const data=studentData[studentId];if(!data){complete=false;continue;}
@@ -5464,6 +5476,12 @@ function teacherLessonPlanLabels(events, studentData) {
       let minutes=eventLessonUnits(event)*60;
       for(let guard=0;minutes>0&&guard<periods.length;guard++){
         const period=attendancePeriodCandidate(periods,event,studentId,event.date);if(!period)break;
+        if (isPaidTrialPeriod(period)) {
+          selected.push(period);
+          period.usedCount=1;
+          minutes=0;
+          break;
+        }
         const unit=tuitionLessonUnitMinutes(period);
         const units=Math.min(minutes/unit,tuitionLessonCount(period)-tuitionUsedCount(period));
         if(units<=0)break;
@@ -5473,6 +5491,10 @@ function teacherLessonPlanLabels(events, studentData) {
         minutes-=units*unit;
       }
       if(minutes>0)complete=false;
+    }
+    if (selected.some(isPaidTrialPeriod)) {
+      labels.set(event, '體驗・有給薪');
+      continue;
     }
     const free=selected.filter(period=>{
       if(!period)return false;
@@ -5496,7 +5518,7 @@ function teacherPlanHistoryStart(events, studentData, introOnly) {
     if (introOnly) {
       // Historical attendance is already labelled from its recorded allocation. Only an
       // unconsumed trial for a visible upcoming course can require a calendar projection.
-      const trials = freePeriods.filter(p => clean(p.planId || p.planSnapshot?.id).startsWith('intro-gift-'));
+      const trials = freePeriods.filter(p => isPaidTrialPeriod(p) || clean(p.planId || p.planSnapshot?.id).startsWith('intro-gift-'));
       const lessons = events.filter(e => !e.schoolSponsored && !e.specialLesson && e.portalAction !== 'teacher_gift' &&
         ['', 'scheduled'].includes(clean(e.status)) && e.studentIds?.includes(studentId) &&
         trials.some(p => attendancePeriodMatches(p, e, studentId, e.date)));
@@ -5542,15 +5564,18 @@ async function withTeacherLessonPlanLabels(events, teacherId, introOnly = false)
 async function teacherScheduleLabels(events,teacherId,options){
   if(options.includeProjectedPlanLabels===true)return withTeacherLessonPlanLabels(events,teacherId);
   if(options.includeIntroTrialLabels!==true||!events.length)return events;
-  // Limit the ledger projection to teachers' students with an approved intro offer.
+  // An existing sponsored lesson is attached to the date, independently of tuition.
+  const visible = events.map(e => e.schoolSponsored && !e.specialLesson && e.portalAction !== 'teacher_gift' && e.type !== 'teacher_gift'
+    ? {...e,lessonPlanLabel:'體驗・有給薪'} : e);
+  // Limit ledger projection to the students with one-lesson or intro offers.
   const snapshot=await db.collection(TUITION_PERIODS).where('teacherId','==',teacherId).select('studentId','subjectId','planId').get();
   const key=(student,subject)=>JSON.stringify([student,subject]);
-  const eligible=new Set(snapshot.docs.map(d=>d.data()).filter(p=>/^intro-gift-/.test(clean(p.planId))).map(p=>key(p.studentId,p.subjectId)));
-  const candidates=events.filter(e=>e.studentIds?.some(id=>eligible.has(key(id,e.subjectId))));
-  if(!candidates.length)return events;
+  const eligible=new Set(snapshot.docs.map(d=>d.data()).filter(p=>isPaidTrialPeriod(p)||/^intro-gift-/.test(clean(p.planId))).map(p=>key(p.studentId,p.subjectId)));
+  const candidates=events.filter(e=>!e.schoolSponsored&&e.studentIds?.some(id=>eligible.has(key(id,e.subjectId))));
+  if(!candidates.length)return visible;
   const labelled=await withTeacherLessonPlanLabels(candidates,teacherId,true);
   const byEvent=new Map(candidates.map((e,i)=>[e,labelled[i].lessonPlanLabel]));
-  return events.map(e=>byEvent.get(e)?.includes('免費試上')?{...e,lessonPlanLabel:byEvent.get(e)}:e);
+  return visible.map(e=>byEvent.get(e)?.includes('免費試上')||byEvent.get(e)==='體驗・有給薪'?{...e,lessonPlanLabel:byEvent.get(e)}:e);
 }
 
 async function teacherInactivityReview(data,session) {
@@ -6452,10 +6477,16 @@ function normalizeTeacherShareRatio(value) {
   return raw <= 1 ? raw : raw / 100;
 }
 
+// 以專用方案編號區分一次性體驗、無薪免費課及一般課的全額折扣。
+function isPaidTrialPeriod(period) {
+  return clean(period?.planId || period?.planSnapshot?.id).startsWith('trial-one-');
+}
+
 function tuitionPeriodAvailable(row) {
   const status = clean(row && row.status).toLowerCase();
   if (row && row.active === false) return false;
   if (['cancelled', 'canceled', 'void', 'voided', 'refunded', '取消', '作廢', '退款'].includes(status)) return false;
+  if (isPaidTrialPeriod(row)) return tuitionUsedCount(row) === 0;
   return tuitionUsedCount(row) < tuitionLessonCount(row);
 }
 
@@ -6472,6 +6503,12 @@ function attendancePeriodMatches(row, event, studentId, sourceDate, options = {}
   const wantedTeacherId = eventTeacherId(event || {});
   const lessonDate = dateKey(sourceDate || eventDate(event || {}));
   if (!tuitionPeriodUsableIdentity(row) || clean(row && row.studentId) !== wantedStudentId) return false;
+  if (isPaidTrialPeriod(row)) {
+    if (!wantedSubjectId || !wantedTeacherId || clean(row.subjectId) !== wantedSubjectId ||
+        eventTeacherId(row) !== wantedTeacherId || !lessonDate || !dateKey(row.startDate) ||
+        event.schoolSponsored || event.specialLesson || event.portalAction === 'teacher_gift' ||
+        ['teacher_gift','rental','room_rental','trial'].includes(event.type)) return false;
+  }
   if (wantedSubjectId && clean(row.subjectId) && clean(row.subjectId) !== wantedSubjectId) return false;
   if (wantedTeacherId && eventTeacherId(row) && eventTeacherId(row) !== wantedTeacherId) return false;
   if (options.ignoreDate !== true) {
@@ -6497,6 +6534,7 @@ function attendancePeriodCandidate(periods, event, studentId, sourceDate) {
   return (periods || []).filter(row =>
     attendancePeriodMatches(row, event, clean(studentId), sourceDate) && tuitionPeriodAvailable(row)
   ).sort((left, right) =>
+    Number(isPaidTrialPeriod(right)) - Number(isPaidTrialPeriod(left)) ||
     tuitionPeriodNumber(left) - tuitionPeriodNumber(right) ||
     dateKey(left.startDate || left.paymentDate).localeCompare(dateKey(right.startDate || right.paymentDate)) ||
     sourceId(left).localeCompare(sourceId(right))
@@ -6720,7 +6758,13 @@ function attendancePeriodPayroll(studentId, period, lessonUnits = 1, options = {
   const totalAmount = expectedAmount != null && expectedAmount > 0 ? expectedAmount : planAmount;
   // Explicit none + 0 is a configured no-per-lesson-pay plan, including free lessons.
   // Missing amounts/counts and zero-fee plans with unresolved teacher pay still fail below.
-  const allowZeroTuition = options.allowZeroTuition === true || explicitNoPerLessonTeacherPayPlan(planSnapshot);
+  const paidTrial = isPaidTrialPeriod(period);
+  if (paidTrial && (lessonCount !== 1 || lessonUnits !== 1 || options.soloLesson ||
+      expectedAmount !== 0 || planAmount !== 0 || planSnapshot.splitType !== 'fixed' ||
+      !Number.isSafeInteger(planSnapshot.splitValue) || planSnapshot.splitValue < 1 || planSnapshot.splitValue > 1000000)) {
+    throw new HttpsError('failed-precondition', '體驗課必須為一堂、學費零元且已設定有效的老師本堂實領金額，請主管確認後再簽到。');
+  }
+  const allowZeroTuition = paidTrial || options.allowZeroTuition === true || explicitNoPerLessonTeacherPayPlan(planSnapshot);
   const discount = Math.max(0, firstFiniteNumber(period, ['soloBaseDiscount', 'discount', 'discountAmount']) || 0);
   if (!Number.isFinite(lessonCount) || lessonCount <= 0 || !Number.isFinite(totalAmount) || totalAmount < 0 || (totalAmount === 0 && !allowZeroTuition)) {
     throw new HttpsError(
@@ -6969,9 +7013,11 @@ function attendancePayrollCalculation(event, periodRows, sourceDate, options = {
       }
     };
   }
-  const students = (periodRows || []).map((row) =>
-    attendancePeriodPayroll(row.studentId, row.period, row.lessonUnits == null ? eventLessonUnits(event) : row.lessonUnits, { ...options, soloLesson })
-  );
+  const hasPaidTrial = (periodRows || []).some(row => isPaidTrialPeriod(row.period));
+  const students = (periodRows || []).map(row => {
+    const units = row.lessonUnits ?? (isPaidTrialPeriod(row.period) ? 1 : eventLessonUnits(event));
+    return attendancePeriodPayroll(row.studentId, row.period, units, { ...options, soloLesson });
+  });
   const expectedStudentIds = [...new Set(eventStudentIds(event || {}).map(clean).filter(Boolean))];
   if (!students.length || new Set(students.map(row => row.studentId)).size !== expectedStudentIds.length) {
     throw new HttpsError(
@@ -6992,7 +7038,9 @@ function attendancePayrollCalculation(event, periodRows, sourceDate, options = {
     (sum, row) => sum + row.outputs.baseTeacherAmount,
     0
   ));
-  const teacherPayAdjustment = firstFiniteNumber(event || {}, ['teacherPayAdjustment']) || 0;
+  // 體驗填的是整堂實領，不再套用課表原有加減項。
+  const teacherPayAdjustment = hasPaidTrial ? 0 : firstFiniteNumber(event || {}, ['teacherPayAdjustment']) || 0;
+  const teacherPayAdjustmentReason = hasPaidTrial ? '' : clean(event?.teacherPayAdjustmentReason);
   const teacherAmount = Math.max(0, lessonMoney(baseTeacherAmount + teacherPayAdjustment));
   const teacherPayable = students.some((row) => row.outputs.teacherPayable !== false);
   const payrollExcluded = students.every((row) => row.outputs.payrollExcluded === true);
@@ -7018,7 +7066,7 @@ function attendancePayrollCalculation(event, periodRows, sourceDate, options = {
     collectedAmount,
     baseTeacherAmount,
     teacherPayAdjustment,
-    teacherPayAdjustmentReason: clean(event && event.teacherPayAdjustmentReason),
+    teacherPayAdjustmentReason,
     teacherAmount,
     schoolShare,
     rate,
@@ -7044,7 +7092,7 @@ function attendancePayrollCalculation(event, periodRows, sourceDate, options = {
         payrollExcluded,
         payrollExclusionReason: payrollExcluded ? 'full_time_plan_no_per_lesson_split' : '',
         teacherPayAdjustment,
-        teacherPayAdjustmentReason: clean(event && event.teacherPayAdjustmentReason)
+        teacherPayAdjustmentReason
       },
       students,
       outputs: {
@@ -7077,7 +7125,7 @@ function attendancePeriodsWithRecordedTeachers(periods, mirrorAttendance, portal
     !portal.some(overlay => attendanceRowsMatch(row, overlay))
   ).concat(portal);
   return (periods || []).map(period => {
-    if (eventTeacherId(period) || !clean(period.subjectId)) return period;
+    if (isPaidTrialPeriod(period) || eventTeacherId(period) || !clean(period.subjectId)) return period;
     const teachers = new Set(records.filter(row =>
       row.active !== false && normalizeScheduleStatus(row.status) === 'attended' &&
       row.deducted !== false && eventDate(row) && eventDate(row) <= dateKey(sourceDate) &&
@@ -7096,7 +7144,7 @@ function attendanceRolloverSourcePeriod({ periods, event, studentId, sourceDate 
   if (attendancePeriodCandidate(periods, event, normalizedStudentId, lessonDate)) return null;
 
   const looselyMatching = (periods || []).filter((row) =>
-    attendancePeriodMatches(row, event, normalizedStudentId, lessonDate, { ignoreDate: true })
+    !isPaidTrialPeriod(row) && attendancePeriodMatches(row, event, normalizedStudentId, lessonDate, { ignoreDate: true })
   );
   const wantedSubjectId = eventSubjectId(event || {});
   const wantedTeacherId = eventTeacherId(event || {});
@@ -7140,6 +7188,7 @@ function attendanceRolloverSourcePeriod({ periods, event, studentId, sourceDate 
 
 function attendanceHistoricalSplitSource(periods, event, studentId, sourceDate, allowRollover) {
   const existingPeriod = attendancePeriodCandidate(periods, event, studentId, sourceDate);
+  if (isPaidTrialPeriod(existingPeriod)) return null;
   if (existingPeriod) {
     const existingPlan = existingPeriod && existingPeriod.planSnapshot || {};
     return explicitTeacherSplitFromPayroll(existingPlan) || explicitNoPerLessonTeacherPayPlan(existingPlan)
@@ -7184,9 +7233,12 @@ function buildAttendanceTuitionRollover({ periods, event, studentId, sourceDate 
     );
   }
 
-  const nextPeriodNo = currentPeriodNo + 1;
+  // 體驗占用期數，不能複製體驗內容，也不能讓新一期與體驗共用編號。
+  const trials = (periods || []).filter(p => clean(p.studentId) === normalizedStudentId && isPaidTrialPeriod(p));
+  const nextPeriodNo = Math.max(currentPeriodNo, ...trials.map(tuitionPeriodNumber)) + 1;
   const currentSystemPeriodNo = Math.max(1, Number(completed.systemPeriodNo || 1));
-  const nextSystemPeriodNo = currentSystemPeriodNo + 1;
+  const nextSystemPeriodNo = Math.max(currentSystemPeriodNo, ...trials.filter(p =>
+    tuitionCourseKey(p) === tuitionCourseKey(completed)).map(p => Number(p.systemPeriodNo || 0))) + 1;
   const paymentRequestId = tuitionPaymentRequestId(completed, normalizedStudentId, nextPeriodNo);
   const periodId = `portal-period-${paymentRequestId}`;
   const studentIds = eventStudentIds(event || {});
@@ -7537,7 +7589,7 @@ function buildTuitionPaymentCandidates({ periods, students, subjects, teachers, 
   });
   const candidates = [];
   groups.forEach((rows) => {
-    const ordered = rows.slice().sort((left, right) =>
+    const ordered = rows.filter(row => !isPaidTrialPeriod(row)).sort((left, right) =>
       tuitionPeriodNumber(left) - tuitionPeriodNumber(right) ||
       sourceId(left).localeCompare(sourceId(right))
     );
@@ -7548,6 +7600,8 @@ function buildTuitionPaymentCandidates({ periods, students, subjects, teachers, 
     if (!completed) return;
     const currentPeriodNo = tuitionPeriodNumber(completed);
     const existingNext = ordered.find((row) => tuitionPeriodNumber(row) > currentPeriodNo);
+    // 後面只有一次體驗時，不能替它產生續課繳費單。
+    if (!existingNext && rows.some(row => isPaidTrialPeriod(row) && tuitionPeriodNumber(row) > currentPeriodNo)) return;
     if (existingNext && (existingNext.passPayment || tuitionOutstandingAmount(existingNext) <= 0)) return;
     const source = existingNext || (completed.soloBaseExpectedAmount!=null ? solo.base(completed) : completed);
     const carry = !existingNext && !completed.soloCreditForwarded ? completed.soloCredit || 0 : 0;
@@ -7659,7 +7713,7 @@ async function ensureTuitionPaymentRequests(options) {
     }));
   }
   const candidateIds = new Set(candidates.map((row) => row.id));
-  const periodMap = new Map((options && options.periods || []).map((row) => [sourceId(row), row]));
+  const periodMap = new Map((options && options.periods || []).filter(row => !isPaidTrialPeriod(row)).map((row) => [sourceId(row), row]));
   await Promise.all(existingRows.filter((row) => {
     if (candidateIds.has(clean(row.id)) || row.active === false) return false;
     if (!['payment_due', 'needs_resubmission'].includes(clean(row.status))) return false;
@@ -7893,7 +7947,7 @@ async function checkoutLedger(tx, row) {
   const requests = await byStudent(TUITION_PAYMENT_REQUESTS);
   const own = peers.filter(p=>clean(p.subjectId)===subjectId && tuitionPeriodUsableIdentity(p))
     .sort((a,b)=>tuitionPeriodNumber(a)-tuitionPeriodNumber(b)||sourceId(a).localeCompare(sourceId(b)));
-  const source = own.at(-1);
+  const source = own.filter(p => !isPaidTrialPeriod(p)).at(-1);
   const assigned = numbers.docs.map(d=>d.data()).filter(n=>n.courseKey===subjectId);
   const related = requests.docs.filter(doc=>{
     const r=doc.data();
@@ -8873,6 +8927,7 @@ async function loadPassHistory(data,session,forReview=false) {
     const dates = linked.map(eventDate).filter(Boolean).sort();
     const startDate = dateKey(row.startDate || row.beginDate) || dates[0] || '';
     return { id, studentId, teacherId, subjectId, startDate,
+      ...(session.role === 'student' && isPaidTrialPeriod(row) ? {freeTrial:true} : {}),
       hasCutoffEvidence: linked.some(item => eventDate(item) >= COURSE_HISTORY_MIN_DATE) || related.some(item => eventDate(item) >= COURSE_HISTORY_MIN_DATE && (!teacherId || eventTeacherId(item) === teacherId)),
       endDate: dateKey(row.expiryDate || row.endDate) || (Number(row.usedCount || row.attendedCount || 0) >= Number(row.lessonCount || row.totalLessons || 4) ? dates[dates.length - 1] || '' : ''),
       periodNo: Number(row.periodNo || row.period || 0), systemPeriodNo: Number(row.systemPeriodNo || 0),
@@ -8964,7 +9019,7 @@ async function loadPassHistory(data,session,forReview=false) {
       .filter(row => !row.checkoutVersion && row.active !== false && clean(row.status) !== 'cancelled').map(publicTuitionPaymentRequest) };
     if (data.studentPass === true && learning.has(studentId)) {
       const student = students.find(s=>sourceId(s)===studentId);
-      const billable = new Set(numberedHistoryPeriods.filter(tuitionPeriodUsableIdentity).map(sourceId));
+      const billable = new Set(numberedHistoryPeriods.filter(p=>tuitionPeriodUsableIdentity(p)&&!isPaidTrialPeriod(p)).map(sourceId));
       const payable=selected.filter(p=>!p.passOfficeReview);
       tuitionPayment.checkout = checkout.optionsFor(payable.filter(p=>billable.has(p.id)),rawRequests,{id:studentId,name:clean(student?.name)});
       tuitionPayment.requests = require('./studentPassBalances').passBalances(payable,tuitionPayment.requests,
@@ -8975,7 +9030,18 @@ async function loadPassHistory(data,session,forReview=false) {
       }
     }
   }
-  return { ok: true, minDate: COURSE_HISTORY_MIN_DATE, fromDate, periods: selected, ...(pilotFamily ? {lessonFeedback:true} : {}), ...(tuitionPayment ? { tuitionPayment } : {}),
+  // Legacy sponsored sign-ins have no tuition period. Keep them separate from
+  // paid terms so the family can see the actual date without inventing a debit.
+  const freeTrialLessons = session.role !== 'student' ? [] : allAttendance.filter(row =>
+    row.schoolSponsored === true && clean(row.studentId) === studentId &&
+    normalizeScheduleStatus(row.status) === 'attended' && isStudentHistoryDateVisible(eventDate(row)) &&
+    (!fromDate || eventDate(row) >= fromDate) && eventDate(row) <= today
+  ).map(row => ({
+    studentId, subjectId:eventSubjectId(row), date:eventDate(row), startTime:eventStart(row),
+    subjectName:clean((subjects.find(item => sourceId(item) === eventSubjectId(row)) || {}).name || row.subjectName) || '課程'
+  })).sort((a,b) => (a.date+a.startTime).localeCompare(b.date+b.startTime));
+  return { ok: true, minDate: COURSE_HISTORY_MIN_DATE, fromDate, periods: selected,
+    ...(freeTrialLessons.length ? {freeTrialLessons} : {}), ...(pilotFamily ? {lessonFeedback:true} : {}), ...(tuitionPayment ? { tuitionPayment } : {}),
     ...(forReview ? {otherLessons:lessons.filter(l=>l.teacherId===session.teacherId &&
       !selected.some(p=>p.id===l.periodId)&&l.deducted!==false&&['attended','present','checked_in','normal','absent'].includes(l.status))} : {}),
     subjects: [...new Map(periods.map(row => [row.subjectId, { id: row.subjectId, name: row.subjectName }])).values()],
@@ -8998,6 +9064,42 @@ function nextStudentLessons(events, allowed, now = Date.now()) {
     });
 }
 
+// Trial plans are created locally. Read only scheduling fields for this bound
+// student, without loading tuition receipts, payment requests or teacher rates.
+async function familyTrialPeriods(studentId) {
+  const snap = await db.collection(TUITION_PERIODS).where('studentId','==',studentId)
+    .select('studentId','subjectId','teacherId','planId','planSnapshot.id','startDate','expiryDate','endDate',
+      'periodNo','active','status','usedCount','attendedCount','voidedLessonCount','lessonCount').get();
+  const trials = snap.docs.map(doc => ({...doc.data(),id:doc.id})).filter(row =>
+    isPaidTrialPeriod(row) && tuitionPeriodUsableIdentity(row));
+  if (!trials.length) return [];
+  const [mirror,portal] = await Promise.all([
+    mirrorRowsByField('attendance','studentId',studentId), portalAttendanceForStudents([studentId])
+  ]);
+  return applyPortalAttendanceToPeriods(trials,mirror,portal);
+}
+
+// nextStudentLessons already sorts by date and time and discards leave and
+// cancelled classes. Consume only local copies, once per student and period.
+function familyTrialLabels(upcoming, allowed, periods) {
+  const remaining = periods.filter(isPaidTrialPeriod).map(row => ({...row}));
+  const labels = new Map();
+  for (const row of upcoming) {
+    if (row.specialLesson || row.portalAction === 'teacher_gift' || row.type === 'teacher_gift' ||
+        isRoomRentalEvent(row) || normalizeScheduleStatus(row.status) !== 'scheduled') continue;
+    const students = eventStudentIds(row).filter(id => allowed.has(id));
+    const marked = students.filter(id => {
+      if (row.schoolSponsored === true) return true;
+      const trial = attendancePeriodCandidate(remaining,row,id,eventDate(row));
+      if (!trial) return false;
+      trial.usedCount = 1;
+      return true;
+    });
+    if (marked.length) labels.set(row, marked.length === students.length ? {freeTrial:true} : {freeTrialStudentIds:marked});
+  }
+  return labels;
+}
+
 async function studentPortalOverview(data) {
   const session = await requireSession(data, ['student']);
   const bindings = await activeStudentBindingsForSession(session);
@@ -9008,15 +9110,17 @@ async function studentPortalOverview(data) {
   const [students, suspensions] = await Promise.all([
     mirrorRowsIncludingInactive('students'), reconcileStudentSuspensionsForNewSchedules([selected])
   ]);
-  let bundle = await scheduleBundle(today, addDays(today, 60), '', { historyStudentId: selected });
+  const scope = {historyStudentId:selected, familySchedule:true};
+  let bundle = await scheduleBundle(today, addDays(today, 60), '', scope);
   const allowed = new Set([selected]);
   let next = nextStudentLessons(bundle.resourceEvents, allowed);
   // Sparse or irregular schedules can still have a second lesson beyond two months.
   if (next.length < 2) {
-    const later = await scheduleBundle(addDays(today, 61), addDays(today, 120), '', { historyStudentId: selected });
+    const later = await scheduleBundle(addDays(today, 61), addDays(today, 120), '', scope);
     next = nextStudentLessons([...bundle.resourceEvents, ...later.resourceEvents], allowed);
     bundle = { ...bundle, temporaryCourses: [...bundle.temporaryCourses, ...later.temporaryCourses] };
   }
+  const labels = familyTrialLabels(next, allowed, next.length ? await familyTrialPeriods(selected) : []);
   const learning = activeLearningStudentIds(students, [...bundle.fixedCourses, ...bundle.temporaryCourses], next, suspensions);
   const maps = bundle.maps;
   const courseTeachers = [...bundle.fixedCourses, ...bundle.temporaryCourses].filter(row => eventStudentIds(row).includes(selected))
@@ -9032,7 +9136,7 @@ async function studentPortalOverview(data) {
     bindings: bindings.map(row => ({ studentId: row.studentId, hideRental: row.hideRental === true, reminderPayment: row.reminderPayment !== false,
       reminderContactBook: row.reminderContactBook !== false })),
     teachers: [...new Map(courseTeachers.map(row => [sourceId(row), { teacherId: sourceId(row), teacherName: clean(row.name) }])).values()],
-    upcoming: next.map(row => ({ id: sourceId(row), date: eventDate(row), startTime: eventStart(row), endTime: eventEnd(row),
+    upcoming: next.map(row => ({ ...labels.get(row), id: sourceId(row), date: eventDate(row), startTime: eventStart(row), endTime: eventEnd(row),
       studentIds: eventStudentIds(row), teacherId: eventTeacherId(row),
       teacherName: clean((maps.teachers[eventTeacherId(row)] || {}).name), subjectName: clean((maps.subjects[eventSubjectId(row)] || {}).name) })),
     periods: [], attendance: [], contactBook: [], tuitionPayment: { requests: [] }
@@ -9075,7 +9179,7 @@ async function studentPortalData(data) {
   const today = currentTaipeiDay();
   const [students, events, teachers, subjects, fixedCourses, temporaryCourses, suspensions] = await Promise.all([
     mirrorRowsIncludingInactive('students'),
-    scheduleBundle(today, addDays(today, 120), '').then(bundle => bundle.resourceEvents),
+    scheduleBundle(today, addDays(today, 120), '', {familySchedule:true}).then(bundle => bundle.resourceEvents),
     mirrorRows('teachers'),
     mirrorRows('subjects'),
     mirrorRows('fixedCourses'),
@@ -9159,6 +9263,9 @@ async function studentPortalData(data) {
       images: (row.images || []).map((image, index) => ({ id: String(index), name: clean(image.name) || `照片 ${index + 1}` }))
     };
   })).sort((left, right) => `${right.date}|${right.createdAtText}`.localeCompare(`${left.date}|${left.createdAtText}`));
+  const next = nextStudentLessons(events,allowed);
+  const labels = familyTrialLabels(next,allowed,periods);
+  const trialIds = new Set(periods.filter(isPaidTrialPeriod).map(sourceId));
   const publicPeriods = [];
   const periodCounts = new Map();
   periods.filter((row) => allowed.has(clean(row.studentId))).sort((left, right) =>
@@ -9200,6 +9307,7 @@ async function studentPortalData(data) {
       ) || {};
       return {
         id: sourceId(row),
+        ...(trialIds.has(sourceId(row)) ? {freeTrial:true} : {}),
         studentId: clean(row.studentId),
         periodNo: Number(row.periodNo || row.period || 0),
         systemPeriodNo: Number(row.systemPeriodNo || 0),
@@ -9216,7 +9324,9 @@ async function studentPortalData(data) {
         ...solo.publicFields(row),
         paidAmount: tuitionBasePaidAmount(row),
         status: clean(row.status),
-        transactions: jsonValue(row.passPayment ? passHistoricalPayment.passTransactions(row) : row.transactions || [])
+        transactions: trialIds.has(sourceId(row)) ? (row.transactions || []).map(tx=>({
+          date:tuitionHistoryPaymentDate(tx), type:clean(tx.type), amount:Number(tx.amount || 0)
+        })) : jsonValue(row.passPayment ? passHistoricalPayment.passTransactions(row) : row.transactions || [])
       };
     }),
     tuitionPayment: {
@@ -9246,9 +9356,12 @@ async function studentPortalData(data) {
           id: sourceId(row),
           studentId: clean(row.studentId),
           periodId: clean(row.periodId),
+          ...(row.schoolSponsored || trialIds.has(clean(row.periodId)) ? {freeTrial:true} : {}),
           lessonUnits: attendanceLessonUnits(row),
           ...(row.soloLesson ? {soloLesson:row.soloLesson} : {}),
-          periodAllocations: attendanceAllocations(row),
+          periodAllocations: attendanceAllocations(row).map(item=>({
+            periodId:clean(item.periodId), lessonUnits:Number(item.lessonUnits)
+          })),
           durationMinutes: row.durationMinutes || 60,
           date: eventDate(row),
           startTime: eventStart(row) || eventStart(course),
@@ -9279,7 +9392,8 @@ async function studentPortalData(data) {
       note: '原格簽到已更正，保留待補登，後續格位不變'
     })),
     contactBook: publicContactPosts.filter((row) => isStudentHistoryDateVisible(row.date)),
-    upcoming: nextStudentLessons(events, allowed).map((row) => ({
+    upcoming: next.map((row) => ({
+      ...labels.get(row),
       id: sourceId(row),
       date: eventDate(row),
       startTime: eventStart(row),
@@ -10113,7 +10227,8 @@ async function teacherLessonState(data) {
     return { ok:true, id, state, message:'已標示曠課，未重複扣堂。' };
   }
   const absencePeriods = state === 'absent' ? await attendancePeriodsForEvent(source, sourceDate, { allowRollover:true }) : { rows:[], rollovers:[] };
-  const absencePeriod = absencePeriods.rows[0] && absencePeriods.rows[0].period;
+  const selectedPeriod = absencePeriods.rows[0]?.period;
+  const absencePeriod = isPaidTrialPeriod(selectedPeriod) ? null : selectedPeriod;
   if (absencePeriod) {
     changePayload.event.tuitionPeriodId = sourceId(absencePeriod);
     changePayload.event.studentLessonDeducted = true;
@@ -10148,7 +10263,10 @@ async function teacherLessonState(data) {
       teacherId:session.teacherId, studentId:source.studentIds[0], studentIds:source.studentIds, subjectId:source.subjectId,
       periodId:sourceId(absencePeriod), eventId:clean(source.sourceId || sourceEventId || source.id),
       courseId:clean(source.fixedCourseId || sourceCourseId), date:sourceDate, startTime:source.startTime,
-      schoolSponsored, deducted:!schoolSponsored, lessonUnits:eventLessonUnits(source), durationMinutes:timeMinutes(source.endTime)-timeMinutes(source.startTime), startTime:source.startTime, endTime:source.endTime, periodAllocations:absencePeriods.allocationsByStudent[source.studentIds[0]]||[], teacherPayable:false, createdAt:FieldValue.serverTimestamp(), createdAtText:nowText()
+      schoolSponsored, deducted:Boolean(absencePeriod), lessonUnits:eventLessonUnits(source),
+      durationMinutes:timeMinutes(source.endTime)-timeMinutes(source.startTime), endTime:source.endTime,
+      periodAllocations:absencePeriod ? absencePeriods.allocationsByStudent[source.studentIds[0]]||[] : [],
+      teacherPayable:false, createdAt:FieldValue.serverTimestamp(), createdAtText:nowText()
     });
     else if (absenceSnapshot.exists && absenceSnapshot.data().status === 'absent') tx.set(absenceRef, { active:false, deducted:false, updatedAt:FieldValue.serverTimestamp() }, { merge:true });
     priorSnapshots.forEach((snapshot) => {
@@ -10177,7 +10295,7 @@ async function teacherLessonState(data) {
     id,
     state,
     message: state === 'absent'
-      ? (schoolSponsored ? '已標示曠課，不扣堂，未列入老師薪資。' : '已標示曠課並扣一堂；未完成簽到，不列入老師薪資。')
+      ? (!absencePeriod ? '已標示曠課，不扣堂，未列入老師薪資。' : '已標示曠課並扣一堂；未完成簽到，不列入老師薪資。')
       : '已標示請假，不扣堂，該教室時段已釋出。'
   };
 }
@@ -10757,7 +10875,7 @@ async function attendancePeriodsForEvent(event, sourceDate, options = {}) {
         options.allowRollover
       )
       : null;
-    const priorAbsence = portalAttendance.find(row => row.active !== false && row.status === 'absent' &&
+    const priorAbsence = portalAttendance.find(row => row.active !== false && row.deducted !== false && row.status === 'absent' &&
       eventDate(row) === sourceDate && eventTeacherId(row) === eventTeacherId(event) &&
       eventSubjectId(row) === eventSubjectId(event) && clean(row.courseId) === clean(event.fixedCourseId || event.sourceId));
     const availablePeriods = priorAbsence ? effectivePeriods.map(period=>({...period,usedCount:Math.max(0,Number(period.usedCount||0)-attendanceAllocations(priorAbsence).filter(item=>item.periodId===sourceId(period)).reduce((sum,item)=>sum+Number(item.lessonUnits),0))})) : effectivePeriods;
@@ -10794,6 +10912,14 @@ async function attendancePeriodsForEvent(event, sourceDate, options = {}) {
       : effectivePeriods;
     const existingPeriod = (correction && payrollReadyPeriods.find(row => sourceId(row) === correction.periodId)) || (priorAbsence && payrollReadyPeriods.find(row => sourceId(row) === clean(priorAbsence.periodId))) ||
       attendancePeriodCandidate(payrollReadyPeriods, event, studentId, sourceDate);
+    if (isPaidTrialPeriod(existingPeriod)) {
+      // 體驗是一整堂，30／60／90 分鐘都不拆格，也不能用一般期別補足時間。
+      if (tuitionUsedCount(existingPeriod) !== 0 || !attendancePeriodMatches(existingPeriod,event,studentId,sourceDate)) {
+        throw new HttpsError('failed-precondition', '本堂體驗已使用或課程不符，請重新載入課表。');
+      }
+      attendancePeriodPayroll(studentId,existingPeriod,1);
+      return {studentId,period:existingPeriod,allocations:[{studentId,period:existingPeriod,lessonUnits:1}],rollovers:[]};
+    }
     const rollover = !existingPeriod && options.allowRollover === true
       ? buildAttendanceTuitionRollover({
         periods: payrollReadyPeriods,
@@ -10802,6 +10928,10 @@ async function attendancePeriodsForEvent(event, sourceDate, options = {}) {
         sourceDate
       })
       : null;
+    if (!existingPeriod && !rollover && options.allowMissing !== true &&
+        payrollReadyPeriods.some(p=>isPaidTrialPeriod(p) && attendancePeriodMatches(p,event,studentId,sourceDate,{ignoreDate:true}))) {
+      throw new HttpsError('failed-precondition','本堂沒有可用的學費期別，體驗課不會自動續期，請主管確認一般收費方案。');
+    }
     const unitMinutes = tuitionLessonUnitMinutes(existingPeriod || rollover && rollover.period || {});
     if (options.attendanceDurationMinutes != null && unitMinutes !== 30) throw new HttpsError('failed-precondition', '只有每格30分鐘的學費方案可選擇本次上課時間。');
     const duration = attendanceDurationMinutes(event, options.attendanceDurationMinutes);
@@ -10930,7 +11060,7 @@ async function prepareSoloTuition(tx, record, addition, renewal) {
   if (!period || !tuitionPeriodUsableIdentity(period) || tuitionLessonCount(period)!==4 ||
       (period.subjectId && period.subjectId!==record.subjectId)) soloFailure('共用期別已變動，請重新整理。');
   const requests = await tx.get(db.collection(TUITION_PAYMENT_REQUESTS).where('studentId','==',studentId));
-  const following = peers.filter(p=>tuitionPeriodUsableIdentity(p) && tuitionCourseKey(p)===tuitionCourseKey(period)
+  const following = peers.filter(p=>!isPaidTrialPeriod(p) && tuitionPeriodUsableIdentity(p) && tuitionCourseKey(p)===tuitionCourseKey(period)
     && tuitionPeriodNumber(p)>tuitionPeriodNumber(period)).sort((a,b)=>tuitionPeriodNumber(a)-tuitionPeriodNumber(b));
   const writes = [];
   let credit = period.soloCreditApplied || 0;
@@ -11387,51 +11517,6 @@ async function adminStudentCourseMode(data) {
   return teacherStopStudent({studentId:clean(data.studentId),subjectId:source.subjectId,effectiveDate:currentTaipeiDay(),confirmed:true},null,session);
 }
 
-// Read the same allocation as an ordinary check-in without making a period,
-// a payment request or an attendance record. Use the original plan price even
-// if a manager has already reduced the family's balance to zero.
-async function schoolSponsoredDefaultPay(event, date) {
-  try {
-    const lesson = {...event, schoolSponsored:false, soloLesson:null};
-    const resolved = await attendancePeriodsForEvent(lesson, date, {
-      allowMissing:true, allowRollover:false, attendancePreview:true
-    });
-    if (!resolved.rows.length) return null;
-    const allocations = resolved.rows.map(item => ({
-      ...item, period:{...item.period, teacherPayBasis:'gross', payByDiscount:false}
-    }));
-    const value = attendancePayrollCalculation(lesson, allocations, date, {allowZeroTuition:true}).teacherAmount;
-    return Number.isSafeInteger(value) && value > 0 ? value : null;
-  } catch (err) {
-    if (err.code !== 'failed-precondition') throw err;
-    // No usable plan: the manager must enter a positive amount explicitly.
-    return null;
-  }
-}
-
-async function sponsoredLessonForManager(data, date) {
-  const teacherId = clean(data.teacherId), studentId = clean(data.studentId);
-  if (!teacherId || !studentId) throw new HttpsError('invalid-argument','請指定老師與學生。');
-  const bundle = await scheduleBundle(date, date, teacherId, {teacherHome:true});
-  const matches = bundle.events.filter(row => teacherEventMatchesRequest(row, teacherId, date,
-    data.sourceEventId, data.sourceCourseId, data.portalChangeId));
-  if (matches.length !== 1) throw new HttpsError('failed-precondition','課程已變更，請重新開啟本堂。');
-  const event = matches[0];
-  if (event.studentIds.length !== 1 || event.studentIds[0] !== studentId ||
-      event.soloMembers?.length || (await readCourseGroups()).some(group => sourceId(group) === studentId) ||
-      !event.subjectId || isRoomRentalEvent(event) || event.specialLesson || event.soloLesson ||
-      ['trial','teacher_gift','rental','room_rental'].includes(event.type) ||
-      event.portalAction === 'teacher_gift' || normalizeScheduleStatus(event.status) !== 'scheduled') {
-    throw new HttpsError('failed-precondition','只能設定尚未簽到的個別一般課程。');
-  }
-  const key = event.fixedCourseId || event.sourceId || event.id;
-  if (bundle.events.some(other => other !== event && other.teacherId === teacherId &&
-      (other.fixedCourseId || other.sourceId || other.id) === key && other.status !== 'cancelled')) {
-    throw new HttpsError('failed-precondition','同日有多堂共用課程編號，請先確認排課。');
-  }
-  return event;
-}
-
 async function adminSaveLessonSettings(data) {
   if(data.kind==='studentMode') return adminStudentCourseMode(data);
   const date = dateKey(data.date), expectedVersion = await readScheduleVersion();
@@ -11439,9 +11524,8 @@ async function adminSaveLessonSettings(data) {
   let event = null;
   // A booking detail/status update never changes occupancy: read that booking directly.
   const bookingId = clean(data.bookingId);
-  if (data.kind === 'schoolSponsored') {
-    event = await sponsoredLessonForManager(data, date);
-  } else if (['rentalStatus','rentalDetails','rentalRoom'].includes(data.kind) && bookingId) {
+  if (data.kind === 'schoolSponsored') throw new HttpsError('failed-precondition','已改用免費體驗方案，請重新整理後從「增加期數」設定。');
+  if (['rentalStatus','rentalDetails','rentalRoom'].includes(data.kind) && bookingId) {
     if (bookingId.includes('/') || ![bookingId,'rental-'+bookingId].includes(clean(data.sourceEventId))) throw new HttpsError('invalid-argument','租用識別碼不一致。');
     const bookingSnapshot = await db.collection('coursePortalRoomBookings').doc(bookingId).get();
     const booking = bookingSnapshot.exists && bookingSnapshot.data();
@@ -11456,25 +11540,7 @@ async function adminSaveLessonSettings(data) {
   const id = hash([date, event.fixedCourseId || event.sourceId || event.id].join('|'));
   const ref = db.collection('coursePortalLessonSettings').doc(id), fields = {};
   let payroll = null, rentalUpdate = null;
-  if (data.kind === 'schoolSponsored') {
-    const defaultPay = await schoolSponsoredDefaultPay(event, date);
-    const schoolSponsored = event.schoolSponsored === true;
-    const schoolSponsoredPay = schoolSponsored ? event.schoolSponsoredPay : 0;
-    const sponsorVersion = hash(JSON.stringify([id, event.id, event.teacherId, event.studentIds, event.subjectId,
-      event.startTime, event.endTime, event.roomId, defaultPay, schoolSponsored, schoolSponsoredPay]));
-    if (data.preview === true) return {ok:true, defaultPay, schoolSponsored, schoolSponsoredPay, sponsorVersion};
-    if (clean(data.sponsorVersion) !== sponsorVersion) {
-      throw new HttpsError('aborted','本堂設定或原方案已變更，請重新開啟教室招待。');
-    }
-    if (typeof data.schoolSponsored !== 'boolean' || (data.schoolSponsored &&
-        (!Number.isSafeInteger(data.schoolSponsoredPay) || data.schoolSponsoredPay <= 0 || data.schoolSponsoredPay > 1000000))) {
-      throw new HttpsError('invalid-argument','請填寫有效的老師本堂實領金額。');
-    }
-    fields.schoolSponsored = data.schoolSponsored;
-    fields.schoolSponsoredPay = data.schoolSponsored ? data.schoolSponsoredPay : 0;
-    fields.schoolSponsorStudentId = event.studentIds[0];
-    fields.schoolSponsorSubjectId = event.subjectId;
-  } else if (data.kind === 'teacherPay') {
+  if (data.kind === 'teacherPay') {
     if (!event.teacherId || event.type === 'rental') throw new HttpsError('invalid-argument', '這不是老師課程。');
     const amount = Number(data.amount), reason = clean(data.reason).slice(0, 200);
     if (!Number.isFinite(amount) || Math.abs(amount) > 1000000 || !Number.isInteger(amount) || amount !== 0 && !reason) throw new HttpsError('invalid-argument', '請填寫有效金額與原因。');
@@ -11529,13 +11595,7 @@ async function adminSaveLessonSettings(data) {
     if(data.kind==='rentalRoom') await require('./classDateAccess').assertOpen(db,[date],tx);
     const version = await tx.get(scheduleVersionRef()), prior = await tx.get(ref);
     if (data.kind === 'teacherPay' && prior.data()?.fields?.schoolSponsored === true) {
-      throw new HttpsError('failed-precondition','請從教室招待調整本堂老師實領。');
-    }
-    if (data.kind === 'schoolSponsored') {
-      const lock = await tx.get(db.collection('coursePortalAttendanceLessonLocks').doc(attendanceLessonLockId(date,event,data)));
-      if (lock.exists && lock.data().active !== false && lock.data().status === 'attended') {
-        throw new HttpsError('failed-precondition','本堂已簽到，請重新載入課程。');
-      }
+      throw new HttpsError('failed-precondition','本堂已有免費體驗的固定薪資，不能重複調整。');
     }
     const bookingRef = rentalUpdate ? db.collection('coursePortalRoomBookings').doc(rentalUpdate.bookingId) : null;
     const booking = bookingRef ? await tx.get(bookingRef) : null;
@@ -12553,6 +12613,56 @@ async function finishDeskReceipt({pendingReceipt,...result}) {
   }
 }
 
+// A trial is a per-student, single-use period, never a new shared price plan.
+// Validate the teacher's amount separately from the family's zero balance.
+function normalizeTrialPeriod(row, raw, batchSize) {
+  const plan = row.planSnapshot;
+  if (!row.subjectId || !row.teacherId || row.subjectId.includes('/') ||
+      row.planId !== 'trial-one-' + row.subjectId || plan.id !== row.planId ||
+      batchSize !== 1 || row.lessonCount !== 1 || row.expectedAmount !== 0 || row.discount !== 0 ||
+      plan.splitType !== 'fixed' || !Number.isSafeInteger(plan.splitValue) ||
+      plan.splitValue < 1 || plan.splitValue > 1000000 || (raw.transactions || []).length) {
+    throw new HttpsError('invalid-argument','免費體驗限一期一堂、學生 0 元，請選老師並填寫本堂實領正整數。');
+  }
+  Object.assign(plan,{name:'免費體驗',amount:0,lessonCount:1,splitSource:'manager',
+    leaveNoDeduct:true,expiryDays:0,discountType:'',teacherPayBasis:'',payByDiscount:null});
+  Object.assign(row,{expiryDate:'',discountType:'',discount:0});
+}
+
+async function checkTrialPeriodChanges(tx, rows, peers, editing, operationId) {
+  for (const {row} of rows) {
+    const previous = peers.find(item => sourceId(item) === row.id);
+    if (!isPaidTrialPeriod(row) && !isPaidTrialPeriod(previous)) continue;
+    if (!editing && previous?.creationOperationId === operationId) continue;
+    const studentId = row.studentId;
+    const portal = await tx.get(db.collection(ATTENDANCE_RECORDS).where('studentId','==',studentId));
+    const attendance = portal.docs.map(doc => ({...doc.data(),id:doc.id}));
+    const related = peers.filter(item => item.studentId === studentId);
+    const effective = applyPortalAttendanceToPeriods(related,[],attendance);
+    const prior = effective.find(item => sourceId(item) === row.id);
+    if (editing && prior) {
+      const ledger = await tx.get(db.collection(TUITION_TRANSACTIONS).where('periodId','==',row.id));
+      if (tuitionUsedCount(prior) > 0 || tuitionBasePaidAmount(prior) > 0 ||
+          prior.lessonAdjustments?.length || prior.transactions?.some(item => item.active !== false) ||
+          prior.soloCredit || prior.soloCreditApplied || prior.soloLessons?.length ||
+          ledger.docs.some(doc => doc.data().active !== false)) {
+        throw new HttpsError('failed-precondition','本期已有上課、作廢或收退款紀錄，不能變更體驗設定。');
+      }
+    }
+    if (!isPaidTrialPeriod(row)) continue;
+    if (effective.some(item => sourceId(item) !== row.id && isPaidTrialPeriod(item) &&
+        item.teacherId === row.teacherId && item.subjectId === row.subjectId && tuitionPeriodAvailable(item))) {
+      throw new HttpsError('failed-precondition','這位學生還有同科目、同老師的免費體驗，請直接編輯原期別。');
+    }
+    const older = await tx.get(db.collection('coursePortalLessonSettings').where('date','==',row.startDate));
+    if (older.docs.some(doc => {
+      const {teacherId,fields} = doc.data();
+      return teacherId === row.teacherId && fields?.schoolSponsored === true &&
+        fields.schoolSponsorStudentId === studentId && fields.schoolSponsorSubjectId === row.subjectId;
+    })) throw new HttpsError('failed-precondition','當天已有免費體驗，不必再新增。若要安排其他日期，請改開始日期。');
+  }
+}
+
 async function adminSaveTuitionPeriods(data) {
   if (['delete-period','correct-transaction','cancel-transaction'].includes(data.action)) return adminManageTuitionPeriod(data);
   const input = Array.isArray(data.periods) ? data.periods : [];
@@ -12577,6 +12687,7 @@ async function adminSaveTuitionPeriods(data) {
       payByDiscount: typeof plan.payByDiscount === 'boolean' ? plan.payByDiscount : null, teacherPayBasis: clean(plan.teacherPayBasis), splitSource: clean(plan.splitSource) || 'manager'
     };
     const row = { id, studentId: clean(raw.studentId), teacherId: clean(raw.teacherId), subjectId: clean(raw.subjectId), planId: clean(raw.planId), periodNo: Number(raw.periodNo), startDate: dateKey(raw.startDate), expiryDate: dateKey(raw.expiryDate), lessonCount, expectedAmount: Number(raw.expectedAmount), discount: Number(raw.discount || 0), discountType: clean(raw.discountType || plan.discountType), note: clean(raw.note).slice(0, 2000), planSnapshot: snapshot, active: true };
+    if (row.planId.startsWith('trial-one-') || snapshot.id.startsWith('trial-one-')) normalizeTrialPeriod(row,raw,input.length);
     const payments = data.edit === true ? [] : (Array.isArray(raw.transactions) ? raw.transactions : []).map(item => ({ id: clean(item.id), type: 'payment', amount: Number(item.amount), date: dateKey(item.date), method: clean(item.method), note: clean(item.note) }));
     if (payments.length > 1) throw new HttpsError('invalid-argument', '每一期只能分配一筆本次收款。');
     payments.forEach(payment => { try { validateTransaction({ transactions: [] }, payment); } catch(error) { throw new HttpsError('invalid-argument', error.message); } });
@@ -12595,12 +12706,17 @@ async function adminSaveTuitionPeriods(data) {
     for (const ref of refs) existing.push(await tx.get(ref));
     const selectedPlans = new Map();
     for (const planId of [...new Set(rows.map(item=>item.row.planId).filter(Boolean))]) {
+      if (planId.startsWith('trial-one-')) continue;
       selectedPlans.set(planId,(await tx.get(db.collection(FEE_PLAN_COLLECTION).doc(planId))).data()||{});
     }
     assertScheduleWritable(version);
     // Inactive mirror history is retained for audit, but cannot reserve a new period number.
     const bases = new Map(mirror.docs.filter(doc => doc.data().sourceActive !== false).map(doc => [sourceId(doc.data().source), doc.data().source]));
     const peers = mergePortalTuitionRows([...bases.values()], portalPeers.docs, []);
+    if (rows.some(({row}) => row.planId.startsWith('trial-one-')) ||
+        data.edit === true && peers.some(peer => ids.has(sourceId(peer)) && clean(peer.planId).startsWith('trial-one-'))) {
+      await checkTrialPeriodChanges(tx,rows,peers,data.edit === true,operationId);
+    }
     // Both desktop forms assign operation-scoped period/payment ids. A retry,
     // edit, import, mixed batch or historical correction must not issue a notice.
     const fresh=data.edit!==true && /^tuition_[a-z0-9]+_[a-z0-9]+$/.test(operationId) &&
@@ -12635,7 +12751,7 @@ async function adminSaveTuitionPeriods(data) {
         item.row.periodNo = periodNo;
       }
       else if (peers.some(peer => clean(peer.studentId) === item.row.studentId && Number(peer.periodNo) === item.row.periodNo)) throw new HttpsError('aborted', '其他裝置已建立這一期，請重新載入後再操作。');
-      if (data.edit!==true) {
+      if (data.edit!==true && !item.row.planId.startsWith('trial-one-')) {
         const previous=peers.filter(p=>p.soloCredit && !p.soloCreditForwarded && p.studentId===item.row.studentId &&
           tuitionCourseKey(p)===item.row.subjectId && tuitionPeriodUsableIdentity(p) && tuitionPeriodNumber(p)<item.row.periodNo)
           .sort((a,b)=>tuitionPeriodNumber(b)-tuitionPeriodNumber(a))[0];
@@ -12690,6 +12806,7 @@ async function adminRecordTuitionTransaction(data) {
     const bases = mirror.docs.filter(doc => doc.data().sourceActive !== false).map(doc => doc.data().source || {});
     const period = mergePortalTuitionRows(bases, portal.exists ? [portal] : [], transactions.docs).find(row => sourceId(row) === periodId);
     if (!period || period.active === false) throw new HttpsError('not-found', '找不到有效的學費期別。');
+    if (clean(period.planId).startsWith('trial-one-')) throw new HttpsError('failed-precondition','免費體驗不需收款或退款。');
     if (period.passPayment) throw new HttpsError('failed-precondition','本期已申請或完成歷史補登，請勿重複收費。');
     const linking = data.linkExistingRefund === true && incoming.type === 'refund';
     // Imported refunds live inside the tuition period rather than the manager ledger.

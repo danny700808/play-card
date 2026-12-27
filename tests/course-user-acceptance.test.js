@@ -19,7 +19,7 @@ function fixture(file) {
     studentById: id => state.students.find(row => row.id === id) || {}, normalizedStatus: value => value
   };
   vm.createContext(context);
-  for (const name of ['money', 'eventStudentNames', 'nextPeriodNumber', 'ensureAttendancePeriod', 'regularTuitionPeriod', 'lessonFeeForPeriod', 'syncSandboxPayroll', 'splitText']) {
+  for (const name of ['money', 'eventStudentNames', 'nextPeriodNumber', 'isTrialPeriod', 'ensureAttendancePeriod', 'regularTuitionPeriod', 'lessonFeeForPeriod', 'syncSandboxPayroll', 'splitText']) {
     const start = code.indexOf('  function '+name+'(');
     assert(start >= 0, name);
     const next = code.slice(start+3).search(/\n  (?:async )?function /);

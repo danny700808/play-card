@@ -13,7 +13,7 @@ const context={
   HttpsError:class extends Error{constructor(code,message){super(message);this.code=code;}}
 };
 vm.createContext(context);
-for(const name of ['attendanceLessonUnits','attendanceAllocations','tuitionPeriodAvailable','tuitionPeriodUsableIdentity','attendancePeriodMatches','newestAttendancePeriod','attendancePeriodCandidate','attendancePeriodsWithRecordedTeachers','attendanceRolloverSourcePeriod']){
+for(const name of ['isPaidTrialPeriod','attendanceLessonUnits','attendanceAllocations','tuitionPeriodAvailable','tuitionPeriodUsableIdentity','attendancePeriodMatches','newestAttendancePeriod','attendancePeriodCandidate','attendancePeriodsWithRecordedTeachers','attendanceRolloverSourcePeriod']){
   const start=source.indexOf('function '+name+'(');
   assert(start>=0,name);vm.runInContext(source.slice(start,source.indexOf('\n}',start)+2),context);
 }

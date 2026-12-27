@@ -63,6 +63,11 @@ test('overlapping lesson cards retain both full times, room names, trial and att
   vm.createContext(c);
   vm.runInContext(fn, c);
   const row = {startTime:'17:00',endTime:'18:00',subjectName:'爵士鼓',roomName:'展演空間（電子鼓）'};
+  for (const status of ['scheduled','attended']) {
+    const card = c.lessonCard({...row,id:'trial',type:'fixed',studentNames:['學員'],status,lessonPlanLabel:'體驗・有給薪'},false);
+    assert.match(card,/<span class="intro-trial-label paid-trial-label">體驗・有給薪<\/span>/);
+    assert.doesNotMatch(card,/免費|贈課|教室招待/);
+  }
   const single = c.lessonCard({...row,status:'pending_conflict',pendingReason:'原教室已被租用'},false);
   assert.ok(single.includes('<span class="lesson-room-full">展演空間（電子鼓）</span>'));
   assert.ok(single.includes('<span class="lesson-pending-note">原教室已被租用</span>'));
