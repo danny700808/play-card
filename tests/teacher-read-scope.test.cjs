@@ -21,12 +21,19 @@ test('teacher homepage opts into scoped profiles and returns only own lessons',a
  const chain={where(){return this},get:async()=>({docs:[]})};
  const bundle={maps:{teachers:{t:{name:'Teacher'}},students:{s:{name:'Student'}}},events:[{id:'own',teacherId:'t',studentIds:['s']},{id:'other',teacherId:'other',studentIds:['private']}],fixedCourses:[],temporaryCourses:[],suspensions:[],rooms:[],subjects:[],irregularModes:[]};
  const c={...helpers,requireSession:async()=>({teacherId:'t'}),dateKey:v=>v,addDays:(day,n)=>new Date(Date.parse(day)+n*86400000).toISOString().slice(0,10),currentTaipeiDay:()=> '2026-09-10',db:{collection:()=>chain},ATTENDANCE_CANCELLATIONS:'cancel',TEACHER_PAYROLL_MIN_MONTH:'2026-07',scheduleBundle:async(a,b,id,opt)=>{options=opt;return bundle},eventTeacherId:r=>r.teacherId,eventStudentIds:r=>r.studentIds||[],eventSubjectId:r=>r.subjectId,sourcePhone:r=>r.phone,normalizePhone:v=>v||'',sourceActive:()=>true,firstArray:(r,keys)=>r[keys[0]]||[]};
- vm.createContext(c);vm.runInContext(backend.slice(backend.indexOf('function teacherFollowupSnapshot('),backend.indexOf('async function teacherPortalData('))+extract(backend,'teacherPortalData'),c);
+ vm.createContext(c);vm.runInContext(
+   backend.slice(backend.indexOf('function withPrivateSponsorship('),backend.indexOf('function publicEvent('))+
+   backend.slice(backend.indexOf('function teacherVisiblePayroll('),backend.indexOf('async function teacherOwnsStudent('))+
+   backend.slice(backend.indexOf('function teacherFollowupSnapshot('),backend.indexOf('async function teacherPortalData('))+extract(backend,'teacherPortalData'),c);
  // Plan labels have their own tests; this fixture checks authorized schedule scope.
  c.require=require('node:module').createRequire(require.resolve('../functions/coursePortal.js'));
  c.mobilePreviewContext={current:()=>null};
  c.withTeacherLessonPlanLabels=async()=>{throw Error('Teacher entry must not project historical tuition periods');};
  const result=await c.teacherPortalData({weekStart:'2026-09-07',scheduleDays:1});
+ bundle.events[0]=c.withPrivateSponsorship(bundle.events[0],{schoolSponsored:true,schoolSponsoredPay:420});
+ const sponsored=await c.teacherPortalData({weekStart:'2026-09-07',scheduleDays:1});
+ assert.deepEqual(JSON.parse(JSON.stringify(sponsored.events)),JSON.parse(JSON.stringify(result.events)));
+ assert.doesNotMatch(JSON.stringify(sponsored),/schoolSponsor|教室招待/);
  assert.equal(result.inactivityEnabled,undefined,'dormant tracking must not request a popup');
  assert.equal(result.passReviewEnabled,false);
  assert.equal(result.passReviewReadOnly,true);
