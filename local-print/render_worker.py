@@ -21,6 +21,11 @@ class Renderer:
         from prepare import prepare
         job = Path(payload['job'])
         options = payload['options']
+        if 'sellerAddress' in options or options.get('printProfile') == 'shopee-address-v1':
+            # This job has no original PDF. Never let it enter a carrier conversion
+            # or official-document cache, and revalidate all fields in the worker.
+            from seller_address import prepare_seller
+            return prepare_seller(job, options)
         raw = (job / 'source.pdf').read_bytes()
         # Include every rendering input, including password, footer, tracking,
         # channel and profile. The digest and cache never leave this process.

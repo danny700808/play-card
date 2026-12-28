@@ -4,6 +4,22 @@
   const BASE = 'http://127.0.0.1:18182';
   const LAYOUT = 'packing-footer-v1';
   const SHEET = 'packing-sheet-v1';
+  const SELLER = 'shopee-address-v1';
+  const sellerSupported = health => health?.service === 'youzi-shipping-print' &&
+    Array.isArray(health.printProfiles) && health.printProfiles.includes(SELLER);
+  function sellerContact(row, links) {
+    if (row.channel !== '蝦皮' || row.platform !== 'EasyStore' || row.documentType !== SELLER ||
+        row.shippingMethod !== 'seller-home' || (row.tracking ?? '') !== '' ||
+        typeof row.key !== 'string' || !/^EasyStore:[0-9]{1,30}$/.test(row.key) ||
+        typeof row.orderNo !== 'string' || !/^[A-Z0-9]{14}$/.test(row.orderNo) ||
+        row.stage === 'cancelled' || row.handlingAction === 'cancelled' || links.print || links.label)
+      throw Error('賣家宅配的訂單或物流方式不符，請重新讀取訂單，尚未送印。');
+    const {recipient, phone = '', address} = links.sellerAddress || {};
+    if ([recipient, address, ...(phone === '' ? [] : [phone])].some(value => typeof value !== 'string' || !value.trim() ||
+        /[*＊●•○〇◯■□…⋯？?�█✱✳]|[xXｘＸ]{2,}|未提供|待確認|已隱藏|已遮蔽|不提供|未知/.test(value)))
+      throw Error('賣家宅配請填完整姓名與地址，電話可留空，請勿填入遮碼資料。尚未送印。');
+    return {recipient:recipient.trim(), phone:phone.trim(), address:address.trim()};
+  }
   let generation = 0, inFlight = false, currentButton = null;
   const $ = id => document.getElementById(id);
   async function local(path, body) {
@@ -111,14 +127,15 @@
     const momoStore = row.channel === 'MOMO' && ['seven', 'family'].includes(shippingMethod);
     const vendor=row.channel==='MOMO' && shippingMethod==='vendor' && row.documentType==='momo-address-v1';
     const postal = vendor || row.documentType === 'postal-address-v1' && shippingMethod === 'postal' && ['官網','LINE'].includes(row.channel);
-    const printProfile = vendor ? 'momo-address-v1' : postal ? 'postal-address-v1' : momoStore ? 'momo-cvs-v1' : '';
-    const prepareBody = () => ({channel: row.channel, pdfBase64,
+    const seller = row.documentType === SELLER || shippingMethod === 'seller-home' || links.sellerAddress !== undefined;
+    const printProfile = seller ? SELLER : vendor ? 'momo-address-v1' : postal ? 'postal-address-v1' : momoStore ? 'momo-cvs-v1' : '';
+    const prepareBody = () => ({channel: row.channel, ...(seller ? {sellerAddress:sellerContact(row, links)} : {pdfBase64}),
       orderKey: row.key, orderNo: row.orderNo, tracking: row.tracking || '',
       packingFooter: window.ShippingModel.packingLabel(row),
       ...(sheet ? {packingSheet:sheet} : {}),
       ...(printProfile ? {printProfile, shippingMethod} : {})});
     function checkPrepared(job) {
-      if (job.layoutVersion !== (postal ? printProfile : LAYOUT) || !job.preview?.startsWith('data:image/png;base64,'))
+      if (job.layoutVersion !== (postal || seller ? printProfile : LAYOUT) || !job.preview?.startsWith('data:image/png;base64,'))
         throw Error('副機尚未回傳新版商品標籤與預覽，尚未送印。');
       if (options.packingSheet && (job.packingSheetVersion !== SHEET || job.packingPages !== Math.ceil(sheet.items.length / 3) ||
           !Number.isInteger(job.shippingPages) || job.shippingPages < 1 || job.pages !== job.packingPages + job.shippingPages))
@@ -129,6 +146,10 @@
       if (postal && (job.printProfile !== printProfile || job.barcodeCount !== 0 ||
           !Array.isArray(job.paperMm) || job.paperMm.join(',') !== '100,150'))
         throw Error('副機未回傳正確的郵局寄件標籤，請更新列印助手。');
+      if (seller && (job.printProfile !== SELLER || job.barcodeCount !== 0 ||
+          (options.packingSheet ? job.shippingPages : job.pages) !== 1 ||
+          !Array.isArray(job.paperMm) || job.paperMm.length !== 2 || job.paperMm[0] !== 100 || job.paperMm[1] !== 150))
+        throw Error('賣家宅配標籤的版型、頁數或紙張尺寸不符，尚未送印。');
       return job;
     }
     function showPrepared(job) {
@@ -163,10 +184,12 @@
     // Prepare without submitting paper. Resolve the persisted local print state
     // before enabling the action, so a reprint never needs a discovery click.
     async function preparePreview() {
+      if (seller) sellerContact(row, links);
       report('正在確認本機列印助手與版型支援…',3);
       const result = await local('/health');
       if (!active()) return;
       if (result.service !== 'youzi-shipping-print') throw Error('本機連線服務不符。');
+      if (seller && !sellerSupported(result)) throw Error('請更新這台電腦的出貨列印助手以支援賣家宅配，尚未送印。');
       if (!result.packingLayouts?.includes(LAYOUT))
         throw Error('副機列印助手需要更新商品標籤版型，尚未送印。');
       if (options.packingSheet && !result.packingSheets?.includes(SHEET))
@@ -175,7 +198,7 @@
         throw Error('物流方式與列印版型不一致，請先重新讀取最新訂單。');
       if (postal && !result.printProfiles?.includes(printProfile))
         throw Error('副機列印助手需要更新郵局寄件標籤版型，尚未送印。');
-      $('printerHint').textContent = vendor ? '自訂物流寄件單 · 100 × 150 mm' : postal ? '郵局寄件標籤 · 100 × 150 mm；郵件條碼由郵局交寄時提供。' : row.channel === 'MOMO'
+      $('printerHint').textContent = seller ? '賣家宅配 · 100 × 150 mm · 姓名、地址，電話選填' : vendor ? '自訂物流寄件單 · 100 × 150 mm' : postal ? '郵局寄件標籤 · 100 × 150 mm；郵件條碼由郵局交寄時提供。' : row.channel === 'MOMO'
         ? momoStore ? 'MOMO 超商單：單張原單，100 × 150 mm；底部放品名、貨號、數量。'
           : 'MOMO：左右雙聯共兩張 100 × 150 mm；第一張底部放商品資料，第二張底部留白。'
         : '100 × 150 mm；原單置中，底部放品名、貨號、數量。';
@@ -183,11 +206,13 @@
         throw Error('副機列印助手需要更新 MOMO 超商單版型，尚未送印。');
       if (momoStore && !links.print)
         throw Error('主機尚未完成這張超商原單的版型與條碼核對，尚未送印。請重新讀取訂單。');
-      report('正在下載正式貨運單 PDF…',3);
-      pdfBase64 = await documentBase64(links.print || links.label);
+      if (!seller) {
+        report('正在下載正式貨運單 PDF…',3);
+        pdfBase64 = await documentBase64(links.print || links.label);
+      }
       if (options.packingSheet) {report('正在讀取商品圖片並整理包貨明細…',4);sheet = await packingSheet(row);}
       if (!active()) return;
-      report('本機助手正在轉換列印版面、核對條碼與頁數…',4);
+      report(seller ? '本機助手正在製作賣家宅配標籤、核對收件資料與頁數…' : '本機助手正在轉換列印版面、核對條碼與頁數…',4);
       preparedJob = checkPrepared(await local('/prepare', prepareBody()));
       if (!active()) return;
       if (!['prepared', 'preview', 'submitted'].includes(preparedJob.status))
@@ -229,7 +254,7 @@
         }
         if (job.status !== 'prepared') throw Error('這份單據正在處理或送印結果不明，請先查看印表機。');
         showPrepared(job);
-        report(`${postal?'寄件資料核對完成':'條碼檢查通過'}，正在送交印表機 ${job.pages} 張…`,5);
+        report(`${postal||seller?'寄件資料核對完成':'條碼檢查通過'}，正在送交印表機 ${job.pages} 張…`,5);
         phase = '副機送交印表機';
         const result = await local('/print', {jobId: job.jobId});
         if (result.status !== 'submitted') throw Error('送印結果不明，請先查看印表機。');
@@ -276,6 +301,7 @@
     return {tracking:result.tracking,pdf:Uint8Array.from(atob(pdfBase64),c=>c.charCodeAt(0)),preview:result.previewDataUrl};
   }
   window.YouziLocalPrint = {attach, reset, printDocument, savedShopeeDocument, sellerDocument,
+    async supportsSellerAddress(){try{return sellerSupported(await local('/health'));}catch{return false;}},
     async supportsMomoAddress(){try{return (await local('/health')).printProfiles?.includes('momo-address-v1')===true;}catch{return false;}}};
 })();
 

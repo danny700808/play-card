@@ -89,3 +89,10 @@ main{margin:0;max-width:none}.embedded main{padding:0 2px 16px}.embedded header 
 .detail-header .status.archived,.order-states .status.archived{white-space:normal}
 #esSyncRetries:not(:empty){display:flex;gap:8px;flex-wrap:wrap;margin:0 0 14px}
 #esSyncRetries button{color:#775629;background:#fff7e1;border:1px solid #dec892;font-size:15px}
+
+.seller-home{display:grid;grid-template-columns:1fr auto;align-items:center;gap:7px 12px;padding:12px 14px;background:#f2faf6;border:1px solid #b8d9ce;border-radius:10px;line-height:1.5;overflow-wrap:anywhere}
+.seller-home>span,.seller-home div span{color:#496860;font-size:13px}
+.seller-home div span{margin-right:8px}
+.seller-home>div,.seller-home>label{grid-column:1 / -1}
+.seller-home>label{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:14px}
+.seller-home input{flex:1 1 170px;min-width:0;max-width:100%;background:white;padding:7px 10px;border-radius:6px;border:1px solid #93b4aa;font:inherit}

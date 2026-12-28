@@ -30,6 +30,7 @@ class PostalCacheBindingTests(unittest.TestCase):
                     if valid else {'error':'PDF order binding does not match'}))
             namespace={'json':json,'hashlib':hashlib,'sys':sys,'uuid':uuid,'ROOT':root,'JOBS':jobs,
                        'FOOTER_VERSION':VERSION,'POSTAL_PROFILE':'postal-address-v1',
+                       'VENDOR_PROFILE':'momo-address-v1','SELLER_PROFILE':'shopee-address-v1',
                        'validate_footer':validate,'PASSWORD':'','run':render,'save_state':save,
                        'read_state':read,'public':lambda s:dict(s)}
             exec(compile(ast.Module(body=[method],type_ignores=[]),str(__file__),'exec'),namespace)

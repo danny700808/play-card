@@ -390,3 +390,59 @@ test('missing referenced local original stops the reprint without contacting the
   assert.deepEqual(h.calls,[]);
   assert.equal(h.prints.length,0);
 });
+
+function sellerHarness(opts={}){
+ const h=harness({channel:'蝦皮',...opts});
+ Object.assign(h.row,{recipient:'收件測試',phone:'****',address:'420臺中市 Taichung City豐原區420台中市豐原區示例路123號',
+  carrier:'Shipping Fee',carrierCode:'',deliveryMethod:'賣家宅配：大型/超重物品運送',canCreate:false});
+ h.run("data.localShopeePrintEvent=true;window.YouziLocalPrint.supportsSellerAddress=async()=>true;renderDetail()");
+ return h;
+}
+test('oversize seller delivery without phone prints one address, records submission and reprints separately',async()=>{
+ const h=sellerHarness(),panel=h.element('detail').innerHTML;
+ assert.match(panel,/列印賣家宅配單/);assert.match(panel,/電話（選填）/);
+ assert.doesNotMatch(panel,/shopeeDirectPrint|data-shopee-helper-target|provideDocument|\*{4}|Taichung City/);
+ const result=await h.run('printOrder(row)');
+ assert.ok(result.submitted&&result.recorded);
+ const p=h.prints[0];assert.equal(p.row.documentType,'shopee-address-v1');assert.equal(p.row.shippingMethod,'seller-home');
+ assert.deepEqual({...p.links.sellerAddress},{recipient:'收件測試',phone:'',address:'420台中市豐原區示例路123號'});
+ assert.deepEqual(Object.keys(p.links),['sellerAddress']);assert.equal(h.row.documentType,undefined);assert.equal(h.row.phone,'****');
+ assert.equal(h.row.handled,true);h.run('selected=row.key;renderDetail()');assert.match(h.element('detail').innerHTML,/補印賣家宅配單/);
+ await h.run('printOrder(row)');assert.equal(h.prints.length,2);
+ assert.equal(h.calls.filter(c=>c.path==='/api/print-event').length,1);
+ assert.ok(h.calls.every(c=>['/api/orders','/api/print-event'].includes(c.path)));
+});
+test('seller packing sheet and batch include a valid supplied phone, drop masked input and keep invoice guard',async()=>{
+ const h=sellerHarness();h.row.phone='04-12345678';
+ h.run("window.inv=[];window.YouziShippingInvoice={historyButton(){},mount(){},eligible:()=>true,needsCheck:()=>true,prepare:async()=>window.inv.push('prepare'),submitted:()=>window.inv.push('done')}");
+ await h.run('printPacking(row)');assert.equal(h.prints[0].options.packingSheet,true);
+ assert.equal(h.prints[0].links.sellerAddress.phone,h.row.phone);assert.equal(h.run("window.inv.join(',')"),'prepare,done');
+ const b=sellerHarness();b.row.phone='0912***555';await b.run('checkedOrders.add(row.key);printBatch()');
+ assert.equal(b.prints.length,1);assert.equal(b.prints[0].links.sellerAddress.phone,'');assert.equal(b.row.handled,true);
+});
+test('seller form edits stay bound to the original order and address only',()=>{
+ const h=sellerHarness();h.run("sellerPhones.set(row.key,{binding:sellerBinding(row),phone:'0912345678'})");
+ assert.equal(h.run("sellerContactFor(row).phone"),'0912345678');
+ h.row.address='台中市豐原區測試路25號';assert.equal(h.run("sellerContactFor(row).phone"),'');
+ assert.equal(h.run("sellerStreet(row.address)"),h.row.address);
+ assert.equal(h.run("sellerHome({...row,channel:'官網'})"),false);
+ assert.equal(h.run("sellerHome({...row,deliveryMethod:'蝦皮店到店'})"),false);
+});
+test('seller shipment never falls through to platform or marks handled when blocked or interrupted',async()=>{
+ for(const change of [{address:'****'},{recipient:'陳○○'},{tracking:'TRACK'},{stage:'cancelled'},{stale:true},{deliveryMethodNote:'待核對'}]){
+  const h=sellerHarness();Object.assign(h.row,change);await h.run('printOrder(row)');
+  assert.equal(h.prints.length,0);assert.equal(h.row.handled,false);assert.ok(h.calls.every(c=>c.path==='/api/orders'));
+ }
+ const h=sellerHarness();h.rows[0]={...h.row,address:'台中市豐原區異動地址8號'};
+ await h.run('printOrder(row)');assert.equal(h.prints.length,0);assert.equal(h.row.handled,false);
+ const f=sellerHarness({printFailure:true});await f.run('printOrder(row)');assert.equal(f.row.handled,false);
+ const i=sellerHarness();i.run("window.YouziShippingInvoice={historyButton(){},mount(){},eligible:()=>true,needsCheck:()=>true,prepare(){throw Error('發票待確認')}}");
+ await i.run('printOrder(row)');assert.equal(i.prints.length,0);assert.equal(i.row.handled,false);
+});
+test('unsupported seller printer stops before invoice selection or carrier requests',async()=>{
+ const h=sellerHarness();
+ h.run("window.YouziLocalPrint.supportsSellerAddress=async()=>false; window.inv=0;window.YouziShippingInvoice={historyButton(){},mount(){},eligible:()=>true,needsCheck:()=>true,prepare(){window.inv++}}");
+ const result=await h.run("printOrder(row)");
+ assert.match(result.error,/出貨列印助手/);assert.equal(h.run("window.inv"),0);assert.equal(h.prints.length,0);
+ assert.equal(h.row.handled,false);assert.equal(h.calls.length,0);
+});

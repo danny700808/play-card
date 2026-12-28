@@ -6,7 +6,7 @@ const model=require('./shipping-ui/model.js');
 
 function harness({rowChanges={},carrier='7-11店到店',shippingMethod,prepareStatus='prepared',prepareError='',printError='',documentOk=true,
   layouts=['packing-footer-v1'],replyLayout='packing-footer-v1',channel='MOMO',profiles=['momo-cvs-v1'],replyProfile='momo-cvs-v1',replyPages=1,replyBarcodes=1,printLink=true,
-  packing=false,sheets=['packing-sheet-v1'],omitBundle=false}={}){
+  packing=false,sheets=['packing-sheet-v1'],omitBundle=false,direct=false,replyPaper=[100,150]}={}){
   const elements=new Map(),calls=[],statuses=[];
   function el(){return {style:{},children:[],open:true,disabled:false,textContent:'',setAttribute(){},
     append(...nodes){this.children.push(...nodes);},prepend(node){this.children.unshift(node);elements.set(node.id,node);},
@@ -21,12 +21,13 @@ function harness({rowChanges={},carrier='7-11店到店',shippingMethod,prepareSt
       calls.push({url,body});
       if(url==='https://example.test/label.pdf')return {ok:documentOk,blob:async()=>new Blob(['%PDF-1.7\nlabel'])};
       if(url.endsWith('/health'))return {ok:true,json:async()=>({service:'youzi-shipping-print',printProfiles:profiles,packingLayouts:layouts,packingSheets:sheets})};
-      if(url.endsWith('/prepare'))return {ok:!prepareError,json:async()=>prepareError?{error:prepareError}:{jobId:'job-1',status:body.reprint?'prepared':prepareStatus,alreadySubmitted:prepareStatus==='preview',layoutVersion:replyLayout,preview:'data:image/png;base64,cHJldmlldw==',pages:replyPages,barcodeCount:replyBarcodes,printProfile:replyProfile,paperMm:[100,150],
+      if(url.endsWith('/prepare'))return {ok:!prepareError,json:async()=>prepareError?{error:prepareError}:{jobId:'job-1',status:body.reprint?'prepared':prepareStatus,alreadySubmitted:prepareStatus==='preview',layoutVersion:replyLayout,preview:'data:image/png;base64,cHJldmlldw==',pages:replyPages,barcodeCount:replyBarcodes,printProfile:replyProfile,paperMm:replyPaper,
         ...(body.packingSheet&&!omitBundle?{packingSheetVersion:'packing-sheet-v1',packingPages:Math.ceil(body.packingSheet.items.length/3),shippingPages:replyPages,pages:replyPages+Math.ceil(body.packingSheet.items.length/3)}:{})}};
       if(url.endsWith('/print'))return {ok:!printError,json:async()=>printError?{error:printError}:{status:'submitted'}};
       throw Error('Unexpected endpoint');
     }});
   vm.runInContext(fs.readFileSync(__dirname+'/../shipping-local-print.js','utf8'),context);
+  if(direct)return {api:window.YouziLocalPrint,calls,elements};
   window.YouziLocalPrint.attach({channel,items:[{name:'測試商品',variant:'藍色',sku:'2044749-17',quantity:2}],paidAmount:'2070',paidAmountStatus:'confirmed',paidCurrency:'TWD',orderNo:'TEST-ORDER',key:'MOMO:TEST',tracking:'TRACK-TEST',carrier,shippingMethod,...rowChanges},
     printLink?{print:'https://example.test/label.pdf'}:{label:'https://example.test/label.pdf'},async()=>{printed++;},undefined,{packingSheet:packing,onStatus:(message,step)=>statuses.push({message,step})});
   const box=elements.get('localPrintControls');
@@ -198,6 +199,83 @@ for (const channel of ['官網','LINE']) test(channel+' postal labels require th
   const bad=harness({...config,...changes});await new Promise(setImmediate);await bad.button.onclick();
   assert.equal(bad.calls.filter(c=>c.url.endsWith('/print')).length,0);
  }
+});
+
+const sellerProfile='shopee-address-v1';
+const sellerConfig={direct:true,profiles:[sellerProfile],replyProfile:sellerProfile,replyLayout:sellerProfile,replyBarcodes:0};
+const contact={recipient:'測試收件人',phone:'0900000000',address:'測試市範例區測試路零號'};
+const sellerOrder={channel:'蝦皮',platform:'EasyStore',key:'EasyStore:123456',orderNo:'261201TEST1234',
+  carrier:'大型超重物品運送',tracking:'',shippingMethod:'seller-home',documentType:sellerProfile,recipient:contact.recipient,
+  items:[{name:'測試商品',sku:'1234567',quantity:1}]};
+
+test('seller home uses only local structured data, keeping packing sheets, receipts and reprints',async()=>{
+  for(const packingSheet of [false,true])for(const reprint of [false,true]){
+    const h=harness(sellerConfig),statuses=[];
+    assert.equal(await h.api.supportsSellerAddress(),true);
+    let receipts=0;
+    await h.api.printDocument({...sellerOrder,printCount:Number(reprint)},{sellerAddress:{...contact,extra:'omit'}},
+      async()=>{assert.equal(h.calls.at(-1).url.endsWith('/print'),true);receipts++;},
+      {packingSheet,onStatus:message=>statuses.push(message)});
+    assert.equal(receipts,1);
+    assert.deepEqual(h.calls.map(c=>c.url),['health','health','prepare','prepare','print'].map(p=>'http://127.0.0.1:18182/'+p));
+    assert.equal(h.calls.at(-2).body.reprint,reprint);
+    assert.deepEqual(h.calls.at(-1).body,{jobId:'job-1'});
+    for(const {body} of h.calls.filter(c=>c.url.endsWith('/prepare'))){
+      assert.equal('pdfBase64' in body,false);
+      assert.equal(body.orderKey,sellerOrder.key);assert.equal(body.orderNo,sellerOrder.orderNo);
+      assert.equal(body.tracking,'');assert.equal(body.channel,'蝦皮');assert.equal(body.shippingMethod,'seller-home');
+      assert.equal(body.printProfile,sellerProfile);assert.deepEqual(body.sellerAddress,contact);
+      assert.equal(body.packingFooter.orderNo,sellerOrder.orderNo);
+      assert.equal(!!body.packingSheet,packingSheet);
+      if(packingSheet)assert.equal(body.packingSheet.recipient,contact.recipient);
+    }
+    assert.match(h.elements.get('printerHint').textContent,/賣家宅配/);
+    assert.doesNotMatch(statuses.join(' '),/條碼|PDF/);
+  }
+});
+
+test('seller home accepts an omitted or empty phone without changing the recipient, address or packing sheet',async()=>{
+  const {recipient,address}=contact;
+  for(const sellerAddress of [{recipient,address},{recipient,address,phone:''}]){
+    const h=harness(sellerConfig);
+    let receipts=0;
+    await h.api.printDocument(sellerOrder,{sellerAddress},async()=>{receipts++;},{packingSheet:true});
+    assert.equal(receipts,1);
+    assert.equal(h.calls.filter(c=>c.url.endsWith('/print')).length,1);
+    for(const {body} of h.calls.filter(c=>c.url.endsWith('/prepare'))){
+      assert.deepEqual(body.sellerAddress,{recipient,address,phone:''});
+      assert.equal(body.packingSheet.recipient,recipient);
+      assert.equal('pdfBase64' in body,false);
+    }
+  }
+});
+
+test('seller home rejects an ambiguous order, masked contact or conflicting document without fetching an original',async()=>{
+  for(const [changes,links={sellerAddress:contact}] of [
+    [{channel:'官網'}],[{platform:'MOMO'}],[{key:'EasyStore:ABC'}],[{orderNo:'ABC'}],[{stage:'cancelled'}],
+    [{tracking:'ABC'}],[{shippingMethod:'family'}],[{documentType:'postal-address-v1'}],
+    [{},{}],[{},{sellerAddress:{...contact,phone:'09**'}}],[{},{sellerAddress:{...contact,address:' '}}],
+    [{},{sellerAddress:contact,label:'https://example.test/label.pdf'}],
+  ]){
+    const h=harness(sellerConfig);
+    await assert.rejects(h.api.printDocument({...sellerOrder,...changes},links,()=>assert.fail()),/賣家宅配/);
+    assert.equal(h.calls.length,0);
+  }
+});
+
+test('seller home stops on an unsupported helper, wrong pages, profile, size, existing order checks or failed submission',async()=>{
+  for(const config of [{profiles:[]},{profiles:sellerProfile},{replyProfile:'postal-address-v1'},{replyLayout:'packing-footer-v1'},
+    {replyPaper:[150,100]},{replyPages:2},{replyBarcodes:1},{omitBundle:true},{prepareError:'資料不符'},{printError:'送印未確認'},
+    {rowChanges:{stale:true}},{rowChanges:{handlingChanged:true}},{rowChanges:{items:[]}}]){
+    const h=harness({...sellerConfig,...config});
+    assert.equal(await h.api.supportsSellerAddress(),!config.profiles);
+    let receipts=0;
+    await assert.rejects(h.api.printDocument({...sellerOrder,...config.rowChanges},{sellerAddress:contact},
+      async()=>{receipts++;},{packingSheet:true}),/訂單/);
+    assert.equal(receipts,0);
+    assert.equal(h.calls.filter(c=>c.url.endsWith('/print')).length,config.printError?1:0);
+    if(config.profiles)assert.equal(h.calls.some(c=>c.url.endsWith('/prepare')),false);
+  }
 });
 
 

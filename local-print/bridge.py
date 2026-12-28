@@ -1,7 +1,8 @@
 """Loopback-only print bridge for the user's shipping page.
 
 Origin + JSON/custom-header checks prevent browser CSRF. Hosts are constrained
-against DNS rebinding. Only uploaded PDFs are accepted: no URL fetching or paths.
+against DNS rebinding. Only uploaded PDFs or structured seller addresses are
+accepted: no URL fetching or paths.
 Job state is persisted before submitting to Windows to avoid accidental retries.
 """
 import atexit
@@ -20,6 +21,7 @@ from pathlib import Path
 from render_client import RenderClient
 from packing_footer import validate as validate_footer, VERSION as FOOTER_VERSION
 from packing_sheet import validate as validate_sheet, VERSION as SHEET_VERSION
+from seller_address import PROFILE as SELLER_PROFILE, validate as validate_seller
 
 ROOT = Path(__file__).resolve().parent
 CONFIG = json.loads((ROOT / "config.json").read_text(encoding="utf-8-sig"))
@@ -79,7 +81,7 @@ def public(state):
     result = {key: state[key] for key in
             ("jobId", "status", "pages", "barcodeCount", "error", "printProfile", "paperMm",
              "layoutVersion", "alreadySubmitted", "footerMm", "footer", "shippingPages", "packingPages", "packingSheetVersion") if key in state}
-    if state.get('layoutVersion') in (FOOTER_VERSION, POSTAL_PROFILE,VENDOR_PROFILE) and state['status'] in ('preview','prepared','submitted'):
+    if state.get('layoutVersion') in (FOOTER_VERSION, POSTAL_PROFILE, VENDOR_PROFILE, SELLER_PROFILE) and state['status'] in ('preview','prepared','submitted'):
         image = JOBS / state['jobId'] / 'label-1-print.png'
         if image.is_file():
             result['preview'] = 'data:image/png;base64,' + base64.b64encode(image.read_bytes()).decode('ascii')
@@ -141,7 +143,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {"service": "youzi-shipping-print", "version": 1, "preview": 1, "cachedDocument": 1,
                                    "printer": CONFIG["printer"], "paper": "100x150",
                                    "channels": sorted(CHANNELS), "release": RELEASE, "pid": os.getpid(),
-                                   "printProfiles": [PROFILE, POSTAL_PROFILE,VENDOR_PROFILE], "packingLayouts": [FOOTER_VERSION, POSTAL_PROFILE], "packingSheets": [SHEET_VERSION]})
+                                   "printProfiles": [PROFILE, POSTAL_PROFILE, VENDOR_PROFILE, SELLER_PROFILE], "packingLayouts": [FOOTER_VERSION, POSTAL_PROFILE], "packingSheets": [SHEET_VERSION]})
         match = re.fullmatch(r"/jobs/([a-f0-9]{32})", self.path)
         if match and self.headers.get("Origin") in ORIGINS:
             try:
@@ -207,6 +209,13 @@ class Handler(BaseHTTPRequestHandler):
         if channel not in CHANNELS:
             return self.reply(400, {"error": "尚未設定這個平台的列印方式。"})
         profile, method = payload.get('printProfile',''), payload.get('shippingMethod','')
+        if profile == SELLER_PROFILE or method == 'seller-home' or 'sellerAddress' in payload:
+            try:
+                address = validate_seller(payload)
+            except ValueError as error:
+                return self.reply(400, {'error': str(error)})
+            # No upload, path, tracking number or official Shopee original is involved.
+            return self.prepare_footer(dict(payload, sellerAddress=address), None, channel, profile, method)
         if (profile and profile not in (PROFILE, POSTAL_PROFILE,VENDOR_PROFILE) or profile == PROFILE and
                 (channel != 'MOMO' or method not in ('seven','family')) or
                 profile == VENDOR_PROFILE and (channel != "MOMO" or method != "vendor" or payload.get("tracking") or "packingFooter" not in payload or not momo_order_key_matches(payload.get("orderKey",""),payload.get("orderNo",""))) or
@@ -295,10 +304,17 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError('包貨明細的平台或物流單號與貨運單不一致。')
         except ValueError as error:
             return self.reply(400, {'error': str(error)})
-        source_digest = hashlib.sha256(channel.encode() + b'\0' + raw).hexdigest()
+        if profile == SELLER_PROFILE:
+            if sheet and sheet.get('recipient') and sheet['recipient'] != payload['sellerAddress']['recipient']:
+                return self.reply(400, {'error':'包貨明細與賣家宅配收件人不一致，尚未送印。'})
+            source = json.dumps([profile, payload['orderKey'], payload['orderNo'], payload['sellerAddress']],
+                                sort_keys=True, separators=(',', ':')).encode()
+        else:
+            source = raw
+        source_digest = hashlib.sha256(channel.encode() + b'\0' + source).hexdigest()
         # A cached postal preview is valid only for the exact PDF/order binding.
         # Keep existing non-postal cache keys so saved shipping labels are unchanged.
-        postal_binding = [payload.get('orderKey',''), payload.get('orderNo','')] if profile in (POSTAL_PROFILE,VENDOR_PROFILE) else []
+        postal_binding = [payload.get('orderKey',''), payload.get('orderNo','')] if profile in (POSTAL_PROFILE,VENDOR_PROFILE,SELLER_PROFILE) else []
         layout_key = json.dumps([FOOTER_VERSION, profile, method, payload.get('tracking',''), footer] + postal_binding,
                                 sort_keys=True, ensure_ascii=False, separators=(',',':'))
         if sheet:
@@ -332,10 +348,12 @@ class Handler(BaseHTTPRequestHandler):
                  'printProfile':profile, 'shippingMethod':method, 'tracking':payload.get('tracking',''),
                  'layoutVersion':FOOTER_VERSION, 'orderNo':footer['orderNo']}
         save_state(folder, state)
-        (folder/'source.pdf').write_bytes(raw)
+        if profile != SELLER_PROFILE:
+            (folder/'source.pdf').write_bytes(raw)
         try:
             result = run([sys.executable, str(ROOT/'prepare.py'), str(folder)], json.dumps({
-                'channel':channel, 'password':PASSWORD, 'printProfile':profile, 'shippingMethod':method,
+                'channel':channel, 'printProfile':profile, 'shippingMethod':method,
+                **({'sellerAddress':payload['sellerAddress']} if profile == SELLER_PROFILE else {'password':PASSWORD}),
                 'tracking':payload.get('tracking',''), 'packingFooter':payload['packingFooter'],
                 'orderKey':payload.get('orderKey',''), 'orderNo':payload.get('orderNo',''),
                 **({'packingSheet':sheet} if sheet else {})}))
