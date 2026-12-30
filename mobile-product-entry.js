@@ -2,7 +2,7 @@
 'use strict';
 window.setupMobileProductEntry = function ({mode, operator, message, setProducts}) {
   const $ = id => document.getElementById(id);
-  let countToken = '', loading = null, loaded = false;
+  let countToken = '', passkeys = null, loading = null, loaded = false;
 
   async function countCall(name, data) {
     const config = window.APP_CONFIG;
@@ -42,17 +42,22 @@ window.setupMobileProductEntry = function ({mode, operator, message, setProducts
     message('');
     $('pinScreen').classList.add('hidden');
     $('countScreen').classList.remove('hidden');
+    passkeys?.offer(result);
     $('skuInput').focus();
   }
+  try {
+    passkeys = window.createInventoryPasskeyUI?.({call: login, enter, message});
+  } catch (_) { /* Password login remains available. */ }
   async function verifyPin() {
-    if ($('pinButton').disabled) return;
+    if ($('pinButton').disabled || passkeys?.isBusy()) return;
     const pin = $('pinInput').value.trim();
     if (!pin) return message('請輸入密碼。', 'error');
     $('pinButton').disabled = true;
+    passkeys?.busy(true);
     try {
-      enter(await login({pin}));
+      enter(await login(passkeys ? {action:'passkeyPin', pin, manualEnrollment:true} : {pin}));
     } catch (err) { message(err.message, 'error'); }
-    finally { $('pinButton').disabled = false; }
+    finally { passkeys?.busy(false); $('pinButton').disabled = false; }
   }
   $('pinButton').onclick = verifyPin;
   $('pinInput').addEventListener('keydown', e => { if (e.key === 'Enter') verifyPin(); });

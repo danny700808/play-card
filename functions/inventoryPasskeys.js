@@ -47,6 +47,9 @@ function createInventoryPasskeys({db, access, requireManager, rateLimit, now = D
   async function enterWithPin(data, req) {
     // The desk still enforces its own enabled flag, rate limit and restricted session.
     const login = packing(data) ? await desk.login(data.pin, req.ip) : await access.login({pin: data.pin});
+    // Cached pages used to open a modal whenever they received options.
+    // Only give options to the UI that waits for a manual setup click.
+    if (data.manualEnrollment !== true) return login;
     try {
       const ref = sessionStore(data).doc(digest(login.token));
       const options = await verifier.generateRegistrationOptions({

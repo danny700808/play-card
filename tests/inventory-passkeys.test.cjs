@@ -43,13 +43,25 @@ function fixture(){
     }
   });
   const post=(action,data={},req=caller)=>api({action,...data},req);
-  const start=async()=> (await post('passkeyPin',{pin})).token;
+  const start=async()=> (await post('passkeyPin',{pin,manualEnrollment:true})).token;
   const reg=(token,id='idA',label='門市 A')=>post('passkeyRegister',{token,label,response:{id,rawId:id}});
   const challenge=async()=> (await post('passkeyBegin')).ticket;
   const login=async(id='idA',ticket=null,fields={})=>post('passkeyFinish',{ticket:ticket||await challenge(),response:{id,rawId:id,...fields}});
   const revoke=(id='idA')=>post('passkeyRevoke',{id:hash(id)},manager);
   return {f,access,post,start,reg,challenge,login,revoke,advance:ms=>clock+=ms,setting:f.rows.get(settings)};
 }
+test('cached pre-manual pages can use the PIN but never get auto-prompt options',async()=>{
+  const x=fixture();
+  x.f.rows.set('shippingDeskPrivate/config',{enabled:true,version:'v1'});
+  const desk=require('../functions/shippingDeskAccess').createAccess(x.f);
+  for(const scope of ['inventory','packing']){
+    const r=await x.post('passkeyPin',{pin,scope});
+    assert.ok(r.token);
+    assert.equal(r.enrollment,undefined);
+    await (scope==='packing'?desk:x.access).session(r.token);
+    await assert.rejects(x.post('passkeyRegister',{scope,token:r.token,label:'測試',response:{id:'x',rawId:'x'}}),/逾時/);
+  }
+});
 test('PIN required for enrollment, correct site only, fresh and one time',async()=>{
   const x=fixture();
   await assert.rejects(x.post('passkeyPin',{pin:'wrong'}),/不正確/);
@@ -135,7 +147,7 @@ test('shared credential enters packing only with a fresh desk challenge and an e
 test('enrollment from the packing login uses the desk PIN and respects disabled and logged-out sessions',async()=>{
   const x=fixture(),path='shippingDeskPrivate/config';
   const scope='packing',desk=require('../functions/shippingDeskAccess').createAccess(x.f);
-  const initial=()=>x.post('passkeyPin',{pin,scope});
+  const initial=()=>x.post('passkeyPin',{pin,scope,manualEnrollment:true});
   const finish=token=>x.post('passkeyRegister',{token,scope,label:'包貨',response:{id:'idA',rawId:'idA'}});
   await assert.rejects(initial(),/尚未開放/);
   x.f.rows.set(path,{enabled:true,version:'v1'});

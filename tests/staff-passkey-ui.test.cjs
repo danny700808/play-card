@@ -56,27 +56,52 @@ test('LINE and embedded browsers get a password-only login and an external brows
     assert.match(t.note,ua.includes('iPhone') ? /Safari/ : /Chrome/);
   }
 });
+test('fresh, returning and repeat PIN logins never auto-open setup in any phone tool',async()=>{
+  for (const ua of [safari,chrome]) for (const packing of [false,true]) for (const saved of [false,true]) {
+    const t=fixture(ua,packing,saved);
+    for (let i=0; i<2; i++){
+      t.ui.offer(offer);
+      assert.equal(t.el('pkOpen').hidden,false);
+      assert.equal(t.el('pkDialog').open,false);
+      t.el('pkName').value='手機';
+      await t.el('pkForm').onsubmit({preventDefault(){}});
+      assert.equal(t.attempts(),0);
+      t.el('pkOpen').onclick();
+      assert.equal(t.el('pkDialog').open,true);
+      t.el('pkSkip').onclick();
+      assert.equal(t.el('pkDialog').open,false);
+    }
+    t.ui.offer({token:'authenticated-with-passkey'});
+    assert.equal(t.el('pkOpen').hidden,true);
+    assert.equal(t.el('pkDialog').open,false);
+  }
+});
 test('phone verification cancellation returns to work and still allows manual setup',async()=>{
   for (const ua of [safari,chrome]) {
     const t = fixture(ua);
-    assert.equal(t.ui.offer(offer),true);
+    t.ui.offer(offer);
+    assert.equal(t.el('pkDialog').open,false);
+    t.el('pkOpen').onclick();
     assert.equal(t.el('pkDialog').open,true);
     t.el('pkName').value = '門市測試';
     await t.el('pkForm').onsubmit({preventDefault(){}});
     assert.equal(t.attempts(),1);
     assert.equal(t.el('pkDialog').open,false);
     assert.match(t.messages.at(-1),/可繼續操作/);
-    assert.equal(t.ui.offer(offer),false);
+    t.ui.offer(offer);
+    assert.equal(t.el('pkDialog').open,false);
     assert.equal(t.el('pkOpen').hidden,false);
     t.el('pkOpen').onclick();
     assert.equal(t.el('pkDialog').open,true);
     t.el('pkSkip').onclick();
-    assert.equal(t.ui.offer(offer),false);
+    t.ui.offer(offer);
+    assert.equal(t.el('pkDialog').open,false);
   }
 });
 test('a stale enrollment is closed before invoking the OS prompt',async()=>{
   const t = fixture(safari,false);
   t.ui.offer(offer);
+  t.el('pkOpen').onclick();
   t.el('pkName').value = '手機';
   t.expire();
   await t.el('pkForm').onsubmit({preventDefault(){}});

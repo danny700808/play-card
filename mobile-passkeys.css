@@ -16,6 +16,9 @@
 #pkDialog #pkFeedback{color:#a23228;margin:10px 0 0;font-size:14px}
 #pkDialog #pkFeedback:empty{display:none}
 #pkOpen{display:block;min-height:44px;margin:4px auto 0;background:none;border:0;font:inherit;font-size:14px;color:var(--green2,#0f6c50);text-decoration:underline;text-underline-offset:4px;cursor:pointer}
+.pk-search-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.pk-search-head h1{margin:0}
+.pk-search-head #pkOpen{margin:0;padding:4px 0;min-width:0;width:auto;font-weight:600}
 #pkIntro{color:#60727b;line-height:1.6;font-size:14px}
 #pkDialog{max-height:90vh;overflow:auto;margin:auto}
 #pkDialog label{display:block;font-weight:700;margin:0 0 6px}

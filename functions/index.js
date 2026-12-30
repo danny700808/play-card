@@ -2481,17 +2481,12 @@ const employeeRegistration=require('./employeeRegistration').createEmployeeRegis
 exports.employeeRegister=onCall({region:['us-central1', 'asia-east1'],timeoutSeconds:60},async request=>{await rateLimitPublicForm(request.rawRequest,'employee-registration');return employeeRegistration(request.data||{});});
 
 const inventoryCountAccess=require('./inventoryCountAccess').createInventoryCountAccess({db,FieldValue:admin.firestore.FieldValue,requireManager:requireHttpManager});
+const inventoryPasskeys = require('./inventoryPasskeys').createInventoryPasskeys({
+  db, access: inventoryCountAccess, requireManager: requireHttpManager, rateLimit: rateLimitPublicForm
+});
 exports.inventoryCountLoginHttp = httpEndpoint(async (data, req) => {
   if (data.action === 'connectionInfo') return {currentIp: clean(req.ip).replace(/^::ffff:/,'')};
-  // Old cached forms still send passkeyPin for a password submission. Keep
-  // their normal password checks and scopes, without issuing enrollment data.
-  if (typeof data.action === 'string' && data.action.startsWith('passkey')) {
-    if (data.action !== 'passkeyPin') throw Error('已恢復密碼登入，請重新整理頁面後輸入密碼。');
-    if (req.headers?.origin !== 'https://danny700808.github.io') throw Error('請使用員工作業入口。');
-    if (data.scope === 'packing') return require('./shippingDeskAccess').createAccess({db}).login(data.pin,req.ip);
-    if (data.scope != null && data.scope !== 'inventory') throw Error('無法辨識登入入口。');
-    data = {pin:data.pin};
-  }
+  if (typeof data.action === 'string' && data.action.startsWith('passkey')) return inventoryPasskeys(data, req);
   await rateLimitPublicForm(req, 'inventory-pin');
   return inventoryCountAccess.login(data);
 });
