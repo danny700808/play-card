@@ -7,9 +7,7 @@
   <link rel="stylesheet" href="store-agent/shipping-ui/style.css?v=20261228-seller-home1">
   <link rel="stylesheet" href="shipping-desk.css?v=20261215-seller-v1">
   <meta name="referrer" content="no-referrer">
-  <script defer src="vendor/simplewebauthn-browser-13.3.0.umd.min.js"></script>
-  <script defer src="inventory-passkeys.js?v=20261230-3"></script>
-  <script defer src="shipping-desk.js?v=20261230-pick1"></script>
+  <script defer src="shipping-desk.js?v=20261230-password1"></script>
   <script defer src="store-agent/shipping-ui/model.js?v=20261226-desk5"></script>
   <script defer src="shipping-local-print.js?v=20261228-seller-home1"></script>
   <script defer src="shipping-shopee-bridge.js?v=20261212-saved-reprint"></script>
@@ -19,9 +17,8 @@
   <link rel="stylesheet" href="store-agent/shipping-ui/invoice.css?v=20261226-ship4">
   <script defer src="store-agent/shipping-ui/invoice.js?v=20261226-desk5"></script>
   <script defer src="store-agent/shipping-ui/app.js?v=20261230-pick1"></script>
-  <link rel="stylesheet" href="mobile-entry.css?v=20261201-v2">
-  <link rel="stylesheet" href="mobile-passkeys.css?v=20261230-2">
-  <link rel="stylesheet" href="shipping-mobile-picking.css?v=20261230-pick1">
+  <link rel="stylesheet" href="mobile-entry.css?v=20261230-password1">
+  <link rel="stylesheet" href="shipping-mobile-picking.css?v=20261230-password1">
 <script defer src="manager-mobile-nav.js?v=1"></script>
 </head>
 <body>
@@ -29,13 +26,12 @@
     <header class="mobile-entry-top"><b>♫ 柚子樂器｜包貨工作台</b><span>手機專用入口</span></header>
     <div class="mobile-entry-wrap"><form id="packingLoginForm" class="mobile-entry-card"><h1>登入包貨工作台</h1>
       <label for="packingPassword">密碼</label><input id="packingPassword" type="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" placeholder="請輸入與庫存盤點相同的密碼" required>
-      <p id="loginError" class="login-error" role="alert"></p><button id="packingLoginButton" class="primary" type="submit">密碼登入</button>
+      <p id="loginError" class="login-error" role="alert"></p><button id="packingLoginButton" class="primary" type="submit">登入</button>
     </form></div>
   </section>
   <main id="packingApp" hidden>
     <header><div class="page-title"><h1>包貨窗口</h1><div class="date-actions"><span class="date-range">待包貨 · 已處理保留 24 小時</span>
-      <button id="refresh" class="primary compact-refresh" aria-live="polite">更新讀取最新訂單</button></div></div><div class="packing-session"><a href="picking.html" target="_blank" rel="noopener">手機撿貨</a><span id="hostStatus" class="host-status">連接主機中</span><button type="button" hidden id="pkOpen">設定通行密鑰</button><button id="packingLogout" type="button">登出</button></div></header>
-    <div id="packingKeyMessage" role="status"></div>
+      <button id="refresh" class="primary compact-refresh" aria-live="polite">更新讀取最新訂單</button></div></div><div class="packing-session"><a href="picking.html" target="_blank" rel="noopener">手機撿貨</a><span id="hostStatus" class="host-status">連接主機中</span><button id="packingLogout" type="button">登出</button></div></header>
     <div id="deskHealth" class="desk-health" role="status" aria-label="出貨連線狀態" aria-atomic="false" hidden>
       <strong>主機檢查</strong>
       <a href="https://seller.shopee.tw/portal/sale/mass/ship" target="_blank" rel="noopener noreferrer" title="在這台電腦開啟賣家中心。主機需要登入或驗證時，請在主機完成。">蝦皮賣家中心 <b id="healthSeller"></b></a>

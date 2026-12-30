@@ -84,8 +84,7 @@ label{display:block;font-size:12px;font-weight:850;color:#4d6370;margin:12px 0 5
   .result-stock b{font-size:16px}
 }
 </style>
-<link rel="stylesheet" href="mobile-entry.css?v=20261201-v2">
-<link rel="stylesheet" href="mobile-passkeys.css?v=20261230-2">
+<link rel="stylesheet" href="mobile-entry.css?v=20261230-password1">
 <script defer src="manager-mobile-nav.js?v=1"></script>
 </head>
 <body>
@@ -95,7 +94,7 @@ label{display:block;font-size:12px;font-weight:850;color:#4d6370;margin:12px 0 5
   <section class="card mobile-entry-card" id="pinScreen">
     <h1>登入庫存盤點</h1>
     <label for="pinInput">密碼</label><input class="field" id="pinInput" type="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" placeholder="請輸入密碼">
-    <button class="btn primary" id="pinButton" style="margin-top:12px">密碼登入</button>
+    <button class="btn primary" id="pinButton" style="margin-top:12px">登入</button>
   </section>
   <section id="countScreen" class="hidden">
     <section class="card">
@@ -113,7 +112,6 @@ label{display:block;font-size:12px;font-weight:850;color:#4d6370;margin:12px 0 5
       <div class="actions"><button class="btn" id="skipButton">跳過／下一項</button><button class="btn primary" id="saveButton">確認盤點</button></div>
     </section>
     <section class="card"><h2>本次最近紀錄</h2><div class="recent" id="recentList"><p class="muted">尚未送出盤點紀錄。</p></div></section>
-    <button id="pkOpen" type="button" hidden>設定通行密鑰</button>
   </section>
 </main>
 <div class="scanner hidden" id="scanner">
@@ -122,12 +120,10 @@ label{display:block;font-size:12px;font-weight:850;color:#4d6370;margin:12px 0 5
   <div class="scanner-bar"><p>第一次使用請允許相機權限。若在 App 內無法啟動，請改用 Safari 或 Chrome 開啟。</p><button class="btn" id="closeScanner">關閉掃描</button></div>
 </div>
 <script src="config.js?v=20260919-taiwan-storage-v3"></script>
-<script src="vendor/simplewebauthn-browser-13.3.0.umd.min.js"></script>
-<script src="inventory-passkeys.js?v=20261230-3"></script>
 
 
 
-<script src="mobile-product-entry.js?v=20261230-2"></script>
+<script src="mobile-product-entry.js?v=20261230-password1"></script>
 <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <script>
 (function(){
