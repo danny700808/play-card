@@ -49,11 +49,45 @@ function createInventoryCountAccess({db,FieldValue,requireManager,now=Date.now})
   }
   async function products(data,req){
     await authorize(data,req);
+    // Look up the existing uploads only for the product the employee opened.
+    if (data.action === 'mobile-uploads') {
+      const id = clean(data.productId);
+      if (!id || id.includes('/') || id.length > 1500) throw Error('請重新選取商品。');
+      const raw = (await db.collection('opsInternalProducts').doc(id).get()).data();
+      if (!raw || raw.enabled === false) throw Error('找不到這項商品，請重新搜尋。');
+      const videos = Array.isArray(raw.productVideos) ? raw.productVideos : [];
+      return {
+        ok: true, id,
+        physicalImageUrls: Array.isArray(raw.physicalImageUrls) ? raw.physicalImageUrls : [],
+        productVideos: videos.filter(Boolean).map(v => Object.fromEntries(
+          ['url','originalUrl','fileName','videoBrandStatus'].filter(k => v[k] !== undefined).map(k => [k,v[k]])))
+      };
+    }
     const fields=['internalName','originalName','onlineName','name','internalSku','sku','code','barcode','model','brand','category','variantName','alternateNames','searchKeywords','imageUrl','imageUrls','variantImageUrl','variantImageUrls','parentImageUrls','enabled','currentStock','physicalImageUrls','productVideos'];
     if(data.action==='barcode')fields.push('storePrice','originalSalePrice','salePrice','retailPrice','status');
+    const compact = data.action === 'mobile-count' || data.action === 'mobile-media';
+    const mobileFields = ['internalName','originalName','onlineName','name','internalSku','sku','code',
+      'barcode','model','brand','category','variantName','currentStock'];
+    const readFields = compact ? [...mobileFields,'enabled','imageUrl','imageUrls','variantImageUrl',
+      'variantImageUrls','parentImageUrls'] : fields;
     function projection(collection,selected){const query=db.collection(collection);return (typeof query.select==='function'?query.select(...selected):query).limit(10000).get();}
-    const [products,listingCases]=await Promise.all([projection('opsInternalProducts',fields),projection('opsProductListingCases',['productId','variantGroupEnabled','variantGroupPrimaryImageUrl','variantGroupItems','listingIntent','listingMode','variantChildImageUrl','updatedAt'])]);
+    const [products,listingCases]=await Promise.all([projection('opsInternalProducts',readFields),projection('opsProductListingCases',['productId','variantGroupEnabled','variantGroupPrimaryImageUrl','variantGroupItems','listingIntent','listingMode','variantChildImageUrl','updatedAt'])]);
     const {detailImageMap,thumbnail}=require('./productThumbnail'),details=detailImageMap(listingCases.docs);
+    // Mobile search uses one thumbnail per SKU. Never send entire galleries for a stock count.
+    if (compact) {
+      const result = [];
+      for (const doc of products.docs) {
+        const raw = doc.data();
+        if (raw.enabled === false) continue;
+        const thumb = thumbnail(raw,doc.id,details);
+        const item = {id:doc.id, detailThumbnailUrl:thumb.detailThumbnailUrl || thumb.groupThumbnailUrl};
+        for (const field of mobileFields) {
+          if (raw[field] !== undefined && raw[field] !== '') item[field] = raw[field];
+        }
+        result.push(item);
+      }
+      return {ok:true,products:result};
+    }
     return {ok:true,products:products.docs.map(doc=>({id:doc.id,raw:doc.data()})).filter(row=>row.raw.enabled!==false).map(({id,raw})=>({id,...Object.fromEntries(fields.filter(key=>key!=='productVideos'&&raw[key]!==undefined).map(key=>[key,raw[key]])),...thumbnail(raw,id,details),productVideos:(Array.isArray(raw.productVideos)?raw.productVideos:[]).map(video=>Object.fromEntries(['url','originalUrl','fileName','videoBrandStatus','youtubeStatus','youtubeUrl'].filter(key=>video[key]!==undefined).map(key=>[key,video[key]])))}))};
   }
   async function save(data,req){

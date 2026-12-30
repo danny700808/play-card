@@ -11,6 +11,7 @@
     if(!embedded)try{localStorage.removeItem(KEY);sessionStorage.removeItem(KEY);}catch(e){}
     $('packingLogin').hidden=false;$('packingApp').hidden=true;
     $('loginError').textContent=message;
+    if($('packingKeyMessage'))$('packingKeyMessage').textContent='';
     if($('packingPassword'))$('packingPassword').value='';
     document.querySelectorAll('dialog[open]').forEach(d=>d.close());
     if($('documentFrame'))$('documentFrame').src='about:blank';
@@ -111,14 +112,46 @@
         }catch(e){locked('無法讀取系統登入狀態，請重新整理系統後再試。');}
         return;
       }
-      $('packingLoginForm').addEventListener('submit',async e=>{
-        e.preventDefault();const button=$('packingLoginButton');button.disabled=true;$('loginError').textContent='';
+      let passkeys=null;
+      const message=text=>{$(token?'packingKeyMessage':'loginError').textContent=text;};
+      async function keyRequest(data){
+        // Only the registration step accepts the current limited packing session.
+        const body={...data,scope:'packing'};
+        if(data.action==='passkeyRegister')body.token=token;
+        let response,result;
         try{
-          const r=await request('login',{password:$('packingPassword').value},'');
-          generation++;token=r.token;$('packingPassword').value='';
-          $('packingLogin').hidden=true;$('packingApp').hidden=false;await start();
-        }catch(e){$('loginError').textContent=e.message;}
-        finally{button.disabled=false;}
+          response=await fetch('https://asia-east1-youzi-c1b74.cloudfunctions.net/inventoryCountLoginHttp',{
+            method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),
+            cache:'no-store',signal:AbortSignal.timeout(55000)
+          });
+          result=await response.json();
+        }catch(_){throw Error('登入連線中斷，請確認網路後再試。');}
+        if(!response.ok||!result?.ok)throw Error(result?.message||'包貨入口暫時無法登入。');
+        return result;
+      }
+      async function enterPacking(result){
+        if(!result?.token)throw Error('請重新登入包貨工作台。');
+        generation++;token=result.token;
+        $('packingPassword').value='';
+        $('packingLogin').hidden=true;$('packingApp').hidden=false;
+        passkeys?.offer(result);
+        await start();
+      }
+      try{
+        passkeys=window.createInventoryPasskeyUI?.({call:keyRequest,enter:enterPacking,message,packing:true});
+      }catch(_){ /* Keep the existing login available. */ }
+      $('packingLoginForm').addEventListener('submit',async e=>{
+        e.preventDefault();
+        const button=$('packingLoginButton');
+        if(button.disabled||passkeys?.isBusy())return;
+        button.disabled=true;passkeys?.busy(true);message('');
+        try{
+          const password=$('packingPassword').value;
+          const result=passkeys?await keyRequest({action:'passkeyPin',pin:password})
+            :await request('login',{password},'');
+          await enterPacking(result);
+        }catch(e){message(e.message);}
+        finally{passkeys?.busy(false);button.disabled=false;}
       });
       $('packingLogout').addEventListener('click',async()=>{
         const old=token;locked();
@@ -129,4 +162,3 @@
     }
   };
 })();
-

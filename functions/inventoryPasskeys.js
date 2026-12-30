@@ -33,13 +33,24 @@ function createInventoryPasskeys({db, access, requireManager, rateLimit, now = D
   const config = db.collection('opsSettings').doc('inventoryCount');
   const sessions = db.collection('inventoryCountSessions');
   const keys = db.collection('inventoryCountPasskeys');
+  const packingSessions = db.collection('shippingDeskSessions');
+  const deskConfig = db.collection('shippingDeskPrivate').doc('config');
+  const desk = require('./shippingDeskAccess').createAccess({db, now, requireManager});
+  const packing = data => data.scope === 'packing';
+  const sessionStore = data => packing(data) ? packingSessions : sessions;
+  function deskVersion(doc) {
+    const cfg = doc?.data();
+    if (cfg?.enabled !== true || cfg.version == null) fail('包貨入口尚未開放。');
+    return cfg.version;
+  }
 
-  async function enterWithPin(data) {
-    const login = await access.login({pin: data.pin});
+  async function enterWithPin(data, req) {
+    // The desk still enforces its own enabled flag, rate limit and restricted session.
+    const login = packing(data) ? await desk.login(data.pin, req.ip) : await access.login({pin: data.pin});
     try {
-      const ref = sessions.doc(digest(login.token));
+      const ref = sessionStore(data).doc(digest(login.token));
       const options = await verifier.generateRegistrationOptions({
-        rpID: RP, rpName: '柚子樂器', userName: '手機庫存盤點',
+        rpID: RP, rpName: '柚子樂器', userName: '柚子樂器員工作業',
         userID: crypto.randomBytes(32), attestationType: 'none', timeout: timeoutMs,
         authenticatorSelection: {residentKey: 'required', userVerification: 'required', authenticatorAttachment: 'platform'}
       });
@@ -59,14 +70,17 @@ function createInventoryPasskeys({db, access, requireManager, rateLimit, now = D
     if (!validToken(data.token)) fail(expired);
     const display = label(data.label);
     const id = responseId(data.response);
-    const ref = sessions.doc(digest(data.token));
+    const ref = sessionStore(data).doc(digest(data.token));
     const keyRef = keys.doc(digest(id));
-    function check(row, settings) {
+    function check(row, settings, deskSettings) {
+      const pin = version(settings);
       if (!row || row.revoked || row.expiresAtMs <= now() || !row.enrollment ||
-          row.enrollment.until <= now() || row.pinVersion !== version(settings)) fail(expired);
+          row.enrollment.until <= now() || row.pinVersion !== (packing(data) ? digest(pin) : pin)) fail(expired);
+      if (packing(data) && (row.scope !== 'packing' || row.version !== deskVersion(deskSettings))) fail(expired);
       return row.enrollment;
     }
-    const first = check((await ref.get()).data(), await config.get());
+    const [source, settings, deskSettings] = await Promise.all([ref.get(), config.get(), packing(data) ? deskConfig.get() : null]);
+    const first = check(source.data(), settings, deskSettings);
     let result;
     try {
       result = await verifier.verifyRegistrationResponse({
@@ -76,14 +90,14 @@ function createInventoryPasskeys({db, access, requireManager, rateLimit, now = D
     const credential = result?.registrationInfo?.credential;
     if (!result?.verified || !credential || credential.id !== id) fail(unavailable);
     await db.runTransaction(async tx => {
-      const [session, setting, old] = await Promise.all([tx.get(ref), tx.get(config), tx.get(keyRef)]);
+      const [session, setting, old, cfg] = await Promise.all([tx.get(ref), tx.get(config), tx.get(keyRef), packing(data) ? tx.get(deskConfig) : null]);
       const row = session.data();
-      const enrollment = check(row, setting);
+      const enrollment = check(row, setting, cfg);
       if (enrollment.challenge !== first.challenge || enrollment.handle !== first.handle) fail(expired);
       if (old.exists) fail('這把通行密鑰已登記，請直接使用通行密鑰登入。');
       tx.create(keyRef, {
         active: true, label: display, createdAtMs: now(), lastUsedAtMs: 0,
-        pinVersion: row.pinVersion, handle: enrollment.handle,
+        pinVersion: version(setting), handle: enrollment.handle,
         publicKey: Buffer.from(credential.publicKey).toString('base64url'),
         counter: credential.counter, sessionIds: []
       });
@@ -92,15 +106,16 @@ function createInventoryPasskeys({db, access, requireManager, rateLimit, now = D
     return {ok: true, keyCode: keyRef.id.slice(0, 6)};
   }
 
-  async function begin() {
+  async function begin(data) {
     const pinVersion = version(await config.get());
+    const deskRev = packing(data) ? deskVersion(await deskConfig.get()) : null;
     const options = await verifier.generateAuthenticationOptions({
       rpID: RP, timeout: timeoutMs, userVerification: 'required'
     });
     const ticket = random(), until = now() + 180000;
     // Distinct document namespace, never a usable inventory session. Same expiry policy.
     await sessions.doc('challenge-' + digest(ticket)).set({
-      challenge: options.challenge, pinVersion, expiresAt: new Date(until), expiresAtMs: until
+      challenge: options.challenge, pinVersion, deskRev, expiresAt: new Date(until), expiresAtMs: until
     });
     return {options, ticket};
   }
@@ -112,7 +127,7 @@ function createInventoryPasskeys({db, access, requireManager, rateLimit, now = D
     const ticketRef = sessions.doc('challenge-' + digest(data.ticket));
     const ticket = await db.runTransaction(async tx => {
       const row = (await tx.get(ticketRef)).data();
-      if (!row || row.expiresAtMs <= now()) fail(expired);
+      if (!row || row.expiresAtMs <= now() || packing(data) !== (row.deskRev != null)) fail(expired);
       tx.delete(ticketRef);
       return row;
     });
@@ -129,19 +144,23 @@ function createInventoryPasskeys({db, access, requireManager, rateLimit, now = D
     if (!result?.verified) fail(unavailable);
     const token = random(), sessionId = digest(token);
     await db.runTransaction(async tx => {
-      const [current, setting] = await Promise.all([tx.get(keyRef), tx.get(config)]);
+      const [current, setting, cfg] = await Promise.all([tx.get(keyRef), tx.get(config), packing(data) ? tx.get(deskConfig) : null]);
+      if (packing(data) && deskVersion(cfg) !== ticket.deskRev) fail(expired);
       const live = current.data();
       if (!live?.active || live.pinVersion !== version(setting) || live.pinVersion !== ticket.pinVersion ||
           live.counter !== key.counter || live.publicKey !== key.publicKey || ticket.expiresAtMs <= now()) fail(unavailable);
       const expiresAtMs = now() + 8 * 3600000;
       // Bound outstanding sessions per credential and invalidate all of them on revocation.
-      const ids = [...live.sessionIds, sessionId];
-      while (ids.length > 8) tx.delete(sessions.doc(ids.shift()));
-      tx.create(sessions.doc(sessionId), {
-        pinVersion: live.pinVersion, expiresAt: new Date(expiresAtMs), expiresAtMs, remember: false,
-        passkeyId: keyRef.id
+      const field = packing(data) ? 'packingSessionIds' : 'sessionIds';
+      const store = sessionStore(data);
+      const ids = [...(live[field] || []), sessionId];
+      while (ids.length > 8) tx.delete(store.doc(ids.shift()));
+      tx.create(store.doc(sessionId), {
+        ...(packing(data) ? {scope: 'packing', pinVersion: digest(live.pinVersion), version: ticket.deskRev}
+                          : {pinVersion: live.pinVersion, remember: false}),
+        expiresAt: new Date(expiresAtMs), expiresAtMs, passkeyId: keyRef.id
       });
-      tx.update(keyRef, {counter: result.authenticationInfo.newCounter, lastUsedAtMs: now(), sessionIds: ids});
+      tx.update(keyRef, {counter: result.authenticationInfo.newCounter, lastUsedAtMs: now(), [field]: ids});
     });
     return {ok: true, token};
   }
@@ -164,6 +183,7 @@ function createInventoryPasskeys({db, access, requireManager, rateLimit, now = D
       const key = (await tx.get(ref)).data();
       if (!key?.active) return;
       for (const id of key.sessionIds) tx.delete(sessions.doc(id));
+      for (const id of key.packingSessionIds || []) tx.delete(packingSessions.doc(id));
       tx.set(ref, {active: false, revokedAtMs: now(), revokedBy: manager.uid, label: key.label});
     });
     return {ok: true};
@@ -172,16 +192,17 @@ function createInventoryPasskeys({db, access, requireManager, rateLimit, now = D
   return async function handle(data, req) {
     if (data.action === 'passkeyList' || data.action === 'passkeyRevoke') return manage(data, req);
     if (req?.headers?.origin !== ORIGIN) fail('請使用柚子樂器的手機盤點入口。');
+    if (data.scope != null && !packing(data) && data.scope !== 'inventory') fail('無法辨識登入入口。');
     switch (data.action) {
       case 'passkeyPin':
-        await rateLimit(req, 'inventory-pin');
-        return enterWithPin(data);
+        if (!packing(data)) await rateLimit(req, 'inventory-pin');
+        return enterWithPin(data, req);
       case 'passkeyRegister':
         await rateLimit(req, 'inventory-passkey-enroll');
         return register(data);
       case 'passkeyBegin':
         await rateLimit(req, 'inventory-passkey-begin');
-        return begin();
+        return begin(data);
       case 'passkeyFinish':
         await rateLimit(req, 'inventory-passkey-finish');
         return authenticate(data);

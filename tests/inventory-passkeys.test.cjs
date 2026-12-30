@@ -110,3 +110,62 @@ test('PIN rotation, disabled portal and session expiry remain effective',async()
   await assert.rejects(x.login(),/無法使用/);
   await assert.rejects(x.access.session(open),/失效/);
 });
+test('shared credential enters packing only with a fresh desk challenge and an enabled desk',async()=>{
+  const x=fixture(), path='shippingDeskPrivate/config';
+  const scope='packing';
+  const desk=require('../functions/shippingDeskAccess').createAccess(x.f);
+  const begin=async()=>(await x.post('passkeyBegin',{scope})).ticket;
+  const finish=async(ticket)=>x.post('passkeyFinish',{scope,ticket,response:{id:'idA',rawId:'idA'}});
+  await x.reg(await x.start());
+  await assert.rejects(begin(),/包貨入口/);
+  x.f.rows.set(path,{enabled:true,version:1});
+  await assert.rejects(finish(await x.challenge()),/逾時/);
+  await assert.rejects(x.login('idA',await begin()),/逾時/);
+  let ticket=await begin();
+  x.f.rows.get(path).version=2;
+  await assert.rejects(finish(ticket),/逾時/);
+  const a=await finish(await begin()),b=await x.login();
+  assert.equal((await desk.session(a.token)).scope,'packing');
+  await assert.rejects(x.access.session(a.token),/失效/);
+  await assert.rejects(desk.session(b.token),/失效/);
+  await x.revoke();
+  await assert.rejects(x.access.session(b.token),/失效/);
+  await assert.rejects(desk.session(a.token),/失效/);
+});
+test('enrollment from the packing login uses the desk PIN and respects disabled and logged-out sessions',async()=>{
+  const x=fixture(),path='shippingDeskPrivate/config';
+  const scope='packing',desk=require('../functions/shippingDeskAccess').createAccess(x.f);
+  const initial=()=>x.post('passkeyPin',{pin,scope});
+  const finish=token=>x.post('passkeyRegister',{token,scope,label:'包貨',response:{id:'idA',rawId:'idA'}});
+  await assert.rejects(initial(),/尚未開放/);
+  x.f.rows.set(path,{enabled:true,version:'v1'});
+  await assert.rejects(x.post('passkeyPin',{pin:'wrong',scope}),/不正確/);
+  const a=await initial();
+  await assert.rejects(x.reg(a.token),/逾時/);
+  await desk.logout(a.token);
+  await assert.rejects(finish(a.token),/逾時/);
+  const b=await initial();
+  await finish(b.token);
+  await x.access.session((await x.login()).token);
+  assert.equal((await desk.session(b.token)).scope,'packing');
+  assert.equal((await x.post('passkeyList',{},manager)).items[0].label,'包貨');
+});
+test('mobile requests return SKU, stock and thumbnail without all galleries or private costs',async()=>{
+  const x=fixture();
+  x.f.rows.set('opsInternalProducts/i',{internalSku:'S',currentStock:0,internalName:'測試',latestPurchaseCost:45,physicalImageUrls:['A'],imageUrls:['B'],variantImageUrls:['C'],productVideos:[{url:'V',private:'hidden'}]});
+  const token=await x.start();
+  await assert.rejects(x.access.products({action:'mobile-count'},caller),/密碼/);
+  for(const action of ['mobile-count','mobile-media']){
+    const [item]=(await x.access.products({action,token},caller)).products;
+    const want={internalSku:'S',id:'i',currentStock:0,internalName:'測試',detailThumbnailUrl:'C'};
+    assert.deepEqual(item,want);
+  }
+  const query={action:'mobile-uploads',productId:'i'};
+  await assert.rejects(x.access.products(query,caller),/密碼/);
+  await assert.rejects(x.access.products({...query,token,productId:'a/b/c'},caller),/選取/);
+  assert.deepEqual(await x.access.products({...query,token},caller),
+    {ok:true,id:'i',physicalImageUrls:['A'],productVideos:[{url:'V'}]});
+  assert.deepEqual((await x.access.products({token},caller)).products[0].physicalImageUrls,['A']);
+  x.f.rows.get('opsInternalProducts/i').enabled=false;
+  await assert.rejects(x.access.products({...query,token},caller),/找不到/);
+});

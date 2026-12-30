@@ -85,26 +85,7 @@ label{display:block;font-size:12px;font-weight:850;color:#4d6370;margin:12px 0 5
 }
 </style>
 <link rel="stylesheet" href="mobile-entry.css?v=20261201-v2">
-<style>
-  #pinScreen .pk-divider{display:flex;align-items:center;gap:12px;color:#60727b;font-size:14px;margin:18px 0}
-  .pk-divider::before,.pk-divider::after{content:"";flex:1;height:1px;background:var(--line)}
-  #pinScreen #pkLogin{display:flex;align-items:center;justify-content:center;gap:9px;margin:0!important}
-  #pinScreen #pkLogin[hidden],#pkDivider[hidden],#pkOpen[hidden]{display:none!important}
-  #pinScreen.pk-enabled #pinButton,#pinScreen.pk-first #pkLogin{background:#fff;color:var(--green2);border-color:#99bcae}
-  #pinScreen #pinButton{margin-top:12px!important}
-  #pkLogin svg{width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
-  #pkDialog{width:min(390px,calc(100% - 32px));border:none;border-radius:20px;color:var(--text);padding:23px;box-shadow:0 16px 60px #102c4630}
-  #pkDialog::backdrop{background:#102c4688}
-  #pkDialog h2{font-size:21px;line-height:1.4;margin:5px 0 10px}
-  #pkDialog p{font-size:15px;line-height:1.65;color:#415964;margin:0 0 14px}
-  #pkDialog small{color:var(--green2);font-size:14px;font-weight:700}
-  #pkDialog label{font-size:14px}
-  #pkDialog .actions{margin-top:16px;grid-template-columns:1fr 1.25fr}
-  #pkDialog .btn{padding:13px 6px}
-  #pkDialog #pkFeedback{color:#a23228;margin:10px 0 0;font-size:14px}
-  #pkDialog #pkFeedback:empty{display:none}
-  #pkOpen{display:block;min-height:44px;margin:4px auto 0;background:none;border:0;font:inherit;font-size:14px;color:var(--green2);text-decoration:underline;text-underline-offset:4px;cursor:pointer}
-</style>
+<link rel="stylesheet" href="mobile-passkeys.css?v=20261230-2">
 <script defer src="manager-mobile-nav.js?v=1"></script>
 </head>
 <body>
@@ -113,14 +94,7 @@ label{display:block;font-size:12px;font-weight:850;color:#4d6370;margin:12px 0 5
   <div id="message" role="status"></div>
   <section class="card mobile-entry-card" id="pinScreen">
     <h1>登入庫存盤點</h1>
-    <p class="muted" id="pkIntro" hidden style="margin:-8px 0 16px;font-size:14px">首次請用密碼登入，再設定通行密鑰。</p>
-    <button type="button" hidden id="pkLogin">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="8" r="4"/><path d="M1 20v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 3 1"/><circle cx="19" cy="11" r="3.2"/><path d="M19 15v7m0-4h2m-2 3h1"/></svg>
-      用通行密鑰登入
-    </button>
-    <div class="pk-divider" id="pkDivider" hidden>或用盤點密碼</div>
     <label for="pinInput">密碼</label><input class="field" id="pinInput" type="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" placeholder="請輸入密碼">
-    <p class="muted" hidden>目前 IP：<span id="currentIp">讀取中…</span></p>
     <button class="btn primary" id="pinButton" style="margin-top:12px">密碼登入</button>
   </section>
   <section id="countScreen" class="hidden">
@@ -128,6 +102,7 @@ label{display:block;font-size:12px;font-weight:850;color:#4d6370;margin:12px 0 5
       <h1>搜尋商品</h1><p class="muted">可輸入中文名稱、商品編號、品牌、型號或條碼，再從下方結果快速選取。</p>
       <label>商品名稱／SKU／條碼</label><input class="field" id="skuInput" inputmode="search" autocomplete="off" placeholder="例如：山葉、P225、商品編號">
       <div class="actions"><button class="btn primary" id="searchButton">搜尋商品</button><button class="btn soft" id="scanButton">開啟相機掃描</button></div>
+      <div id="productLoading" hidden><span id="productStatus" role="status"></span><button id="retryProducts" type="button" hidden>重新載入商品</button></div>
       <div class="result-summary hidden" id="resultSummary"><span>搜尋結果</span><b id="resultCount">0 項</b></div>
       <div class="search-results hidden" id="searchResults"></div>
     </section>
@@ -141,20 +116,6 @@ label{display:block;font-size:12px;font-weight:850;color:#4d6370;margin:12px 0 5
     <button id="pkOpen" type="button" hidden>設定通行密鑰</button>
   </section>
 </main>
-<dialog id="pkDialog" aria-labelledby="pkTitle" aria-describedby="pkExplain">
-  <form id="pkForm">
-    <small>柚子樂器 · 手機庫存盤點</small>
-    <h2 id="pkTitle">要啟用通行密鑰嗎？</h2>
-    <p id="pkExplain">下次用 Face ID、指紋或手機解鎖碼就能登入，不用再輸入盤點密碼。請只在自己的手機上設定。</p>
-    <label for="pkName">辨識名稱（供管理者查看）</label>
-    <input class="field" type="text" id="pkName" placeholder="例如：小美的手機" maxlength="24" required autocomplete="off" autocapitalize="none" spellcheck="false">
-    <p id="pkFeedback" role="alert"></p>
-    <div class="actions">
-      <button type="button" id="pkSkip" class="btn">稍後再說</button>
-      <button type="submit" id="pkEnable" class="btn primary">啟用通行密鑰</button>
-    </div>
-  </form>
-</dialog>
 <div class="scanner hidden" id="scanner">
   <div class="scanner-head"><b>掃描商品條碼／QR Code</b><span>請將條碼放在畫面中央，掃描成功會自動選取商品。</span></div>
   <div class="scanner-reader" id="scannerReader"></div>
@@ -162,10 +123,11 @@ label{display:block;font-size:12px;font-weight:850;color:#4d6370;margin:12px 0 5
 </div>
 <script src="config.js?v=20260919-taiwan-storage-v3"></script>
 <script src="vendor/simplewebauthn-browser-13.3.0.umd.min.js"></script>
-<script src="inventory-passkeys.js?v=20261230-1"></script>
+<script src="inventory-passkeys.js?v=20261230-2"></script>
 
 
 
+<script src="mobile-product-entry.js?v=20261230-2"></script>
 <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <script>
 (function(){
@@ -211,47 +173,10 @@ function normalizeLayers(value){return (Array.isArray(value)?value:[]).map((l,i)
 function materialize(raw){const target=Math.max(0,Number(raw.currentStock||0));let layers=normalizeLayers(raw.costLayers),total=layers.reduce((s,l)=>s+l.qtyRemaining,0);if(total<target){const fallback=num(raw.averageCost)!=null?num(raw.averageCost):num(raw.latestPurchaseCost);layers.push({layerId:'mobile-fallback',qtyRemaining:target-total,originalQty:target-total,unitCost:fallback,costKnown:fallback!=null,receivedAt:'1970-01-01T00:00:00.000Z',referenceType:'fallback',referenceId:'LEGACY'});}if(total>target){let extra=total-target;for(let i=layers.length-1;i>=0&&extra>0;i--){const take=Math.min(extra,layers[i].qtyRemaining);layers[i].qtyRemaining-=take;extra-=take;}layers=layers.filter(l=>l.qtyRemaining>0);}return layers;}
 function stats(layers){layers=normalizeLayers(layers);const qty=layers.reduce((s,l)=>s+l.qtyRemaining,0),known=layers.filter(l=>l.costKnown&&l.unitCost!=null),knownQty=known.reduce((s,l)=>s+l.qtyRemaining,0),value=known.reduce((s,l)=>s+l.qtyRemaining*l.unitCost,0);return {layers,averageCost:qty>0&&knownQty===qty?value/qty:null,inventoryValue:value,costIncomplete:qty>knownQty};}
 function adjustLayers(raw,target){const old=Math.max(0,Number(raw.currentStock||0)),latest=num(raw.latestPurchaseCost)!=null?num(raw.latestPurchaseCost):num(raw.averageCost);let layers=materialize(raw);if(target>old){const add=target-old;layers.push({layerId:'COUNT-'+Date.now(),qtyRemaining:add,originalQty:add,unitCost:latest,costKnown:latest!=null,receivedAt:new Date().toISOString(),referenceType:'stocktakeIncrease',referenceId:'MOBILE'});}else if(target<old){let take=old-target;for(const l of layers){if(take<=0)break;const n=Math.min(take,l.qtyRemaining);l.qtyRemaining-=n;take-=n;}layers=layers.filter(l=>l.qtyRemaining>0);}return stats(layers);}
-let countToken=sessionStorage.getItem('inventoryCountSession')||'';
-async function countCall(name,data){const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),45000);try{const project=APP_CONFIG.FIREBASE_CONFIG.projectId;const headers={'Content-Type':'application/json'};const response=await fetch('https://'+((window.APP_CONFIG&&window.APP_CONFIG.FUNCTION_REGION)||'asia-east1')+'-'+project+'.cloudfunctions.net/'+name,{method:'POST',headers,body:JSON.stringify({...data,token:countToken}),signal:controller.signal});const result=await response.json();if(!response.ok||result.ok===false)throw new Error(result.message||'盤點服務暫時無法使用。');return result;}finally{clearTimeout(timer);}}
-async function loadCountProducts(){products=(await countCall('inventoryCountProductsHttp',{})).products||[];}
-async function init(){
-  try{const result=await countCall('inventoryCountLoginHttp',{action:'connectionInfo'});$('currentIp').textContent=result.currentIp||'無法取得';}
-  catch(error){$('currentIp').textContent='無法取得';}
-}
-const loginRequest = data => countCall('inventoryCountLoginHttp',data);
-let passkeys = null;
-try {
-  passkeys = window.createInventoryPasskeyUI?.({call:loginRequest, enter:enterInventory, message:msg});
-} catch (_) { /* Keep password login available on unsupported browsers. */ }
-async function enterInventory(result){
-  if (!result?.token) throw Error('登入未完成，請重新登入。');
-  countToken=result.token;
-  operator='手機庫存盤點';
-  $('pinInput').value='';
-  msg('正在讀取商品資料…');
-  await loadCountProducts();
-  try {
-    sessionStorage.setItem('inventoryCountSession',countToken);
-    sessionStorage.setItem('inventoryCountOperator',operator);
-  } catch (_) {}
-  msg('');
-  $('pinScreen').classList.add('hidden');
-  $('countScreen').classList.remove('hidden');
-  if (!passkeys?.offer(result)) $('skuInput').focus();
-}
-async function verifyPin(){
-  if ($('pinButton').disabled || passkeys?.isBusy()) return;
-  const pin=clean($('pinInput').value);
-  if(!pin)return msg('請輸入盤點密碼。','error');
-  $('pinButton').disabled=true;
-  passkeys?.busy(true);
-  try{
-    const request=passkeys && location.origin==='https://danny700808.github.io' ? {action:'passkeyPin',pin} : {pin};
-    await enterInventory(await loginRequest(request));
-  }catch(error){msg(error.message,'error');}
-  finally{passkeys?.busy(false);$('pinButton').disabled=false;}
-}
-
+operator='手機庫存盤點';
+const {countCall,loadCountProducts}=window.setupMobileProductEntry({
+  mode:'mobile-count', operator, message:msg, setProducts:list=>{products=list;}
+});
 function clearSearchResults(){
   $('searchResults').innerHTML='';
   $('searchResults').classList.add('hidden');
@@ -267,9 +192,13 @@ function renderSearchResults(rows){
     return '<button type="button" class="result-card" data-product-id="'+escapeHtml(p.id)+'" title="'+escapeHtml(name)+'"><span class="result-picture">'+picture+'</span><span class="result-sku">編號 '+escapeHtml(sku)+'</span><span class="result-stock"><span>目前庫存</span><b>'+escapeHtml(stock)+'</b></span><span class="result-name">'+escapeHtml(name)+'</span></button>';
   }).join('');
 }
-function findProduct(){
+async function findProduct(){
+  clearTimeout(searchTimer);
+  const version=++searchVersion;
   const value=clean($('skuInput').value);
   if(!value){clearSearchResults();return msg('請輸入中文商品名稱、商品編號或條碼。','error');}
+  try{await loadCountProducts();}catch(_){return;}
+  if(searchVersion!==version||clean($('skuInput').value)!==value)return;
   const rows=searchProductRows(value);
   msg('');
   renderSearchResults(rows);
@@ -309,7 +238,7 @@ async function saveCount(){
   try{pending=JSON.parse(sessionStorage.getItem(key)||'null');}catch(_){}
   if(!pending||pending.fingerprint!==fingerprint){pending={fingerprint,operationId:crypto.randomUUID()};sessionStorage.setItem(key,JSON.stringify(pending));}
   try{const result=await countCall('inventoryCountSaveHttp',{...data,operationId:pending.operationId});current.currentStock=result.after;recent.unshift({name:productName(current),sku:productSku(current),before:result.before,after:result.after});recent=recent.slice(0,10);renderRecent();sessionStorage.removeItem(key);nextItem('盤點已儲存：'+result.before+' → '+result.after,'success');}
-  catch(error){msg('儲存失敗：'+error.message,'error');if(/庫存已被其他/.test(error.message)){sessionStorage.removeItem(key);try{await loadCountProducts();current=products.find(product=>product.id===data.productId)||current;showProduct();}catch(refreshError){msg(refreshError.message,'error');}}}
+  catch(error){msg('儲存失敗：'+error.message,'error');if(/庫存已被其他/.test(error.message)){sessionStorage.removeItem(key);try{await loadCountProducts(true);current=products.find(product=>product.id===data.productId)||current;showProduct();}catch(refreshError){msg(refreshError.message,'error');}}}
   finally{$('saveButton').disabled=false;}
 }
 function nextItem(text,type){if(text)msg(text,type||'notice');current=null;$('skuInput').value='';clearSearchResults();$('productCard').classList.add('hidden');$('skuInput').focus();}
@@ -337,11 +266,15 @@ async function finishScan(decodedText){
   if(scanHandled)return;
   scanHandled=true;
   scanSuccessFeedback();
+  clearTimeout(searchTimer);
+  const version=++searchVersion;
   $('skuInput').value=clean(decodedText);
   await stopScanner();
+  try{await loadCountProducts();}catch(_){return;}
+  if(searchVersion!==version||clean($('skuInput').value)!==clean(decodedText))return;
   const matched=exactProduct(decodedText);
   if(matched)selectProductById(matched.id);
-  else{findProduct();msg('已讀取條碼，但沒有完全相同的商品；下方已列出可能結果。','notice');}
+  else{await findProduct();msg('已讀取條碼，但沒有完全相同的商品；下方已列出可能結果。','notice');}
 }
 async function startScanner(){
   if(scannerStarting||qrScanner)return;
@@ -367,8 +300,6 @@ async function stopScanner(){
   if(scanner){try{await scanner.stop();}catch(e){}try{scanner.clear();}catch(e){}}
   $('scanner').classList.add('hidden');$('scannerReader').innerHTML='';document.body.style.overflow='';
 }
-$('pinButton').onclick=verifyPin;
-$('pinInput').addEventListener('keydown',e=>{if(e.key==='Enter')verifyPin();});
 $('searchButton').onclick=findProduct;
 $('skuInput').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();findProduct();}});
 $('skuInput').addEventListener('input',scheduleFindProduct);
@@ -379,7 +310,6 @@ $('skipButton').onclick=()=>nextItem('已跳過，庫存沒有修改。');
 $('scanButton').onclick=startScanner;
 $('closeScanner').onclick=()=>{void stopScanner();};
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&qrScanner)void stopScanner();});
-init();
 })();
 </script>
 </body>
