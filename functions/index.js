@@ -2481,7 +2481,15 @@ const employeeRegistration=require('./employeeRegistration').createEmployeeRegis
 exports.employeeRegister=onCall({region:['us-central1', 'asia-east1'],timeoutSeconds:60},async request=>{await rateLimitPublicForm(request.rawRequest,'employee-registration');return employeeRegistration(request.data||{});});
 
 const inventoryCountAccess=require('./inventoryCountAccess').createInventoryCountAccess({db,FieldValue:admin.firestore.FieldValue,requireManager:requireHttpManager});
-exports.inventoryCountLoginHttp=httpEndpoint(async(data,req)=>{if(data.action==='connectionInfo')return {currentIp:clean(req.ip).replace(/^::ffff:/,'')};await rateLimitPublicForm(req,'inventory-pin');return inventoryCountAccess.login(data);});
+const inventoryPasskeys = require('./inventoryPasskeys').createInventoryPasskeys({
+  db, access: inventoryCountAccess, requireManager: requireHttpManager, rateLimit: rateLimitPublicForm
+});
+exports.inventoryCountLoginHttp = httpEndpoint(async (data, req) => {
+  if (data.action === 'connectionInfo') return {currentIp: clean(req.ip).replace(/^::ffff:/,'')};
+  if (typeof data.action === 'string' && data.action.startsWith('passkey')) return inventoryPasskeys(data, req);
+  await rateLimitPublicForm(req, 'inventory-pin');
+  return inventoryCountAccess.login(data);
+});
 const productPhotoAccess=require('./productPhotoAccess').createProductPhotoAccess({db,FieldValue:admin.firestore.FieldValue,bucket:{get name(){return storageRouting.writeBucket().name;},file:path=>storageRouting.writeBucket().file(path)},authorize:token=>inventoryCountAccess.session(token)});
 const productVideoAccess=require('./productVideoAccess').createProductVideoAccess({db,FieldValue:admin.firestore.FieldValue,resolveBucket:storageRouting.bucket,legacyBucketName:storageRouting.LEGACY_BUCKET,bucket:{get name(){return storageRouting.writeBucket().name;},file:path=>storageRouting.writeBucket().file(path)},authorize:token=>inventoryCountAccess.session(token)});
 exports.inventoryCountProductsHttp=httpEndpoint((data,req)=>{if(data.action==='uploadPhoto')return productPhotoAccess.upload(data);if(data.action==='startVideo')return productVideoAccess.start(data);if(data.action==='finishVideo')return productVideoAccess.finish(data);return inventoryCountAccess.products(data,req);});

@@ -4169,9 +4169,59 @@ function renderSalesV5(){
     });await writeAudit(correction?'更正盤點紀錄':'完成庫存盤點','inventory',stocktakeNo,operator+'｜'+entries.length+' 項');resetStocktake();state.purchaseWorkspaceTab='history';location.hash='purchases';toast(correction?'盤點已更正':'盤點已完成',stocktakeNo,'success');await loadAll(true);
   }
   async function sha256Text(value){const bytes=new TextEncoder().encode(clean(value)),hash=await crypto.subtle.digest('SHA-256',bytes);return Array.from(new Uint8Array(hash)).map(function(byte){return byte.toString(16).padStart(2,'0');}).join('');}
+  async function inventoryKeyRequest(action,id){
+    const verified=await requireOperationsReadAuth();
+    const token=await verified.user.getIdToken();
+    const region=global.APP_CONFIG.FUNCTION_REGION||'asia-east1';
+    const project=global.firebase.app().options.projectId;
+    const response=await fetch('https://'+region+'-'+project+'.cloudfunctions.net/inventoryCountLoginHttp',{
+      method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},
+      body:JSON.stringify({action,id})
+    });
+    const data=await response.json();
+    if(!response.ok||!data.ok)throw Error(data.message||'通行密鑰管理暫時無法使用。');
+    return data;
+  }
+  async function showInventoryKeys(box){
+    box.textContent='正在讀取通行密鑰…';
+    try{
+      const result=await inventoryKeyRequest('passkeyList');
+      if(!box.isConnected)return;
+      if(!Array.isArray(result.items))throw Error('無法取得密鑰清單。');
+      if(!result.items.length){box.textContent='尚未登記通行密鑰。';return;}
+      const stamp=ms=>ms?new Date(ms).toLocaleString('zh-TW',{timeZone:'Asia/Taipei',dateStyle:'short',timeStyle:'short'}):'尚未使用';
+      box.replaceChildren();
+      for(const item of result.items){
+        const row=document.createElement('div'),title=document.createElement('b'),info=document.createElement('p'),button=document.createElement('button');
+        row.style.cssText='padding:12px 0;border-top:1px solid #d8e5df;overflow-wrap:anywhere';
+        title.textContent=item.label+'　·　'+item.id.slice(0,6)+(item.current?'':' （舊密碼，已失效）');
+        info.textContent='建立於 '+stamp(item.createdAtMs)+'　｜　最近登入 '+stamp(item.lastUsedAtMs);
+        button.type='button';button.className='ops-button ghost';button.textContent='撤銷密鑰';
+        button.onclick=async()=>{
+          if(!global.confirm('確定撤銷「'+item.label+'」的通行密鑰（'+item.id.slice(0,6)+'）？同一把密鑰的登入也會失效。其他密鑰和共用密碼維持不變。'))return;
+          button.disabled=true;
+          try{
+            await inventoryKeyRequest('passkeyRevoke',item.id);
+            row.remove();
+            if(!box.children.length)box.textContent='目前沒有已登記的通行密鑰。';
+            toast('已撤銷通行密鑰','原盤點密碼仍可使用。','success');
+          }catch(error){button.disabled=false;toast('無法撤銷密鑰',error.message,'error');}
+        };
+        row.append(title,info,button);
+        box.append(row);
+      }
+    }catch(error){
+      box.textContent=error.message+' ';
+      const retry=document.createElement('button');
+      retry.className='ops-button ghost';retry.type='button';retry.textContent='重試';
+      retry.onclick=()=>showInventoryKeys(box);box.append(retry);
+    }
+  }
   function openInventoryCountSettings(){
     const url=new URL('inventory-count.html',location.href).href;
-    openDrawer('工讀生手機盤點入口','只有獨立手機入口會要求盤點密碼與盤點人姓名。預設密碼為 youZI，可在下方修改。','<form id="inventoryCountSettingsForm"><div class="ops-callout green"><b>盤點網址</b><br><span class="ops-break-url">'+escapeHtml(url)+'</span></div><div class="ops-form-grid"><div class="ops-field full"><label>入口狀態</label><select class="ops-select" name="enabled"><option value="true" '+(state.inventoryCountSettings.enabled!==false?'selected':'')+'>啟用</option><option value="false" '+(state.inventoryCountSettings.enabled===false?'selected':'')+'>停用</option></select></div><div class="ops-field full"><label>設定新密碼</label><input class="ops-input" type="password" inputmode="text" minlength="4" maxlength="20" autocapitalize="none" spellcheck="false" name="pin" placeholder="留白代表不變；預設為 youZI"></div></div><div class="ops-card-actions" style="justify-content:flex-start;margin-top:12px"><button class="ops-button ghost" type="button" data-action="inventory-count-copy">複製網址</button><button class="ops-button ghost" type="button" data-action="inventory-count-open">開啟手機盤點</button></div><div class="ops-drawer-footer"><button class="ops-button ghost" type="button" data-action="drawer-close">取消</button><button class="ops-button primary" type="submit">儲存設定</button></div></form>');
+    openDrawer('工讀生手機盤點入口','員工用盤點密碼登入後，可自行設定通行密鑰。更換密碼後，原密鑰會失效。','<form id="inventoryCountSettingsForm"><div class="ops-callout green"><b>盤點網址</b><br><span class="ops-break-url">'+escapeHtml(url)+'</span></div><div class="ops-form-grid"><div class="ops-field full"><label>入口狀態</label><select class="ops-select" name="enabled"><option value="true" '+(state.inventoryCountSettings.enabled!==false?'selected':'')+'>啟用</option><option value="false" '+(state.inventoryCountSettings.enabled===false?'selected':'')+'>停用</option></select></div><div class="ops-field full"><label>設定新密碼</label><input class="ops-input" type="password" inputmode="text" minlength="4" maxlength="20" autocapitalize="none" spellcheck="false" name="pin" placeholder="不更改密碼請留白"></div></div><div class="ops-card-actions" style="justify-content:flex-start;margin-top:12px"><button class="ops-button ghost" type="button" data-action="inventory-count-copy">複製網址</button><button class="ops-button ghost" type="button" data-action="inventory-count-open">開啟手機盤點</button></div><details id="inventoryKeyManager" style="margin:18px 0"><summary style="cursor:pointer;font-weight:bold;padding:10px 0">管理通行密鑰</summary><p>名稱由使用者填寫，僅供辨識。撤銷後仍能用共用密碼登入。員工離職時請一併更換密碼。</p><div id="inventoryKeyList" aria-live="polite"></div></details><div class="ops-drawer-footer"><button class="ops-button ghost" type="button" data-action="drawer-close">取消</button><button class="ops-button primary" type="submit">儲存設定</button></div></form>');
+    const keys=byId('inventoryKeyManager');
+    keys.ontoggle=()=>{if(keys.open)showInventoryKeys(byId('inventoryKeyList'));};
   }
   async function saveInventoryCountSettings(form){const data=new FormData(form),pin=clean(data.get('pin')),payload={enabled:data.get('enabled')!=='false',updatedAt:serverTimestamp(),updatedBy:userLabel(),version:VERSION};if(pin){if(!/^[A-Za-z0-9]{4,20}$/.test(pin))throw new Error('盤點密碼請輸入 4 至 20 位英文字母或數字，並注意大小寫');payload.pinHash=await sha256Text(pin);}else if(!state.inventoryCountSettings.pinHash){payload.pinHash=await sha256Text('youZI');}await state.db.collection(COLLECTIONS.settings).doc('inventoryCount').set(payload,{merge:true});closeDrawer();toast('手機盤點設定已儲存','入口密碼已更新','success');await loadAll(true);}
 
