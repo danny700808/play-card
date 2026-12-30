@@ -49,7 +49,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-storage-compat.js"></script>
-  <script src="rental-common.js?v=rental-case-numbers-v1"></script>
+  <script src="rental-common.js?v=20261230-handling-v1"></script>
   <script>
     const R=window.YZRental;
 
@@ -73,25 +73,14 @@
  const params=new URLSearchParams(location.search); const contractId=params.get('contractId')||''; const token=params.get('token')||''; let contract=null; 
 let signed=false; let watermarkedIdImage='';
     const PAYMENT_IMAGE_URL = 'https://danny700808.github.io/play-card/rental-payment-info.jpg';
-    function moneyNumber(){
-      for(const value of arguments){
-        const raw=R.clean(value);
-        if(!raw) continue;
-        const n=Number(raw.replace(/,/g,'').replace(/[^0-9.-]/g,''));
-        if(Number.isFinite(n)) return n;
-      }
-      return 0;
-    }
     function moneyText(n){
       const value=Number(n)||0;
       return value.toLocaleString('zh-TW')+' 元';
     }
     function buildPaymentInfoText(row){
       const c=row||{};
-      const rent=moneyNumber(c.rentFee,c.rentalFee,c.rentAmount,c.rentalAmount,c.periodRentFee,c.price);
-      const deposit=moneyNumber(c.depositFee,c.deposit,c.depositAmount,c.depositMoney);
-      const shipping=moneyNumber(c.shippingFee,c.deliveryFee,c.freight,c.transportFee,c.shippingAmount);
-      const total=rent+deposit+shipping;
+      const {rent,deposit,shipping,line,total,pending}=R.rentalFees(c);
+      if(pending) return '特殊搬運費待店家確認，請先不要付款。';
       const caseNumbers=R.caseNumberLines(Object.assign({contractId},c));
       const equipment=R.clean(c.equipmentName||c.rentalItem||c.equipmentCategory||c.rentalType)||'租賃設備';
       const delivery = R.clean(c.shippingMethod || c.deliveryMethod);
@@ -106,7 +95,7 @@ ${caseNumbers.join('\n')}
 
 本期租金：${moneyText(rent)}
 押金：${moneyText(deposit)}
-運費：${moneyText(shipping)}
+運費：${moneyText(shipping)}${line?'\n'+line:''}
 
 應付款總額：${moneyText(total)}
 
@@ -177,6 +166,10 @@ ${caseNumbers.join('\n')}
         watermarkedIdImage=contract.customerIdImageUrl||contract.idImageUrl||contract.idCardImageUrl||contract.customerIdImageWatermarkedDataUrl||contract.idImageWatermarkedDataUrl||'';
         if(watermarkedIdImage){ const img=R.qs('idPreview'); img.src=watermarkedIdImage; img.style.display='block'; }
         refreshPreview();
+        if(R.rentalFees(contract).pending){
+          R.toast('特殊搬運費尚待店家確認，請確認金額後再簽署。',false);
+          R.hide('identityPanel'); R.hide('signPanel'); R.hide('submitPanel'); return;
+        }
         if(signed){ R.qs('identityPanel').style.display='none'; R.qs('signPanel').style.display='none'; R.qs('submitPanel').innerHTML=successHtml(); }
       }catch(err){ R.toast(err.message||String(err), false); R.qs('contractPreview').textContent='讀取失敗'; R.hide('identityPanel'); R.hide('signPanel'); R.hide('submitPanel'); }
     }
@@ -195,7 +188,7 @@ ${caseNumbers.join('\n')}
       });
     }
     function refreshPreview(){
-      const c=Object.assign({}, contract||{}, {customerIdNumber:R.val('customerIdNumber'), customerIdImageWatermarkedDataUrl:watermarkedIdImage, customerSignatureDataUrl:signatureDataUrl || (contract&&contract.customerSignatureDataUrl) || ''});
+      const c=Object.assign({}, contract||{}, {floorFeeIncluded:R.separateHandling(contract||{}),customerIdNumber:R.val('customerIdNumber'), customerIdImageWatermarkedDataUrl:watermarkedIdImage, customerSignatureDataUrl:signatureDataUrl || (contract&&contract.customerSignatureDataUrl) || ''});
       R.qs('contractPreview').innerHTML=R.renderContractHtml(c, {customerView:true})+`<style>#contractPreview .rental-contract-sheet{width:210mm!important;min-height:297mm!important;padding:11mm 12mm!important}#contractPreview .sign-grid{grid-template-columns:1.1fr .9fr!important}#contractPreview .period-bottom{position:absolute!important;left:12mm!important;right:12mm!important;bottom:12mm!important;grid-template-columns:1.15fr .85fr!important}#contractPreview .rental-page-no{position:absolute!important;right:12mm!important;bottom:7mm!important}@media(max-width:840px){#contractPreview .rental-contract-sheet{max-width:none!important}}</style>`;
       fitA4Preview();
     }

@@ -273,6 +273,56 @@
     const missing=caseNumberLines(row).filter(line=>!lines.includes(line));
     return [...missing,body].filter(Boolean).join('\n');
   }
+  // The original form already stored floorExtraFee, even on agreements that
+  // never charged it. Preserve those signed prices when opening old records.
+  function separateHandling(c={}) {
+    if (typeof c.floorFeeIncluded==='boolean') return c.floorFeeIncluded;
+    if (/^(?:樓層|特殊)搬運費：/m.test(clean(c.formalReceivedNoticeText))) return true;
+    if (c.customerSubmittedFormalAt || c.customerSignedAt || c.signatureDataUrl || c.customerSignatureDataUrl || c.signatureUrl || c.customerSignatureUrl ||
+        c.paperSignedConfirmedAt || c.paperSignedPdfUrl || c.paperSignedDocuments?.length ||
+        c.officialConfirmedAt || c.officialPdfUrl || c.rentalIncomeRecognizedAt) return false;
+    return !/已簽|已送出|已補資料|待付款|待店家確認成立|租賃中|租用中|已成立|到期提醒|續約|退租|歸還|已結案|已取消|封存|^(active|completed|customer_submitted|pending_shop_confirm)$/.test(clean(c.status||c.contractStatus));
+  }
+
+  function rentalFees(c={}) {
+    const amount=(...values)=>num(values.find(v=>clean(v)!==''));
+    const rent=amount(c.rentFee,c.rentalFee,c.rentAmount,c.rentalAmount,c.periodRentFee,c.price);
+    const shipping=amount(c.shippingFee,c.deliveryFee,c.freight,c.transportFee,c.shippingAmount);
+    const deposit=amount(c.depositFee,c.deposit,c.depositAmount,c.depositMoney);
+    const method=clean(c.deliveryMethodType||c.shippingMethodType)||deliveryLabelPair(c).method;
+    const note=method==='到府安裝' ? clean(c.floorNote||c.floorElevatorInfo).split(/[|｜]/)[0] : '';
+    const special=/其他|特殊|另行/.test(note);
+    const raw=clean(c.specialHandlingFee ?? (num(c.floorExtraFee)>0 ? c.floorExtraFee : ''));
+    const included=separateHandling(c);
+    let extra=0, line='', pending=false;
+    if (included && special) {
+      pending=!/^\d+$/.test(raw) || !Number.isSafeInteger(Number(raw));
+      if(!pending) extra=Number(raw);
+      line='特殊搬運費：'+(pending?'另行確認':fmtMoney(extra));
+    } else if (included && /^無電梯\s*[3三]\s*樓/.test(note)) {
+      extra=200;
+      line='樓層搬運費：無電梯三樓加收 200 元';
+    } else if (included && /^無電梯\s*[45四五](?:\s*[～~至到－-]\s*[5五])?\s*樓/.test(note)) {
+      extra=400;
+      line='樓層搬運費：無電梯四至五樓加收 400 元';
+    }
+    const income=rent+shipping+extra;
+    return {rent,shipping,deposit,extra,special,pending,line,included,
+      income:pending?null:income,total:pending?null:income+deposit};
+  }
+
+  function requireHandlingPrice(c){
+    if(!rentalFees(c).pending) return true;
+    toast('請填寫特殊搬運費，金額須為非負整數，免收請填 0。',false);
+    qs('specialHandlingFee')?.focus?.();
+    return false;
+  }
+
+  function handlingSummary(fees) {
+    if (!fees.line) return '';
+    return fees.line+'。'+(fees.pending?'應付合計待確認。':'首次應付合計：'+fmtMoney(fees.total)+'。');
+  }
+
   function renderContractHtml(contract, opts){
     contract=contract||{}; opts=opts||{};
     const type=clean(contract.rentalType||contract.type);
@@ -297,9 +347,8 @@
     const currentEnd=clean(contract.endDate);
     const legacyInitialEnd=confirmedStarts.length && currentEnd>=confirmedStarts[0] ? addDays(confirmedStarts[0],-1) : currentEnd;
     const end=clean(contract.initialEndDate)||legacyInitialEnd||(isOtherRental?'':calcEndDate(start, periods, type, Number(contract.rentDays||periods*periodDays)));
-    const rent=fmtMoney(contract.rentFee||contract.rentalFee);
-    const ship=fmtMoney(contract.shippingFee);
-    const deposit=fmtMoney(contract.depositFee);
+    const fees=rentalFees(contract);
+    const rent=fmtMoney(fees.rent), ship=fmtMoney(fees.shipping), deposit=fmtMoney(fees.deposit);
     const deliveryText=clean(contract.deliveryDate||contract.confirmedDeliveryDate||contract.deliveryDateTime||'').slice(0,10);
     const deliveryMethod=normalizeDeliveryMethod(contract.shippingMethod||contract.deliveryMethod);
     const deliveryInfo = deliveryLabelPair(contract);
@@ -373,7 +422,7 @@
         <p class="intro">甲方向乙方租賃設備，雙方同意簽訂本契約，條款如下：</p>
         <ol class="clauses">
           <li>${typeLine}</li>
-          <li>租金：${esc(rent)}。押金：${esc(deposit)}。運費：${esc(ship)}。交付方式：${esc(deliveryInfo.method)}。${esc(deliveryInfo.dateLabel)}：${esc(deliveryText || '依店家最後確認')}。${preliminaryNote?`<br><b>${esc(preliminaryNote)}</b>`:''}</li>
+          <li>租金：${esc(rent)}。押金：${esc(deposit)}。運費：${esc(ship)}。${fees.line?'<br><b>'+esc(handlingSummary(fees))+'</b><br>':''}交付方式：${esc(deliveryInfo.method)}。${esc(deliveryInfo.dateLabel)}：${esc(deliveryText || '依店家最後確認')}。${preliminaryNote?`<br><b>${esc(preliminaryNote)}</b>`:''}</li>
           <li>乙方提供設備包括：${itemHtml}</li>
           <li>退租需提早告知；未告知超過 3 天，視同原簽約方案續約。</li>
           <li>租約使用開始後，若提早退租，全數不退款。</li>
@@ -398,6 +447,6 @@
         <div class="contract-date">中華民國 ${esc(dateText)}</div><div class="rental-page-no">第 2 頁 / 共 2 頁</div>
       </div>`;
   }
-  Object.assign(Rental,{caseNumberLines,caseNumbersHtml,caseMessage,clean,num,ymd,rocDate,addDays,fmtMoney,normalizeDeliveryMethod,esc,qs,val,checked,setVal,show,hide,toast,user,isManager,requireManager,db,call,all,get,set,nowText,contractStatus,applicationStatus,rentalTypeLabel,defaultIncludedItems,parseEquipmentItems,defaultTitle,calcEndDate,inclusiveDays,syncLinkedRentalDates,signUrl,myContractUrl,officialContractUrl,renderContractHtml,deliveryLabelPair,functionUrl,notificationPreference,notificationPreferenceLabel,wantsLine,wantsEmail,emailVerified});
+  Object.assign(Rental,{requireHandlingPrice,rentalFees,handlingSummary,separateHandling,caseNumberLines,caseNumbersHtml,caseMessage,clean,num,ymd,rocDate,addDays,fmtMoney,normalizeDeliveryMethod,esc,qs,val,checked,setVal,show,hide,toast,user,isManager,requireManager,db,call,all,get,set,nowText,contractStatus,applicationStatus,rentalTypeLabel,defaultIncludedItems,parseEquipmentItems,defaultTitle,calcEndDate,inclusiveDays,syncLinkedRentalDates,signUrl,myContractUrl,officialContractUrl,renderContractHtml,deliveryLabelPair,functionUrl,notificationPreference,notificationPreferenceLabel,wantsLine,wantsEmail,emailVerified});
   global.YZRental = Rental;
 })(window);
