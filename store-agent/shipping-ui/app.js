@@ -134,6 +134,7 @@ function refreshLocalMetadata(covered){
   return localMetadataTask;
 }
 async function readLocalMetadata(covered){
+  if(window.YouziMobilePicking?.active())return;
   if(localMetadataBusy||!window.YouziLocalMetadata)return;
   const epoch=metadataEpoch;
   const rows=data.orders.filter(r=>r.platform==='EasyStore'&&r.channel==='蝦皮'&&!currentHostLogistics(r)&&!ShippingModel.isHandled(r)&&!ShippingModel.deadlineExpired(r)&&!r.stale&&!['shipped','cancelled'].includes(r.stage)&&/^\d{1,20}$/.test(String(r.externalId))&&/^[A-Z0-9]{12,24}$/.test(r.orderNo)&&(!covered||covered.get(r.key)!==ShippingModel.metadataBinding(r))).slice(0,200);
@@ -354,7 +355,8 @@ function filtered() {
 }
 function render() {
   window.YouziHealth?.update(data);
-  renderSyncRetries();
+  const picking=window.YouziMobilePicking?.active();
+  if(!picking)renderSyncRetries();
   applyLocalMetadata();
   for(const [key,draft] of sellerPhones){
     const row=data.orders.find(r=>r.key===key);
@@ -366,7 +368,7 @@ function render() {
   $('workTabs').innerHTML=[['pending','未處理',normalRows.filter(r=>!ShippingModel.isHandled(r)).length],['done','已處理',normalRows.filter(r=>ShippingModel.isHandled(r)).length],['all','全部',normalRows.length],['expired','時間到未處理',channelRows.filter(r=>ShippingModel.deadlineExpired(r)&&!ShippingModel.isHandled(r)).length]].map(([key,label,count])=>
     `<button data-work="${key}" class="${activeWork===key?'active':''}" aria-pressed="${activeWork===key}">${label} <strong>${count}</strong></button>`).join('');
   const pendingRows=normalRows.filter(r=>!ShippingModel.isHandled(r));
-  const logistics=[['all','全部物流'],['hct','新竹物流／貨運'],['other','其他物流'],['unknown','物流待確認']];
+  const logistics=[['all','全部物流'],['hct',picking?'新竹物流':'新竹物流／貨運'],['other','其他物流'],['unknown','物流待確認']];
   $('logisticsTabs').hidden=activeWork!=='pending';
   $('logisticsTabs').innerHTML=logistics.map(([key,label])=>`<button data-logistics="${key}" aria-pressed="${activeLogistics===key}" class="${activeLogistics===key?'active':''}">${label} <strong>${pendingRows.filter(r=>key==='all'||ShippingModel.logisticsGroup(r)===key).length}</strong></button>`).join('');
   const rows=filtered();
@@ -377,6 +379,10 @@ function render() {
   $('syncTime').textContent=data.updated?`更新 ${new Date(data.updated).toLocaleTimeString('zh-TW',{hour:'2-digit',minute:'2-digit'})}`:'';
   const groups=activeWork==='pending'?(activeLogistics==='all'?[{label:'依出貨期限排序',rows}]:logistics.slice(1).map(([key,label])=>({label,rows:rows.filter(r=>ShippingModel.logisticsGroup(r)===key)}))):
     channels.slice(1).map(label=>({label,rows:rows.filter(r=>r.channel===label)}));
+  if(picking){
+    window.YouziMobilePicking.render(groups,{escapeHtml,packingItems,badge,deadlineHtml,websiteStatusHtml,paidAmountHtml,localDay});
+    return;
+  }
   updateOrderMarkup(rows.length?groups.map(({label,rows:group})=>{
     if(!group.length)return '';
     return `<section class="platform-group" aria-label="${escapeHtml(label)}訂單"><div class="group-heading"><strong>${escapeHtml(label)}</strong><span>${group.length} 筆</span></div>${group.map(r=>{
@@ -452,6 +458,7 @@ async function verifySellerOrder(row){
   return sellerContactFor(fresh);
 }
 function renderDetail() {
+  if(window.YouziMobilePicking?.active())return;
   const row=data.orders.find(r=>r.key===selected);
   if(!row) {$('detail').innerHTML='<div class="empty">選擇訂單查看包貨內容</div>';return;}
   const expired=ShippingModel.deadlineExpired(row)&&!ShippingModel.isHandled(row);
@@ -621,6 +628,13 @@ function canPaintSnapshot(){
 }
 async function refresh() {
   if(busy||batchRun||refreshingOrders)return;
+  if(window.YouziMobilePicking?.active()){
+    $('refresh').disabled=true;
+    $('refresh').textContent='更新中…';
+    try{await pollSnapshot(true);}
+    finally{$('refresh').disabled=false;$('refresh').textContent=window.YouziMobilePicking.active()?'更新清單':'更新讀取最新訂單';}
+    return;
+  }
   const session=metadataEpoch;
   const active=()=>session===metadataEpoch&&(!remote||window.ShippingTransport.loggedIn());
   refreshingOrders=true;
@@ -1108,14 +1122,15 @@ async function initializeWorkbench(){
   return api('/api/orders').then(payload=>{
   if(own!==snapshotEpoch||busy||batchRun||(remote&&!window.ShippingTransport.loggedIn()))return;
   data=payload;
-  if(!data.updated){data.orders=[];render();refresh();}
+  if(!data.updated){data.orders=[];render();if(window.YouziMobilePicking?.active())notice('尚未取得訂單，請稍後更新清單。',true);else refresh();}
   else{render();notice(Object.values(data.errors).join(' '),!!Object.keys(data.errors).length);refreshLocalMetadata();}
 }).catch(e=>{if(own===snapshotEpoch)notice(e.message,true);});}
+window.YouziMobilePicking?.onChange(render);
 if(remote)window.ShippingTransport.ready(initializeWorkbench);
 else initializeWorkbench();
 // Poll while this workbench is visible. Reading orders never creates shipments.
 let pollingSnapshot=false;
-async function pollSnapshot(){
+async function pollSnapshot(manual=false){
   if(pollingSnapshot||refreshingOrders||!canPaintSnapshot())return;
   // The host already refreshes platforms periodically. Each open browser only
   // reads the resulting snapshot; it must not enqueue another full refresh.
@@ -1128,9 +1143,13 @@ async function pollSnapshot(){
     const previousErrors=Object.values(prior.errors||{}).join(' ');
     data=latest;render();
     const errors=Object.values(data.errors).join(' ');
-    if(!$('notice').textContent||$('notice').textContent===previousErrors)notice(errors,!!errors);
+    if(manual||!$('notice').textContent||$('notice').textContent===previousErrors||
+        (window.YouziMobilePicking?.active()&&data.updated))notice(errors,!!errors);
   }
-  catch{if(current())window.YouziHealth?.update({...data,agentOnline:false});}
+  catch{if(current()){
+    window.YouziHealth?.update({...data,agentOnline:false});
+    if(manual||window.YouziMobilePicking?.active())notice('未能更新，請確認網路後再試。',true);
+  }}
   finally{pollingSnapshot=false;}
 }
 setInterval(pollSnapshot,60000);

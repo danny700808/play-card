@@ -66,6 +66,7 @@
 
   function tick() {
     if (!active) return;
+    if (window.YouziMobilePicking?.active()) return reset();
     if (!authorized()) return reset();
     if (document.hidden) return;
     host('healthSeller', health.seller, health.sellerAt, '已登入');

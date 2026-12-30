@@ -9,17 +9,19 @@
   <meta name="referrer" content="no-referrer">
   <script defer src="vendor/simplewebauthn-browser-13.3.0.umd.min.js"></script>
   <script defer src="inventory-passkeys.js?v=20261230-2"></script>
-  <script defer src="shipping-desk.js?v=20261230-keys2"></script>
+  <script defer src="shipping-desk.js?v=20261230-pick1"></script>
   <script defer src="store-agent/shipping-ui/model.js?v=20261226-desk5"></script>
   <script defer src="shipping-local-print.js?v=20261228-seller-home1"></script>
   <script defer src="shipping-shopee-bridge.js?v=20261212-saved-reprint"></script>
   <script defer src="shipping-local-metadata.js?v=20261120-active-batch-v9"></script>
-  <script defer src="shipping-health.js?v=20261215-seller-v1"></script>
+  <script defer src="shipping-mobile-picking.js?v=20261230-pick1"></script>
+  <script defer src="shipping-health.js?v=20261230-pick1"></script>
   <link rel="stylesheet" href="store-agent/shipping-ui/invoice.css?v=20261226-ship4">
   <script defer src="store-agent/shipping-ui/invoice.js?v=20261226-desk5"></script>
-  <script defer src="store-agent/shipping-ui/app.js?v=20261228-seller-home1"></script>
+  <script defer src="store-agent/shipping-ui/app.js?v=20261230-pick1"></script>
   <link rel="stylesheet" href="mobile-entry.css?v=20261201-v2">
   <link rel="stylesheet" href="mobile-passkeys.css?v=20261230-2">
+  <link rel="stylesheet" href="shipping-mobile-picking.css?v=20261230-pick1">
 <script defer src="manager-mobile-nav.js?v=1"></script>
 </head>
 <body>
@@ -90,6 +92,10 @@
         <p id="momoPasswordHint" class="muted" hidden></p>
       </details>
     </footer>
+  </dialog>
+  <dialog id="pickSheet" aria-labelledby="pickTitle">
+    <div class="pick-toolbar"><h2 id="pickTitle"></h2><button id="pickClose" type="button" autofocus>關閉</button></div>
+    <div id="pickContents"></div>
   </dialog>
   <dialog id="imageDialog">
     <form method="dialog"><button class="close" aria-label="關閉圖片">×</button></form>

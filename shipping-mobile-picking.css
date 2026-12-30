@@ -1,0 +1,82 @@
+/* Compact, read-only layout for phones on the standalone desk. */
+.phone-picking #deskHealth,.phone-picking #hostStatus,.phone-picking .packing-session a,
+.phone-picking .date-range,.phone-picking .batch-controls,.phone-picking #detail,
+.phone-picking #esSyncRetries,.phone-picking #si-history{display:none!important}
+.phone-picking #packingApp{margin:0;padding:10px 9px 30px;max-width:none}
+.phone-picking #packingApp>header{gap:5px 8px;margin:0 2px 9px;align-items:center}
+.phone-picking #packingApp .page-title{gap:9px}
+.phone-picking .page-title h1{font-size:19px;line-height:1.25;margin:0}
+.phone-picking .packing-session{margin-left:auto;gap:6px}
+.phone-picking #packingLogout,.phone-picking #refresh,.phone-picking #packingApp #pkOpen{font-size:13px;padding:7px 9px;margin:0;min-height:36px}
+.phone-picking #packingApp #pkOpen{padding:6px 2px}
+.phone-picking #refresh{background:#16845f;color:#fff;border:0}
+.phone-picking .workspace{display:block}
+.phone-picking .list-panel{border:0;overflow:visible;background:transparent}
+.phone-picking #channels,.phone-picking #workTabs,.phone-picking #logisticsTabs:not([hidden]){
+  display:grid;align-items:stretch;grid-template-columns:repeat(4,minmax(0,1fr));padding:4px 5px;gap:4px;background:#fff;border:0
+}
+.phone-picking #channels{grid-template-columns:repeat(3,1fr) 1.24fr 1fr 1fr 1.45fr;gap:1px;border-radius:12px 12px 0 0;padding:5px 3px}
+.phone-picking #channels button,.phone-picking #workTabs button,.phone-picking #logisticsTabs button{
+  min-width:0;line-height:1.22;font-size:clamp(12px,3.3vw,14px);min-height:36px;
+  padding:4px 0!important;color:#415966;background:#f1f5f7;font-weight:600;border:1px solid transparent;border-radius:7px
+}
+.phone-picking #channels button{background:transparent;white-space:nowrap;font-size:clamp(12px,3.45vw,15px)}
+.phone-picking #channels button.active,.phone-picking #workTabs button.active,.phone-picking #logisticsTabs button.active{
+  background:#e4f6ed;color:#046342;border-color:#6dbfa3
+}
+.phone-picking #workTabs strong,.phone-picking #logisticsTabs strong{display:block;margin:2px 0 0;font-size:14px;line-height:1;font-weight:750}
+.phone-picking #workTabs button,.phone-picking #logisticsTabs button{min-height:42px;white-space:nowrap}
+.phone-picking #channels [data-channel="來源待確認"]{font-size:13px}
+.phone-picking .filters{background:#fff;padding:5px 6px;gap:0}
+.phone-picking .filters input{box-sizing:border-box;display:block;width:100%;min-width:0;flex:1 1 auto;font-size:16px;padding:8px 10px}
+.phone-picking .list-caption{padding:2px 10px 7px;font-size:12px;background:white;border-radius:0 0 12px 12px}
+.phone-picking #orders{min-height:0;max-height:none;overflow:visible}
+.phone-picking .group-heading{padding:8px 4px;background:none;border:0;font-size:13px;color:#526875}
+.phone-picking .group-heading>span{display:none}
+.phone-picking .pick-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;align-items:stretch}
+.phone-picking .pick-card{
+  display:flex;flex-direction:column;align-items:stretch;min-width:0;padding:9px;text-align:left;line-height:1.38;overflow-wrap:anywhere;
+  background:white;border:1px solid #dce6ea;box-shadow:0 2px 5px #19394a08;border-radius:13px;color:#173247;font-size:14px;font-weight:500
+}
+.phone-picking .pick-head,.phone-picking .pick-summary{display:flex;align-items:center;flex-wrap:wrap;gap:4px 6px;font-size:12px;color:#526875}
+.phone-picking .pick-head{justify-content:space-between}
+.phone-picking .pick-summary{margin-bottom:8px;gap:7px;font-size:14px}
+.phone-picking .pick-summary strong{margin-left:auto;color:#106344}
+.phone-picking .pick-card .badge,.phone-picking .pick-summary .badge{font-size:13px;padding:3px 7px}
+.pick-number{font-size:12px;font-variant-numeric:tabular-nums;color:#51656e;font-weight:650;margin:4px 0 7px}
+.pick-visual{position:relative;display:block;width:100%}
+.pick-photo{width:100%;display:flex;align-items:center;justify-content:center;background:white;padding:0;aspect-ratio:1.42;border:0;border-radius:8px;overflow:hidden}
+.pick-photo img{display:block;width:100%;height:100%;object-fit:contain;position:absolute;inset:0}
+.pick-photo.missing{background:#f4f7f8;color:#677980;font-size:13px}
+.pick-photo small{position:absolute;top:0;left:0;padding:2px 5px;font-size:11px;background:#fff9;color:#385363}
+.pick-qty{position:absolute;bottom:0;right:0;display:block;background:#086b50;color:white;border-radius:7px;padding:3px 8px;font-size:16px;pointer-events:none}
+.pick-sku{font-size:16px;font-variant-numeric:tabular-nums;margin:7px 0 2px;color:#172f40}
+.pick-variant{font-weight:700;color:#8a4815;font-size:14px}
+.pick-name{margin-top:3px;font-size:14px}
+button.pick-card .pick-name{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.pick-warning{color:#ae2919;font-size:14px;margin:3px 0}
+.pick-spacer{flex:1 0 5px}
+.pick-method{color:#526875;font-size:12px;padding-top:3px}
+.phone-picking .pick-card .shipping-deadline,.phone-picking .pick-card .shipping-deadline-reason{margin:4px 0;font-size:12px;line-height:1.3;padding:3px 4px;max-width:100%}
+.pick-more{display:flex;justify-content:space-between;align-items:center;color:#126145;font-size:13px;font-weight:700;border-top:1px solid #e2ebee;margin-top:4px;padding:7px 3px 0}
+.pick-more.many{background:#e3f6ec;border-color:transparent;border-radius:7px;padding:5px 7px}
+.pick-more b{font-size:20px;line-height:1}
+.pick-open{overflow:hidden}
+#pickSheet{width:min(96vw,680px);max-width:96vw;max-height:91vh;max-height:91dvh;padding:0;border:0;border-radius:17px;overscroll-behavior:contain;background:#f4f8f9;color:#173247}
+#pickSheet::backdrop{background:#0a243b88}
+.pick-toolbar{position:sticky;top:0;z-index:1;display:flex;justify-content:space-between;align-items:center;gap:8px;background:#fff;border-bottom:1px solid #dce6e9;padding:8px 12px}
+#pickTitle{font-size:17px;overflow-wrap:anywhere;margin:0}
+#pickClose{font-size:15px;color:#086b50;flex:none;padding:9px 13px}
+#pickContents{padding:12px 9px 18px}
+#pickContents .pick-photo{aspect-ratio:1}
+#pickContents .pick-note{background:#fff5d9;padding:9px 12px;white-space:pre-wrap;border-radius:8px;overflow-wrap:anywhere;font-size:15px}
+#pickContents .paid-amount,#pickContents .delivery-method{font-size:13px}
+@media(max-width:355px){
+  .phone-picking #channels [data-channel="來源待確認"]{font-size:12px}
+  .phone-picking #packingApp .page-title{gap:5px}
+  .phone-picking #packingLogout,.phone-picking #refresh{padding:7px 5px}
+  .phone-picking #packingApp .page-title h1{font-size:17px}
+  .phone-picking #workTabs button,.phone-picking #logisticsTabs button{letter-spacing:-.45px}
+  .phone-picking .pick-card{padding:7px}
+  .phone-picking .pick-grid{gap:6px}
+}

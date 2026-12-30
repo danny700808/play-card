@@ -68,6 +68,7 @@
       const ownGeneration=generation;
       if(!token)throw Error('請先登入包貨窗口。');
       if(path==='/api/orders'){const r=await request('orders',{},token,20000);if(generation!==ownGeneration)throw Error('已登出。');status(r);return r;}
+      if(window.YouziMobilePicking?.active())throw Error('手機揀貨僅供查看，請使用電腦版進行出貨及列印。');
       const command=path.replace('/api/','');
       const {jobId}=await request('enqueue',{command,body,requestId:crypto.randomUUID()},token,30000);
       const until=Date.now()+180000;
