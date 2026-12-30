@@ -14,56 +14,95 @@
   review:'LINE 發送結果待確認，請與本人核對，避免重複傳送'};
  const lineLabel=status=>lineLabels[status]||'請更新紀錄確認 LINE 狀態';
  const dialog=el('lineDialog');
+ const resendHint=el('lineHint').textContent;
+ const kindOf=r=>r.type==='reward'?'獎金':'額外扣款';
+ function preview(r,cancelling){
+  if(busy||dialog.open)return;
+  selectedRecord={row:r,cancelling};
+  dialog.classList.toggle('cancelling',cancelling);
+  el('lineTitle').textContent=cancelling?'確定取消'+r.name+'的這筆'+kindOf(r)+'嗎？':'傳送 LINE 給'+r.name;
+  el('linePreview').textContent=cancelling?r.cancelPreview:r.linePreview;
+  el('lineHint').textContent=cancelling?'確認後會保留取消紀錄，從合計中移除這筆金額，並透過 LINE 將上方通知傳給本人。':resendHint;
+  el('lineCancel').textContent=cancelling?'返回，不取消':'取消';
+  el('lineSend').textContent=cancelling?'確認取消並通知本人':'確認傳送 LINE';
+  dialog.showModal();
+ }
  function delivery(r){
   const box=document.createElement('div'),label=document.createElement('span');
   box.className='delivery';label.className=r.lineStatus==='sent'?'accepted':'warning';
-  label.textContent=lineLabel(r.lineStatus);box.append(label);
+  label.textContent=(r.cancelled?'取消通知 · ':'')+lineLabel(r.lineStatus);box.append(label);
   if(r.linePreview&&r.requestId&&!['sent','sending','review'].includes(r.lineStatus)){
-   const send=document.createElement('button');send.type='button';send.textContent='傳送 LINE';
-   send.onclick=()=>{
-    if(busy)return;
-    selectedRecord=r;el('lineTitle').textContent='傳送 LINE 給'+r.name;
-    el('linePreview').textContent=r.linePreview;
-    dialog.showModal();
-   };
+   const send=document.createElement('button');send.type='button';send.textContent=r.cancelled?'補發取消通知':'傳送 LINE';
+   send.onclick=()=>preview(r,false);
    box.append(send);
   }
   return box;
  }
+ function rowActions(r){
+  const box=document.createElement('div');box.className='rowActions';
+  if(r.cancelled){
+   const badge=document.createElement('span');badge.className='cancelledMark';badge.textContent='已取消';box.append(badge);
+  }
+  if(r.lineStatus)box.append(delivery(r));
+  if(!r.cancelled&&r.requestId&&r.cancelPreview&&r.lineStatus!=='sending'){
+   const cancel=document.createElement('button');cancel.type='button';cancel.className='cancelEntry';cancel.textContent='取消';
+   cancel.setAttribute('aria-label','取消'+r.name+' '+r.date+' 的'+kindOf(r)+' '+money(r.amount));
+   cancel.onclick=()=>preview(r,true);box.append(cancel);
+  }
+  return box;
+ }
+ function rewardsChanged(type){
+  if(type!=='reward')return;
+  try{localStorage.removeItem('youzi_ops_dashboard_overview_v15_store_rewards');}catch{}
+  if(!window.BroadcastChannel)return;
+  try{
+   const channel=new BroadcastChannel('youzi-store-rewards');channel.postMessage('updated');channel.close();
+  }catch{ /* The stored change is independent of cross-tab refresh. */ }
+ }
+ function recordMessage(text,error=false){
+  el('recordMessage').textContent=text;el('recordMessage').classList.toggle('error',error);
+ }
  el('lineCancel').onclick=()=>dialog.close();
- dialog.onclose=()=>{selectedRecord=null;el('linePreview').textContent='';};
+ dialog.onclose=()=>{if(!dialog.open){selectedRecord=null;el('linePreview').textContent='';}};
  el('lineSend').onclick=async()=>{
-  const r=selectedRecord;
-  if(!r||busy)return;
-  selectedRecord=null;dialog.close();lock(true);message('正在傳送 LINE 給'+r.name+'…');
+  if(!selectedRecord||busy||!dialog.open)return;
+  const {row:r,cancelling}=selectedRecord;
+  selectedRecord=null;dialog.close();lock(true);message('');
+  recordMessage(cancelling?'正在取消並通知'+r.name+'…':'正在傳送 LINE 給'+r.name+'…');
   try{
    await ensureHrSession(user);
    const {requestId,employeeDocId,name,date,note,type,amount}=r;
-   const result=await api('extras-notify',{requestId,employeeDocId,name,date,note,type,amount});
-   const status=name+'　'+lineLabel(result.lineStatus);
-   message(status,result.lineStatus!=='sent');
-   try{await load();}catch{message(status+'。請按更新紀錄核對。',true);}
-  }catch(e){message('請先更新紀錄確認 LINE 狀態。'+e.message,true);}finally{lock(false);}
+   const action=cancelling?'extras-cancel':r.cancelled?'extras-cancel-notify':'extras-notify';
+   const result=await api(action,{requestId,employeeDocId,name,date,note,type,amount,...(cancelling?{confirm:true}:{})});
+   if(cancelling&&!result?.cancelled)throw Error('未取得取消結果。');
+   if(cancelling)rewardsChanged(type);
+   const status=(cancelling?name+'的'+kindOf(r)+' '+money(amount)+' 已取消。':name+'　')+lineLabel(result.lineStatus);
+   recordMessage(status,result.lineStatus!=='sent');
+   try{await load();}catch{recordMessage(status+'。請按更新紀錄核對。',true);}
+  }catch(e){
+   recordMessage(e.message+' 請按「更新紀錄」核對狀態。',true);
+  }finally{lock(false);}
  };
  function message(text,error=false){el('message').textContent=text;el('message').classList.toggle('error',error);}
  function lock(value){
   busy=value;
-  for(const node of [...form.elements,month,el('refresh'),...document.querySelectorAll('.delivery button')])node.disabled=value;
+  for(const node of [...form.elements,month,el('refresh'),...document.querySelectorAll('.rowActions button')])node.disabled=value;
   el('save').disabled=value||!people.length;
  }
  function showRows(rows){
-  const total=type=>rows.filter(r=>r.type===type).reduce((n,r)=>n+r.amount,0);
-  el('totals').textContent='獎金 '+money(total('reward'))+'　額外扣款 '+money(total('deduction'))+'　共 '+rows.length+' 筆';
+  const active=rows.filter(r=>!r.cancelled),cancelled=rows.length-active.length;
+  const total=type=>active.filter(r=>r.type===type).reduce((n,r)=>n+r.amount,0);
+  el('totals').textContent='獎金 '+money(total('reward'))+'　額外扣款 '+money(total('deduction'))+'　共 '+active.length+' 筆'+(cancelled?'（另有 '+cancelled+' 筆已取消）':'');
   const list=el('records');
   list.replaceChildren();
   for(const r of rows){
    const item=document.createElement('div'),reward=r.type==='reward';
-   item.className='entry';
+   item.className=r.cancelled?'entry cancelled':'entry';
    for(const value of [r.date,r.name+'（'+(r.identityType==='staff'?'專職':'工讀生')+'）',(reward?'獎金':'額外扣款')+' · '+r.note]){
     const cell=document.createElement('span');cell.textContent=value;item.append(cell);
    }
    const amount=document.createElement('strong');amount.className=reward?'plus':'minus';
-   amount.textContent=(reward?'＋':'−')+money(r.amount);item.append(amount);if(r.lineStatus)item.append(delivery(r));list.append(item);
+   amount.textContent=(reward?'＋':'−')+money(r.amount);item.append(amount,rowActions(r));list.append(item);
   }
   if(!rows.length)list.textContent='本月尚無紀錄。';
  }
@@ -72,7 +111,7 @@
   el('records').replaceChildren();el('totals').textContent='讀取中…';
   try{
    await ensureHrSession(user);
-   const result=await api('extras-admin',{month:month.value});
+   const result=await api('extras-admin',{month:month.value,includeCancelled:true});
    const selected=person.value;people=result.people;
    person.replaceChildren(new Option('請選擇專職人員或工讀生',''));
    for(const p of people)person.add(new Option(p.name+'（'+p.identityLabel+'）',p.id));
@@ -82,7 +121,7 @@
  }
  async function refresh(){
   if(busy)return;
-  lock(true);
+  lock(true);recordMessage('');
   try{await load();message(people.length?'':'目前沒有啟用的專職人員或工讀生。');}
   catch(e){message(e.message,true);}finally{lock(false);}
  }
@@ -103,7 +142,7 @@
   if(!confirm([p.name+'（'+p.identityLabel+'）',date+'　'+kind+money(amount),note,'確認登記後，會透過 LINE 將本筆日期、事由和金額傳給'+p.name+'本人。',p.identityType==='parttime'?'確認後會顯示在本人的「薪資 → 額外項目」，不會更動薪資結算。':'確認後會顯示在本人的「增減」，不會更動薪資。'].join('\n')))return;
   const entry={employeeDocId:p.id,employeeId:p.employeeId,date,type,amount,note},key=JSON.stringify(entry);
   if(pending?.key!==key)pending={key,requestId:crypto.randomUUID()};
-  lock(true);message('正在登記並通知本人…');
+  lock(true);recordMessage('');message('正在登記並通知本人…');
   try{
    await ensureHrSession(user);
    const saved=await api('extras-add',{...entry,requestId:pending.requestId});
@@ -111,9 +150,7 @@
    form.reset();el('date').value=today;month.value=date.slice(0,7);mode();
    const result='已登記 '+p.name+' 的'+kind+money(amount)+'。'+lineLabel(saved.lineStatus)+'。';
    message(result,saved.lineStatus!=='sent');
-   if(type==='reward'&&window.BroadcastChannel){
-    const channel=new BroadcastChannel('youzi-store-rewards');channel.postMessage('updated');channel.close();
-   }
+   rewardsChanged(type);
    try{await load();}catch(e){message(result+'請按更新紀錄核對，無須重送。',true);}
   }catch(e){message(e.message+' 請先更新紀錄核對。',true);}finally{lock(false);}
  };

@@ -31,7 +31,7 @@
     employeeSalaryConfigHistory:'employeeSalaryConfigHistory',
     parttimeRecords:'parttimeRecords'
   };
-  const OPERATION_PRODUCT_READ_FIELDS = ["archivedProductImageUrls", "alternateNames", "autoCreated", "averageCost", "avgCost", "barcode", "brand", "category", "code", "color", "commonProductDescription", "completedListingImageUrls", "costLayers", "countryOfOrigin", "coupangCategoryCode", "coupangPrice", "createdAt", "currentStock", "ean", "easyStoreHasMultipleVariants", "easyStoreHasVariantImage", "easyStoreMatched", "easyStorePrice", "easyStoreProductVariantCount", "easyStoreSyncedAt", "easyStoreVariantImageId", "easyStoreVariantImageStatus", "enabled", "imageSource", "imageUrl", "imageUrls", "importInitialized", "includedItems", "internalName", "internalIdentificationImageUrl", "internalSku", "latestPurchaseCost", "material", "minStock", "model", "modelNo", "momoCategoryCode", "momoPrice", "movingAverageCost", "name", "note", "onHand", "onlineName", "onlinePackSku", "onlinePackUnits", "onlinePrice", "onlineUrl", "openingStock", "openingUnitCost", "originalName", "originalSalePrice", "packageHeightCm", "packageLengthCm", "packageMeasurementMode", "packageResearchNote", "packageResearchSourceUrl", "packageResearchStatus", "packageWeightKg", "packageWidthCm", "parentImageUrls", "physicalImageUrls", "physicalImages", "physicalImagesUpdatedAt", "physicalOriginalImageUrls", "platformListingStatus", "platformMappings", "platformMediaAudit", "platformPriceOverrides", "platformPriceSync", "platformPricesInitialized", "productArchived", "productCode", "productResearchSourceUrls", "productResearchStatus", "productResearchUpdatedAt", "productVideoUrls", "productVideos", "productVideosUpdatedAt", "purchaseCost", "purchasePrice", "referencePurchaseCost", "remark", "reserved", "reservedStock", "retailPrice", "safetyStock", "salePrice", "saleRewardPercent", "searchKeywords", "sellingPoints", "sharedOnlinePrice", "shippingDecision", "shopeeCategoryPath", "shopeePrice", "sku", "source", "sourceCollection", "sourceFile", "sourceKey", "sourceProductId", "sourceVariantId", "specificationText", "status", "stock", "storePrice", "updatedAt", "variantImageUrl", "variantImageUrls", "variantName", "warrantyInfo", "zeroCostConfirmed", "zeroCostConfirmedAt", "zeroCostConfirmedBy", "備註", "商品名稱", "商品編號", "型號", "條碼"];
+  const OPERATION_PRODUCT_READ_FIELDS = ["archivedProductImageUrls", "alternateNames", "autoCreated", "averageCost", "avgCost", "barcode", "brand", "catalogPhotoSpec", "category", "code", "color", "commonProductDescription", "completedListingImageUrls", "costLayers", "countryOfOrigin", "coupangCategoryCode", "coupangPrice", "createdAt", "currentStock", "ean", "easyStoreHasMultipleVariants", "easyStoreHasVariantImage", "easyStoreMatched", "easyStorePrice", "easyStoreProductVariantCount", "easyStoreSyncedAt", "easyStoreVariantImageId", "easyStoreVariantImageStatus", "enabled", "imageSource", "imageUrl", "imageUrls", "importInitialized", "includedItems", "internalName", "internalIdentificationImageUrl", "internalSku", "latestPurchaseCost", "material", "minStock", "model", "modelNo", "momoCategoryCode", "momoPrice", "movingAverageCost", "name", "note", "onHand", "onlineName", "onlinePackSku", "onlinePackUnits", "onlinePrice", "onlineUrl", "openingStock", "openingUnitCost", "originalName", "originalSalePrice", "packageHeightCm", "packageLengthCm", "packageMeasurementMode", "packageResearchNote", "packageResearchSourceUrl", "packageResearchStatus", "packageWeightKg", "packageWidthCm", "parentImageUrls", "physicalImageUrls", "physicalImages", "physicalImagesUpdatedAt", "physicalOriginalImageUrls", "platformListingStatus", "platformMappings", "platformMediaAudit", "platformPriceOverrides", "platformPriceSync", "platformPricesInitialized", "productArchived", "productCode", "productResearchSourceUrls", "productResearchStatus", "productResearchUpdatedAt", "productVideoUrls", "productVideos", "productVideosUpdatedAt", "purchaseCost", "purchasePrice", "referencePurchaseCost", "remark", "reserved", "reservedStock", "retailPrice", "safetyStock", "salePrice", "saleRewardPercent", "searchKeywords", "sellingPoints", "sharedOnlinePrice", "shippingDecision", "shopeeCategoryPath", "shopeePrice", "sku", "source", "sourceCollection", "sourceFile", "sourceKey", "sourceProductId", "sourceVariantId", "specificationText", "status", "stock", "storePrice", "updatedAt", "variantImageUrl", "variantImageUrls", "variantName", "warrantyInfo", "zeroCostConfirmed", "zeroCostConfirmedAt", "zeroCostConfirmedBy", "備註", "商品名稱", "商品編號", "型號", "條碼"];
   const READ_LIMIT = 10000;
   const FIRESTORE_READ_TIMEOUT_MS = 45 * 1000;
   const BATCH_SIZE = 400;
@@ -1387,15 +1387,29 @@ async function loadPlatformLocalAgent(){
     }catch(error){state.productListingQueue=[];state.productMediaQueue=[];state.diagnostics.push({collection:COLLECTIONS.listingCases+'(batch-queue)',ok:false,count:0,ms:Date.now()-started,error:errorMessage(error)});}
   }
 
+  // A background read can start before a save and finish after it. Only consider
+  // records replaced or created during the read, never old rows from startup cache.
+  function productsAfterRead(rows,beforeRead){
+    const changes=state.internalProducts.filter(function(p){return !beforeRead.has(p);});
+    if(!changes.length)return rows;
+    const positions=new Map(rows.map(function(p,index){return [p.docId,index];}));
+    changes.forEach(function(product){
+      const index=positions.get(product.docId);
+      if(index==null)rows.push(product);
+      else if(!product.updatedAt||syncTimestampMillis(product.updatedAt)>=syncTimestampMillis(rows[index].updatedAt))rows[index]=product;
+    });
+    return rows;
+  }
   async function loadProductsOnly(silent){
     if(state.loading) return;
     state.loading=true; clearAlert();
     if(!silent) html('opsContent',loadingHtml('正在讀取商品資料…'));
     state.diagnostics=[];
     try{
+      const beforeRead=new Set(state.internalProducts);
       const results=await Promise.all([loadOnlineProducts(),getCollection(COLLECTIONS.products,10000)]);
       const rows=results[1];
-      state.internalProducts=rows.map(function(row){ return normalizeInternal(row,row.__id); });
+      state.internalProducts=productsAfterRead(rows.map(function(row){ return normalizeInternal(row,row.__id); }),beforeRead);
       mergeCatalog();
       state.loadedAt=new Date();
       setText('opsLastReadText','商品最後讀取：'+dateTimeText(state.loadedAt));
@@ -1506,6 +1520,7 @@ async function loadPlatformLocalAgent(){
         {key:'employeeSalaryConfigHistory',label:'薪資歷程',collection:COLLECTIONS.employeeSalaryConfigHistory,limit:10000,normalize:null},
         {key:'parttimeRecords',label:'工讀出勤',collection:COLLECTIONS.parttimeRecords,limit:10000,normalize:null}
       ];
+      const beforeRead=new Set(state.internalProducts);
       const results=await loadOperationDatasets(datasets,async function(dataset){
         let rows=await getCollection(dataset.collection,dataset.limit,dataset.order,dataset.order?'desc':undefined);
         if(dataset.normalize)rows=rows.map(dataset.normalize);
@@ -1515,7 +1530,7 @@ async function loadPlatformLocalAgent(){
         const label=byId('opsLoadProgress');
         if(label)label.textContent='已完成 '+progress.completed+'／'+progress.total+' 類資料'+(progress.active.length?'；正在讀取：'+progress.active.join('、'):'；正在整理畫面…');
       }});
-      datasets.forEach(function(dataset,index){state[dataset.key]=results[index];});
+      datasets.forEach(function(dataset,index){state[dataset.key]=dataset.key==='internalProducts'?productsAfterRead(results[index],beforeRead):results[index];});
       state.educationDaily=selectEducationDaily(state.educationDaily);
       if(state.nativeEducationRows)replaceNativeEducationRows(state.nativeEducationRows);
       mergeCatalog();
@@ -1858,7 +1873,8 @@ function queueInventorySyncInTransaction(tx,productId,sku,stock,reason){const re
     const courseGroup=byId('opsCourseGroup'),courseToggle=byId('opsCourseMenuToggle'),courseViewActive=isCourseWorkspaceView(state.view);
     if(courseGroup){
       courseGroup.classList.toggle('active',courseViewActive||state.view==='course-announcements');
-      if((courseViewActive||state.view==='course-announcements')&&courseGroup.dataset.lastView!==state.view)courseGroup.classList.add('open');
+      const initialCalendar=state.view==='course-calendar'&&!courseGroup.dataset.lastView;
+      if(!initialCalendar&&(courseViewActive||state.view==='course-announcements')&&courseGroup.dataset.lastView!==state.view)courseGroup.classList.add('open');
       courseGroup.dataset.lastView=state.view;
     }
     if(courseToggle)courseToggle.setAttribute('aria-expanded',courseGroup&&courseGroup.classList.contains('open')?'true':'false');
@@ -7330,6 +7346,32 @@ executionPolicy:{workflowVersion:PRODUCT_LISTING_WORKFLOW_VERSION,imageStandardV
     queryAll('[data-platform-price]',form).forEach(function(input){const key=clean(input.dataset.platformPrice),flags=product.platformPriceOverrides||{};if(Object.prototype.hasOwnProperty.call(flags,key))input.dataset.priceOverride=flags[key]?'1':'0';});
     form.dataset.saveBaseline=JSON.stringify(values);
   }
+  function refreshSavedProduct(product,creationForm){
+    const id=product.docId,index=state.internalProducts.findIndex(function(item){return item.docId===id;});
+    if(index>=0)state.internalProducts[index]=product;else state.internalProducts.push(product);
+    mergeCatalog();
+    if(state.view!=='products')return;
+    const master=byId('productForm');
+    if(creationForm&&master===creationForm){
+      // Render the committed document immediately, without waiting for a full catalog reload.
+      clearProductEditorState();
+      openProductEdit(id);
+      return;
+    }
+    // Keep unsaved listing / media work intact while updating all stock displays.
+    if(master&&master.dataset.id===id){
+      const meta=query('.ops-inline-product-meta',master);
+      if(meta)meta.textContent='SKU '+(product.internalSku||'未設定')+' ・ 庫存 '+formatNumber(product.currentStock);
+      const listing=byId('productListingCaseForm');
+      if(listing&&listing.dataset.inline==='1'&&listing.dataset.id===id){
+        const stock=query('[name="currentStock"]',listing);
+        if(stock)stock.value=product.currentStock;
+      }
+    }
+    const cost=query('.ops-product-title-stat b');
+    if(cost)(query('.ops-private-value',cost)||cost).textContent=money(sum(state.catalog,function(p){return p.inventoryValue||0;}));
+    replaceLiveSearchHtml('productSearchResults',productSearchResultsHtml());
+  }
   function reconcileProductSave(baseline,current,payload,inventoryChanged,quickPurchase){
     const latest=productSaveValues(current),desired=productSaveValues(payload),patch={updatedAt:payload.updatedAt,updatedBy:payload.updatedBy,version:payload.version},conflicts=[];
     // updatedAt also changes for images, media audits and platform acknowledgements.
@@ -7375,10 +7417,9 @@ executionPolicy:{workflowVersion:PRODUCT_LISTING_WORKFLOW_VERSION,imageStandardV
     try{return await saveProductChanges(form,options);}
     catch(error){
       if(error.productSaveCurrent){
-        const current=error.productSaveCurrent,previous=JSON.parse(form.dataset.saveBaseline||'{}'),index=state.internalProducts.findIndex(function(item){return item.docId===current.docId;});
-        if(index>=0)state.internalProducts[index]=current;
-        refreshProductSaveForm(form,current,previous,error.productSaveResetFields);mergeCatalog();
-        replaceLiveSearchHtml('productSearchResults',productSearchResultsHtml());productSaveNotice(form,error.message);
+        const current=error.productSaveCurrent,previous=JSON.parse(form.dataset.saveBaseline||'{}');
+        refreshProductSaveForm(form,current,previous,error.productSaveResetFields);
+        refreshSavedProduct(current);saveFastStateCache();productSaveNotice(form,error.message);
       }
       throw error;
     }
@@ -7462,27 +7503,31 @@ executionPolicy:{workflowVersion:PRODUCT_LISTING_WORKFLOW_VERSION,imageStandardV
     // Update the form baseline immediately after commit, before optional refresh/audit work.
     form.dataset.id=id;
     refreshProductSaveForm(form,committedProduct,productSaveValues(payload),['currentStock','averageCost','latestPurchaseCost']);productSaveNotice(form,'');
-    const localProduct=committedProduct,localIndex=state.internalProducts.findIndex(function(item){return item.docId===id;});
-    if(localIndex>=0)state.internalProducts[localIndex]=localProduct;else state.internalProducts.push(localProduct);
-    mergeCatalog();
     if(savedInventory)state.inventory.unshift(normalizeInventory(savedInventory));
     if(quickPurchase)state.purchases.unshift(normalizePurchase(Object.assign({__id:quickPurchaseRef.id},quickPurchase)));
+    refreshSavedProduct(committedProduct,!p&&!options?.keepOpen?form:null);
     if(quickPurchase)toast('商品已儲存並記為進貨',quickPurchase.purchaseNo+'｜'+formatNumber(quickPurchase.items[0].qty)+' 件｜'+money(quickPurchase.totalCost),'success');
-    if(p||(options&&options.keepOpen)){
-      try{
-        const saved=await ref.get();
-        if(saved.exists){const normalized=normalizeInternal(saved.data(),id),index=state.internalProducts.findIndex(function(item){return item.docId===id;});if(index>=0)state.internalProducts[index]=normalized;else state.internalProducts.push(normalized);}
-      }catch(error){console.warn('Product saved; refresh deferred',error);}
-      mergeCatalog();
-      replaceLiveSearchHtml('productSearchResults',productSearchResultsHtml());
-      await writeAudit('儲存商品主檔','product',id,name+'｜'+sku);
-      if(priceChanged&&typeof watchEditorPrices==='function'){
-        refreshPriceHints(form,catalogById(id));
-        watchEditorPrices();
+    try{
+      const saved=await ref.get({source:'server'});
+      if(saved.exists&&!saved.metadata?.fromCache&&state.internalProducts.includes(committedProduct)){
+        const latest=normalizeInternal(saved.data(),id),master=byId('productForm');
+        // A second movement can land after this transaction. Never rebase a new draft.
+        if(master&&master.dataset.id===id&&!productEditorHasUnsavedChanges())refreshProductSaveForm(master,latest,productSaveValues(committedProduct));
+        refreshSavedProduct(latest);
       }
-      if(!quickPurchase&&!(options&&options.keepOpen))toast(needsSyncRequest?'已儲存，平台改價已排隊':'商品已儲存',priceChanged&&nextPriceSync.Shopee?.status==='seller-upload'?'蝦皮售價待送出，請用「蝦皮價量比對」。':needsSyncRequest?'各站同步進度顯示在售價旁。':name,'success');return id;
+    }catch(error){console.warn('Product saved; refresh deferred',error);}
+    saveFastStateCache();
+    await writeAudit(p?'儲存商品主檔':'新增商品','product',id,name+'｜'+sku);
+    if(priceChanged&&typeof watchEditorPrices==='function'&&byId('productForm')===form){
+      refreshPriceHints(form,catalogById(id));
+      watchEditorPrices();
     }
-    clearProductEditorState();const auditChange=averageChangeApplied?'｜平均成本 '+money(oldAverage)+' → '+money(layerResult.averageCost):'';await writeAudit(p?'儲存商品主檔':'新增商品','product',id,name+'｜'+sku+auditChange);const unchangedNote=p&&(stockChanged||averageChanged)&&!changeConfirmed?'；庫存與平均成本維持原值':'';toast(p?'商品已儲存':'商品已新增',name+unchangedNote,'success');await loadProductsOnly(true);setTimeout(function(){if(!p){openProductEdit(id);return;}const savedCard=queryAll('[data-action="product-edit"]').find(function(card){return card.dataset.id===id;});if(savedCard&&typeof savedCard.scrollIntoView==='function'){try{savedCard.scrollIntoView({behavior:'smooth',block:'center'});}catch(err){savedCard.scrollIntoView(true);}}},0);
+    if(!quickPurchase&&!(options&&options.keepOpen)){
+      const title=!p?'商品已新增':needsSyncRequest?'已儲存，平台改價已排隊':'商品已儲存';
+      const note=!changeConfirmed?'庫存與平均成本維持原值。':priceChanged&&nextPriceSync.Shopee?.status==='seller-upload'?'蝦皮售價待送出，請用「蝦皮價量比對」。':needsSyncRequest?'各站同步進度顯示在售價旁。':name;
+      toast(title,note,'success');
+    }
+    return id;
   }
   async function autoInitProducts(){ return openImport(); }
 

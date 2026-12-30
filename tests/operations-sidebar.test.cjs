@@ -61,7 +61,37 @@ function openMenu(t,file='portal.html',saved={},uid='manager'){
   target.dispatchEvent(event);
  };
  const key=(target,key,altKey=false)=>target.dispatchEvent(new w.KeyboardEvent('keydown',{bubbles:true,cancelable:true,key,altKey}));
- return {$,pointer,key,labels:()=>rows().map(el=>el.querySelector('b').textContent),save:()=>({...w.localStorage})};
+ return {w,$,pointer,key,labels:()=>rows().map(el=>el.querySelector('b').textContent),save:()=>({...w.localStorage})};
+}
+
+for(const file of ['portal.html','operations-hub.html']){
+ test(file+' opens the desktop calendar with the sidebar collapsed until manually expanded',async t=>{
+  const {w,$}=openMenu(t,file);
+  await new Promise(resolve=>setImmediate(resolve));
+  w.matchMedia=()=>({matches:false});
+  let mounted;
+  w.YouziOperationsCourseInline={mount:(_,view)=>{mounted=view;}};
+  // Exercise the actual route, disclosure handlers and render path without reading live data.
+  const boot="if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();";
+  w.eval(read('operations-phase1.js').replace(boot,'selectManagerLandingView();bindEvents();render();'));
+  const toggle=$('#opsCourseMenuToggle'),group=$('#opsCourseGroup');
+  const check=open=>{
+   assert.equal(group.classList.contains('open'),open);
+   assert.equal(toggle.getAttribute('aria-expanded'),String(open));
+  };
+  assert.equal(w.location.hash,'#course-calendar');
+  assert.equal(mounted,'calendar');
+  assert.ok($('#opsNav a.active[data-view="course-calendar"]'));
+  assert.equal($('#opsNav .ops-nav-group.open'),null);
+  check(false);
+  const refresh=()=>w.dispatchEvent(new w.HashChangeEvent('hashchange'));
+  refresh();check(false);
+  toggle.click();check(true);
+  w.history.replaceState(null,'',$('#opsCourseSubmenu a[data-view="course-students"]').hash);
+  refresh();check(true);
+  assert.equal(mounted,'students');
+  toggle.click();refresh();check(false);
+ });
 }
 
 test('sidebar drag persists the last order across both entry points for only the signed-in account',t=>{

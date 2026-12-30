@@ -22,7 +22,8 @@ function fixture(options={}){
     for(const op of pending)rows.set(op.ref.path,{...(op.merge?rows.get(op.ref.path):{}),...op.data});commits++;
   }};state.db=db;
   const context={state,Date,Number,Map,Set,Array,Math,Error,console,FormData:class{constructor(form){this.form=form;}get(key){return this.form.fields[key]?.value??'';}},COLLECTIONS:{products:'products',purchases:'purchases',inventory:'inventory',platformInventoryQueue:'queue',platformSyncRequests:'priceQueue'},VERSION:'test',global:{YouziInventoryAverageCost:model,confirm:()=>true},clean,normalizeCode:clean,numberOrNull:num,firstValue:(obj,keys)=>{for(const key of keys)if(obj[key]!=null&&obj[key]!=='')return obj[key];return null;},firstNumber:(obj,keys)=>({value:Number(obj[keys.find(k=>obj[k]!=null)]||0)}),uid:prefix=>prefix+'-'+(++seq),userLabel:()=> 'tester',serverTimestamp:()=>new Date('2026-10-28T05:00:00Z'),dateFrom:x=>x?new Date(x):null,formatNumber:String,money:x=>'NT$ '+Number(x).toLocaleString('en-US'),query:(selector,form)=>selector==='[type="submit"]'?submit:form.fields[selector.match(/name="([^"]+)"/)[1]],queryAll:()=>[],catalogById:id=>{const p=state.internalProducts.find(p=>p.docId===id);return p?{...p,internal:p}:null;},normalizeInternal:(raw,id)=>({...raw,docId:id}),mergeCatalog(){},replaceLiveSearchHtml(){},productSearchResultsHtml:()=>'',writeAudit:async()=>{},toast(){},clearProductEditorState(){},loadProductsOnly:async()=>{},setTimeout(){},location:{},dateText:x=>new Date(x).toISOString().slice(0,10),sum:(arr,fn)=>arr.reduce((a,x)=>a+fn(x),0),queueInventorySyncInTransaction(){},resetPurchaseEntry(){},loadAll:async()=>{}};
-  for(const name of ['supplierById','normalizeCostLayers','statsFromLayers','normalizePurchase','normalizeInventory','productStockPurchase','adjustFifoLayers','rebaseCostLayersToAverage','addFifoLayer','revisePurchaseLayers','productSaveValues','productSaveNotice','refreshProductSaveForm','reconcileProductSave','saveProduct','saveProductChanges','savePurchase'])vm.runInNewContext(extract(name),context);
+  Object.assign(context,{byId:()=>null,saveFastStateCache(){}});
+  for(const name of ['supplierById','normalizeCostLayers','statsFromLayers','normalizePurchase','normalizeInventory','productStockPurchase','adjustFifoLayers','rebaseCostLayersToAverage','addFifoLayer','revisePurchaseLayers','productSaveValues','productSaveNotice','refreshProductSaveForm','refreshSavedProduct','reconcileProductSave','saveProduct','saveProductChanges','savePurchase'])vm.runInNewContext(extract(name),context);
   context.chooseProductStockSave=async details=>{choices++;if(options.waitChoice)await options.waitChoice;if(options.cancel)return null;return {mode:options.mode||'purchase',supplierId:'',supplier:'',receivedAt:'',paymentStatus:'unknown',...options.choice};};
   return {context,state,rows,form,submit,raw,save:()=>context.saveProduct(form,{keepOpen:true}),list:collection=>[...rows].filter(([key])=>key.startsWith(collection+'/')).map(([,value])=>value),get commits(){return commits;},get choices(){return choices;}};
 }
@@ -81,6 +82,90 @@ test('editing receipt metadata preserves average; quantity or price corrections 
 });
 test('new products can record initial stock as a receipt instead of a second opening movement',async()=>{
   const f=fixture({newProduct:true});await f.save();assert.equal(f.list('products')[0].openingStock,0);assert.equal(f.list('products')[0].currentStock,4);assert.equal(f.list('purchases').length,1);assert.equal(f.list('inventory').length,1);assert.equal(f.list('inventory')[0].type,'purchase');
+});
+function desktop(f){
+  const {state,context,form}=f,baseQuery=context.query;
+  const ui={meta:{},cost:{textContent:'鎖定中'},hiddenCost:{},listing:{dataset:{inline:'1',id:form.dataset.id,dirty:'1'},fields:{currentStock:{value:f.raw.currentStock}}}};
+  state.view='products';
+  Object.assign(context,{
+    byId:id=>({productForm:form,productListingCaseForm:ui.listing})[id],
+    lower:v=>clean(v).toLowerCase(),
+    query(selector,root){
+      if(selector==='.ops-inline-product-meta'&&root===form)return ui.meta;
+      if(selector==='.ops-product-title-stat b')return ui.cost;
+      if(selector==='.ops-private-value'&&root===ui.cost)return ui.hiddenCost;
+      return baseQuery(selector,root);
+    },
+    mergeCatalog(){state.catalog=state.internalProducts.map(product=>({...product}));},
+    saveFastStateCache(){ui.cached=state.catalog[0].currentStock;},
+    productSearchResultsHtml:()=>String(state.catalog[0].currentStock),
+    replaceLiveSearchHtml(id,html){assert.equal(id,'productSearchResults');ui.list=html;},
+    openProductEdit(id){ui.opened={id,stock:context.catalogById(id).currentStock};},
+    loadProductsOnly(){throw Error('unexpected full catalog reload');}
+  });
+  vm.runInNewContext(extract('productEditorHasUnsavedChanges'),context);
+  return ui;
+}
+test('the new product opens with its committed quantity even if the optional read fails',async()=>{
+  for(const mode of ['purchase','adjustment']){
+    const f=fixture({newProduct:true,mode,readFailure:true}),ui=desktop(f);
+    const id=await f.context.saveProduct(f.form);
+    assert.deepEqual(ui.opened,{id,stock:4});assert.equal(ui.cached,4);assert.equal(f.list('queue')[0].targetStock,4);
+    assert.equal(f.list('inventory').length,1);assert.equal(f.list('purchases').length,mode==='purchase'?1:0);
+  }
+});
+test('desktop editor, inline listing, filtered list and cache reflect the same stock including zero',async()=>{
+  const f=fixture(),ui=desktop(f);await f.save();
+  assert.equal(ui.meta.textContent,'SKU 2000110 ・ 庫存 4');assert.equal(ui.hiddenCost.textContent,'NT$ 1,800');assert.equal(ui.cost.textContent,'鎖定中');
+  f.form.fields.currentStock.value=0;await f.save();
+  assert.equal(ui.meta.textContent,'SKU 2000110 ・ 庫存 0');assert.equal(ui.hiddenCost.textContent,'NT$ 0');
+  assert.equal(ui.listing.fields.currentStock.value,0);assert.equal(ui.listing.dataset.dirty,'1');assert.equal(ui.list,'0');assert.equal(ui.cached,0);
+  assert.equal(f.form.fields.currentStock.defaultValue,0);assert.equal(f.list('queue')[0].targetStock,0);assert.equal(f.list('inventory').length,2);
+});
+test('cancelled and failed saves do not display uncommitted quantities, conflicts display the latest stock',async()=>{
+  for(const opts of [{cancel:true},{failCommit:true}]){const f=fixture(opts),ui=desktop(f);await assert.rejects(f.save());assert.equal(ui.cached,undefined);assert.equal(ui.list,undefined);}
+  const f=fixture({concurrent:true}),ui=desktop(f);await assert.rejects(f.save(),/本次尚未儲存/);
+  assert.equal(ui.meta.textContent,'SKU 2000110 ・ 庫存 1');assert.equal(ui.cached,1);assert.equal(ui.list,'1');assert.equal(f.list('inventory').length,0);
+});
+test('a newer movement on server read updates clean forms but does not rebase a newly typed quantity',async()=>{
+  for(const draft of [false,true]){
+    const f=fixture(),ui=desktop(f),collection=f.state.db.collection;
+    f.state.db.collection=name=>({doc(id){
+      const ref=collection(name).doc(id);
+      if(name==='products')ref.get=async()=>{
+        if(draft)f.form.fields.currentStock.value=12;
+        return {exists:true,data:()=>({...f.rows.get(ref.path),currentStock:3,inventoryValue:1350})};
+      };
+      return ref;
+    }});
+    await f.save();
+    assert.equal(ui.list,'3');assert.equal(ui.cached,3);assert.equal(ui.meta.textContent,'SKU 2000110 ・ 庫存 3');
+    assert.equal(f.form.fields.currentStock.value,draft?12:3);
+    assert.equal(JSON.parse(f.form.dataset.saveBaseline).currentStock,draft?4:3);
+  }
+});
+test('a catalog read already in progress cannot erase a newly created product or roll back saved stock',async()=>{
+  for(const newProduct of [false,true]){
+    const f=fixture({newProduct}),ui=desktop(f);
+    let resolveRows,loadError;
+    const waitRows=new Promise(resolve=>resolveRows=resolve);
+    Object.assign(f.context,{
+      clearAlert(){},loadOnlineProducts:async()=>{},getCollection:()=>waitRows,setText(){},dateTimeText:String,
+      render(){},loadProductListingQueue:async()=>{},errorMessage:String,showAlert:msg=>{loadError=msg;},
+      syncTimestampMillis:value=>new Date(value||0).getTime()
+    });
+    for(const name of ['productsAfterRead','loadProductsOnly'])vm.runInNewContext(extract(name),f.context);
+    const reading=f.context.loadProductsOnly(true);
+    await f.save();
+    resolveRows(newProduct?[]:[{__id:'p1',...f.raw}]);
+    await reading;
+    assert.equal(loadError,undefined);assert.equal(f.state.internalProducts.length,1);
+    assert.equal(f.state.catalog[0].currentStock,4);assert.equal(ui.cached,4);
+    const saved=f.state.internalProducts[0];
+    const fresher={...saved,currentStock:9,updatedAt:new Date('2026-11-03')};
+    assert.equal(f.context.productsAfterRead([fresher],new Set())[0].currentStock,9);
+    assert.equal(f.context.productsAfterRead([],new Set([saved])).length,0);
+  }
 });
 test('decreases and unchanged stock do not offer or create receipts',async()=>{
   for(const after of [2,4]){const f=fixture({before:4,after});await f.save();assert.equal(f.choices,0);assert.equal(f.list('purchases').length,0);assert.equal(f.list('products')[0].currentStock,after);}
