@@ -60,10 +60,12 @@ function createPersonalWorkspace({db,auth,FieldValue,sendExtraLine,findPortalAcc
   }
   let {account,user}=await employee(request);
   if(clean(data.expectedEmployeeId)&&clean(data.expectedEmployeeId)!==user.employeeId)throw new HttpsError('permission-denied','帳號已切換，請重新開啟工作台。');
-  if(['extras-admin','extras-add','extras-notify','extras-report'].includes(action)){
+  if(['extras-admin','extras-add','extras-notify','extras-cancel','extras-cancel-notify','extras-report'].includes(action)){
    if(request.auth.token.manager!==true||!user.isManagerAccount)throw new HttpsError('permission-denied','僅管理者可操作。');
    const extras=require('./employeeExtras');
    if(action==='extras-add')return extras.add(db,FieldValue,user,data,sendExtraLine);
+   if(action==='extras-cancel')return extras.cancel(db,FieldValue,user,data,sendExtraLine);
+   if(action==='extras-cancel-notify')return extras.notify(db,FieldValue,user,data,sendExtraLine,true);
    if(action==='extras-notify')return extras.notify(db,FieldValue,user,data,sendExtraLine);
    if(action==='extras-report')return extras.report(db,data.start,data.end);
    return extras.adminMonth(db,clean(data.month));

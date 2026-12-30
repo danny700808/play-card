@@ -17,8 +17,24 @@ function message(r){
   bonus?'謝謝你的努力！😊':'如有疑問，請與管理人員確認。'
  ].join('\n');
 }
+function cancellationMessage(r){
+ const kind=r.type==='reward'?'獎金':'額外扣款';
+ return [
+  '🍊 柚子樂器｜'+kind+'取消通知','',r.name+'，你好！',
+  '以下這筆'+kind+'已取消，不再計入當月的'+kind+'合計。','',
+  '📅 原登記日期　'+r.date.replaceAll('-','/'),
+  '📝 原事由　'+r.note,
+  '💰 原'+kind+'金額　'+r.amount.toLocaleString('zh-TW')+' 元','',
+  '如有疑問，請與管理人員確認。'
+ ].join('\n');
+}
+function isCancelled(r){return r.active===false&&!!r.cancelledAt&&!!r.cancelledBy;}
+function matches(r,expected){
+ return r&&['reward','deduction'].includes(r.type)&&['staff','parttime'].includes(r.identityType)&&
+  ['employeeDocId','date','type','note','amount','name'].every(k=>expected[k]===r[k]);
+}
 function statusOf(r,now=Date.now()){
- const n=r.lineNotice;
+ const n=isCancelled(r)?r.cancelLineNotice:r.lineNotice;
  if(!n)return 'unsent';
  if(n.status==='sent')return 'sent';
  if(n.firstAttempt&&now-n.firstAttempt>=RETRY_WINDOW)return 'review';
@@ -27,7 +43,11 @@ function statusOf(r,now=Date.now()){
 }
 function adminFields(docId,r){
  const lineStatus=statusOf(r);
- return {requestId:docId,lineStatus,...(!['sent','sending','review'].includes(lineStatus)?{linePreview:message(r)}:{})};
+ const fields={requestId:docId,lineStatus};
+ if(isCancelled(r))fields.cancelled=true;
+ else fields.cancelPreview=cancellationMessage(r);
+ if(!['sent','sending','review'].includes(lineStatus))fields.linePreview=fields.cancelled?cancellationMessage(r):message(r);
+ return fields;
 }
 async function push(to,text,key){
  const token=clean(process.env.LINE_CHANNEL_ACCESS_TOKEN);
@@ -60,21 +80,22 @@ async function recipient(tx,db,r,eligible){
  })));
  return matches.some(Boolean)?{status:'conflict'}:{to};
 }
-async function notify(db,FieldValue,manager,ref,expected,eligible,send=push){
+async function notify(db,FieldValue,manager,ref,expected,eligible,send=push,cancellation=false){
+ // Keep the two events' delivery history and LINE retry keys independent.
+ const field=cancellation?'cancelLineNotice':'lineNotice';
  const claim=await db.runTransaction(async tx=>{
   const doc=await tx.get(ref),r=doc.exists&&doc.data();
-  if(!r||r.active!==true||!['reward','deduction'].includes(r.type)||!['staff','parttime'].includes(r.identityType)||
-    !['employeeDocId','date','type','note','amount','name'].every(k=>expected[k]===r[k]))
+  if(!matches(r,expected)||(cancellation?!isCancelled(r):r.active!==true))
     throw new HttpsError('failed-precondition','紀錄已變更，請更新後再確認。');
-  const now=Date.now(),old=r.lineNotice||{},status=statusOf(r,now);
+  const now=Date.now(),old=r[field]||{},status=statusOf(r,now);
   if(['sent','sending','review'].includes(status))return {status};
   const target=await recipient(tx,db,r,eligible);
-  const save=notice=>tx.update(ref,{lineNotice:{...notice,actor:manager.employeeId,updatedAt:FieldValue.serverTimestamp()}});
+  const save=notice=>tx.update(ref,{[field]:{...notice,actor:manager.employeeId,updatedAt:FieldValue.serverTimestamp()}});
   if(target.status){
    save({...old,status:target.status});
    return target;
   }
-  const text=message(r);
+  const text=cancellation?cancellationMessage(r):message(r);
   const fingerprint=createHash('sha256').update(JSON.stringify([target.to,text])).digest('hex');
   if(old.fingerprint&&old.fingerprint!==fingerprint){
    save({...old,status:'conflict'});
@@ -88,11 +109,11 @@ async function notify(db,FieldValue,manager,ref,expected,eligible,send=push){
  let status='uncertain';
  try{status=await send(claim.to,claim.text,claim.notice.key);}catch{}
  return db.runTransaction(async tx=>{
-  const current=(await tx.get(ref)).data()?.lineNotice;
+  const current=(await tx.get(ref)).data()?.[field];
   if(!current||current.key!==claim.notice.key||current.status==='sent')return current?.status||'uncertain';
   if(status!=='sent'&&current.started!==claim.notice.started)return current.status;
-  tx.update(ref,{lineNotice:{...current,status,updatedAt:FieldValue.serverTimestamp()}});
+  tx.update(ref,{[field]:{...current,status,updatedAt:FieldValue.serverTimestamp()}});
   return status;
  });
 }
-module.exports={message,statusOf,adminFields,notify,push};
+module.exports={message,statusOf,adminFields,notify,push,isCancelled,matches};
