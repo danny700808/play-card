@@ -2,6 +2,14 @@
 (function (global) {
   'use strict';
   const localId = 'youzi-inventory-credential-v1';
+  const skipKey = 'youzi-staff-skip-passkey-offer-v1';
+  function skipOffer(value) {
+    try {
+      if (value === true) localStorage.setItem(skipKey, '1');
+      if (value === false) localStorage.removeItem(skipKey);
+      return localStorage.getItem(skipKey) === '1';
+    } catch (_) { return false; }
+  }
   function hint(value) {
     try {
       if (value === null) localStorage.removeItem(localId);
@@ -13,14 +21,30 @@
   global.createInventoryPasskeyUI = function ({call, enter, message, packing = false}) {
     const ids = packing ? {pinScreen:'packingLoginForm', pinButton:'packingLoginButton', pinInput:'packingPassword'} : {};
     const $ = id => document.getElementById(ids[id] || id);
-    const api = global.SimpleWebAuthnBrowser;
     if (location.origin !== 'https://danny700808.github.io' || global.top !== global.self) return null;
+    // This is a UI preference only. A narrow window or a touch screen is not a phone.
+    const ua = global.navigator.userAgent;
+    const ios = /\biPhone\b|\biPod\b/i.test(ua) && !/\biPad\b/i.test(ua);
+    const android = /\bAndroid\b/i.test(ua) && /\bMobile\b/i.test(ua);
+    if (!ios && !android) {
+      const subtitle = document.querySelector('.mobile-entry-top span');
+      if (subtitle) subtitle.textContent = '員工作業';
+      return null;
+    }
+    // In-app views may expose WebAuthn but reject the actual system prompt.
+    const line = /\b(?:Line|LIFF)\//i.test(ua);
+    const inApp = line || /\b(?:FBAN|FBAV|Instagram|MicroMessenger|wv)\b/i.test(ua) ||
+      (ios && !global.navigator.standalone && !/\b(?:Safari|CriOS|FxiOS|EdgiOS)\//i.test(ua));
+    const api = global.SimpleWebAuthnBrowser;
     const screen = $('pinScreen');
-    if (!global.isSecureContext || !api?.browserSupportsWebAuthn() ||
+    if (inApp || !global.isSecureContext || !api?.browserSupportsWebAuthn() ||
         typeof global.HTMLDialogElement?.prototype?.showModal !== 'function') {
       const note = document.createElement('p');
       note.id = 'pkIntro';
-      note.textContent = '這裡可用密碼登入。要用通行密鑰，請改用 Safari 或 Chrome 開啟。';
+      const browser = ios ? 'Safari' : 'Chrome';
+      note.textContent = line
+        ? `請用密碼登入。要用通行密鑰，請點 LINE 的「⋯」，改用 ${browser} 開啟。`
+        : `請用密碼登入。要用通行密鑰，請改用 ${browser} 開啟，並確認手機已啟用螢幕鎖定。`;
       screen.querySelector('h1').after(note);
       return null;
     }
@@ -47,7 +71,7 @@
   </form>
 </dialog>`);
     const dialog = $('pkDialog');
-    let enrollment, loginBusy = false, saving = false;
+    let enrollment, enrollUntil, loginBusy = false, saving = false;
     const login = $('pkLogin'), pin = $('pinButton');
     login.hidden = $('pkDivider').hidden = false;
     if (hint()) {
@@ -64,24 +88,38 @@
       login.disabled = pin.disabled = on;
       $('pinInput').disabled = on;
     }
+    function expireEnrollment() {
+      enrollment = null;
+      $('pkOpen').hidden = true;
+      if (dialog.open) dialog.close();
+      message('設定時間已過，仍可繼續操作。若要設定通行密鑰，請重新用密碼登入。');
+    }
+    function canEnroll() {
+      if (!enrollment) return false;
+      if (Date.now() < enrollUntil) return true;
+      expireEnrollment();
+      return false;
+    }
     function openPrompt() {
-      if (!enrollment || dialog.open) return;
+      if (dialog.open || !canEnroll()) return;
       $('pkFeedback').textContent = '';
       dialog.showModal();
     }
     function dismiss() {
       if (saving) return;
+      skipOffer(true);
       dialog.close();
       $('skuInput')?.focus();
     }
     $('pkSkip').onclick = dismiss;
     dialog.addEventListener('cancel', e => {
-      if (saving) e.preventDefault();
+      e.preventDefault();
+      dismiss();
     });
     $('pkOpen').onclick = openPrompt;
     $('pkForm').onsubmit = async e => {
       e.preventDefault();
-      if (saving || !enrollment) return;
+      if (saving || !canEnroll()) return;
       const label = $('pkName').value.trim();
       if (!label || label.length > 24 || /[\p{Cc}\p{Cf}<>]/u.test(label)) {
         $('pkFeedback').textContent = '請填寫 1 至 24 字的辨識名稱。';
@@ -99,6 +137,7 @@
         const result = await call({action: 'passkeyRegister', response, label});
         if (!result.keyCode) throw Error('未完成設定，請稍後再試。');
         hint(response.id);
+        skipOffer(false);
         enrollment = null;
         $('pkOpen').hidden = true;
         $('pkName').value = '';
@@ -106,11 +145,20 @@
         message('已啟用通行密鑰，下次點「用通行密鑰登入」即可。', 'success');
         $('skuInput')?.focus();
       } catch (err) {
-        $('pkFeedback').textContent = err.name === 'NotAllowedError' || err.name === 'AbortError'
-          ? '已取消或驗證逾時。可再試一次，或點「稍後再說」繼續操作。'
-          : err.name === 'InvalidStateError' ? '這支手機可能已設定，請先繼續操作，下次試用通行密鑰登入。'
-          : /逾時|辨識名稱/.test(err.message) ? err.message
-          : '未完成設定。可點「稍後再說」繼續操作，或改用 Safari、Chrome 開啟。';
+        if (/辨識名稱/.test(err.message)) {
+          $('pkFeedback').textContent = err.message;
+          return;
+        }
+        // A failed optional setup must never block the already authenticated workspace.
+        skipOffer(true);
+        if (Date.now() >= enrollUntil || /驗證已逾時/.test(err.message)) {
+          expireEnrollment();
+          return;
+        }
+        dialog.close();
+        message(err.name === 'InvalidStateError'
+          ? '這支手機可能已設定過通行密鑰。已用密碼登入，可繼續操作。'
+          : '已用密碼登入，可繼續操作。通行密鑰尚未設定完成，稍後可再點「設定通行密鑰」。');
       } finally {
         saving = save.disabled = $('pkSkip').disabled = $('pkName').disabled = false;
         save.textContent = '啟用通行密鑰';
@@ -142,9 +190,10 @@
       busy, isBusy: () => loginBusy,
       offer(result) {
         enrollment = result.enrollment || null;
+        enrollUntil = Date.now() + 5 * 60 * 1000; // Matches the server's enrollment window.
         $('pkName').value = '';
         $('pkOpen').hidden = !enrollment;
-        if (enrollment && !hint()) { openPrompt(); return true; }
+        if (enrollment && !hint() && !skipOffer()) { openPrompt(); return true; }
         if (result.enrollmentUnavailable) message('這次無法設定通行密鑰，仍可正常使用。');
         return false;
       }
