@@ -17,7 +17,7 @@ function setup(patch={},send=async()=>'sent'){
  const add={...details,action:'extras-add',employeeId:'p'};
  const cancel={...expected,action:'extras-cancel',confirm:true};
  const retry={...expected,action:'extras-cancel-notify'};
- const admin=async()=>(await run({action:'extras-admin',month},manager)).rows;
+ const admin=async()=>(await run({action:'extras-admin',month,includeCancelled:true},manager)).rows;
  const own=async()=>(await run({action:'extras-month',month},person)).rows;
  const expenses=async()=>rewards(await f.db.collection('employeeExtraEntries').get(),
   {docs:[]},{docs:[]},new Map(),month+'-01',month+'-31');
@@ -72,6 +72,7 @@ test('concurrent cancellation preserves the audit record and sends one separate 
  assert.deepEqual((await run({action:'preview-extras',employeeDocId:'doc',month},manager)).rows,[]);
  assert.deepEqual(await expenses(),[]);
  const view=await admin();
+ assert.deepEqual((await run({action:'extras-admin',month},manager)).rows,[]);
  assert.equal(view.length,1);
  assert.equal(view[0].cancelled,true);
  assert.equal(view[0].lineStatus,'sent');

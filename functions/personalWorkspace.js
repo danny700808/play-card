@@ -68,7 +68,7 @@ function createPersonalWorkspace({db,auth,FieldValue,sendExtraLine,findPortalAcc
    if(action==='extras-cancel-notify')return extras.notify(db,FieldValue,user,data,sendExtraLine,true);
    if(action==='extras-notify')return extras.notify(db,FieldValue,user,data,sendExtraLine);
    if(action==='extras-report')return extras.report(db,data.start,data.end);
-   return extras.adminMonth(db,clean(data.month));
+   return extras.adminMonth(db,clean(data.month),data.includeCancelled===true);
   }
   if(['preview-roster','preview','preview-month','preview-extras','teacher-read','preview-role-read','preview-employee-read'].includes(action)){
    if(request.auth.token.manager!==true||!user.isManagerAccount)throw new HttpsError('permission-denied','僅管理者可檢視員工畫面。');

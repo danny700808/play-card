@@ -25,13 +25,15 @@ async function ownMonth(db,account,user,month){
   const rows=snap.docs.map(d=>d.data()).filter(r=>r.employeeId===user.employeeId&&r.month===month&&r.active===true);
   return {ok:true,rows:rows.map(details).sort(newest)};
 }
-async function adminMonth(db,month){
+async function adminMonth(db,month,includeCancelled=false){
   checkMonth(month);
   const [people,entries]=await Promise.all([db.collection('employees').get(),db.collection(COLLECTION).where('month','==',month).get()]);
   return {ok:true,people:people.docs.map(d=>eligible(d.data(),d.id)).filter(Boolean),
     rows:entries.docs.flatMap(d=>{
       const r=d.data();
-      return r.active===true||line.isCancelled(r)?[{...details(r),employeeDocId:r.employeeDocId,name:r.name,identityType:r.identityType,...line.adminFields(d.id,r)}]:[];
+      // Older open tabs sum every row. Only send history to clients that display it separately.
+      if(r.active!==true&&!(includeCancelled&&line.isCancelled(r)))return [];
+      return [{...details(r),employeeDocId:r.employeeDocId,name:r.name,identityType:r.identityType,...line.adminFields(d.id,r)}];
     }).sort(newest)};
 }
 // These records are separate from wages, insurance, tax, and transfer batches.
