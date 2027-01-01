@@ -65,3 +65,60 @@ test('login attempts are limited before doing password work',async()=>{
   const f=fixture();for(let i=0;i<12;i++)await assert.rejects(f.api.login('wrong','attacker'));
   await assert.rejects(f.api.login('test-only-password','attacker'),e=>e.status===429);
 });
+
+const invoice={action:'enqueue',command:'shopee-invoice',requestId:crypto.randomUUID(),
+  body:{key:'EasyStore:123',orderNo:'261200XY000031',tracking:'SPX-TW-0123',version:crypto.randomUUID()}};
+test('Shopee invoice requests accept only a matching identifier format and a v4 selection version',()=>{
+  const {command,body}=invoice;
+  assert.deepEqual(validateCommand(command,body),body);
+  for(const tracking of ['A-12','a'.repeat(64)])assert.equal(validateCommand(command,{...body,tracking}).tracking,tracking);
+  const malformed=[null,[],Object.create(body),{...body,amount:1},{...body,buyer:'other'},{...body,uid:'manager'}];
+  for(const k of Object.keys(body)){
+    const missing={...body};delete missing[k];
+    malformed.push(missing,{...body,[k]:[body[k]]},{...body,[k]:body[k]+'\n'});
+  }
+  for(const [field,values] of Object.entries({
+    key:['Coupang:123','MOMO:123:001','EasyStore:','EasyStore:1/2','EasyStore:'+'1'.repeat(31)],
+    orderNo:['#123','261200xy000031','261200XY0000310','261200XY00003'],
+    tracking:['','abc','A'.repeat(65),'SPX 123','台中123','123/456','A_BC'],
+    version:['review-'+body.version,'bad',body.version.slice(0,14)+'1'+body.version.slice(15),
+      body.version.slice(0,19)+'0'+body.version.slice(20)]
+  }))for(const v of values)malformed.push({...body,[field]:v});
+  for(const input of malformed)assert.throws(()=>validateCommand(command,input),{status:400});
+});
+test('only a valid desktop session can submit or retrieve its own Shopee invoice job through packing login',async()=>{
+  const f=fixture(),mobile=await f.api.login('test-only-password','m');
+  const desktop=await f.api.login('test-only-password','d','desktop');
+  await assert.rejects(f.api.enqueue(mobile.token,invoice),{status:403});
+  await assert.rejects(f.api.enqueue(desktop.token,{...invoice,operator:'manager'}),{status:400});
+  await assert.rejects(f.api.enqueue(desktop.token,{...invoice,requestId:[invoice.requestId]}),{status:400});
+  assert.equal((await f.api.poll(f.agent)).job,null);
+  const job=await f.api.enqueue(desktop.token,invoice);
+  assert.deepEqual(await f.api.enqueue(desktop.token,invoice),job);
+  await assert.rejects(f.api.result(mobile.token,job.jobId),{status:404});
+  await assert.rejects(f.api.enqueue(desktop.token,{...invoice,body:{...invoice.body,tracking:'OTHER'}}),{status:409});
+  const {job:work}=await f.api.poll(f.agent);
+  assert.equal(work.command,invoice.command);
+  assert.deepEqual(work.body,invoice.body);
+  assert.equal((await f.api.poll(f.agent)).job,null);
+  const next=await f.api.enqueue(desktop.token,{...invoice,requestId:crypto.randomUUID()});
+  f.rows.get('shippingDeskSessions/'+hash(desktop.token)).desktop=false;
+  assert.equal((await f.api.poll(f.agent)).job,null);
+  assert.equal(f.rows.get('shippingDeskJobs/'+next.jobId).status,'error');
+});
+test('a current manager identity also supports the same narrow Shopee invoice command',async()=>{
+  const f=fixture(),token='valid.system.token';
+  let allowed=true;
+  const api=createAccess({db:f.db,requireManager:async req=>{
+    assert.equal(req.headers.authorization,'Bearer '+token);
+    if(!allowed)throw Error('denied');
+    return {uid:'operator',auth_time:10,exp:Math.floor(Date.now()/1000)+3600};
+  }});
+  const {jobId}=await api.enqueue(token,invoice);
+  const {job}=await api.poll(f.agent);
+  assert.equal(job.id,jobId);
+  assert.deepEqual(job.body,invoice.body);
+  allowed=false;
+  await assert.rejects(api.enqueue(token,invoice),/denied/);
+  await assert.rejects(api.result(token,jobId),/denied/);
+});

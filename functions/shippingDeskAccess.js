@@ -4,12 +4,30 @@ const hash = value => crypto.createHash('sha256').update(String(value)).digest('
 const equal = (a,b) => /^[a-f0-9]{64}$/.test(a||'') && /^[a-f0-9]{64}$/.test(b||'') &&
   crypto.timingSafeEqual(Buffer.from(a,'hex'),Buffer.from(b,'hex'));
 const fail = (message,status=400) => {const e=new Error(message);e.status=status;throw e;};
-const commands = new Set(['refresh','preview','process','handling','momo-parcels','document-link','print-event','es-print-sync']);
+const commands = new Set(['refresh','preview','process','handling','momo-parcels','document-link','print-event','es-print-sync','shopee-invoice']);
+const invoiceVersion=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
+function checkInvoiceAccess(command,owner){
+  if(command==='shopee-invoice'&&!(owner.scope==='packing'&&
+      (owner.source==='system'?!!owner.uid:owner.desktop===true)))
+    fail('請登入電腦版包貨工作台或營運中心管理者帳號。',403);
+}
 const validKey = key => /^(?:(?:EasyStore|Coupang):\d{1,30}|MOMO:\d{1,30}:\d{1,6}(?:,\d{1,6}){0,99})$/.test(key||'');
 
 function validateCommand(action,body={}) {
   if(!commands.has(action))fail('此入口只能處理包貨與列印。',403);
   if(action==='refresh')return {days:3};
+  if(action==='shopee-invoice'){
+    // Only identify the host's existing selection and parcel. Do not accept
+    // invoice details, payment amounts or an identity supplied by the browser.
+    if(!body||typeof body!=='object'||Object.getPrototypeOf(body)!==Object.prototype||
+       Object.keys(body).length!==4||!['key','orderNo','tracking','version'].every(k=>
+         Object.hasOwn(body,k)&&typeof body[k]==='string')||
+       !/^EasyStore:\d{1,30}$/.test(body.key)||!/^[A-Z0-9]{14}$/.test(body.orderNo)||
+       !/^[A-Za-z0-9-]{4,64}$/.test(body.tracking)||!invoiceVersion.test(body.version))
+      fail('請核對蝦皮訂單、物流單號及發票選擇版本。');
+    const {key,orderNo,tracking,version}=body;
+    return {key,orderNo,tracking,version};
+  }
   if(!validKey(body.key))fail('訂單編號不正確。');
   const result={key:body.key};
   if(action==='es-print-sync'||(action==='document-link'&&body.receipt)){
@@ -118,7 +136,12 @@ function createAccess({db,now=Date.now,requireManager}){
     return {...(r.snapshot||{orders:[],errors:{},connectors:[],days:3}),agentOnline:online,remote:true,invoiceReadyMs};
   }
   async function enqueue(token,data){
-    const owner=await session(token),body=validateCommand(data.command,data.body);
+    const owner=await session(token);
+    checkInvoiceAccess(data.command,owner);
+    const body=validateCommand(data.command,data.body);
+    if(data.command==='shopee-invoice'&&(typeof data.requestId!=='string'||
+       Object.keys(data).some(k=>!['action','command','body','requestId'].includes(k))||
+       (data.action!==undefined&&data.action!=='enqueue')))fail('請核對發票操作資料。');
     if(!/^[a-zA-Z0-9_-]{16,100}$/.test(data.requestId||''))fail('請重新操作。');
     const state=(await stateRef.get()).data()||{};
     if(now()-(state.agentSeenAt||0)>90000)fail('店內主機未連線，請先開啟主機的出貨工作台。',503);
@@ -147,7 +170,10 @@ function createAccess({db,now=Date.now,requireManager}){
     for(const doc of docs){
       const initial=doc.data();
       if(initial.expiresAtMs<=now()){await doc.ref.set({status:'error',error:'操作已過期，請重新操作。'},{merge:true});continue;}
-      try{await sessionByHash(initial.owner);}catch(e){await doc.ref.set({status:'error',error:'登入已失效，操作未執行。'},{merge:true});continue;}
+      try{
+        const owner=await sessionByHash(initial.owner);
+        checkInvoiceAccess(initial.command,owner);
+      }catch(e){await doc.ref.set({status:'error',error:'登入已失效，操作未執行。'},{merge:true});continue;}
       const claimed=await db.runTransaction(async tx=>{
         const r=(await tx.get(doc.ref)).data();
         if(r.status!=='queued')return null;
