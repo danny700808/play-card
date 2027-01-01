@@ -73,7 +73,7 @@
       if(!current())throw uncertain();
       return result;
     }
-    if(!['select','detail'].includes(action))throw Error('包貨工作台僅能確認出貨發票。');
+    if(!['quote','select','detail'].includes(action))throw Error('包貨工作台僅能確認出貨發票。');
     // A lost response is ambiguous. Query only the original ID, never resubmit.
     for(let i=0;i<125&&Date.now()<deadline;i++){
       if(!current())throw uncertain();

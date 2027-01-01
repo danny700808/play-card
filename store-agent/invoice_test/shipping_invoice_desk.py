@@ -99,6 +99,20 @@ class InvoiceDesk:
             raise Review("找不到近期已核對的二聯或三聯選擇，未自動開票")
         return json.loads(c[3])
 
+    def quote(self,b,doc,actor):
+        from shipping_invoice import invoice_quote
+        if (not getattr(self.w,"shipping_strict",False) or b["channel"]!="蝦皮"
+                or b["channel"] not in self.sync.cod_channels):
+            raise Review("這筆訂單無法調整發票")
+        self.sync.events.before_selection(b["key"])
+        raw = self.sync.read(b["key"])
+        row = self.sync.core.normalize_es(raw)
+        if any(row[k]!=b[k] for k in ("key","orderNo","channel")) or row["stage"]!="pending":
+            raise Review("請更新待出貨訂單")
+        if doc.get().exists:
+            raise Review("已有開票紀錄，請查原發票")
+        return invoice_quote(raw,row,reconcile(raw,row),actor)
+
     def select(self,b,doc,manager=None):
         raw = self.sync.read(b["key"])
         r = self.sync.core.normalize_es(raw)
@@ -117,6 +131,11 @@ class InvoiceDesk:
         if strict:
             choice["basis"] = payable_basis(raw,r,amounts)
             choice["afterEvent"] = self.sync.events.before_selection(r["key"])
+        extra = {}
+        if "adjustment" in b:
+            if not strict or not manager or r["channel"]!="蝦皮" or snap.exists:
+                raise Review("僅能在蝦皮原單開票前調整明細，請先核對原發票")
+            choice.update(adjustment=b["adjustment"],adjustedBy=manager)
         if snap.exists:
             sale = self.verified(snap,b)
             inv = sale["posInvoice"]
@@ -136,13 +155,16 @@ class InvoiceDesk:
                 discount = dollars(raw["total_discount"])
                 if paid or discount:
                     choice["approvedBasis"] = choice["basis"]
-            new_request(raw,r,amounts,self.sync.cod_channels,choice)
+            preview = new_request(raw,r,amounts,self.sync.cod_channels,choice)
+            if "adjustment" in choice:
+                extra["invoiceTotal"] = preview["total"]
             # Shopee COD uses the reconciled buyer total. Funding of a voucher is
             # a separate settlement question, not an attestation by the packer.
             if strict and (paid or (discount and r["channel"] != "蝦皮")):
                 now = time.monotonic()
                 self.offers = {k:v for k,v in self.offers.items() if v[0]>now}
                 scope = (manager,choice["basis"],choice["kind"],choice["buyer"],choice["title"])
+                scope += (manual.fingerprint(choice.get("adjustment")),)
                 if str(previous).startswith("review-"):
                     offer = self.offers.pop(previous,None)
                     if not offer or offer[1]!=scope:
@@ -151,7 +173,7 @@ class InvoiceDesk:
                 else:
                     challenge = "review-"+str(uuid.uuid4())
                     self.offers[challenge] = (now+120,scope,previous)
-                    return dict(saved=False,review=True,version=challenge,amount=amounts[1],discount=discount,paid=paid)
+                    return dict(saved=False,review=True,version=challenge,amount=amounts[1],discount=discount,paid=paid,**extra)
         if strict and str(previous).startswith("review-"):
             raise Review("訂單狀態已變動，請重新核對發票")
         token = str(uuid.uuid4())
@@ -161,7 +183,7 @@ class InvoiceDesk:
                 raise Review("另一個視窗已確認不同的發票選擇，請核對，勿重複出貨")
             self.w.sql.execute("INSERT OR REPLACE INTO shipping_choice VALUES(?,?,?,?,?,?)",
                 (r["key"],r["orderNo"],r["channel"],token,int(time.time()+900),json.dumps(choice)))
-        return dict(saved=True,version=token,amount=amounts[1])
+        return dict(saved=True,version=token,amount=amounts[1],**extra)
 
     def verified(self,snap,b):
         sale = snap.to_dict()
@@ -206,7 +228,7 @@ class InvoiceDesk:
                 raise Review("送印結果不確定，請檢查副機，勿連續補印") from exc
         return {"message":("補印聯" if copy else "發票原聯")+"已送交副機 Q90EC，請確認出紙。"}
 
-    def handle(self,action,b,operator):
+    def handle(self,action,b,operator,uid=None):
         if action=="search":
             return dict(rows=self.search(b["query"],resolve=True))
         ref,channel,key = b["orderNo"],b["channel"],b["key"]
@@ -214,8 +236,11 @@ class InvoiceDesk:
                 or not re.fullmatch(r"[A-Z0-9]{14}" if channel=="蝦皮" else r"#[0-9]{1,30}",ref)):
             raise Review("僅支援蝦皮及官網原始單號")
         doc = self.docs.document(doc_id(ref))
-        if action=="select":
-            return self.select(b,doc,operator)
+        if action in ("quote","select"):
+            actor=manual.fingerprint([uid,operator])
+            if action=="quote":
+                return self.quote(b,doc,actor)
+            return self.select(b,doc,actor)
         exact_query = "YZES"+key.split(":")[1] if len(key.split(":")[1])<=26 else ref
         rows=self.search(exact_query)
         if action=="detail" and not rows:
@@ -232,11 +257,24 @@ class InvoiceDesk:
                 return dict(state="pending",message=detail or "貨運單已送印，主機正在核對開票資料，請勿重送。")
             return dict(state="missing",message=detail or "未找到相符發票，請查原開票紀錄。")
         job = snap.to_dict()["posInvoice"]
+        if (action=="detail" and job["action"]=="issue" and job["state"]!="accepted"
+                and snap.to_dict().get("shippingOrigin")==key and snap.to_dict().get("sourceRef")==ref):
+            record = self.w.sql.execute("SELECT number FROM outbox WHERE id=? AND kind='F0401' AND dispatched=1",
+                                        (snap.id+"-1-issue",)).fetchone()
+            if record:
+                log = doc.collection("invoiceProofs").document(record[0]+"-opened").get().to_dict() or {}
+                if log.get("delivery") in ("submitted","uncertain","reserved"):
+                    sent = log["delivery"]=="submitted"
+                    paper = "已送至副機 Q90EC，請確認出紙。" if sent else "送印結果待確認，請檢查副機佇列與出紙。"
+                    status = ("平台回執在背景處理中。" if job["state"]=="pending"
+                              else "回傳異常，請立即核對原票與回執。")
+                    return dict(state="pending",paper=True,printed=sent,number=record[0],total=snap.to_dict()["total"],
+                                message="發票 "+record[0]+" "+paper+status+"請勿重開或重印。")
         if action=="detail" and job["action"]=="issue" and job["state"]=="pending":
             if state=="review":
                 return dict(state="pending",message=detail or "開票資料待人工核對，請勿重送。")
             if state=="waiting" and detail=="等待原始回執":
-                return dict(state="pending",message="貨運單已送印。發票通常需等 5～10 分鐘，收到成功回執後會自動列印，請勿重送。")
+                return dict(state="pending",message="貨運單已送印，發票仍待核對成功回執，請勿重送。")
         if action=="detail" and job["state"]!="accepted":
             return dict(state="pending",message=("開票資料待人工核對，請勿重送。" if job["state"]!="pending"
                 else {"cancel":"等待作廢回執，尚未重開。","reissue":"原聯已作廢，等待三聯開立回執。",
@@ -300,7 +338,7 @@ class InvoiceDesk:
                 if (req["requestId"]!=snap.id or not req["uid"] or not req["createdAtMs"]<=int(time.time()*1000)<req["expiresAtMs"]
                         or req["expiresAtMs"]-req["createdAtMs"]>120000):
                     raise Review("操作逾時，請核對原始狀態")
-                result=self.handle(req["action"],req["body"],checked_text(req["operator"],180,"經辦人"))
+                result=self.handle(req["action"],req["body"],checked_text(req["operator"],180,"經辦人"),req["uid"])
                 status={"status":"done","result":result}
             except ValueError as err:
                 status={"status":"error","error":str(err)[:180] if isinstance(err,Review) else "原單或操作內容需重新核對。"}

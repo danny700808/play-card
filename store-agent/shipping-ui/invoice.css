@@ -56,4 +56,34 @@
  .si-body{padding:14px}.si input,.si select{font-size:16px}
  .si-actions button{flex:auto}
 }
-@media print{.si,.si-history{display:none!important}}
+.si-price{display:flex;gap:4px 18px;flex-wrap:wrap;font-size:15px;color:#4e6760;margin-top:8px;font-variant-numeric:tabular-nums}
+.si-price b{color:#143e34;font-size:17px;white-space:nowrap}
+.si-bill{container-type:inline-size;margin-top:10px;padding-top:10px;border-top:1px solid var(--border);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.si-bill .si-help{margin:0;font-size:14px}
+.si-bill .si-help strong{font-size:17px;color:var(--ink)}
+.si-bill .si-caution{margin:8px 0 4px;font-size:14px}
+.si-bill .si-product{padding:12px;margin-top:10px;border:1px solid var(--border);border-radius:10px;background:white}
+.si-product .si-row{margin-bottom:8px;gap:4px 8px}
+.si-product .si-row span{color:#4e6760;font-size:14px}
+.si-pricing{display:grid;grid-template-columns:minmax(60px,.8fr) minmax(95px,1.25fr) minmax(96px,1.25fr) auto;align-items:end;gap:10px;margin-top:8px}
+.si-pricing output{display:flex;align-items:center;min-height:42px;line-height:1.4;margin-top:5px;font-size:16px}
+.si-pricing button{padding-inline:10px}
+.si-pricing button[aria-pressed=true]{color:#834601;background:#fff5e2;border-color:#e6be83}
+.si-product input:disabled{background:#f2f5f3;color:#58675f}
+.si-balance{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 12px;padding:14px 0}
+.si-balance span{display:block;font-size:13px;color:#4e6760}
+.si-balance b{font-size:16px}
+.si-balance .si-diff b{color:#8b4a08}
+.si-balance .si-final b{font-size:19px;color:#066446}
+.si-reason{gap:6px;justify-content:flex-start}
+.si-reason b{font-size:14px;margin-right:4px}
+.si-reason button{font-size:14px;min-height:34px;padding:4px 10px}
+.si-bill .si-check{margin:12px 0}
+.si-feedback{flex:1 1 180px;color:#874608;font-size:14px}
+@container (max-width:440px){
+ .si-pricing,.si-balance{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .si-bill .si-product{padding:10px}
+ .si-pricing output{font-size:15px}
+ .si-bill .si-main{flex:auto}
+}
+@media print{.si,.si-history,.si-price{display:none!important}}

@@ -15,6 +15,10 @@ def seal(sale, job):
     # Only the worker can write the last accepted state in posInvoiceReservations.
     data = {k: sale[k] for k in ("orderKey", "requestId", "sourceRef", "operator", "method", "items", "total")}
     data.update({k: job.get(k) for k in ("number", "date", "buyer", "buyerName", "carrier", "donation", "history")})
+    # Existing records keep their original seal. Bind the source and agreed prices
+    # to new adjusted invoices throughout acceptance, reprints and allowances.
+    if "shippingAdjustment" in sale:
+        data["shippingAdjustment"] = sale["shippingAdjustment"]
     return fingerprint(data)
 
 

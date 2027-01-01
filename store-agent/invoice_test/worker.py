@@ -438,11 +438,14 @@ class Worker:
 
     def process_queue(self, collection):
         for snap in collection.where(filter=FieldFilter(self.pending_field,"==",True)).stream():
-            try:self.process(snap)
-            except TrackError as err:
-                self.report_track_error(err)
-                self.finish(snap,snap.to_dict()[self.invoice_field],"review",str(err))
-            except ValueError as err:self.finish(snap,snap.to_dict()[self.invoice_field],"failed",str(err))
+            self.process_one(snap)
+
+    def process_one(self, snap):
+        try:self.process(snap)
+        except TrackError as err:
+            self.report_track_error(err)
+            self.finish(snap,snap.to_dict()[self.invoice_field],"review",str(err))
+        except ValueError as err:self.finish(snap,snap.to_dict()[self.invoice_field],"failed",str(err))
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser()

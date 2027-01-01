@@ -68,7 +68,7 @@ function momoItemControls(row){
   ).join('')+'</fieldset>';
 }
 let batchRun=null,batchSummary='';
-const invoicePrintHint='收到開票成功回執後會自動列印發票，通常需 5～10 分鐘。可到「已處理」查看進度。';
+const invoicePrintHint='發票核對開立後會立即送印，平台回執在背景處理。可到「已處理」查看進度。';
 const localMetadataCache=new Map();
 const sessionToken=document.querySelector('meta[name="youzi-session"]')?.content||'';
 const remote=!!window.ShippingTransport;
@@ -184,7 +184,7 @@ function itemHtml(item) {
   const image = item.image && item.image.startsWith('https:')
     ? `<div class="photo-wrap"><button class="item-photo" type="button" data-image="${escapeHtml(item.image)}" data-title="${escapeHtml(item.variant || item.name)}" aria-label="放大圖片：${escapeHtml(item.variant || item.name)}"><img src="${escapeHtml(item.image)}" alt="${escapeHtml(item.variant || item.name)}" referrerpolicy="no-referrer"></button>${item.imageSource==='商品主圖'?'<span class="image-kind">商品主圖</span>':''}</div>`
     : '<div class="image-placeholder">尚無圖片</div>';
-  return `<div class="item">${image}<div class="item-info"><div class="sku"><span>SKU</span> ${escapeHtml(ShippingModel.formatSku(item.sku)||'未提供')}</div><div class="item-name">${escapeHtml(item.name)}</div><div class="item-variant">${escapeHtml(item.variant || '未提供規格')}</div>${item.heldQuantity ? '<div class="item-variant">有取消申請，請先核對</div>':''}</div><div class="qty">${Number(item.quantity)}<small>件</small></div></div>`;
+  return `<div class="item">${image}<div class="item-info" data-line-id="${escapeHtml(item.id)}"><div class="sku"><span>SKU</span> ${escapeHtml(ShippingModel.formatSku(item.sku)||'未提供')}</div><div class="item-name">${escapeHtml(item.name)}</div><div class="item-variant">${escapeHtml(item.variant || '未提供規格')}</div>${item.heldQuantity ? '<div class="item-variant">有取消申請，請先核對</div>':''}</div><div class="qty">${Number(item.quantity)}<small>件</small></div></div>`;
 }
 function webShipment(row){return row.platform==='EasyStore'&&row.channel==='官網';}
 const syncStorage='youzi-es-submitted-v1';
@@ -501,7 +501,10 @@ function renderDetail() {
       : externalAction?'這筆正式貨運單尚未接通，請在對應訂單使用原物流出貨與列印功能。'
       :'缺少對應訂單連結，請重新讀取訂單。'
     : '';
-  const items=packingItems(row),quantity=items.reduce((n,i)=>n+i.quantity,0);
+  // Identical SKUs may have different unit prices. Keep the original line IDs on screen.
+  const items=row.channel==='蝦皮'&&row.stage==='pending'&&!ShippingModel.isHandled(row)?
+    row.items.filter(i=>i.quantity>0):packingItems(row);
+  const quantity=items.reduce((n,i)=>n+Number(i.quantity),0);
   const packingNote=(row.note||'').split('\n').filter(line=>!/^買家帳號[：:]/.test(line.trim())).join('\n').trim();
   $('detail').innerHTML=`<div class="detail-header"><div>${badge(row)}<span class="status ${ShippingModel.isHandled(row)?'done':'pending'}">${escapeHtml(ShippingModel.status(row))}</span>${websiteStatusHtml(row)}</div><div class="packing-total">共 <strong>${quantity}</strong> 件</div></div>
     ${ShippingModel.isHandled(row)?`<div class="handling-summary">✓ 已處理 · ${escapeHtml(ShippingModel.status(row))}${row.handledAt?' · '+escapeHtml(new Date(row.handledAt).toLocaleString('zh-TW',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})):''}<span>${escapeHtml(row.handlingSource)}</span></div>`:''}
@@ -801,7 +804,7 @@ async function printOrder(original,shipmentOptions={},printOptions={},batchOwner
       if(Object.values(receipts()).some(r=>r.key===row.key))throw Error('前次已送印，請按「重試更新出貨狀態」。');
       manifest=makeManifest(row);
     }
-    if(!reprinting && window.YouziShippingInvoice?.eligible(row) && window.YouziShippingInvoice.needsCheck()){
+    if(!reprinting && window.YouziShippingInvoice?.eligible(row) && window.YouziShippingInvoice.needsCheck(row)){
       if(window.YouziShippingInvoice.available?.()){
         if(row.channel==='蝦皮'&&data.localShopeePrintEvent!==true)throw Error('主機尚未支援蝦皮送印回報，請更新主機。尚未取單或開票。');
         validateInvoiceParcel(row,manifest);

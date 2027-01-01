@@ -58,6 +58,8 @@ class ProductionWorker(Worker):
         # One monotonically increasing cursor per seller, period and prefix across all POS devices.
         self.sequence = self.db.collection("posInvoiceSequences").document(self.seller["Identifier"] + self.period + self.prefix)
         self.shipping_sync = None
+        self.shipping_strict = config.get("shippingInvoiceSync", {}).get("enabled") is True
+        self.shipping_immediate = self.shipping_strict
         if config.get("shippingInvoiceSync", {}).get("enabled") is True:
             from shipping_invoice import configured
             self.shipping_sync = configured(self,config)
@@ -114,6 +116,16 @@ class ProductionWorker(Worker):
         if snap.reference.parent.id != "manualInvoices":
             return super().save(snap, new, pending)
         sale = snap.to_dict()
+        if (new.get("action")=="issue" and new.get("state") in ("failed","review")
+                and sale.get("shippingOrigin") and getattr(self,"shipping_immediate",False)):
+            # Record a late rejection independently of whether paper has already left the printer.
+            detail = "開票或回傳異常，請核對原票與回執，勿重開或重印。"
+            super().save(snap,dict(new,error=detail+str(new.get("error",""))),pending)
+            with self.sql:
+                self.sql.execute("""UPDATE shipping_invoice SET state='review',detail=?
+                    WHERE order_key=? AND ref=?""",(detail,sale["shippingOrigin"],sale["sourceRef"]))
+            print("出貨發票待確認",sale["shippingOrigin"],detail,flush=True)
+            return
         if pending and new.get("action") == "reissue" and sale[self.invoice_field]["action"] == "cancel":
             # Worker.process reaches this transition only after the matching F0501 success.
             # Replace the accepted seal: an old snapshot cannot cancel or refund the same invoice.

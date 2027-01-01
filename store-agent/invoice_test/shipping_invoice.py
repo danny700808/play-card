@@ -111,6 +111,62 @@ def net_lines(items, discount, gross):
     return result
 
 
+def invoice_quote(raw, row, amounts, actor):
+    """A read-only view of order prices, before the order-wide voucher."""
+    if row["channel"] != "蝦皮" or not actor:
+        raise Review("請重新核對蝦皮訂單及操作身分")
+    lines = [i for i in raw["line_items"] if not i.get("is_deleted")]
+    freight = dollars(raw["total_shipping_fee"])
+    items = [dict(id=str(i["id"]), sku=str(i.get("sku") or ""), name=src["name"],
+                  qty=src["qty"], unitPrice=src["unitPrice"])
+             for i,src in zip(lines,amounts[2])]
+    if (not 0 < len(items) <= 999 or len(items)!=len(lines)
+            or len({i["id"] for i in items})!=len(items)
+            or any(not re.fullmatch(r"[0-9]{1,30}",i["id"]) for i in items)):
+        raise Review("蝦皮品項編號或明細需核對")
+    basis = manual.fingerprint([actor, payable_basis(raw,row,amounts), items, freight])
+    return dict(basis=basis,amount=amounts[1],discount=dollars(raw["total_discount"]),freight=freight,items=items)
+
+
+def adjusted_items(raw, row, amounts, choice):
+    """Reconstruct from fresh source rows at selection, reservation and printing."""
+    actor = choice.get("adjustedBy")
+    source = invoice_quote(raw,row,amounts,actor)
+    edit = choice["adjustment"]
+    if (not isinstance(edit,dict) or set(edit)!={"basis","items","total","reason","confirmed"}
+            or edit["confirmed"] is not True or edit["basis"]!=source["basis"]
+            or not isinstance(edit["items"],list) or len(edit["items"])!=len(source["items"])):
+        raise Review("原訂單或協議內容已變動，請重新載入明細並核對成交金額")
+    def label(value,limit):
+        if (not isinstance(value,str) or value!=value.strip() or not 0<len(value)<=limit
+                or re.search(r"[\x00-\x1f\x7f\ufffe\uffff\ud800-\udfff]",value)):
+            raise Review("請確認發票品名與調整原因")
+        return value
+    label(edit["reason"],80)
+    changed = False
+    lines = []
+    for src,data in zip(source["items"],edit["items"]):
+        if (not isinstance(data,dict) or set(data)!={"id","name","qty","unitPrice"} or data["id"]!=src["id"]
+                or type(data["qty"]) is not int or not 0<=data["qty"]<=src["qty"]
+                or type(data["unitPrice"]) is not int or not 1<=data["unitPrice"]<=999999999):
+            raise Review("調整的品項、數量或單價不符原單")
+        name,qty,price = label(data["name"],100), data["qty"], data["unitPrice"]
+        changed |= (name,qty,price)!=(src["name"],src["qty"],src["unitPrice"])
+        if qty:
+            lines.append(dict(lineId=str(len(lines)+1),name=name,qty=qty,unitPrice=price,lineTotal=qty*price))
+        elif (name,price)!=(src["name"],src["unitPrice"]):
+            raise Review("不出貨品項請保留原品名與單價")
+    subtotal = sum(i["lineTotal"] for i in lines)
+    gross = subtotal + source["freight"] - source["discount"]
+    if (not changed or subtotal<=source["discount"] or type(edit["total"]) is not int
+            or gross!=edit["total"] or not 0<gross<=999999999):
+        raise Review("請核對實際成交金額，原折扣只扣一次，運費沿用原單")
+    if source["freight"]:
+        lines.append(dict(amounts[2][-1],lineId=str(len(lines)+1)))
+    audit = dict(original=source,agreed=edit,actor=actor,difference=gross-source["amount"])
+    return lines,gross,audit
+
+
 def new_request(raw, row, amounts, cod_channels, choice=None):
     """Bind prepaid and discounted orders to the exact payment facts checked at selection."""
     if (not isinstance(choice,dict) or choice.get("kind") not in ("personal","company")
@@ -131,6 +187,9 @@ def new_request(raw, row, amounts, cod_channels, choice=None):
             or (not discount and (raw.get("discount_codes") or raw.get("discount_applications")))
             or sum(i["lineTotal"] for i in items) - discount != gross):
         raise Review("平台補貼或其他調整需核對開票金額")
+    audit = None
+    if "adjustment" in choice:
+        items,gross,audit = adjusted_items(raw,row,amounts,choice)
     if discount:
         if any(d.get("target_type") not in (None,"order") for d in raw.get("discount_applications") or []):
             raise Review("折扣適用範圍需核對")
@@ -170,6 +229,8 @@ def new_request(raw, row, amounts, cod_channels, choice=None):
                shippingOrigin=row["key"],
                operator="出貨工作台／"+row["channel"],items=items,total=gross,method=0,
                invoicePending=True,posInvoice=job,createdAt=firestore.SERVER_TIMESTAMP)
+    if audit:
+        doc["shippingAdjustment"] = audit
     manual.validate(doc["orderKey"],doc,None)
     return doc
 
@@ -278,10 +339,45 @@ def accepted_job(worker, snap, gross, ref):
     return job
 
 
+def dispatched_original(worker, snap, expected):
+    """Paper can precede a receipt only for the same newly issued, durably queued F0401."""
+    import hashlib
+    from track_guard import check_issue
+    sale = snap.to_dict()
+    key = snap.id+"-1-issue"
+    record = worker.sql.execute("SELECT number,date,payload FROM outbox WHERE id=? AND kind='F0401' AND dispatched=1",
+                                (key,)).fetchone()
+    if not record:
+        return None
+    number,date,payload = record
+    expected["requestId"] = sale["requestId"]
+    manual.validate(snap.id,sale,worker.anchor(snap).get().to_dict())
+    ident = hashlib.sha256(key.encode()).hexdigest()[:24]
+    reserved = worker.db.collection("posInvoiceReservations").document(ident).get().to_dict() or {}
+    index = worker.seller["Identifier"]+worker.period+number
+    used = worker.db.collection("posInvoiceNumbers").document(index).get().to_dict() or {}
+    if (sale.get("shippingOrigin")!=expected["shippingOrigin"] or reserved.get("shippingOrigin")!=sale["shippingOrigin"]
+            or manual.command(sale)!=manual.command(expected) or reserved.get("command")!=manual.command(sale)
+            or reserved.get("station")!=worker.station or used.get("saleId")!=snap.id or used.get("reservation")!=ident
+            or tuple(record)!=(reserved.get("number"),reserved.get("date"),reserved.get("payload"))):
+        raise Review("配號、訂單或原始開票檔不一致，請核對後再列印")
+    check_issue(worker,key,number,date,payload,datetime.now(TZ))
+    name = "POS_"+ident+".xml"
+    work = worker.root/"UpCast/B2SSTORAGE/F0401"
+    if any((work/"ERR").rglob(name)):
+        raise Review("開票檔檢核失敗，請核對原單，勿重開")
+    src = work/"SRC"/name
+    if src.exists():
+        if src.read_bytes()!=payload:
+            raise Review("傳輸中的開票檔與配號不符")
+    elif (not any(p.read_bytes()==payload for p in (work/"BAK").rglob(name))
+          and not worker.sent_batch(name,"F0401",payload)):
+        raise Review("找不到已保存的傳輸檔，請核對原單")
+    # Do not write an accepted state, invent a receipt or grant reprint permission.
+    return dict(sale["posInvoice"],number=number,date=date),payload
+
+
 def original_bytes(worker, snap, job, gross, *, copy=False):
-    from xml.etree import ElementTree as ET
-    from proof import render
-    from worker import original_buyer
     issuance = next((f"{index}-{entry['action']}" for index,entry in enumerate(job["history"],1)
                     if entry["action"] in ("issue","reissue") and entry["number"]==job["number"]
                     and entry["date"]==job["date"] and entry["code"]=="00000" and entry.get("receipt")),None)
@@ -293,11 +389,21 @@ def original_bytes(worker, snap, job, gross, *, copy=False):
     # the authenticated, accepted F0401. Never substitute a different layout.
     if not record or tuple(record[:2]) != (job["number"],job["date"]):
         raise Review("主機沒有相符原始開票檔")
+    return render_original(worker,job,gross,record[2],copy=copy)
+
+
+def render_original(worker,job,gross,payload,*,copy=False):
+    from xml.etree import ElementTree as ET
+    from proof import render
+    from worker import original_buyer
     if worker.proof_config.get("thermalProfile") != "Q90EC" or job.get("carrier") or job.get("donation"):
         raise Review("此發票不可使用目前的紙本列印設定")
-    payload = record[2]
-    original_buyer(payload, job, worker.seller["Identifier"])
-    if ET.fromstring(payload).findtext("./{*}Amount/{*}TotalAmount") != str(gross):
+    buyer = original_buyer(payload, job, worker.seller["Identifier"])
+    root = ET.fromstring(payload)
+    if (root.findtext("./{*}Main/{*}PrintMark")!="Y"
+            or (job["buyer"]!=CONSUMER and buyer!=job["buyerName"])):
+        raise Review("原始開票檔的紙本設定或抬頭不符")
+    if root.findtext("./{*}Amount/{*}TotalAmount") != str(gross):
         raise Review("原始開票檔總金額不符")
     pdf = render(payload,"thermal",worker.proof_config,copy=copy)
     return invoice_printer.native_job(invoice_printer.raster_pages(pdf,job["number"],gross,job["buyer"]))
@@ -418,11 +524,38 @@ class ShippingSync:
                 if age > 300 or row["stage"] == "shipped" and row["channel"] == "蝦皮":
                     raise Review("送印過久或蝦皮已出貨，請先核對原發票")
                 # Atomic create only. A request that raced another desk is read back, never overwritten.
-                doc.create(new_request(raw,row,amounts,self.cod_channels,selection or self.choice(row)))
-                return finish("waiting","等待原始回執")
+                request = new_request(raw,row,amounts,self.cod_channels,selection or self.choice(row))
+                doc.create(request)
+                if not (selection and getattr(w,"shipping_immediate",False)):
+                    return finish("waiting","等待原始回執")
+                # Persist the label link first so the normal before_issue guard can re-read it.
+                finish("waiting","正在核對配號與開票檔，請勿重送。")
+                snap = doc.get()
+                if (snap.to_dict().get("requestId")!=request["requestId"] or not snap.to_dict().get("invoicePending")
+                        or manual.command(snap.to_dict())!=manual.command(request)
+                        or snap.to_dict().get("shippingOrigin")!=key):
+                    raise Review("開票申請已變動，請核對原單")
+                w.process_one(snap)
+                snap = doc.get()
             if snap.to_dict().get("shippingOrigin",key) != key:
                 raise Review("同一來源單號已有其他訂單使用")
+            saved = snap.to_dict()
+            if selection and "adjustment" in selection:
+                expected = new_request(raw,row,amounts,self.cod_channels,selection)
+                if (saved.get("shippingAdjustment")!=expected["shippingAdjustment"]
+                        or saved["items"]!=expected["items"] or saved.get("shippingOrigin")!=key):
+                    raise Review("發票與本次協議明細不符，請查原單")
+                gross = expected["total"]
+            elif "shippingAdjustment" in saved:
+                raise Review("原單已有協議版發票，請核對原票")
             job = accepted_job(w,snap,gross,ref)
+            dispatched = None
+            if (not job and selection and not selection.get("existing") and getattr(w,"shipping_immediate",False)):
+                expected = new_request(raw,row,amounts,self.cod_channels,selection)
+                dispatched = dispatched_original(w,snap,expected)
+                if not dispatched:
+                    return finish("waiting","正在核對配號與開票檔，請勿重送。")
+                job,payload = dispatched
             if not job:
                 return finish("waiting","等待原始回執")
             if selection:
@@ -436,7 +569,7 @@ class ShippingSync:
                 return finish("digital")
             if row["channel"] == "官網" and row["stage"] != "shipped":
                 return finish("waiting","等待官網確認整筆出貨")
-            data = original_bytes(w,snap,job,gross)
+            data = (render_original(w,job,gross,payload) if dispatched else original_bytes(w,snap,job,gross))
             with self.printer() as submit:
                 ledger = claim(w,snap,job)
                 if not ledger:
