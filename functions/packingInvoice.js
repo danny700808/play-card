@@ -25,6 +25,21 @@ function reply(row,uid,time){
     const value=row.result?.[field];
     if(['string','number','boolean'].includes(typeof value))result[field]=value;
   }
+  // Reprints need the final packing rows, never the buyer, author or negotiation notes.
+  const edit=row.result?.packingAdjustment;
+  if(row.action==='detail'&&row.body?.channel==='蝦皮'&&edit){
+    const {original,agreed}=edit;
+    if(!Array.isArray(original?.items)||!Array.isArray(agreed?.items)||!agreed.items.length||
+       agreed.items.length!==original.items.length||agreed.total!==result.total||
+       !(result.state==='accepted'||(result.state==='pending'&&result.printed===true)))
+      return {status:'error',error:'原開票明細需核對，請勿重印。'};
+    const fields=({id,name,qty,unitPrice})=>({id,name,qty,unitPrice});
+    const {amount,discount,freight}=original;
+    result.packingAdjustment={
+      original:{amount,discount,freight,items:original.items.map(i=>({...fields(i),sku:i.sku}))},
+      agreed:{total:agreed.total,items:agreed.items.map(fields)}
+    };
+  }
   return {status:'done',result};
 }
 function createPackingInvoice({db,access,now=Date.now,findName=registry}){

@@ -256,3 +256,24 @@ test('packing quotes and invoice changes cannot cross channels, sessions or ship
   for(const req of cmds)await denied(f.call(req),503);
   assert.deepEqual(f.jobs(),[]);
 });
+
+test('desktop packing reprint gets only the matching edited packing fields',async()=>{
+  const f=await fixture();
+  Object.assign(f.orders[0],handled);
+  const req=request('detail',shopee);
+  await f.call(req);
+  const job=f.rows.get(queue+req.requestId);
+  const packingAdjustment={original:quote,agreed:adjustment,actor:'private-author'};
+  Object.assign(job,{status:'done',result:{state:'pending',number:'ZZ00000001',total:3284,
+    printed:true,packingAdjustment,...company}});
+  const show=await f.call(result(req));
+  assert.deepEqual(show.result.packingAdjustment,{
+    original:{items:quote.items,discount:216,freight:0,amount:3384},
+    agreed:{items:adjustment.items,total:3284}});
+  for (const secret of [quote.basis,company.title,adjustment.reason,'private-author'])
+    assert.ok(!JSON.stringify(show).includes(secret));
+  job.result.state='accepted';
+  assert.equal((await f.call(result(req))).result.packingAdjustment.agreed.total,3284);
+  job.result.total=3384;
+  assert.equal((await f.call(result(req))).status,'error');
+});
