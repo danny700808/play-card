@@ -1158,9 +1158,8 @@ async function pollSnapshot(manual=false){
   }}
   finally{pollingSnapshot=false;}
 }
-// Both signed-in packing stations read the same host snapshot. Leave the
-// local fallback and standalone picking clients on their original cadence.
-setInterval(pollSnapshot,window.ShippingTransport?.managesInvoices?15000:60000);
+// Both desktop entry points read the same host snapshot, regardless of login type.
+setInterval(pollSnapshot,remote&&!window.YouziMobilePicking?.active()?15000:60000);
 document.addEventListener?.('visibilitychange',()=>{if(!document.hidden&&remote)pollSnapshot();});
 
 

@@ -37,14 +37,14 @@ test('missing system login stays locked and never calls the API',async()=>{
   const f=fixture();f.window.ShippingTransport.ready(()=>assert.fail('must not start'));
   await f.notify(null);assert.equal(f.requests.length,0);assert.equal(f.elements.packingApp.hidden,true);
 });
-test('desktop bookmarks route to authenticated shipping, even with a copied embedded flag',()=>{
+test('desktop bookmarks use only the packing login, even with a copied embedded flag',()=>{
   for(const flag of [false,true]){
     const f=fixture(flag,{userAgent:'Windows',platform:'Win32',maxTouchPoints:0});
     f.window.ShippingTransport.ready(()=>assert.fail('no standalone start'));
-    assert.deepEqual(f.redirects,['portal.html#shipping']);
+    assert.deepEqual(f.redirects,[]);
     assert.equal(f.window.ShippingTransport.loggedIn(),false);
     assert.equal(f.window.ShippingTransport.managesInvoices,false);
-    assert.equal(f.elements.packingLogin.hidden,true);
+    assert.equal(f.elements.packingLogin.hidden,false);
     assert.equal(f.requests.length,0);
     assert.equal(f.reads(),0);
   }
