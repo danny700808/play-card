@@ -258,6 +258,7 @@ test('net price review uses the order amount, requires a click and never resends
   await assert.rejects(desk.prepare(row),/已取消/);
   assert.equal(sent('select').length,1);
   assert.match(messages[0],/216/);
+  assert.match(messages[0],/店家折扣/);
   assert.match(messages[0],/3,384/);
   assert.match(messages[0],/未開過/);
   w.confirm=()=>true;
@@ -269,6 +270,21 @@ test('net price review uses the order amount, requires a click and never resends
   await assert.rejects(desk.prepare(changed),/金額已變動/);
 });
 
+
+test('Shopee prepaid review checks the buyer total and duplicate invoices without attributing the voucher',async t=>{
+  const row={...shopee,paidAmountStatus:'confirmed',paidAmount:3384};
+  const {$,desk,mount,sent}=fixture(t,{select:()=>({review:true,saved:false,paid:true,
+    amount:3384,discount:216,version:'review-11111111-2222-4333-8444-555555555555'})});
+  mount(row);
+  const prompts=[];
+  $('.si-panel').ownerDocument.defaultView.confirm=message=>{prompts.push(message);return false};
+  await assert.rejects(desk.prepare(row),/已取消/);
+  assert.equal(prompts.length,1);
+  assert.match(prompts[0],/216.*買家總支付金額/);
+  assert.match(prompts[0],/未開過發票/);
+  assert.doesNotMatch(prompts[0],/店家折扣/);
+  assert.equal(sent('select').length,1);
+});
 
 test('overview matches the exact host key and asks before sending the full remaining allowance',async t=>{
   const {$,desk,sent,click,input,submit}=fixture(t,{overview:true});

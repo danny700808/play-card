@@ -112,7 +112,7 @@ def net_lines(items, discount, gross):
 
 
 def new_request(raw, row, amounts, cod_channels, choice=None):
-    """Prepaid and discounted orders require a separate, order-bound acknowledgement."""
+    """Bind prepaid and discounted orders to the exact payment facts checked at selection."""
     if (not isinstance(choice,dict) or choice.get("kind") not in ("personal","company")
             or (choice["kind"] == "personal" and (choice.get("buyer") or choice.get("title")))):
         raise Review("請先在出貨工作台確認二聯或三聯，未自動開票")
@@ -136,6 +136,12 @@ def new_request(raw, row, amounts, cod_channels, choice=None):
             raise Review("折扣適用範圍需核對")
         if raw.get("discount_codes") and sum(dollars(d["amount"]) for d in raw["discount_codes"]) != discount:
             raise Review("折扣代碼金額與實際折扣不符")
+        if row["channel"]=="蝦皮" and not paid:
+            # The imported fixed order voucher must agree with the COD discount.
+            apps = raw.get("discount_applications") or []
+            if (not apps or any(d.get("target_type")!="order" or d.get("value_type","amount")!="amount"
+                               for d in apps) or sum(dollars(d.get("value")) for d in apps)!=discount):
+                raise Review("蝦皮整單折扣明細與應收金額需核對")
         # Keep separately stated shipping unchanged.
         freight = dollars(raw["total_shipping_fee"])
         merchandise = items[:-1] if freight else items

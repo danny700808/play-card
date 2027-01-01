@@ -176,7 +176,7 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{},overview=false,packin
        amount>0&&Number.isSafeInteger(receipt.discount)&&receipt.discount>=0,'發票資料已變動，請重新核對。');
      const lines=[r.channel+' '+r.orderNo+'　'+(b.kind==='company'?'三聯 '+b.title+'（'+b.buyer+'）':'二聯發票'),
        (receipt.paid?'已收款':'貨到付款應收')+'　'+dollars(amount)];
-     if(receipt.discount)lines.push('已扣除 '+dollars(receipt.discount)+'。請確認這是店家折扣，沒有平台另外補貼。');
+     if(receipt.discount)lines.push('已扣除 '+dollars(receipt.discount)+(r.channel==='蝦皮'?'。請核對蝦皮訂單的買家總支付金額。':'。請確認這是店家折扣，沒有平台另外補貼。'));
      if(receipt.paid)lines.push('請確認收款時未開過發票，包含紙本及其他系統。');
      lines.push('確認後才會列印貨運單並開立 '+dollars(amount)+' 發票。');
      check(W.confirm(lines.join('\n')),'已取消，未取貨運單，也未開票。');

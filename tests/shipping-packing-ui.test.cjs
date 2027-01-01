@@ -3,7 +3,7 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),{JSDOM}=require('jsdom');
 const read=p=>fs.readFileSync(p,'utf8');
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
-async function station(t,{live=true,lostReply=false,handled=false}={}){
+async function station(t,{live=true,lostReply=false,handled=false,saveFailed=false}={}){
   const {window:w}=new JSDOM(read('shipping-desk.html'),{runScripts:'outside-only',
     url:'https://test.invalid/shipping-desk.html',pretendToBeVisual:true});
   t.after(()=>w.close());
@@ -44,7 +44,7 @@ async function station(t,{live=true,lostReply=false,handled=false}={}){
       if(['result','select'].includes(c.action))return reply({status:'done',result:{saved:true,amount:3384,version:'v1'}});
     }
     if(d.action==='enqueue'){events.push(d.command);return reply({jobId:'fake-print-event'});}
-    if(d.action==='result')return reply({status:'done',result:{ok:true}});
+    if(d.action==='result')return reply(saveFailed?{status:'error',error:'測試未保存'}:{status:'done',result:{ok:true}});
     if(d.action==='logout')return reply({ok:true});
     throw Error('unexpected simulated request');
   };
@@ -72,6 +72,8 @@ test('packing-only password, company look-up, select before getting a label, the
   assert.equal(jobs[0].body.key,row.key);
   find('#shopeeDirectPrint').click();await tick();
   assert.deepEqual(events,['lookup','select','waybill','printer','print-event'],find('#notice').textContent);
+  assert.match(find('#notice').textContent,/貨運單已送印.*成功回執.*自動列印發票.*5～10 分鐘.*已處理/);
+  assert.doesNotMatch(find('#notice').textContent,/補印/);
   assert.equal(jobs[1].body.kind,'company');
   assert.equal(jobs[1].body.buyer,'12345675');
   find('#packingLogout').click();await tick();
@@ -85,6 +87,24 @@ test('default personal invoice never resends a selection after a lost response',
   assert.deepEqual(events,['select','result','waybill','printer','print-event'],find('#notice').textContent);
   assert.equal(jobs[0].requestId,jobs[1].requestId);
   assert.equal(jobs[0].body.kind,'personal');
+});
+test('invoice wait notice follows the saved shipment only, including batch prints',async t=>{
+  for(const batch of [true,false]){
+    for(const saveFailed of [true,false]){
+      const {events,find}=await station(t,{saveFailed});
+      if(batch)find('#selectVisible').click();
+      find(batch?'#batchPrint':'#shopeeDirectPrint').click();await tick();
+      const message=find('#notice').textContent;
+      assert.deepEqual(events,['select','waybill','printer','print-event'],message);
+      if(saveFailed){
+        assert.match(message,/未保存/);
+        assert.doesNotMatch(message,/自動列印發票/);
+      }else{
+        assert.match(message,/成功回執.*自動列印發票.*5～10 分鐘.*已處理/);
+        assert.match(message,batch?/本批已送印 1／1.*1 筆需開票/:/貨運單已送印/);
+      }
+    }
+  }
 });
 test('unavailable host or incomplete company selection blocks the shipment before any print',async t=>{
   for(const live of [true,false]){
@@ -102,4 +122,8 @@ test('handled orders display the invoice result without history or management ac
   assert.doesNotMatch(find('.si-panel').textContent,/退貨|更正|補印|作廢/);
   assert.equal(find('#si-history'),null);
   assert.deepEqual(events,['detail']);
+  find('#shopeeDirectPrint').click();await tick();
+  assert.match(find('#notice').textContent,/原貨運單已再次送印/);
+  assert.doesNotMatch(find('#notice').textContent,/自動列印發票/);
+  assert.equal(events.includes('select'),false);
 });

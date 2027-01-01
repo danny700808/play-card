@@ -137,7 +137,9 @@ class InvoiceDesk:
                 if paid or discount:
                     choice["approvedBasis"] = choice["basis"]
             new_request(raw,r,amounts,self.sync.cod_channels,choice)
-            if strict and (paid or discount):
+            # Shopee COD uses the reconciled buyer total. Funding of a voucher is
+            # a separate settlement question, not an attestation by the packer.
+            if strict and (paid or (discount and r["channel"] != "蝦皮")):
                 now = time.monotonic()
                 self.offers = {k:v for k,v in self.offers.items() if v[0]>now}
                 scope = (manager,choice["basis"],choice["kind"],choice["buyer"],choice["title"])
@@ -221,10 +223,20 @@ class InvoiceDesk:
         if not any((row["key"],row["channel"],row["orderNo"])==(key,channel,ref) for row in rows):
             raise Review("尚未找到可核對的已處理訂單，請更新紀錄")
         snap = doc.get()
+        tracking = self.w.sql.execute(
+            "SELECT state,detail FROM shipping_invoice WHERE order_key=? AND (ref=? OR ref IS NULL)",
+            (key,ref)).fetchone()
+        state, detail = tracking or ("","")
         if not snap.exists:
-            info = self.w.sql.execute("SELECT detail FROM shipping_invoice WHERE order_key=?",(key,)).fetchone()
-            return dict(state="missing",message=info[0] if info and info[0] else "未找到相符發票，請查原開票紀錄。")
+            if state in ("new","waiting"):
+                return dict(state="pending",message=detail or "貨運單已送印，主機正在核對開票資料，請勿重送。")
+            return dict(state="missing",message=detail or "未找到相符發票，請查原開票紀錄。")
         job = snap.to_dict()["posInvoice"]
+        if action=="detail" and job["action"]=="issue" and job["state"]=="pending":
+            if state=="review":
+                return dict(state="pending",message=detail or "開票資料待人工核對，請勿重送。")
+            if state=="waiting" and detail=="等待原始回執":
+                return dict(state="pending",message="貨運單已送印。發票通常需等 5～10 分鐘，收到成功回執後會自動列印，請勿重送。")
         if action=="detail" and job["state"]!="accepted":
             return dict(state="pending",message=("開票資料待人工核對，請勿重送。" if job["state"]!="pending"
                 else {"cancel":"等待作廢回執，尚未重開。","reissue":"原聯已作廢，等待三聯開立回執。",
@@ -235,10 +247,17 @@ class InvoiceDesk:
         company = job["buyer"] != CONSUMER
         if action=="detail":
             log = doc.collection("invoiceProofs").document(job["number"]+"-opened").get()
+            if paper and job["action"]=="issue" and state=="waiting" and not log.exists:
+                return dict(state="pending",message="發票已開立，主機正在核對送印資料，請勿重印。")
             can_correct = self.w.buyer_corrections_enabled and paper and not company and job["revision"]==1
             alert = "已開啟或送印，請確認出紙。" if log.exists else "尚未列印原聯"
-            if (log.to_dict() or {}).get("delivery") in ("reserved","uncertain"):
+            delivery = (log.to_dict() or {}).get("delivery")
+            if delivery=="submitted":
+                alert = "發票已送至副機 Q90EC，請確認出紙。"
+            elif delivery in ("reserved","uncertain"):
                 alert = "送印結果待確認。請先檢查副機佇列與出紙，確認沒有印出後再補印。"
+            elif not log.exists and state=="review" and detail and job["action"]=="issue":
+                alert = "尚未列印原聯。" + detail
             if can_correct:
                 try:
                     shipping_correction.check_period(job["date"],datetime.now(TZ))

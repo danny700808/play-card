@@ -37,15 +37,20 @@ class Matching(unittest.TestCase):
 
     def test_discount_and_prepaid_ack_only_once(self):
         for i,(site,paid,off,company) in enumerate((("shopee",False,216,False),("sf",True,0,True),
-                ("shopee",True,51,True),("sf",False,0,False)),1):
+                ("shopee",True,51,True),("sf",False,0,False),
+                ("sf",False,50,False),("shopee",False,75,True)),1):
             raw=special(900+i,site,paid,off)
             b=self.pick(raw,company)
             choice=self.select(b)
-            if paid or off:
+            if paid or (off and site!="shopee"):
                 self.assertEqual((choice["review"],choice["amount"],choice["discount"]),(True,1050-off,off))
                 self.assertRaises(si.Review,self.w.invoice_desk.choice,core.normalize_es(raw))
                 choice=self.select(dict(b,version=choice["version"]))
             self.assertTrue(choice["saved"])
+            self.assertFalse(choice.get("review"))
+            if off and not paid and site=="shopee":
+                saved=self.w.invoice_desk.choice(core.normalize_es(raw))
+                self.assertEqual(saved["basis"],saved["approvedBasis"])
             self.tick()
             self.assertFalse(list(self.src.glob("*.xml")))
             self.assertEqual(len(self.sent),i-1)
@@ -65,13 +70,13 @@ class Matching(unittest.TestCase):
             self.assertFalse(list(self.src.glob("*.xml")))
 
     def test_confirmation_tied_to_selection_manager_and_amount(self):
-        raw=special(911,off=100)
+        raw=special(911,paid=True,off=100)
         b=self.pick(raw)
         for mismatch in ("manager","buyer","amount"):
             prompt=self.select(b)
             confirm=dict(b,version=prompt["version"])
             if mismatch=="amount":
-                raw.update(special(911,off=99))
+                raw.update(special(911,paid=True,off=99))
             if mismatch=="buyer":
                 confirm.update(kind="company",buyer="12345675",title="模擬商店")
             self.assertRaises(si.Review,self.select,confirm,"other" if mismatch=="manager" else "demo")
@@ -98,6 +103,47 @@ class Matching(unittest.TestCase):
                 dict(total_amount_include_transaction=998),dict(invoice_number="ZZ00000007"))):
             raw=dict(special(930+n,off=20),**extra)
             self.assertRaises(si.Review,self.select,self.pick(raw))
+        self.assertFalse(self.sent)
+
+    def test_cod_voucher_and_print_status(self):
+        raw=special(912,off=216)
+        raw["line_items"][0].update(quantity=1,fulfillable_quantity=1,price=3600,final_line_price=3600)
+        raw.update(total_price=3384,total_amount=3384,total_amount_include_transaction=3384,total_shipping_fee=0,
+                   discount_codes=[dict(type="amount",code="Shopee",amount="216.0")],
+                   discount_applications=[dict(target_type="order",code="Shopee",value_type="amount",value="216.0")])
+        b=self.pick(raw)
+        desk=self.w.invoice_desk
+        def detail():
+            return desk.handle("detail",b,"demo")
+        first=self.select(b)
+        self.assertTrue(first["saved"])
+        self.assertFalse(first.get("review"))
+        self.assertEqual(first["amount"],3384)
+        doc=self.event(raw)
+        self.tick()
+        self.tick()
+        self.assertEqual(detail()["state"],"pending")
+        self.assertIn("成功回執",detail()["message"])
+        self.assertEqual(doc.get().get("total"),3384)
+        self.assertFalse(self.sent)
+        self.ack("VOUCHER912")
+        self.assertTrue(detail()["printed"])
+        self.assertIn("已送至副機",detail()["message"])
+        self.tick()
+        self.assertEqual(len(self.sent),1)
+
+    def test_cod_inconsistent_voucher_and_late_change_blocked(self):
+        raw=special(913,off=99)
+        b=self.pick(raw)
+        for apps in ([],[dict(target_type="order",value=90)],[dict(target_type="shipping",value=99)]):
+            raw["discount_applications"]=apps
+            self.assertRaises(si.Review,self.select,b)
+        raw.update(special(913,off=99))
+        self.assertTrue(self.select(b)["saved"])
+        raw.update(special(913,off=98))
+        doc=self.event(raw)
+        self.tick()
+        self.assertFalse(doc.get().exists)
         self.assertFalse(self.sent)
 
     def test_price_splits_are_exact(self):
@@ -144,4 +190,3 @@ class Matching(unittest.TestCase):
         self.assertFalse(final["canReturn"])
         self.assertEqual(final["number"],info["number"])
         self.assertEqual(len(self.sent),1)
-

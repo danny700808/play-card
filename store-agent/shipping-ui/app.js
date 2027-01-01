@@ -68,6 +68,7 @@ function momoItemControls(row){
   ).join('')+'</fieldset>';
 }
 let batchRun=null,batchSummary='';
+const invoicePrintHint='收到開票成功回執後會自動列印發票，通常需 5～10 分鐘。可到「已處理」查看進度。';
 const localMetadataCache=new Map();
 const sessionToken=document.querySelector('meta[name="youzi-session"]')?.content||'';
 const remote=!!window.ShippingTransport;
@@ -315,7 +316,7 @@ async function printBatch(){
   const keys=queueRows().filter(r=>checkedOrders.has(r.key)&&batchEligible(r)).sort(ShippingModel.compareShippingPriority).map(r=>r.key);
   if(!keys.length)return;
   const view={selected,activeChannel,activeWork,activeLogistics,search:$('search').value};
-  const run={total:keys.length,index:0,orderNo:'',currentKey:'',stop:false,submitted:0};batchRun=run;batchSummary='';
+  const run={total:keys.length,index:0,orderNo:'',currentKey:'',stop:false,submitted:0,invoices:0};batchRun=run;batchSummary='';
   const packingSheet=batchMode()==='packing';
   let issue='';
   try{
@@ -336,13 +337,15 @@ async function printBatch(){
       const result=await printOrder(row,{}, {packingSheet},run);
       if(result?.submitted){run.submitted++;checkedOrders.delete(key);}
       if(!result?.submitted||!result.recorded)throw Error(result?.error||`訂單 ${run.orderNo} 尚未確認送印，已停止。`);
+      if(result.invoicePrepared&&!result.error)run.invoices++;
     }
   }catch(error){issue=error.message;}
   finally{
     if(printProgress?.state==='running')finishPrintProgress({submitted:false,recorded:false,error:issue||(run.stop?'本筆尚未送印，批次已停止。':'本筆尚未送印。')});
     batchRun=null;$('refresh').disabled=busy;batchSummary=`本批已送印 ${run.submitted}／${run.total} 筆。${issue?'已暫停：'+issue:run.stop?'已停止，尚未送印的訂單保留勾選。':'列印工作已依序送出。'}`;
     activeChannel=view.activeChannel;activeWork=view.activeWork;activeLogistics=view.activeLogistics;$('search').value=view.search;
-    selected=issue?run.currentKey:view.selected;render();notice(batchSummary,!!issue);
+    selected=issue?run.currentKey:view.selected;render();
+    notice(batchSummary+(run.invoices?`已送印的貨運單中有 ${run.invoices} 筆需開票。${invoicePrintHint}`:''),!!issue);
   }
 }
 function filtered() {
@@ -597,7 +600,7 @@ async function recordLocalSubmission(printedRow,manifest){
   try{
     if(legacyShopee && !stronger)await api('/api/handling',{key:row.key,action:'processed'});
     else if(!helperDocument || !stronger)await api('/api/print-event',{key:row.key});
-    notice('貨運單已送印，處理紀錄已保存；需要補印可在「已處理」開啟。');
+    notice('貨運單已送印，處理紀錄已保存。');
     return true;
   }catch(e){
     // Do not let a failed save look durable. Never resend paper to retry a save.
@@ -806,6 +809,7 @@ async function printOrder(original,shipmentOptions={},printOptions={},batchOwner
       directProgress('正在核對這筆訂單的發票選擇…',1);
       await window.YouziShippingInvoice.prepare(row);
       if(!active())return;
+      outcome.invoicePrepared=true;
     }
     if(seller){
       directProgress('正在製作賣家宅配單，無須申請物流單…',2);
@@ -872,6 +876,8 @@ async function printOrder(original,shipmentOptions={},printOptions={},batchOwner
       }
       if(!outcome.recorded)outcome.error='貨運單已送印，但處理紀錄未保存；請先核對，勿重複列印。';
     },{...printOptions,isActive:active,onStatus:directProgress});
+    if(outcome.invoicePrepared&&outcome.submitted&&outcome.recorded&&!batchRun)
+      notice('貨運單已送印。'+invoicePrintHint);
   }catch(error){
     outcome.error=outcome.submitted&&webShipment(row)?'已送印，官網出貨狀態更新失敗：'+error.message:error.message;
     needsOptions=row.platform==='Coupang'&&/出貨地址代碼|退貨地址代碼/.test(error.message);
