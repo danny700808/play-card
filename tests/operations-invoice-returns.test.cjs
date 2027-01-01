@@ -12,7 +12,7 @@ function block(a,b){
 }
 const core=['clean','money','sum','formatNumber','setText','query','queryAll','attr','html','byId','isCompactMobile'].map(n=>block('  function '+n+'(','\n')).join('\n')+
   block('  function escapeHtml(','  function attr(')+block('  function enhanceMobileNumberInputs(','  function recentActivity(')+
-  block('  function openDrawer(','  function closeDrawer(')+block('  function openInvoiceWindow(','  async function loadInvoiceCounter(')+
+  block('  function openDrawer(','  function closeDrawer(')+block('  function closeDrawer(','\n')+'\n'+block('  function openInvoiceWindow(','  async function loadInvoiceCounter(')+
   block('  function returnedQtyForItem(','  function returnLedgerVersion(')+block('  function handleAction(','  async function handleSubmit(');
 const markup=read('operations-hub.html').split('<aside class="ops-drawer"')[1].split('</aside>')[0];
 function mock(){
@@ -134,4 +134,72 @@ test('return qty and stock qty are independent',()=>{
   assert.equal(f.value,'2');
   form.querySelector('[name="qty"]').value=1;assert.equal(w.returnPreview(form).refund,180);
   assert.equal(f.value,'1');
+});
+
+function pendingTicket(action='voidOnly'){
+  const w=mock(),sale=w.state.sales[0],ticket={stops:0,w,sale};
+  w.COLLECTIONS={sales:'sales',salesReturns:'returns'};
+  w.normalizeSale=data=>({...data,id:data.__id});
+  w.normalizeSaleReturn=data=>data;
+  w.productImageCollectionSession=null;
+  if(action==='voidOnly'){sale.returnedAmount=0;w.state.salesReturns=[];}
+  sale.invoicePending=action==='allowance';
+  Object.assign(sale.posInvoice,{action,state:'pending'});
+  const ref={onSnapshot(options,update,fail){
+    ticket.ref=ref;ticket.emit=update;ticket.fail=fail;return ()=>ticket.stops++;
+  }};
+  ticket.snapshot=(state,other={},metadata={})=>({exists:true,metadata,data:()=>({...sale,
+    status:state==='voided'?'voided':'completed',invoicePending:false,posInvoice:{...sale.posInvoice,state,...other}})});
+  w.state.db={collection:()=>({doc:()=>ref,where:()=>({get:async()=>({docs:w.state.salesReturns.map(r=>({data:()=>r}))})})})};
+  w.invoiceDetail(sale);
+  return ticket;
+}
+test('pending void switches to confirmed status and stock count only on server confirmation',async()=>{
+  const t=pendingTicket(),d=t.w.document;
+  assert.match(d.body.textContent,/作廢發票處理中.*自動顯示/);
+  await t.emit(t.snapshot('voided',{},{fromCache:true}));
+  await t.emit(t.snapshot('voided',{},{hasPendingWrites:true}));
+  assert.doesNotMatch(d.body.textContent,/作廢完成/);
+  await t.emit(t.snapshot('voided',{cancelSale:true,stockProcessed:true,stockChoices:[{restock:3},{restock:1}]}));
+  assert.match(d.body.textContent,/作廢完成.*財政部已確認作廢.*已取消銷售，回補 4 件/);
+  assert.equal(t.stops,1);
+  assert.equal(t.w.state.sales.length,0);
+  assert.equal(d.querySelector('[data-action="invoice-only-void"]'),null);
+});
+test('failure, manual stock review and a completed allowance are distinct',async()=>{
+  const a=pendingTicket(),b=pendingTicket(),c=pendingTicket('allowance');
+  await a.emit(a.snapshot('failed',{error:'傳輸失敗'}));
+  assert.match(a.w.document.body.textContent,/作廢發票失敗.*傳輸失敗/);
+  assert.doesNotMatch(a.w.document.body.textContent,/作廢完成/);
+  await b.emit(b.snapshot('voided',{stockReview:true}));
+  assert.match(b.w.document.body.textContent,/銷售和庫存待核對/);
+  await c.emit(c.snapshot('accepted'));
+  assert.match(c.w.document.body.textContent,/財政部已確認折讓/);
+  assert.equal(c.stops,1);
+});
+test('late replies cannot reopen a closed invoice or displace a different form',async()=>{
+  const a=pendingTicket(),b=pendingTicket('allowance');
+  a.w.closeDrawer();
+  await a.emit(a.snapshot('voided'));
+  assert.equal(a.stops,1);
+  assert.ok(!a.w.document.getElementById('opsDrawer').classList.contains('open'));
+  const reply=b.emit(b.snapshot('accepted'));
+  b.w.openDrawer('另一筆','','另一筆表單');
+  await reply;
+  assert.equal(b.stops,1);
+  assert.match(b.w.document.body.textContent,/另一筆表單/);
+});
+
+test('if the subscription stops, a read-only server check picks up the result',async()=>{
+  const t=pendingTicket();
+  let retry;
+  t.w.setTimeout=fn=>{retry=fn;return 1;};
+  t.ref.get=async options=>{
+    assert.equal(options.source,'server');
+    return t.snapshot('voided',{cancelSale:false});
+  };
+  t.fail();
+  await retry();
+  assert.match(t.w.document.body.textContent,/作廢完成.*銷售和庫存已保留/);
+  assert.equal(t.stops,1);
 });
