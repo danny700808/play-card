@@ -244,3 +244,28 @@ test('return shows the prorated amount and disallows excessive quantity or missi
   assert.deepEqual(sent('return'),[{...identity(web),number:receipt.number,revision:1,quantities:[2,1],
     refund:717,reason:'商品退貨',ref:'R-001',consent:true,evidence:'退回物品已點收'}]);
 });
+test('net price review uses the order amount, requires a click and never resends after cancellation',async t=>{
+  const token='review-11111111-2222-4333-8444-555555555555';
+  const row={...web,paidAmountStatus:'confirmed',paidAmount:'3384.00'};
+  const {$,desk,mount,sent}=fixture(t,{select:b=>b.version===token?
+     {saved:true,version:'ok',amount:3384}:{review:true,saved:false,paid:true,amount:3384,discount:216,version:token}});
+  mount(row);
+  const messages=[];
+  const w=$('.si-panel').ownerDocument.defaultView;
+  w.confirm=text=>{messages.push(text);return false};
+  assert.match($('.si-panel').textContent,/3,384/);
+  assert.equal(sent('select').length,0);
+  await assert.rejects(desk.prepare(row),/已取消/);
+  assert.equal(sent('select').length,1);
+  assert.match(messages[0],/216/);
+  assert.match(messages[0],/3,384/);
+  assert.match(messages[0],/未開過/);
+  w.confirm=()=>true;
+  await desk.prepare(row);
+  assert.equal(sent('select').length,3);
+  assert.equal(sent('select')[2].version,token);
+  assert.equal(sent('select')[2].kind,'personal');
+  const changed={...row,paidAmount:'3600'};
+  await assert.rejects(desk.prepare(changed),/金額已變動/);
+});
+

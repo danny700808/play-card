@@ -80,21 +80,68 @@ def reconcile(raw, row):
     return ref, gross, items
 
 
+def payable_basis(raw, row, amounts):
+    # Payment facts must survive label handling and a fresh read before number reservation.
+    ref, gross, items = amounts
+    return manual.fingerprint([row["key"], row["channel"], ref, gross, items,
+        row["paidAmountStatus"], raw.get("cod_type"), dollars(raw["total_discount"]),
+        raw.get("discount_codes"), raw.get("discount_applications")])
+
+
+def net_lines(items, discount, gross):
+    """Allocate one verified order discount in whole TWD. Never discount freight twice."""
+    result = []
+    base = sum(i["lineTotal"] for i in items)
+    if not 0 < discount < base or base-discount != gross:
+        raise Review("折扣與實付不一致，請核對原單")
+    # Largest remainders preserve the exact net amount across lines.
+    allocations = [discount * i["lineTotal"] // base for i in items]
+    ordered = sorted(range(len(items)),key=lambda n: -(discount*items[n]["lineTotal"] % base))
+    for n in ordered[:discount-sum(allocations)]:
+        allocations[n] += 1
+    for item,off in zip(items, allocations):
+        price, extra = divmod(item["lineTotal"]-off, item["qty"])
+        if price < 1:
+            raise Review("折後有零元商品，請人工核對")
+        for qty, unit in ((item["qty"]-extra,price),(extra,price+1)):
+            if qty:
+                result.append(dict(item,lineId=str(len(result)+1),qty=qty,unitPrice=unit,lineTotal=qty*unit))
+    if len(result)>999 or sum(i["lineTotal"] for i in result)!=gross:
+        raise Review("折後發票明細需人工核對")
+    return result
+
+
 def new_request(raw, row, amounts, cod_channels, choice=None):
-    """Only allow simple full COD when merchant verified this source has no other issuer."""
+    """Prepaid and discounted orders require a separate, order-bound acknowledgement."""
     if (not isinstance(choice,dict) or choice.get("kind") not in ("personal","company")
             or (choice["kind"] == "personal" and (choice.get("buyer") or choice.get("title")))):
         raise Review("請先在出貨工作台確認二聯或三聯，未自動開票")
     ref, gross, items = amounts
-    if row["paidAmountStatus"] != "pending_collection" or raw.get("cod_type") != 1:
-        raise Review("已收款，請核對收款時開立的原發票")
     if row["channel"] not in cod_channels:
-        raise Review("尚未確認該通路的代開、載具及貨到付款開票設定")
-    if (any(dollars(raw.get(k) or 0) for k in ("total_discount","shipping_discount","total_credit_used",
-            "total_transaction_fee","total_rounding","point_redemption","total_tax"))
-            or raw.get("discount_codes") or raw.get("discount_applications")
-            or sum(i["lineTotal"] for i in items) != gross):
-        raise Review("折扣、補貼或其他調整需確認開票金額")
+        raise Review("尚未確認該通路的開票方式")
+    paid = row["paidAmountStatus"] == "confirmed"
+    discount = dollars(raw["total_discount"])
+    if not paid and (row["paidAmountStatus"]!="pending_collection" or raw.get("cod_type")!=1):
+        raise Review("請先核對原單付款狀態")
+    if ((paid or discount) and choice.get("approvedBasis") != payable_basis(raw,row,amounts)):
+        raise Review("已收款或折扣訂單需先確認未開票與實付金額")
+    if (any(dollars(raw.get(k) or 0) for k in ("shipping_discount","total_credit_used",
+            "total_transaction_fee","total_rounding","point_redemption","total_tax",
+            "platform_subsidy","platform_discount","platform_voucher","subsidy_amount"))
+            or (not discount and (raw.get("discount_codes") or raw.get("discount_applications")))
+            or sum(i["lineTotal"] for i in items) - discount != gross):
+        raise Review("平台補貼或其他調整需核對開票金額")
+    if discount:
+        if any(d.get("target_type") not in (None,"order") for d in raw.get("discount_applications") or []):
+            raise Review("折扣適用範圍需核對")
+        if raw.get("discount_codes") and sum(dollars(d["amount"]) for d in raw["discount_codes"]) != discount:
+            raise Review("折扣代碼金額與實際折扣不符")
+        # Keep separately stated shipping unchanged.
+        freight = dollars(raw["total_shipping_fee"])
+        merchandise = items[:-1] if freight else items
+        items = net_lines(merchandise,discount,gross-freight)
+        if freight:
+            items.append(dict(amounts[2][-1],lineId=str(len(items)+1)))
     company = choice["kind"] == "company"
     notes = str(raw.get("note") or "")+" "+str(raw.get("remark") or "")
     if (any(raw.get(k) for k in ("invoice","invoices","tax_filing","invoice_number","note_attributes",
@@ -134,6 +181,14 @@ class Events:
         # previous cursor and a still-valid short-lived selection survived a restart.
         with closing(sqlite3.connect(self.uri,uri=True,timeout=1)) as db:
             self.start_id = db.execute("SELECT COALESCE(MAX(id),0) FROM events").fetchone()[0]
+
+    def before_selection(self, key):
+        with closing(sqlite3.connect(self.uri,uri=True,timeout=2)) as db:
+            if db.execute("""SELECT 1 FROM events WHERE order_key=? AND action IN
+                ('handling-print_requested','handling-printed','handling-processed',
+                 'handling-shipped','handling-reopen') LIMIT 1""",(key,)).fetchone():
+                raise Review("這筆訂單已有處理紀錄，請查原發票，勿再次開立")
+            return db.execute("SELECT COALESCE(MAX(id),0) FROM events").fetchone()[0]
 
     def next(self, sql):
         with closing(sqlite3.connect(self.uri,uri=True,timeout=1)) as db, sql:
@@ -274,6 +329,17 @@ class ShippingSync:
             raise Review("出貨發票選擇尚未啟用，未自動開票")
         return desk.choice(row)
 
+    def selected(self, raw, row, amounts):
+        selection = self.choice(row)
+        if getattr(self.worker,"shipping_strict",False):
+            event = self.worker.sql.execute("SELECT event_id FROM shipping_invoice WHERE order_key=?",
+                                            (row["key"],)).fetchone()
+            if (not event or type(selection.get("afterEvent")) is not int
+                    or selection["afterEvent"] >= event[0]
+                    or selection.get("basis") != payable_basis(raw,row,amounts)):
+                raise Review("發票選擇、金額或送印順序已變更，未自動開票")
+        return selection
+
     def before_issue(self, sale):
         # A posted request can wait during a restart. Check it again before allocating a number.
         key = sale["shippingOrigin"]
@@ -291,7 +357,8 @@ class ShippingSync:
             check_binding(self.core,row,stored[1])
             if (row["channel"],row["stage"]) not in {("官網","shipped"),("蝦皮","pending")}:
                 raise Review("出貨狀態已改變")
-            expected = new_request(raw,row,reconcile(raw,row),self.cod_channels,self.choice(row))
+            amounts = reconcile(raw,row)
+            expected = new_request(raw,row,amounts,self.cod_channels,self.selected(raw,row,amounts))
             expected["requestId"] = sale["requestId"]
             if manual.command(sale) != manual.command(expected):
                 raise Review("出貨金額、商品或發票需求已變更")
@@ -330,7 +397,12 @@ class ShippingSync:
             ref,gross,_ = amounts
             doc = w.status.collection("manualInvoices").document(doc_id(ref))
             snap = doc.get()
+            selection = None
+            if getattr(w,"shipping_strict",False):
+                selection = self.selected(raw,row,amounts)
             if not snap.exists:
+                if selection and selection.get("existing"):
+                    raise Review("原發票已變動，請重新核對")
                 if w.anchor(snap).get().exists:
                     raise Review("已有開立回執，請查原單")
                 if ref.startswith("#") and doc.parent.document(doc_id(ref[1:])).get().exists:
@@ -340,13 +412,20 @@ class ShippingSync:
                 if age > 300 or row["stage"] == "shipped" and row["channel"] == "蝦皮":
                     raise Review("送印過久或蝦皮已出貨，請先核對原發票")
                 # Atomic create only. A request that raced another desk is read back, never overwritten.
-                doc.create(new_request(raw,row,amounts,self.cod_channels,self.choice(row)))
+                doc.create(new_request(raw,row,amounts,self.cod_channels,selection or self.choice(row)))
                 return finish("waiting","等待原始回執")
             if snap.to_dict().get("shippingOrigin",key) != key:
                 raise Review("同一來源單號已有其他訂單使用")
             job = accepted_job(w,snap,gross,ref)
             if not job:
                 return finish("waiting","等待原始回執")
+            if selection:
+                original = selection.get("existing")
+                if ((original and job["number"]!=original)
+                        or (not original and snap.to_dict().get("shippingOrigin")!=key)
+                        or job["buyer"]!=(selection.get("buyer") or CONSUMER)
+                        or (selection.get("buyer") and job["buyerName"]!=selection.get("title"))):
+                    raise Review("原票資料或買方有異動，未自動送印")
             if job.get("carrier") or job.get("donation"):
                 return finish("digital")
             if row["channel"] == "官網" and row["stage"] != "shipped":

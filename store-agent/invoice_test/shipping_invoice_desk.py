@@ -54,6 +54,7 @@ class InvoiceDesk:
     def __init__(self,w):
         self.w,self.sync = w,w.shipping_sync
         self.history_refs = {}
+        self.offers = {}
         self.checked_until = {}
         self.queue = w.db.collection("shippingInvoiceDeskRequests")
         self.docs = w.status.collection("manualInvoices")
@@ -98,7 +99,7 @@ class InvoiceDesk:
             raise Review("找不到近期已核對的二聯或三聯選擇，未自動開票")
         return json.loads(c[3])
 
-    def select(self,b,doc):
+    def select(self,b,doc,manager=None):
         raw = self.sync.read(b["key"])
         r = self.sync.core.normalize_es(raw)
         if any(r[k] != b[k] for k in ("key","orderNo","channel")) or r["stage"] != "pending":
@@ -109,23 +110,56 @@ class InvoiceDesk:
         if choice["kind"] == "personal" and (choice["buyer"] or choice["title"]):
             raise Review("請清除二聯的統編及抬頭")
         amounts = reconcile(raw,r)
+        from shipping_invoice import payable_basis, dollars
+        strict = getattr(self.w,"shipping_strict",False)
+        previous = b.get("version")
         snap = doc.get()
+        if strict:
+            choice["basis"] = payable_basis(raw,r,amounts)
+            choice["afterEvent"] = self.sync.events.before_selection(r["key"])
         if snap.exists:
             sale = self.verified(snap,b)
             inv = sale["posInvoice"]
             if (sale["total"] != amounts[1] or (inv["buyer"] != CONSUMER and inv["buyer"] != choice["buyer"])
                     or (inv["buyer"] == CONSUMER and choice["kind"] != "personal")):
                 raise Review("已有不同金額或買方的發票，請先核對原發票再更正")
+            if strict:
+                if inv["action"] != "issue" or inv["revision"]!=1 or (choice["buyer"] and inv["buyerName"]!=choice["title"]):
+                    raise Review("原發票已更正、折讓或抬頭不同，請先核對")
+                choice["existing"] = inv["number"]
         else:
+            if strict:
+                if self.w.anchor(snap).get().exists or (r["orderNo"].startswith("#") and
+                        self.docs.document(doc_id(r["orderNo"][1:])).get().exists):
+                    raise Review("另有相符的原票紀錄，請先核對，未另開發票")
+                paid = r["paidAmountStatus"]=="confirmed"
+                discount = dollars(raw["total_discount"])
+                if paid or discount:
+                    choice["approvedBasis"] = choice["basis"]
             new_request(raw,r,amounts,self.sync.cod_channels,choice)
+            if strict and (paid or discount):
+                now = time.monotonic()
+                self.offers = {k:v for k,v in self.offers.items() if v[0]>now}
+                scope = (manager,choice["basis"],choice["kind"],choice["buyer"],choice["title"])
+                if str(previous).startswith("review-"):
+                    offer = self.offers.pop(previous,None)
+                    if not offer or offer[1]!=scope:
+                        raise Review("確認已過期或金額、買方有變動，請重新核對")
+                    previous = offer[2]
+                else:
+                    challenge = "review-"+str(uuid.uuid4())
+                    self.offers[challenge] = (now+120,scope,previous)
+                    return dict(saved=False,review=True,version=challenge,amount=amounts[1],discount=discount,paid=paid)
+        if strict and str(previous).startswith("review-"):
+            raise Review("訂單狀態已變動，請重新核對發票")
         token = str(uuid.uuid4())
         with self.w.sql:
             prev = self.w.sql.execute("SELECT version,expires,selection FROM shipping_choice WHERE id=?",(b["key"],)).fetchone()
-            if (prev and prev[1]>time.time() and prev[0]!=b.get("version") and json.loads(prev[2])!=choice):
+            if prev and prev[1]>time.time() and prev[0]!=previous and json.loads(prev[2])!=choice:
                 raise Review("另一個視窗已確認不同的發票選擇，請核對，勿重複出貨")
             self.w.sql.execute("INSERT OR REPLACE INTO shipping_choice VALUES(?,?,?,?,?,?)",
                 (r["key"],r["orderNo"],r["channel"],token,int(time.time()+900),json.dumps(choice)))
-        return dict(saved=True,version=token)
+        return dict(saved=True,version=token,amount=amounts[1])
 
     def verified(self,snap,b):
         sale = snap.to_dict()
@@ -179,7 +213,7 @@ class InvoiceDesk:
             raise Review("僅支援蝦皮及官網原始單號")
         doc = self.docs.document(doc_id(ref))
         if action=="select":
-            return self.select(b,doc)
+            return self.select(b,doc,operator)
         rows=self.search(ref)
         if action=="detail" and not rows:
             rows=self.search(ref,resolve=True)

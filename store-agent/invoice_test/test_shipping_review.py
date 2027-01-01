@@ -1,0 +1,109 @@
+"""Explicit simulations only. Never issue, print or read real orders."""
+import os
+import unittest
+import test_shipping_invoice as sim
+import shipping_invoice as si
+import shipping_core as core
+
+
+def special(i,site='shopee',paid=False,off=0):
+    raw=sim.order(i,site)
+    if off:
+        raw.update(total_discount=off,total_price=1050-off,total_amount=1050-off,
+                   total_amount_include_transaction=1050-off,discount_codes=[dict(amount=off)],
+                   discount_applications=[dict(target_type="order",value=off)])
+    if paid:
+        raw.update(financial_status="paid",total_paid_amount=1050-off,cod_type=0)
+    return raw
+
+
+@unittest.skipUnless(os.environ.get("FIRESTORE_EMULATOR_HOST")=="127.0.0.1:18836","loopback demo only")
+class Matching(unittest.TestCase):
+    setUp = sim.Pairing.setUp
+    tick = sim.Pairing.tick
+    ack = sim.Pairing.ack
+    event = sim.Pairing.event
+
+    def pick(self,o,company=False):
+        self.w.shipping_strict=True
+        r=core.normalize_es(o)
+        self.orders[r["key"]]=o
+        b={k:r[k] for k in ("key","orderNo","channel")}
+        b.update(dict(kind="company",buyer="12345675",title="模擬商店") if company else dict(kind="personal"))
+        return b
+
+    def select(self,b,actor="demo"):
+        return self.w.invoice_desk.handle("select",b,actor)
+
+    def test_discount_and_prepaid_ack_only_once(self):
+        for i,(site,paid,off,company) in enumerate((("shopee",False,216,False),("sf",True,0,True),
+                ("shopee",True,51,True),("sf",False,0,False)),1):
+            raw=special(900+i,site,paid,off)
+            b=self.pick(raw,company)
+            choice=self.select(b)
+            if paid or off:
+                self.assertEqual((choice["review"],choice["amount"],choice["discount"]),(True,1050-off,off))
+                self.assertRaises(si.Review,self.w.invoice_desk.choice,core.normalize_es(raw))
+                choice=self.select(dict(b,version=choice["version"]))
+            self.assertTrue(choice["saved"])
+            self.tick()
+            self.assertFalse(list(self.src.glob("*.xml")))
+            self.assertEqual(len(self.sent),i-1)
+            doc=self.event(raw)
+            self.tick()
+            d=doc.get().to_dict()
+            self.assertEqual(d["total"],1050-off)
+            self.assertEqual(sum(k["qty"]*k["unitPrice"] for k in d["items"]),1050-off)
+            self.assertEqual(d["posInvoice"]["buyer"],"12345675" if company else si.CONSUMER)
+            self.tick()
+            self.assertEqual(len(self.sent),i-1)
+            self.ack("NET"+str(i))
+            self.assertEqual(len(self.sent),i)
+            self.assertRaises(si.Review,self.select,b)
+            self.tick()
+            self.assertEqual(len(self.sent),i)
+            self.assertFalse(list(self.src.glob("*.xml")))
+
+    def test_confirmation_tied_to_selection_manager_and_amount(self):
+        raw=special(911,off=100)
+        b=self.pick(raw)
+        for mismatch in ("manager","buyer","amount"):
+            prompt=self.select(b)
+            confirm=dict(b,version=prompt["version"])
+            if mismatch=="amount":
+                raw.update(special(911,off=99))
+            if mismatch=="buyer":
+                confirm.update(kind="company",buyer="12345675",title="模擬商店")
+            self.assertRaises(si.Review,self.select,confirm,"other" if mismatch=="manager" else "demo")
+            self.assertRaises(si.Review,self.select,dict(b,version=prompt["version"]))
+        doc=self.event(raw)
+        self.tick()
+        self.assertFalse(doc.get().exists)
+        self.assertFalse(self.sent)
+
+    def test_no_opt_in_no_invoice_and_changed_amount_blocked(self):
+        raw=special(914)
+        b=self.pick(raw)
+        self.assertTrue(self.select(b)["saved"])
+        raw.update(special(914,off=25))
+        doc=self.event(raw)
+        self.tick()
+        self.assertFalse(doc.get().exists)
+        self.assertFalse(self.sent)
+        self.assertFalse(list(self.src.glob("*.xml")))
+
+    def test_carrier_cancellation_and_invalid_subsidy_blocked(self):
+        for n,extra in enumerate((dict(carrier_id="/TEST001"),dict(is_cancelled=True),
+                dict(platform_subsidy=90),dict(refunds=[{}]),dict(total_credit_used=100),
+                dict(total_amount_include_transaction=998),dict(invoice_number="ZZ00000007"))):
+            raw=dict(special(930+n,off=20),**extra)
+            self.assertRaises(si.Review,self.select,self.pick(raw))
+        self.assertFalse(self.sent)
+
+    def test_price_splits_are_exact(self):
+        raw=special(960,off=51)
+        rows=si.reconcile(raw,core.normalize_es(raw))[2]
+        for n in (1,5,99,218,500):
+            lines=si.net_lines(rows,n,1050-n)
+            self.assertEqual(sum(l["qty"]*l["unitPrice"] for l in lines),1050-n)
+            self.assertEqual(sum(l["qty"] for l in lines),3)

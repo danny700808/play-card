@@ -302,7 +302,10 @@ function renderBatch(){
   for(const input of $('orders').querySelectorAll?.('[data-check]')||[])input.checked=checkedOrders.has(input.dataset.check);
   $('batchPrint').disabled=busy||!!batchRun||!checkedOrders.size;
   $('clearSelection').disabled=busy||!!batchRun||!checkedOrders.size;
-  $('batchPrint').textContent=`批次列印（${checkedOrders.size} 筆）`;
+  const hasInvoice=window.YouziShippingInvoice?.available?.()&&data.orders.some(r=>checkedOrders.has(r.key)&&window.YouziShippingInvoice.eligible(r)&&batchEligible(r));
+  $('batchPrint').textContent=`批次列印（${checkedOrders.size} 筆）`+(hasInvoice?'含隨單發票':'');
+  const labelMode=$('batchModes')?.querySelector?.('input[value="label"]')?.parentElement;
+  if(labelMode?.lastChild?.nodeType===3)labelMode.lastChild.textContent=hasInvoice?'貨運單':'只印貨運單';
   $('batchStop').hidden=!batchRun;
   $('batchStop').disabled=!!batchRun?.stop;
   $('batchStatus').textContent=batchRun?`正在處理第 ${batchRun.index}／${batchRun.total} 筆 · ${batchRun.orderNo}${batchRun.stop?' · 本筆完成後停止':''}`:batchSummary;
@@ -796,7 +799,10 @@ async function printOrder(original,shipmentOptions={},printOptions={},batchOwner
       manifest=makeManifest(row);
     }
     if(!reprinting && window.YouziShippingInvoice?.eligible(row) && window.YouziShippingInvoice.needsCheck()){
-      if(window.YouziShippingInvoice.available?.())validateInvoiceParcel(row,manifest);
+      if(window.YouziShippingInvoice.available?.()){
+        if(row.channel==='蝦皮'&&data.localShopeePrintEvent!==true)throw Error('主機尚未支援蝦皮送印回報，請更新主機。尚未取單或開票。');
+        validateInvoiceParcel(row,manifest);
+      }
       directProgress('正在核對這筆訂單的發票選擇…',1);
       await window.YouziShippingInvoice.prepare(row);
       if(!active())return;

@@ -28,6 +28,11 @@ function readCompany(root){
  check(title&&!/^\d{8}$/.test(title)&&title.length<=60,'請核對公司完整抬頭。');
  return {buyer,title};
 }
+function expectedAmount(r){
+ const n=Number(r.paidAmountStatus==='confirmed'?r.paidAmount:
+   r.paidAmountStatus==='pending_collection'?r.payableAmount:null);
+ return Number.isSafeInteger(n)&&n>0?n:0;
+}
 function install(api,lookup,mode=()=>'live',recheck=()=>{}){
  const drafts=new Map(),saved=new Map(),cache=new Map(),reads=new Map();
  function forget(k){cache.delete(k);reads.delete(k)}
@@ -112,6 +117,13 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{}){
      if(!fresh)fetchDetail(r).then(paint).catch(e=>{if(!e.superseded)paint({message:e.message})});
      return;
    }
+   const amount=expectedAmount(r);
+   for(const b of before.querySelectorAll('#prepare,#shopeeDirectPrint,#showProvidedDocument,#packing')){
+     if(!locked&&!b.disabled&&!b.textContent.includes('補印')&&!b.textContent.includes('發票')){
+       if(b.id==='packing'){b.textContent='包貨明細＋貨運單＋發票';b.title='先印包貨明細與貨運單，再依確認結果印發票';}
+       else if(b.textContent.includes('列印'))b.textContent+='＋發票';
+     }
+   }
    const s=drafts.get(k)||{kind:'personal',buyer:'',title:''};
    drafts.set(k,s);
    const paint=()=>{
@@ -119,7 +131,8 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{}){
      box.innerHTML=`<fieldset ${locked?'disabled':''}><div class="si-row">
        <div><b>隨單發票</b> <span class="si-dot">${company?'三聯':'預設二聯'}</span></div>
        <div class="si-switch"><button type="button" data-si="personal" aria-pressed="${!company}">二聯發票</button><button type="button" data-si="company" aria-pressed="${company}">${company?'三聯發票':'改成三聯發票'}</button></div></div>
-       ${company?companyFields(s):''}<div class="si-help">${company?'請核對統編和抬頭。':'一般消費者使用二聯。'}貨運單送印後核對發票，已開立的訂單只查原單。</div>${hint}</fieldset>`;
+       ${company?companyFields(s):''}
+       <div class="si-help">${amount?'<strong>預計開票 '+dollars(amount)+'</strong>（'+(r.paidAmountStatus==='confirmed'?'實付':'貨到付款應收')+'）　':''}${company?'請核對統編與抬頭。':''}貨運單送印成功後，收到開票成功回執才印發票。補印貨運單不會重開發票。</div>${hint}</fieldset>`;
      for(const b of box.querySelectorAll('.si-switch button'))b.onclick=()=>{
        if(s.kind===b.dataset.si)return;
        s.kind=b.dataset.si;paint();box.querySelector('[name=buyer]')?.focus();
@@ -137,7 +150,23 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{}){
    }
    const b=Object.assign(identity(r),{kind:s.kind,buyer:s.kind==='company'?s.buyer:'',title:s.kind==='company'?s.title:''});
    if(saved.has(k))b.version=saved.get(k);
-   const receipt=await api('select',b);
+   let receipt=await api('select',b);
+   const amount=expectedAmount(r);
+   const matches=p=>!amount||p?.amount===amount;
+   check(matches(receipt),'訂單金額已變動，請重新讀取並核對。尚未取單。');
+   if(receipt?.review===true){
+     check(available()&&receipt.saved===false&&/^review-[a-f0-9-]{36}$/.test(receipt.version)&&
+       amount>0&&Number.isSafeInteger(receipt.discount)&&receipt.discount>=0,'發票資料已變動，請重新核對。');
+     const lines=[r.channel+' '+r.orderNo+'　'+(b.kind==='company'?'三聯 '+b.title+'（'+b.buyer+'）':'二聯發票'),
+       (receipt.paid?'已收款':'貨到付款應收')+'　'+dollars(amount)];
+     if(receipt.discount)lines.push('已扣除 '+dollars(receipt.discount)+'。請確認這是店家折扣，沒有平台另外補貼。');
+     if(receipt.paid)lines.push('請確認收款時未開過發票，包含紙本及其他系統。');
+     lines.push('確認後才會列印貨運單並開立 '+dollars(amount)+' 發票。');
+     check(W.confirm(lines.join('\n')),'已取消，未取貨運單，也未開票。');
+     check(available(),'主機狀態變更，請先核對，尚未取單。');
+     receipt=await api('select',{...b,version:receipt.version});
+     check(matches(receipt),'訂單金額已變動，請重新核對。尚未取單。');
+   }
    check(available(),'開票主機狀態已變更，請先重新核對，尚未取單。');
    check(receipt?.saved===true,'尚未確認發票選擇，請先重新核對。');
    saved.set(k,receipt.version);
