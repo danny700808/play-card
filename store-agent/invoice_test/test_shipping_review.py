@@ -35,7 +35,7 @@ class Matching(unittest.TestCase):
     def select(self,b,actor="demo"):
         return self.w.invoice_desk.handle("select",b,actor)
 
-    def test_only_storefront_prompts_for_discount_or_prepayment(self):
+    def test_only_storefront_uses_bound_token_for_discount_or_prepayment(self):
         for i,(site,paid,off,company) in enumerate((("shopee",False,216,False),("sf",True,0,True),
                 ("shopee",True,51,True),("sf",False,0,False),
                 ("sf",False,50,False),("shopee",False,75,True),
@@ -72,6 +72,10 @@ class Matching(unittest.TestCase):
             self.assertEqual(len(self.sent),i-1)
             self.ack("NET"+str(i))
             self.assertEqual(len(self.sent),i)
+            self.assertEqual(self.sent[-1].count(sim.CUT),1)
+            if company:
+                snap=doc.get()
+                self.assertEqual(self.sent[-1],si.original_bytes(self.w,snap,snap.get("posInvoice"),1050-off))
             self.assertRaises(si.Review,self.select,b)
             self.tick()
             self.assertEqual(len(self.sent),i)

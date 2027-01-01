@@ -164,7 +164,7 @@ class InvoiceDesk:
             if "adjustment" in choice:
                 extra["invoiceTotal"] = preview["total"]
             # Shopee saves the validated selection in one step for both prepaid
-            # and COD orders. Keep the extra review for the storefront.
+            # and COD orders. The storefront desk exchanges a bound token automatically.
             if strict and r["channel"] != "蝦皮" and (paid or discount):
                 now = time.monotonic()
                 self.offers = {k:v for k,v in self.offers.items() if v[0]>now}
@@ -247,8 +247,8 @@ class InvoiceDesk:
             "agreed": dict(total=agreed["total"],items=[{k:i[k] for k in fields} for i in agreed["items"]])
         }}
 
-    def print_one(self,snap,invoice,total,copy,operator):
-        raw = original_bytes(self.w,snap,invoice,total,copy=copy)
+    def print_one(self,snap,invoice,total,copy,operator,*,channel):
+        raw = original_bytes(self.w,snap,invoice,total,copy=copy,channel=channel)
         opened = snap.reference.collection("invoiceProofs").document(invoice["number"]+"-opened")
         @firestore.transactional
         def reserve(tx):
@@ -359,7 +359,7 @@ class InvoiceDesk:
         if (job["number"],job["revision"]) != (b["number"],b["revision"]):
             raise Review("發票版本已變更，請重新核對")
         if action in ("reprint","retry") and b["confirm"] is True and paper:
-            return self.print_one(snap,job,sale["total"],action=="reprint",operator)
+            return self.print_one(snap,job,sale["total"],action=="reprint",operator,channel=channel)
         if action=="correct" and self.w.buyer_corrections_enabled:
             update = shipping_correction.correction_request(sale,buyer=b["buyer"],title=b["title"],
                 reason=b["reason"],evidence=b["evidence"],operator=operator,paper_recovered=b["paperRecovered"],

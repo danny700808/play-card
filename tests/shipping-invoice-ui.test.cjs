@@ -244,30 +244,70 @@ test('return shows the prorated amount and disallows excessive quantity or missi
   assert.deepEqual(sent('return'),[{...identity(web),number:receipt.number,revision:1,quantities:[2,1],
     refund:717,reason:'商品退貨',ref:'R-001',consent:true,evidence:'退回物品已點收'}]);
 });
-test('net price review uses the order amount, requires a click and never resends after cancellation',async t=>{
+test('one first print click resolves prepaid and discounted COD reviews without a popup on either channel',async t=>{
   const token='review-11111111-2222-4333-8444-555555555555';
-  const row={...web,paidAmountStatus:'confirmed',paidAmount:'3384.00'};
-  const {$,desk,mount,sent}=fixture(t,{select:b=>b.version===token?
-     {saved:true,version:'ok',amount:3384}:{review:true,saved:false,paid:true,amount:3384,discount:216,version:token}});
-  mount(row);
-  const messages=[];
-  const w=$('.si-panel').ownerDocument.defaultView;
-  w.confirm=text=>{messages.push(text);return false};
-  assert.match($('.si-panel').textContent,/3,384/);
-  assert.equal(sent('select').length,0);
-  await assert.rejects(desk.prepare(row),/已取消/);
-  assert.equal(sent('select').length,1);
-  assert.match(messages[0],/216/);
-  assert.match(messages[0],/店家折扣/);
-  assert.match(messages[0],/3,384/);
-  assert.match(messages[0],/未開過/);
-  w.confirm=()=>true;
-  await desk.prepare(row);
-  assert.equal(sent('select').length,3);
-  assert.equal(sent('select')[2].version,token);
-  assert.equal(sent('select')[2].kind,'personal');
-  const changed={...row,paidAmount:'3600'};
-  await assert.rejects(desk.prepare(changed),/金額已變動/);
+  const version='aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  for(const channel of [web,shopee])for(const paid of [true,false]){
+    const row={...channel,paidCurrency:'TWD',...(paid?{paidAmountStatus:'confirmed',paidAmount:'3384.00'}:
+      {paidAmountStatus:'pending_collection',payableAmount:3384})};
+    const f=fixture(t,{select:b=>b.version===token?{saved:true,version,amount:3384}:
+      {review:true,saved:false,paid,amount:3384,discount:216,version:token}});
+    f.w.confirm=()=>assert.fail('unexpected first-print confirmation');
+    f.mount(row);
+    assert.match(f.$('.si-panel').textContent,/3,384/);
+    assert.match(f.$('.si-help').textContent,/二聯經買方同意免附明細時只印證明聯，三聯含明細/);
+    if(!paid){
+      await f.click('company');f.input('buyer',company.buyer);f.input('title',company.title);
+    }
+    assert.equal(f.sent('select').length,0);
+    await f.desk.prepare(row);
+    const choice={...identity(row),...(paid?{kind:'personal',buyer:'',title:''}:{kind:'company',...company})};
+    assert.deepEqual(f.sent('select'),[choice,{...choice,version:token}]);
+    await assert.rejects(f.desk.prepare({...row,paidAmount:3600,payableAmount:3600}),/金額已變動/);
+    assert.deepEqual(f.sent('select').at(-1),{...choice,version});
+    assert.equal(f.sent('select').length,3);
+  }
+});
+test('a changed order, buyer or payment cannot accept a review or release a late saved result',async t=>{
+  const review={review:true,saved:false,paid:false,amount:380,discount:20,version:'review-11111111-2222-4333-8444-555555555555'};
+  const saved={saved:true,amount:380,version:'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'};
+  for(const phase of [1,2])for(const change of ['identity','payment','title','kind']){
+    const row={...web,paidCurrency:'TWD',paidAmountStatus:'pending_collection',payableAmount:380};
+    let resolve;
+    const f=fixture(t,{select:b=>!b.version&&phase===2?review:new Promise(r=>resolve=r)});
+    f.w.confirm=()=>assert.fail('unexpected first-print confirmation');
+    f.mount(row);await f.click('company');f.input('buyer',company.buyer);f.input('title',company.title);
+    const result=f.desk.prepare(row);await tick();
+    if(change==='identity')row.orderNo='#999';
+    if(change==='payment')Object.assign(row,{paidAmountStatus:'confirmed',paidAmount:380});
+    if(change==='title')f.input('title','另一家公司');
+    if(change==='kind')await f.click('personal');
+    resolve(phase===1?review:saved);
+    await assert.rejects(result,/已變動/);
+    assert.equal(f.sent('select').length,phase);
+  }
+});
+test('COD review requires matching payment and one valid final host version',async t=>{
+  const row={...web,paidAmountStatus:'pending_collection',payableAmount:380};
+  const review={review:true,saved:false,paid:false,amount:380,discount:60,version:'review-11111111-2222-4333-8444-555555555555'};
+  for(const patch of [{paid:true},{paid:null},{discount:-1},{discount:0.5},{amount:381},{version:'review-invalid'}]){
+    const f=fixture(t,{select:()=>({...review,...patch})});
+    f.mount(row);f.w.confirm=()=>assert.fail('unexpected COD confirmation');
+    await assert.rejects(f.desk.prepare(row),/已變動/);
+    assert.equal(f.sent('select').length,1);
+  }
+  for(const final of [review,{...review,saved:true},{saved:true,amount:380,version:review.version},
+    {saved:true,amount:380},{saved:true,amount:379,version:'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'}]){
+    const f=fixture(t,{select:b=>b.version?final:review});
+    f.mount(row);f.w.confirm=()=>assert.fail('unexpected COD confirmation');
+    await assert.rejects(f.desk.prepare(row),/尚未確認|已變動/);
+    assert.equal(f.sent('select').length,2);
+  }
+  const invalid=fixture(t,{select:()=>({saved:true,amount:380,version:review.version})});
+  invalid.mount(row);
+  await assert.rejects(invalid.desk.prepare(row),/尚未確認/);
+  await assert.rejects(invalid.desk.prepare(row),/尚未確認/);
+  assert.equal(invalid.sent('select')[1].version,undefined);
 });
 
 
@@ -452,7 +492,7 @@ test('paid check uses the original and adjusted amounts, rejects missing or wron
   const token='review-11111111-2222-4333-8444-555555555555';
   let final;
   const f=fixture(t,{quote:()=>source,select:b=>b.version===token?
-    {saved:true,amount:960,invoiceTotal:final,version:'valid'}:
+    {saved:true,amount:960,invoiceTotal:final,version:'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'}:
     {review:true,saved:false,paid:true,amount:960,invoiceTotal:860,discount:100,version:token}});
   f.mount(row);await tick();await applyPrice(f);
   const prompts=[];f.w.confirm=text=>{prompts.push(text);return true};

@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import shipping_invoice as si
 import test_shipping_review as sr
+from test_shipping_invoice import CUT
 from test_shipping_edit import edit, two_items
 
 
@@ -38,6 +39,14 @@ class FastPaper(unittest.TestCase):
             doc,b=self.start(1620+i,company=bool(i))
             self.w.run()
             self.assertEqual(len(self.sent),1)
+            self.assertEqual(self.sent[0].count(CUT),1)
+            # 90 mm at 203 dpi rounds to 30 stripes. A company invoice
+            # continues below that with the line items before its only cut.
+            face_bytes = 7 + 30*(8+48*24) + 29*3 + len(CUT)
+            if i:
+                self.assertGreater(len(self.sent[0]),face_bytes)
+            else:
+                self.assertEqual(len(self.sent[0]),face_bytes)
             status=self.detail(b)
             self.assertTrue(status["printed"])
             self.assertNotIn("packingAdjustment",status)

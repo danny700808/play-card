@@ -354,7 +354,7 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{},overview=false,packin
        ${showBill?`<div class="si-kinds">${kinds}<div class="si-edits" role="group" aria-label="修改發票明細"></div></div>`:kinds}</div>
        ${company?companyFields(s):''}
        ${showBill?'<div class="si-bill"></div>':''}
-       <div class="si-help">${!showBill&&amount?'<strong>預計開票 '+dollars(amount)+'</strong>（'+(r.paidAmountStatus==='confirmed'?'實付':'貨到付款應收')+'）　':''}${company?'請核對統編與抬頭。':''}貨運單與發票分別送印。發票核對開立後立即送印，平台回執在背景處理。補印貨運單不會重開發票。</div>${hint}</fieldset>`;
+       <div class="si-help">${!showBill&&amount?'<strong>預計開票 '+dollars(amount)+'</strong>（'+(r.paidAmountStatus==='confirmed'?'實付':'貨到付款應收')+'）　':''}${company?'請核對統編與抬頭。':''}二聯經買方同意免附明細時只印證明聯，三聯含明細。貨運單與發票分別送印，補印貨運單不會重開發票。</div>${hint}</fieldset>`;
      for(const b of box.querySelectorAll('.si-switch button'))b.onclick=()=>{
        if(s.kind===b.dataset.si)return;
        s.kind=b.dataset.si;paint();box.querySelector('[name=buyer]')?.focus();
@@ -416,7 +416,8 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{},overview=false,packin
  async function prepare(r,onSavedVersion){
    if(!validSource(r))return;
    check(available(),'尚未確認開票主機狀態，請按「重新查詢開票狀態」，尚未取單。');
-   const k=id(r),s=drafts.get(k)||{kind:'personal'};
+   const k=id(r),draft=drafts.get(k),s=draft||{kind:'personal'};
+   const amount=expectedAmount(r),status=r.paidAmountStatus,currency=r.paidCurrency;
    delete s.packing;
    if(s.kind==='company'){
      check(validBan(s.buyer)&&s.title&&!/^\d{8}$/.test(s.title),'三聯發票須填寫 8 碼統編和公司抬頭，尚未取單。');
@@ -436,35 +437,34 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{},overview=false,packin
    }
    if(saved.has(k))b.version=saved.get(k);
    const applied=edit?.applied,tracking=r.tracking,started=Date.now();
+   const unchanged=()=>validSource(r)&&id(r)===k&&r.paidAmountStatus===status&&
+     r.paidCurrency===currency&&expectedAmount(r)===amount&&drafts.get(k)===draft&&
+     saved.get(k)===b.version&&s.kind===b.kind&&s.edit===edit&&
+     (!b.buyer||s.buyer===b.buyer&&s.title===b.title);
+   check(unchanged(),'訂單或發票選擇已變動，請重新核對。');
    let receipt=await api('select',b);
-   const amount=expectedAmount(r);
    const invoiceTotal=b.adjustment?.total??amount;
    const matches=p=>(!amount||p?.amount===amount)&&(edit?(p?.invoiceTotal===invoiceTotal&&
      drafts.get(k)===s&&s.edit===edit&&edit.applied===applied&&signature(r)===edit.key):
      p?.invoiceTotal===undefined||p.invoiceTotal===amount);
    check(matches(receipt),'訂單金額已變動，請重新讀取並核對。尚未取單。');
    if(receipt?.review===true){
-     check(available()&&receipt.saved===false&&/^review-[a-f0-9-]{36}$/.test(receipt.version)&&
-       amount>0&&Number.isSafeInteger(receipt.discount)&&receipt.discount>=0,'發票資料已變動，請重新核對。');
-     if(r.channel==='蝦皮'&&r.paidAmountStatus==='confirmed'){
-       // An older host may still issue a single-use review token for prepaid Shopee orders.
-       check(receipt.paid===true&&selectionVersion.test(receipt.version.slice(7))&&id(r)===k&&
-         s.kind===b.kind&&s.edit===edit&&(!b.buyer||s.buyer===b.buyer&&s.title===b.title),
-         '發票選擇或收款資料已變動，請重新核對。');
-     }else{
-       const lines=[r.channel+' '+r.orderNo+'　'+(b.kind==='company'?'三聯 '+b.title+'（'+b.buyer+'）':'二聯發票'),
-         (receipt.paid?'已收款':'貨到付款應收')+'　'+dollars(amount)];
-       if(receipt.discount)lines.push('已扣除 '+dollars(receipt.discount)+(r.channel==='蝦皮'?'。請核對蝦皮訂單的買家總支付金額。':'。請確認這是店家折扣，沒有平台另外補貼。'));
-       if(receipt.paid)lines.push('請確認收款時未開過發票，包含紙本及其他系統。');
-       lines.push('確認後才會列印貨運單並開立 '+dollars(invoiceTotal)+' 發票。');
-       check(W.confirm(lines.join('\n')),'已取消，未取貨運單，也未開票。');
-     }
-     check(available(),'主機狀態變更，請先核對，尚未取單。');
+     // The initial print click covers this exact order and buyer. A storefront
+     // or older Shopee host may require one bound token before saving it.
+     check(available()&&unchanged()&&receipt.saved===false&&typeof receipt.version==='string'&&
+       receipt.version.startsWith('review-')&&selectionVersion.test(receipt.version.slice(7))&&
+       amount>0&&(!currency||currency==='TWD')&&receipt.paid===(status==='confirmed')&&
+       Number.isSafeInteger(receipt.discount)&&receipt.discount>=0&&(!edit||receipt.discount===edit.source.discount),
+       '發票選擇或收款資料已變動，請重新核對。');
      receipt=await api('select',{...b,version:receipt.version});
      check(matches(receipt),'訂單金額已變動，請重新核對。尚未取單。');
+     check(receipt?.review!==true&&typeof receipt?.version==='string'&&selectionVersion.test(receipt.version),
+       '尚未確認發票選擇，請先重新核對。');
    }
    check(available(),'開票主機狀態已變更，請先重新核對，尚未取單。');
-   check(receipt?.saved===true,'尚未確認發票選擇，請先重新核對。');
+   check(unchanged(),'訂單或發票選擇已變動，請重新核對。');
+   check(receipt?.saved===true&&!String(receipt.version).startsWith('review-'),
+     '尚未確認發票選擇，請先重新核對。');
    saved.set(k,receipt.version);
    // Only expose this submission's final saved choice, never a review token
    // or a previously cached version belonging to a different attempt.

@@ -21,6 +21,7 @@ from shipping_invoice_desk import InvoiceDesk
 
 
 PERSONAL = {"kind":"personal"}
+CUT = bytes.fromhex("1d531b721d54")  # XP-58C end of slip
 
 
 def order(n,site="shopee"):
@@ -176,6 +177,15 @@ class Pairing(unittest.TestCase):
             self.assertEqual(doc.get().get("posInvoice")["state"],"accepted")
             self.assertEqual(len(self.sent),i)
             self.assertIn(b"\x1dv0",self.sent[-1])
+            # The desk emits just the face. The common POS call still includes
+            # its second slip and the full archived record is unchanged.
+            snap=doc.get()
+            job=snap.get("posInvoice")
+            self.assertEqual(self.sent[-1].count(CUT),1)
+            full=si.original_bytes(self.w,snap,job,1050)
+            self.assertEqual(full.count(CUT),2)
+            self.assertEqual(self.sent[-1],full[:full.index(CUT)+len(CUT)])
+            self.assertEqual(si.original_bytes(self.w,snap,job,1050,channel="其他"),full)
             key="EasyStore:"+str(raw["id"])
             with self.b.connect() as db:
                 db.execute("INSERT INTO events(order_key,action,created) VALUES(?,?,?)",
@@ -381,6 +391,7 @@ class Pairing(unittest.TestCase):
             count=len(self.sent)
             desk.handle("reprint",dict(b,confirm=True),"test")
             self.assertEqual(len(self.sent),count+1)
+            self.assertEqual(self.sent[-1].count(CUT),1)
             self.assertNotEqual(self.sent[0],self.sent[1])
             with self.assertRaises(si.Review):
                 desk.handle("reprint",dict(b,confirm=True),"test")

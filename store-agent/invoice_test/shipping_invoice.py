@@ -409,7 +409,7 @@ def dispatched_original(worker, snap, expected):
     return dict(sale["posInvoice"],number=number,date=date),payload
 
 
-def original_bytes(worker, snap, job, gross, *, copy=False):
+def original_bytes(worker, snap, job, gross, *, copy=False, channel=None):
     issuance = next((f"{index}-{entry['action']}" for index,entry in enumerate(job["history"],1)
                     if entry["action"] in ("issue","reissue") and entry["number"]==job["number"]
                     and entry["date"]==job["date"] and entry["code"]=="00000" and entry.get("receipt")),None)
@@ -421,10 +421,10 @@ def original_bytes(worker, snap, job, gross, *, copy=False):
     # the authenticated, accepted F0401. Never substitute a different layout.
     if not record or tuple(record[:2]) != (job["number"],job["date"]):
         raise Review("主機沒有相符原始開票檔")
-    return render_original(worker,job,gross,record[2],copy=copy)
+    return render_original(worker,job,gross,record[2],copy=copy,channel=channel)
 
 
-def render_original(worker,job,gross,payload,*,copy=False):
+def render_original(worker,job,gross,payload,*,copy=False,channel=None):
     from xml.etree import ElementTree as ET
     from proof import render
     from worker import original_buyer
@@ -438,7 +438,13 @@ def render_original(worker,job,gross,payload,*,copy=False):
     if root.findtext("./{*}Amount/{*}TotalAmount") != str(gross):
         raise Review("原始開票檔總金額不符")
     pdf = render(payload,"thermal",worker.proof_config,copy=copy)
-    return invoice_printer.native_job(invoice_printer.raster_pages(pdf,job["number"],gross,job["buyer"]))
+    pages = invoice_printer.raster_pages(pdf,job["number"],gross,job["buyer"])
+    # The shop confirmed the consumer detail waiver for these two channels.
+    # Verify the complete original first. Only the optional second slip is
+    # omitted from the physical job. POS and manual sales pass no channel.
+    if channel in ("官網","蝦皮") and job["buyer"] == CONSUMER:
+        pages = pages[:1]
+    return invoice_printer.native_job(pages)
 
 
 def claim(worker,snap,job):
@@ -677,7 +683,8 @@ class ShippingSync:
                 return finish("digital")
             if row["channel"] == "官網" and row["stage"] != "shipped":
                 return finish("waiting","等待官網確認整筆出貨")
-            data = (render_original(w,job,gross,payload) if dispatched else original_bytes(w,snap,job,gross))
+            data = (render_original(w,job,gross,payload,channel=row["channel"]) if dispatched
+                    else original_bytes(w,snap,job,gross,channel=row["channel"]))
             with self.printer() as submit:
                 ledger = claim(w,snap,job)
                 if not ledger:
