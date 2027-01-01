@@ -33,7 +33,7 @@ function expectedAmount(r){
    r.paidAmountStatus==='pending_collection'?r.payableAmount:null);
  return Number.isSafeInteger(n)&&n>0?n:0;
 }
-function install(api,lookup,mode=()=>'live',recheck=()=>{},overview=false){
+function install(api,lookup,mode=()=>'live',recheck=()=>{},overview=false,packingOnly=false){
  const drafts=new Map(),saved=new Map(),cache=new Map(),reads=new Map();
  function forget(k){cache.delete(k);reads.delete(k)}
  const available=()=>mode()==='live';
@@ -55,7 +55,7 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{},overview=false){
    if(!dialog.open)dialog.showModal();
    return ()=>epoch===version&&dialog.open;
  }
- function bindCompany(root,s){
+ function bindCompany(root,s,row){
    const buyer=root.querySelector('[name=buyer]'),title=root.querySelector('[name=title]'),btn=root.querySelector('[data-si=lookup]');
    let token=0;
    buyer.oninput=()=>{token++;s.buyer=buyer.value.trim();s.title=title.value='';msg(root,'')};
@@ -65,7 +65,7 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{},overview=false){
      if(!validBan(ban)){msg(root,'請輸入 8 碼統編。',true);buyer.focus();return}
      btn.disabled=true;msg(root,'正在查詢公司抬頭…');
      try{
-       const found=await lookup(ban);
+       const found=packingOnly?await lookup(ban,identity(row)):await lookup(ban);
        if(!buyer.isConnected||!title.isConnected||!root.isConnected||request!==token||buyer.value!==ban)return;
        check(found?.ban===ban&&found.name,'查無相符的公司。');
        title.value=s.title=found.name;msg(root,'已帶入抬頭，請核對後再送出。');
@@ -102,15 +102,29 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{},overview=false){
        '</div><div class="si-help">'+(mode()==='offline'?'已暫停隨單開票。請核對原發票與主機連線，勿重複操作。':
          done?'啟用後可核對原聯、補印、更正或退貨折讓。補印貨運單不會重開發票。':'目前只列印出貨文件，不會開發票。啟用後預設二聯，可改開三聯並查詢公司抬頭。')+'</div>';
      if(mode()!=='waiting'){
-       box.querySelector('.si-help').textContent='請先重新查詢開票主機。若無讀取權限，請重新登入管理者帳號。';
+       box.querySelector('.si-help').textContent=packingOnly?'請確認主機開票程式已連線，再重新查詢。':'請先重新查詢開票主機。若無讀取權限，請重新登入管理者帳號。';
        box.insertAdjacentHTML('beforeend',button('check','重新查詢開票狀態'));
        box.querySelector('[data-si=check]').onclick=recheck;
      }
      return;
    }
    if(done){
+     // The local optimistic update precedes the host's print-event acknowledgement.
+     if(packingOnly&&locked){
+       box.textContent='正在更新出貨紀錄，完成後可在「已處理」查看發票。';
+       return;
+     }
      const paint=d=>{
        if(!box.isConnected)return;
+       if(packingOnly){
+         box.innerHTML='<div class="si-row"><div>'+summary(d)+'</div>'+button('refresh','更新狀態','si-link')+'</div>';
+         const refresh=box.querySelector('[data-si=refresh]');
+         refresh.onclick=async()=>{
+           refresh.disabled=true;
+           try{paint(await fetchDetail(r,true))}catch(e){if(!e.superseded)paint({message:e.message})}
+         };
+         return;
+       }
        box.innerHTML=`<div class="si-row"><div>${summary(d)}</div></div><div class="si-actions">${actions(d)}</div>${hint}`;
        box.onclick=e=>{const act=e.target.closest('[data-si]')?.dataset.si;if(act)open(r,act)};
      };
@@ -140,7 +154,7 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{},overview=false){
        if(s.kind===b.dataset.si)return;
        s.kind=b.dataset.si;paint();box.querySelector('[name=buyer]')?.focus();
      };
-     if(company)bindCompany(box,s);
+     if(company)bindCompany(box,s,r);
    };
    paint();
  }
@@ -189,6 +203,7 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{},overview=false){
    reads.set(k,read);return read;
  }
  function historyButton(work,channel){
+   if(packingOnly)return;
    const bar=document.getElementById('workTabs');if(!bar)return;
    let b=document.getElementById('si-history');
    if(work!=='done'||!['全部','蝦皮','官網'].includes(channel)){b?.remove();return}
@@ -426,7 +441,15 @@ function start(overview=false){
  });
 }
 // The manager portal initializes Firebase only after its login and access checks.
-if(W.parent===W&&document.currentScript?.hasAttribute('data-order-invoices')){
+const packing=W.parent===W&&W.ShippingTransport?.packingInvoices;
+if(packing){
+  const recheck=async()=>{
+    try{await W.ShippingTransport.api('/api/orders')}catch{}
+    if(W.ShippingTransport.loggedIn()&&typeof render==='function')render();
+  };
+  W.YouziShippingInvoice=install(packing.call,(ban,order)=>packing.call('lookup',{ban,order}),
+    ()=>packing.ready()?'live':'offline',recheck,false,true);
+}else if(W.parent===W&&document.currentScript?.hasAttribute('data-order-invoices')){
  let started=false;
  W.YouziStartOrderInvoices=()=>{
    if(started)return;

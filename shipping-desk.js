@@ -4,10 +4,16 @@
   const KEY='youziPackingSessionV1';
   const embedded=new URLSearchParams(location.search).get('embedded')==='1'&&window.parent!==window;
   let systemAuth=null,systemUser=null;
-  let token='',generation=0,start;
+  let token='',generation=0,start,invoiceUntil=0;
+  // The password form opens just this desk. The server checks the packing
+  // session and shipment independently for each choice and result.
+  const desktop=()=>window.parent===window&&!window.YouziMobilePicking?.active()&&
+    !/Android|iPhone|iPod|iPad/i.test(window.navigator?.userAgent||'')&&
+    !(window.navigator?.platform==='MacIntel'&&window.navigator.maxTouchPoints>1);
   const $=id=>document.getElementById(id);
   function locked(message=''){
-    generation++;token='';
+    generation++;token='';invoiceUntil=0;
+    if(!embedded)window.YouziShippingInvoice?.reset();
     if(!embedded)try{localStorage.removeItem(KEY);sessionStorage.removeItem(KEY);}catch(e){}
     $('packingLogin').hidden=false;$('packingApp').hidden=true;
     $('loginError').textContent=message;
@@ -52,16 +58,50 @@
       if(response.status===401&&action!=='login')locked(embedded?'系統登入已失效，請重新登入系統。':'登入已失效，請重新輸入密碼。');
       const transient=[408,429,500,502,503,504].includes(response.status);
       const error=Error((payload.error||'連線失敗。')+(transient?uncertain:''));
-      error.retryable=action==='result'&&transient;throw error;
+      error.retryable=action==='result'&&transient;
+      error.status=response.status;throw error;
     }
     return payload;
   }
+  async function packingCommand(action,body){
+    const owner=generation,requestId=crypto.randomUUID(),deadline=Date.now()+110000;
+    const current=()=>owner===generation&&token&&desktop();
+    const uncertain=()=>Object.assign(Error('尚未確認發票處理結果，請核對訂單，勿重複送印。'),{uncertain:true});
+    if(!current())throw Error('請重新登入包貨工作台。');
+    if(action==='lookup'){
+      const result=await request('packingInvoice',{command:{action,ban:body.ban,body:body.order}},token,12000);
+      if(!current())throw uncertain();
+      return result;
+    }
+    if(!['select','detail'].includes(action))throw Error('包貨工作台僅能確認出貨發票。');
+    // A lost response is ambiguous. Query only the original ID, never resubmit.
+    for(let i=0;i<125&&Date.now()<deadline;i++){
+      if(!current())throw uncertain();
+      const command=i?{action:'result',requestId}:{action,requestId,body};
+      let reply;
+      try{
+        reply=await request('packingInvoice',{command},token,Math.min(20000,deadline-Date.now()));
+      }catch(error){
+        if(!current()||i&&error.status===404&&i>=3)throw uncertain();
+        if(error.status&&error.status<500&&!(i&&error.status===404))throw error;
+        if(!i&&error.status===503)throw error;
+      }
+      if(!current()||Date.now()>=deadline)throw uncertain();
+      if(reply?.status==='done')return reply.result;
+      if(reply?.status==='error')throw Error(reply.error||'請核對訂單的發票狀態。');
+      await new Promise(resolve=>setTimeout(resolve,900));
+    }
+    throw uncertain();
+  }
   function status(data){
+    if(!embedded)invoiceUntil=Number.isSafeInteger(data.invoiceReadyMs)&&data.agentOnline?
+      Date.now()+Math.min(125000,data.invoiceReadyMs):0;
     const el=$('hostStatus');
     if(data.agentOnline!==undefined){el.textContent=data.agentOnline?'主機已連線':'主機未連線';el.classList.toggle('offline',!data.agentOnline);}
   }
   window.ShippingTransport={
-    managesInvoices:embedded,
+    get managesInvoices(){return embedded||!!token&&desktop();},
+    get packingInvoices(){return desktop()?{call:packingCommand,ready:()=>!!token&&Date.now()<invoiceUntil}:null;},
     loggedIn:()=>!!token,
     async api(path,body){
       const ownGeneration=generation;
@@ -115,7 +155,7 @@
       $('packingLoginForm').addEventListener('submit',async e=>{
         e.preventDefault();const button=$('packingLoginButton');if(button.disabled)return;button.disabled=true;$('loginError').textContent='';
         try{
-          const r=await request('login',{password:$('packingPassword').value},'');
+          const r=await request('login',{password:$('packingPassword').value,...(desktop()?{client:'desktop'}:{})},'');
           if(!r?.token)throw Error('請重新登入包貨工作台。');
           generation++;token=r.token;$('packingPassword').value='';
           $('packingLogin').hidden=true;$('packingApp').hidden=false;await start();
