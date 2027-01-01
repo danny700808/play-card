@@ -3,11 +3,23 @@
 (function(){
   const namespace='youzi-shipping-helper',version=1;
   const pending=new Map();let connected=false,connecting=null,cancelEpoch=0;
-  let lastProbe=0,canCreate=false,printPriority=false;
+  let lastProbe=0,canCreate=false,printPriority=false,needsLineUpdate=false;
+  function showVersion(value){
+    const status=document.getElementById('shopeeHelperStatus');
+    if(!status)return;
+    status.hidden=!value;
+    const label=document.getElementById('shopeeHelperVersion');
+    label.textContent=value;
+    label.dataset.state=needsLineUpdate?'warning':'ready';
+    document.getElementById('shopeeHelperUpdate').style.display=needsLineUpdate?'inline-flex':'none';
+  }
   const fresh=()=>connected&&Date.now()-lastProbe>=0&&Date.now()-lastProbe<15000;
   const progress={checking_login:'正在連接這台電腦的 EasyStore 並讀取訂單…',reading_order:'正在核對蝦皮訂單及可用的出貨方式…',
     getting_document:'正在取得貨運單…',preparing_preview:'正在準備預覽…',waiting_document:'已確認出貨，正在等待平台提供貨運單；不會重複申請出貨。'};
-  const errors={login_required:'副機 EasyStore 登入已失效，請由店主重新登入一次。',
+  const errors={login_required:'本機 EasyStore 登入已失效，請由店主重新登入一次。',
+    order_header:'EasyStore 訂單號碼或出貨狀態尚未載入，請先查看原訂單。',
+    order_lines:'EasyStore 商品明細不完整，請查看原訂單的品名、數量、單價和小計。',
+    order_recipient:'EasyStore 尚未顯示完整的蝦皮取貨資料，請先查看原訂單。',
     shipment_label_pending:'平台已確認出貨，但貨運單尚未備妥。稍後只需取回原單，不要再次申請出貨。',
     not_ready:'目前未能取得這筆貨運單，請稍後重新開啟；若持續發生，請到平台後台確認。',
     order_changed:'訂單內容或物流已變更，請讀取最新訂單後再核對。',
@@ -21,7 +33,9 @@
     if(stage==='waiting_document'||stage==='getting_document'||item.confirmed)
       return '取回寄件單失敗。請先在蝦皮核對出貨狀態與原單，勿重複申請。';
     if(stage==='reading_order')return 'EasyStore 未完成出貨資料核對，請檢查訂單是否仍可安排出貨。';
-    if(stage==='checking_login')return '無法讀取這台電腦的 EasyStore 訂單，請檢查登入與網路。';
+    if(stage==='checking_login')return needsLineUpdate
+      ?'取單助手 1.2.10 可能讀不到沒有官網連結的商品。請按上方「更新取單助手」並重新載入助手。'
+      :'取單助手尚未讀到完整的 EasyStore 訂單，請先確認這台電腦能開啟原訂單。';
     return '蝦皮取單助手無法開始工作，請確認助手已啟用，且沒有其他取單作業進行中。';
   }
   function send(message){window.postMessage({namespace,version,direction:'desk',...message},location.origin);}
@@ -104,7 +118,7 @@
       const timeout=()=>{
         send({type:'cancel',requestId});
         const error=Error(type==='probe'?'這台電腦的瀏覽器未連上蝦皮取單助手。請確認已啟用助手，並允許它在營運中心執行。':reprint?'平台未在時限內回傳原貨運單，請按「查看平台原單」核對。尚未送印。':'取單結果尚未確認，請讀取最新訂單核對；不會自動重送出貨。');
-        if(type==='probe'){error.code='helper_unavailable';connected=false;}
+        if(type==='probe'){error.code='helper_unavailable';connected=false;showVersion('');}
         else if(initial&&!pending.get(requestId)?.formSeen){
           const item=pending.get(requestId);
           if(item&&(!item.stage||['reading_order','checking_login'].includes(item.stage)))
@@ -132,6 +146,8 @@
       const versionParts=String(m.helperVersion||'').match(/^1\.2\.(\d+)$/);
       canCreate=m.capabilities.createShipment===true;
       printPriority=canCreate&&!!versionParts&&Number(versionParts[1])>=10;
+      needsLineUpdate=m.helperVersion==='1.2.10';
+      showVersion(versionParts?versionParts[0]:'');
       connected=true;lastProbe=Date.now();finish(m.requestId,null,true);
       window.dispatchEvent(new Event('youzi-shopee-helper-ready'));return;
     }

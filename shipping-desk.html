@@ -10,7 +10,7 @@
   <script defer src="shipping-desk.js?v=20270101-lines1"></script>
   <script defer src="store-agent/shipping-ui/model.js?v=20261226-desk5"></script>
   <script defer src="shipping-local-print.js?v=20270101-twin1"></script>
-  <script defer src="shipping-shopee-bridge.js?v=20270101-direct380"></script>
+  <script defer src="shipping-shopee-bridge.js?v=20270101-orderlines"></script>
   <script defer src="shipping-local-metadata.js?v=20261120-active-batch-v9"></script>
   <script defer src="shipping-mobile-picking.js?v=20261230-pick1"></script>
   <script defer src="shipping-health.js?v=20261230-pick1"></script>
@@ -38,6 +38,7 @@
       <span>momo 查單 <b id="healthMomo"></b></span>
       <span>酷澎查單 <b id="healthCoupang"></b></span>
       <span>副機連線 <b id="healthPrinter"></b></span>
+      <div id="shopeeHelperStatus" hidden>蝦皮取單助手 <b id="shopeeHelperVersion"></b> <a id="shopeeHelperUpdate" href="shipping-helper-update.html?v=1.2.11" target="_blank" rel="noopener noreferrer" style="display:none">更新取單助手</a></div>
       <span class="local-health">本機列印助手 <b id="healthLocal"></b></span>
     </div>
     <div id="notice" role="status" aria-live="polite" class="notice" hidden></div><div id="esSyncRetries" aria-live="polite"></div>

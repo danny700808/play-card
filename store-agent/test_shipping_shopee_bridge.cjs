@@ -5,6 +5,7 @@ function harness(){
   const sent=[],timers=new Map(),durations=new Map();let listener,n=0,now=1000;
   const elements=new Map();
   const element=()=>({children:[],open:false,dataset:{},style:{},append(...items){this.children.push(...items);},remove(){},addEventListener(){}});
+  for(const id of ['shopeeHelperStatus','shopeeHelperVersion','shopeeHelperUpdate'])elements.set(id,element());
   elements.set('documentDialog',element());elements.set('directShipmentOptions',element());
   const origin='https://danny700808.github.io';
   const window={postMessage:m=>sent.push(m),addEventListener:(name,fn)=>{if(name==='message')listener=fn;},dispatchEvent(){}};
@@ -137,4 +138,28 @@ test('a valid form ends the initial timeout; original flags cannot launch a firs
   assert.equal(h.durations.get(Number(id)),180000);
   h.reply({...h.document(),requestId:id,reprint:true,alreadySubmitted:true});
   const d=await promise;assert.equal(d.reprint,true);assert.equal(d.alreadySubmitted,true);
+});
+
+test('1.2.10 offers the in-place update without blaming a silent order load on login',async()=>{
+  const h=harness();modern(h);
+  assert.equal(h.elements.get('shopeeHelperVersion').textContent,'1.2.10');
+  assert.equal(h.elements.get('shopeeHelperUpdate').style.display,'inline-flex');
+  const p=h.bridge.getDocument(newOrder);await flush();const id=h.sent.at(-1).requestId;
+  h.reply({type:'progress',stage:'checking_login',key:row.key,orderNo:row.orderNo,requestId:id});
+  h.timers.get(Number(id))();
+  await assert.rejects(p,/更新取單助手/);
+  assert.deepEqual(h.sent.map(m=>m.type),['probe','get-document','cancel']);
+});
+test('updated helper distinguishes missing order fields from login, without retrying',async()=>{
+  for(const [code,pattern] of [['order_header',/出貨狀態/],['order_lines',/品名、數量/],['order_recipient',/取貨資料/],['login_required',/登入已失效/]]){
+    const h=harness();
+    h.reply({requestId:h.sent.at(-1).requestId,type:'ready',helperVersion:'1.2.11',
+      capabilities:{unifiedDocument:true,createShipment:true,readMetadata:true}});
+    assert.equal(h.elements.get('shopeeHelperVersion').textContent,'1.2.11');
+    assert.equal(h.elements.get('shopeeHelperUpdate').style.display,'none');
+    assert.equal(h.bridge.prioritizesPrint(),true);
+    const p=h.bridge.getDocument(newOrder);await flush();const requestId=h.sent.at(-1).requestId;
+    h.reply({type:'error',code,key:row.key,orderNo:row.orderNo,requestId});await assert.rejects(p,pattern);
+    assert.deepEqual(h.sent.map(m=>m.type),['probe','get-document']);
+  }
 });
