@@ -2940,3 +2940,37 @@ html,body.ops-body{max-width:100%;overflow-x:hidden}
   #opsDrawer #saleReturnForm .ops-button.small{font-size:13px!important;padding:6px 10px!important}
   #opsDrawer #saleReturnForm :is(.ops-input,.ops-select){font-size:16px!important;min-height:44px!important}
 }
+
+/* POS dialogs open in place, without drawer animation. */
+#opsDrawer.pos-window{inset:50% auto auto 50%;transform:translate(-50%,-50%);transition:none;animation:none;width:min(590px,calc(100vw - 26px));height:auto;max-height:90vh;max-height:90dvh;border-radius:20px;box-shadow:0 18px 72px #11283e30;overflow:hidden}
+#opsDrawer.pos-window:not(.open){display:none}
+#opsDrawer.pos-window>header{flex:none}
+#opsDrawer.pos-window .ops-drawer-body{flex:0 1 auto;overscroll-behavior:contain;min-height:0}
+#opsDrawer.pos-window .ops-drawer-footer{position:static;background:white}
+.pos-choice{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(136px,100%),1fr));gap:10px;margin-bottom:18px}
+#opsDrawer .pos-choice .ops-button{padding:16px!important;min-height:94px!important;height:auto;display:flex;align-items:flex-start;flex-direction:column;justify-content:center;gap:6px;text-align:left;white-space:normal;line-height:1.45;border-radius:14px}
+.pos-choice b{font-size:18px}
+.pos-choice span{font-size:13px;font-weight:500}
+#opsDrawer .pos-choice .pos-choice-return{background:#107755;border:1px solid #107755;color:white}
+#opsDrawer .pos-choice .pos-choice-void{background:#fff8f3;color:#993d29;border:1px solid #e7b7a9}
+#opsDrawer .pos-choice .ops-button:hover{filter:brightness(.96)}
+.pos-check,.pos-stock label{display:flex;align-items:center;gap:7px;cursor:pointer}
+.pos-check{margin:16px 0 6px}
+.pos-check input,.pos-stock input[type=checkbox]{height:20px;width:20px;accent-color:var(--ops-green);margin:0}
+#posVoidForm #voidEffect{margin:0 0 12px 27px}
+.pos-void-item{padding:12px 0;border-top:1px solid var(--ops-line)}
+.pos-stock:not([hidden]){display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;background:#f1f7f5;padding:9px 12px;border-radius:10px;margin-top:10px;font-size:14px}
+.pos-stock [data-stock-count]{width:74px;min-width:0;height:40px;background:#fff;border:1px solid #aac3b9;border-radius:9px;text-align:center;color:var(--ops-navy);font-size:17px}
+.pos-stock [data-skip]{margin-left:auto;color:#536876;font-size:14px}
+#saleReturnForm .pos-controls:not([hidden]){display:block}
+#saleReturnForm .pos-controls>div{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
+#saleReturnForm .pos-stepper{width:154px}
+@media(max-width:480px){
+ #opsDrawer.pos-window>header p{font-size:12px!important}
+ #opsDrawer.pos-window>header h2{font-size:18px!important}
+ #opsDrawer.pos-window .pos-choice .ops-button{padding:12px!important}
+ .pos-choice b{font-size:16px}
+ .pos-stock:not([hidden]){gap:7px;padding:8px}
+ .pos-stock [data-stock-count]{width:54px}
+ .pos-stock [data-skip]{font-size:13px}
+}

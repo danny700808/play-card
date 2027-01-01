@@ -23,10 +23,10 @@ function database(qty=1){
     });serial=result.catch(()=>{});return result;
   }};return db;
 }
-function client(db){
+function client(db,qty=1,restock=qty){
   const storage=new Map();
   const sale={id:'s1',...structuredClone(db.rows.get('sales/s1'))};
-  const ctx={state:{db,user:{id:'manager-a'},sales:[sale],salesReturns:[]},COLLECTIONS:{sales:'sales',salesReturns:'returns',products:'products',incomes:'incomes',inventory:'inventory'},global:{crypto},sessionStorage:{getItem:key=>storage.get(key)||null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)},FormData:class{get(){return '';}},clean:v=>String(v??'').trim(),queryAll:()=>[{dataset:{index:0}}],query:selector=>({value:selector.includes('qty')?'1':'restock'}),returnedQtyForItem:()=>0,sum:(rows,fn)=>rows.reduce((sum,row)=>sum+fn(row),0),uid:()=>crypto.randomUUID(),serverTimestamp:()=>1,userLabel:()=> 'manager',VERSION:'test',restoreSaleItemToStock:(raw,item,qty)=>({raw,stock:raw.currentStock+qty}),costLayerStats:()=>({averageCost:30,inventoryValue:300,costIncomplete:false}),queueInventorySyncInTransaction(){},writeAudit:async()=>{},closeDrawer(){},toast(){},loadAll:async()=>{}};
+  const ctx={state:{db,user:{id:'manager-a'},sales:[sale],salesReturns:[]},COLLECTIONS:{sales:'sales',salesReturns:'returns',products:'products',incomes:'incomes',inventory:'inventory'},global:{crypto},sessionStorage:{getItem:key=>storage.get(key)||null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)},FormData:class{get(){return '';}},clean:v=>String(v??'').trim(),queryAll:()=>[{dataset:{index:0}}],query:selector=>({value:selector.includes('qty')?String(qty):selector.includes('stock-count')?String(restock):'restock'}),returnedQtyForItem:()=>0,sum:(rows,fn)=>rows.reduce((sum,row)=>sum+fn(row),0),uid:()=>crypto.randomUUID(),serverTimestamp:()=>1,userLabel:()=> 'manager',VERSION:'test',restoreSaleItemToStock:(raw,item,qty)=>({raw,stock:raw.currentStock+qty}),costLayerStats:()=>({averageCost:30,inventoryValue:300,costIncomplete:false}),queueInventorySyncInTransaction(){},writeAudit:async()=>{},closeDrawer(){},toast(){},loadAll:async()=>{}};
   vm.runInNewContext(source.slice(begin,end),ctx);
   return {save:()=>ctx.saveSaleReturn({dataset:{id:'s1'}}),storage};
 }
@@ -63,4 +63,17 @@ test('Culture Points return keeps the original payment method on the refund and 
  assert.equal(returns(db)[0].refundMethod,'文化幣');
  const refunds=[...db.rows].filter(([path])=>path.startsWith('incomes/')).map(([,row])=>row);
  assert.deepEqual(refunds.map(r=>[r.paymentMethod,r.amount]),[['文化幣',-100]]);
+});
+
+test('split return refunds all four but only restocks three and rejects excess stock',async()=>{
+  const db=database(4);
+  await assert.rejects(client(db,4,5).save(),/回補數量/);
+  await client(db,4,3).save();
+  assert.equal(db.rows.get('products/p1').currentStock,9);
+  const [record]=returns(db);
+  assert.equal(record.refundAmount,400);
+  assert.equal(record.restockedCost,90);
+  assert.equal(record.items[0].notRestockedQty,1);
+  assert.equal(record.items[0].restockQty,3);
+  assert.equal(record.items[0].qty,4);
 });
