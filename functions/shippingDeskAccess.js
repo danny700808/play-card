@@ -73,14 +73,14 @@ function createAccess({db,now=Date.now,requireManager}){
     if(setting.enabled===false||!/^[a-f0-9]{64}$/.test(pin))fail('共用密碼入口尚未開放。',503);
     return pin;
   }
-  async function login(password,ip){
+  async function login(password,ip,client){
     await rateLimit(ip);
     const cfg=await settings();
     if(typeof password!=='string'||password.length>200)fail('密碼不正確。',401);
     const pin=await sharedPin();
     if(!equal(hash(password.trim()),pin))fail('密碼不正確。',401);
     const token=crypto.randomBytes(32).toString('base64url'),expiresAtMs=now()+8*3600000;
-    await sessionRef(token).set({scope:'packing',pinVersion:hash(pin),version:cfg.version,expiresAtMs,expiresAt:new Date(expiresAtMs)});
+    await sessionRef(token).set({scope:'packing',desktop:client==='desktop',pinVersion:hash(pin),version:cfg.version,expiresAtMs,expiresAt:new Date(expiresAtMs)});
     return {token,expiresAtMs};
   }
   async function session(token){
@@ -108,10 +108,14 @@ function createAccess({db,now=Date.now,requireManager}){
   async function logout(token){await session(token);await sessionRef(token).set({revoked:true},{merge:true});return {ok:true};}
   async function agent(key){const cfg=await settings();if(!equal(hash(key||''),cfg.agentHash))fail('Agent authentication required',403);}
   async function orders(token){
-    await session(token);
-    const r=(await stateRef.get()).data()||{};
-    const online=now()-(r.agentSeenAt||0)<90000;
-    return {...(r.snapshot||{orders:[],errors:{},connectors:[],days:3}),agentOnline:online,remote:true};
+    const owner=await session(token);
+    const [state,invoice]=await Promise.all([stateRef.get(),owner.desktop===true?
+      db.collection('opsSettings').doc('posInvoiceTransport').get():null]);
+    const r=state.data()||{},cfg=invoice?.data(),time=now();
+    const online=time-(r.agentSeenAt||0)<90000;
+    const invoiceReadyMs=online&&cfg?.shippingDeskEnabled===true&&Number.isSafeInteger(cfg.shippingDeskAvailableUntil)?
+      Math.max(0,Math.min(125000,cfg.shippingDeskAvailableUntil-time)):0;
+    return {...(r.snapshot||{orders:[],errors:{},connectors:[],days:3}),agentOnline:online,remote:true,invoiceReadyMs};
   }
   async function enqueue(token,data){
     const owner=await session(token),body=validateCommand(data.command,data.body);

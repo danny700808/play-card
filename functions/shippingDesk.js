@@ -9,6 +9,7 @@ const ENDPOINT='https://asia-east1-youzi-c1b74.cloudfunctions.net/shippingDeskAp
 const db=admin.firestore();
 const requireManager=require('./managerAccess').createManagerAccess(admin.auth(),db);
 const access=createAccess({db,requireManager});
+const packingInvoice=require('./packingInvoice').createPackingInvoice({db,access});
 const bearer=req=>String(req.headers.authorization||'').replace(/^Bearer /,'');
 async function handler(req,res){
   res.set('Cache-Control','private, no-store');
@@ -35,7 +36,8 @@ async function handler(req,res){
     if(req.headers.origin&&req.headers.origin!==ORIGIN)return res.status(403).json({error:'來源不允許。'});
     if(!req.is('application/json'))return res.status(415).end();
     const d=req.body||{},token=bearer(req);let result;
-    if(d.action==='login')result=await access.login(d.password,req.ip);
+    if(d.action==='login')result=await access.login(d.password,req.ip,req.headers.origin===ORIGIN?d.client:undefined);
+    else if(d.action==='packingInvoice'&&req.headers.origin===ORIGIN)result=await packingInvoice(token,d.command);
     else if(d.action==='logout')result=await access.logout(token);
     else if(d.action==='orders')result=await access.orders(token);
     else if(d.action==='enqueue')result=await access.enqueue(token,d);
