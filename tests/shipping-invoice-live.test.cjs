@@ -109,3 +109,34 @@ test('embedded inactive panel keeps existing shipping, live receipt selection re
   assert.equal(child.YouziShippingInvoice,undefined);
   assert.equal(d.querySelector('.si-panel'),null);
 });
+
+
+test('order overview waits for the authorized manager and only reads invoice state on its route',async t=>{
+ const dom=new JSDOM('<body><script data-order-invoices>'+js+'</script></body>',{url:'https://test.invalid/portal.html#sync',runScripts:'dangerously'});
+ t.after(()=>dom.window.close());
+ const w=dom.window;
+ let starts=0,watches=0,stops=0;
+ assert.equal(w.YouziShippingInvoice,undefined);
+ const user={uid:'manager'};
+ const auth={currentUser:user,onAuthStateChanged(cb){starts++;cb(user)}};
+ const doc={onSnapshot(opts,next){
+   watches++;next({data:()=>liveStatus(),metadata:{}});
+   return ()=>stops++;
+ }};
+ w.firebase={auth:()=>auth,firestore:()=>({collection:()=>({doc:()=>doc})})};
+ w.YouziStartOrderInvoices();
+ w.YouziStartOrderInvoices();
+ assert.equal(starts,1);
+ assert.equal(watches,1);
+ assert.ok(w.YouziShippingInvoice.available());
+ w.history.replaceState({},'','#shipping');
+ w.dispatchEvent(new w.Event('hashchange'));
+ assert.equal(stops,1);
+ assert.equal(w.YouziShippingInvoice.available(),false);
+ w.history.replaceState({},'','#sync');
+ w.dispatchEvent(new w.Event('hashchange'));
+ assert.equal(watches,2);
+ assert.equal(w.YouziShippingInvoice.available(),true);
+ const source=require('fs').readFileSync('operations-phase1.js','utf8');
+ assert.ok(source.indexOf('global.YouziStartOrderInvoices?.()')>source.indexOf('state.db=initDb()'));
+});

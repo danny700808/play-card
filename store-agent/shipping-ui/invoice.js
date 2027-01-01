@@ -230,7 +230,7 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{},overview=false){
      const hits=rows.filter(r=>validSource(r)&&r.key==='EasyStore:'+orderId);
      check(hits.length===1,'這筆訂單尚無可核對的蝦皮或官網出貨發票。請確認已出貨並收到開票回執。');
      return open(hits[0]);
-   }catch(e){if(active())msg(dialog,e.message,true)}
+   }catch(e){if(active())frame('訂單發票',null,'<p class="si-caution">'+esc(e.message)+'</p>')}
  }
  async function open(r,act='detail',back){
    const active=frame('發票處理',r,'<p>核對原發票中…</p>',back);
@@ -340,14 +340,13 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{},overview=false){
    drafts.clear();saved.clear();cache.clear();reads.clear();if(dialog.open)dialog.close();
    document.querySelector('#detail .si-panel')?.remove();document.getElementById('si-history')?.remove();
  }
- return {openOrder,eligible:validSource,historyButton,mount,prepare,submitted,reset,available,
+ return {openOrder,eligible:validSource,historyButton,mount,prepare,submitted,reset,available,statusText,
    needsCheck:()=>mode()!=='waiting',
    invalidate:()=>{cache.clear();reads.clear();if(!pending&&dialog.open)dialog.close()},
    destroy:()=>{reset();dialog.remove()}};
 }
 // The preview generator replaces this bootstrap with an isolated simulator.
-function start(){
- const overview=W.parent===W&&document.currentScript?.hasAttribute('data-order-invoices');
+function start(overview=false){
  if(!overview&&(W.parent===W||new URLSearchParams(location.search).get('embedded')!=='1'))return;
  try{if(W.parent.location.origin!==location.origin)return}catch{return}
  const fb=W.parent.firebase;
@@ -426,5 +425,13 @@ function start(){
    }else watch();
  });
 }
-start();
+// The manager portal initializes Firebase only after its login and access checks.
+if(W.parent===W&&document.currentScript?.hasAttribute('data-order-invoices')){
+ let started=false;
+ W.YouziStartOrderInvoices=()=>{
+   if(started)return;
+   start(true);
+   started=true;
+ };
+}else start();
 })(window);

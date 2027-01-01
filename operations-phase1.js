@@ -9012,10 +9012,12 @@ async function finishPlatformOrderSync(task){
     if(action==='platform-return-archive-confirm')return archivePlatformReturns(el.dataset.restore==='true',true);
     if(action==='platform-return-filter'){state.platformReturnArchiveView=false;state.platformOrderIssueFilter=state.platformOrderIssueFilter==='returns'?'all':'returns';state.platformOrderPlatform='all';if(state.platformOrderIssueFilter==='returns')state.platformOrderRange='all';return renderKeepingViewport();}
     if(action==='order-invoice-return'){
-      const rows=platformOrderRowsByGroupKey(clean(el.dataset.key)),id=clean(el.dataset.orderId);
+      const key=clean(el.dataset.key),id=clean(el.dataset.orderId);
+      const rows=dedupePlatformOrders(state.platformOrders).filter(row=>platformOrderGroupKey(row)===key);
       if(!/^\d{1,26}$/.test(id)||!rows.length||rows.some(row=>row.platform!=='EasyStore'||clean(row.externalOrderId)!==id))
-        return window.alert('訂單資料已更新，請重新核對原單。');
-      if(!window.YouziShippingInvoice?.openOrder)return window.alert('發票功能尚未就緒，請重新整理後再試。');
+        return toast('訂單發票','訂單資料已更新，請重新核對原單。','warning');
+      if(!window.YouziShippingInvoice?.openOrder)return toast('訂單發票','發票功能尚未就緒，請重新整理後再試。','warning');
+      if(!window.YouziShippingInvoice.available())return toast('訂單發票',window.YouziShippingInvoice.statusText()+'，請稍後再查。','warning');
       return window.YouziShippingInvoice.openOrder(id);
     }
     if(action==='platform-order-detail')return openPlatformOrderDetail(clean(el.dataset.key));
@@ -9801,6 +9803,7 @@ function rerenderKeepingFocus(id,value){
     try{state.db=initDb();}catch(error){showAlert(errorMessage(error),'error');html('opsContent',emptyHtml('Firebase初始化失敗',errorMessage(error)));return;}
     try{await requireOperationsReadAuth();}catch(error){showAlert(errorMessage(error),'error');html('opsContent',emptyHtml('尚未完成登入確認',errorMessage(error))+'<button type="button" class="ops-btn" id="opsAuthRetryBtn">重新確認登入</button>');byId('opsAuthRetryBtn').addEventListener('click',function(){global.location.reload();});return;}
     global.YouziSidebar?.start();
+    try{global.YouziStartOrderInvoices?.();}catch(error){console.warn('訂單發票初始化失敗',error.code||error.name);}
     if(!payrollOnlyBoot && global.YouziPosInvoice){
       global.YouziPosInvoice.readyDocument(state.db).onSnapshot(snapshot=>{
         const wasReady=global.YouziPosInvoice.ready(state.invoiceTransport);
