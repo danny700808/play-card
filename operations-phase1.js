@@ -1605,7 +1605,7 @@ async function loadPlatformLocalAgent(){
   }
   function normalizeSale(obj){
     const total=firstNumber(obj,['total']).value,status=clean(obj.paymentStatus)||'paid',received=firstNumber(obj,['receivedAmount']),orderValue=firstNumber(obj,['orderTotal']),saleType=clean(obj.saleType)||'sale',fulfillment=clean(obj.fulfillmentStatus)||(saleType==='preorder'&&clean(obj.status)!=='completed'?'waiting_stock':'delivered');
-    return {posInvoice:obj.posInvoice||null,testInvoice:obj.testInvoice||null,returnedAmount:firstNumber(obj,['returnedAmount']).value,id:clean(obj.__id),saleNo:clean(obj.saleNo)||clean(obj.__id),soldAt:obj.soldAt||obj.createdAt||'',preorderAt:obj.preorderAt||'',deliveredAt:obj.deliveredAt||'',saleType:saleType,installment:obj.installment===true,fulfillmentStatus:fulfillment,usageReason:clean(obj.usageReason),usageNote:clean(obj.usageNote),items:Array.isArray(obj.items)?obj.items:[],subtotal:firstNumber(obj,['subtotal']).value,manualDiscount:firstNumber(obj,['manualDiscount']).found?firstNumber(obj,['manualDiscount']).value:firstNumber(obj,['discount']).value,pointDiscount:firstNumber(obj,['pointDiscount']).value,discount:firstNumber(obj,['discount']).value,orderTotal:orderValue.found?orderValue.value:total,total:total,costTotal:firstNumber(obj,['costTotal']).value,costMissing:obj.costMissing===true||!firstNumber(obj,['costTotal']).found,costEstimated:obj.costEstimated===true,costSource:clean(obj.costSource),costConfirmedAt:obj.costConfirmedAt||'',unknownCostQty:firstNumber(obj,['unknownCostQty']).value,returnedCost:firstNumber(obj,['returnedCost']).value,returnStatus:clean(obj.returnStatus),grossProfit:firstNumber(obj,['grossProfit']).value,paymentMethod:clean(obj.paymentMethod),customerId:clean(obj.customerId),customerName:clean(obj.customerName),customerType:clean(obj.customerType),memberNo:clean(obj.memberNo),pricingTier:clean(obj.pricingTier),paymentStatus:status,receivedAmount:received.found?received.value:(status==='paid'?(orderValue.found?orderValue.value:total):0),pointsEarned:firstNumber(obj,['pointsEarned']).value,pendingPointsEarned:firstNumber(obj,['pendingPointsEarned']).value,pointsRedeemed:firstNumber(obj,['pointsRedeemed']).value,earnPointsEnabled:obj.earnPointsEnabled!==false,note:clean(obj.note),status:clean(obj.status)||'completed',createdAt:obj.createdAt||''};
+    return {invoicePending:!!obj.invoicePending,posInvoice:obj.posInvoice||null,testInvoice:obj.testInvoice||null,returnedAmount:firstNumber(obj,['returnedAmount']).value,id:clean(obj.__id),saleNo:clean(obj.saleNo)||clean(obj.__id),soldAt:obj.soldAt||obj.createdAt||'',preorderAt:obj.preorderAt||'',deliveredAt:obj.deliveredAt||'',saleType:saleType,installment:obj.installment===true,fulfillmentStatus:fulfillment,usageReason:clean(obj.usageReason),usageNote:clean(obj.usageNote),items:Array.isArray(obj.items)?obj.items:[],subtotal:firstNumber(obj,['subtotal']).value,manualDiscount:firstNumber(obj,['manualDiscount']).found?firstNumber(obj,['manualDiscount']).value:firstNumber(obj,['discount']).value,pointDiscount:firstNumber(obj,['pointDiscount']).value,discount:firstNumber(obj,['discount']).value,orderTotal:orderValue.found?orderValue.value:total,total:total,costTotal:firstNumber(obj,['costTotal']).value,costMissing:obj.costMissing===true||!firstNumber(obj,['costTotal']).found,costEstimated:obj.costEstimated===true,costSource:clean(obj.costSource),costConfirmedAt:obj.costConfirmedAt||'',unknownCostQty:firstNumber(obj,['unknownCostQty']).value,returnedCost:firstNumber(obj,['returnedCost']).value,returnStatus:clean(obj.returnStatus),grossProfit:firstNumber(obj,['grossProfit']).value,paymentMethod:clean(obj.paymentMethod),customerId:clean(obj.customerId),customerName:clean(obj.customerName),customerType:clean(obj.customerType),memberNo:clean(obj.memberNo),pricingTier:clean(obj.pricingTier),paymentStatus:status,receivedAmount:received.found?received.value:(status==='paid'?(orderValue.found?orderValue.value:total):0),pointsEarned:firstNumber(obj,['pointsEarned']).value,pendingPointsEarned:firstNumber(obj,['pendingPointsEarned']).value,pointsRedeemed:firstNumber(obj,['pointsRedeemed']).value,earnPointsEnabled:obj.earnPointsEnabled!==false,note:clean(obj.note),status:clean(obj.status)||'completed',createdAt:obj.createdAt||''};
   }
   function normalizeCustomer(obj){return {id:clean(obj.__id),name:clean(obj.name)||'未命名客戶',phone:clean(obj.phone),email:clean(obj.email),customerType:clean(obj.customerType)||'general',memberNo:clean(obj.memberNo),pricingTier:clean(obj.pricingTier)||'retail',externalTeacherId:clean(obj.externalTeacherId),pointBalance:firstNumber(obj,['pointBalance']).value,creditLimit:firstNumber(obj,['creditLimit']).value,note:clean(obj.note),enabled:obj.enabled!==false,createdAt:obj.createdAt||'',updatedAt:obj.updatedAt||''};}
   function normalizePointTransaction(obj){return {id:clean(obj.__id),customerId:clean(obj.customerId),saleId:clean(obj.saleId),type:clean(obj.type),points:firstNumber(obj,['points']).value,balanceAfter:firstNumber(obj,['balanceAfter']).value,note:clean(obj.note),createdAt:obj.createdAt||''};}
@@ -3677,19 +3677,42 @@ function posCustomerBarV5(){
     }
   }
   function invoiceDetail(sale){
-    const live=!!sale.posInvoice, inv=sale.posInvoice||sale.testInvoice, labels={issue:'開票',cancel:'作廢',reissue:'重開',allowance:'折讓'};
-    const ok=inv.state==='accepted';
-    const message=ok?'平台已確認':inv.state==='failed'?'檢核失敗':inv.state==='review'?'回執待人工核對':'待平台回覆';
-    const history=(inv.history||[]).map(row=>'<li>'+escapeHtml(labels[row.action]+' '+row.number+' ・ '+row.code)+'</li>').join('');
-    const edit=ok&&!sale.returnedAmount?'<button class="ops-button" data-action="invoice-test-amount" data-id="'+attr(sale.id)+'">更正商品、數量或價格並重開</button>':'';
-    const formats=ok&&!inv.carrier&&!inv.donation?(inv.printFormats||[]):[];
-    const proofButtons=formats.map(format=>'<button type="button" class="ops-button" data-action="invoice-proof" data-format="'+attr(format)+'" data-id="'+attr(sale.id)+'">'+(format==='a4'?'A4 公司證明聯':'57 mm 熱感證明聯')+'</button>').join('');
-    const printLink=live&&ok?'<a class="ops-button ghost" href="https://www.einvoice.nat.gov.tw/dashboard/btb/btb411w/online" target="_blank" rel="noopener">至財政部查詢／列印</a>':'';
-    const buttons=ok&&Number(sale.returnedAmount||0)<sale.total?'<button type="button" class="ops-button" data-action="sale-return" data-id="'+attr(sale.id)+'">客人退貨／開立折讓</button>':'';
-    const correction=ok&&!sale.returnedAmount?'<details><summary>更正統編或抬頭並重開</summary><form id="invoiceCorrectionForm" data-id="'+attr(sale.id)+'" data-revision="'+Number(inv.revision)+'"><label>更正後買方統編（一般消費者留白）<input class="ops-input" name="buyer" pattern="[0-9]{8}" maxlength="8" value="'+attr(inv.buyer==='0000000000'?'':inv.buyer)+'"></label>'+(live?'<label>更正後買方名稱<input class="ops-input" name="buyerName" maxlength="60" value="'+attr(inv.buyer==='0000000000'?'':inv.buyerName)+'"></label>':'')+'<label>更正原因<input class="ops-input" name="reason" required maxlength="20"></label><button type="submit" class="ops-button">作廢並重開'+(live?'電子':'測試')+'發票</button></form></details>':'';
-    openDrawer(live?'銷售單與電子發票':'銷售單與測試發票',sale.saleNo,'<p>銷售金額 '+money(sale.total)+' ・ 已退款 '+money(sale.returnedAmount||0)+'</p><p>'+escapeHtml(labels[inv.action]+' ・ '+message)+'</p><ol>'+history+'</ol>'+escapeHtml(inv.error||inv.printError||'')+proofButtons+printLink+correction+edit+buttons+'<button class="ops-button ghost" data-action="invoice-test-refresh" data-id="'+attr(sale.id)+'">更新回執</button>');
+    const live=!!sale.posInvoice, inv=sale.posInvoice||sale.testInvoice;
+    const labels={issue:'開立發票',cancel:'作廢原發票',reissue:'重開新發票',allowance:'退貨折讓'};
+    const ok=inv.state==='accepted'&&!sale.invoicePending&&inv.action!=='cancel';
+    const platform=live?'財政部':'測試平台', action=labels[inv.action]||'發票';
+    const status=ok?platform+'已確認'+(inv.action==='allowance'?'折讓':'開立'):
+      inv.state==='failed'?action+'失敗':inv.state==='review'?action+'待核對':
+      (inv.action==='reissue'?'原票已作廢，重開中':action+'處理中');
+    const returned=Number(sale.returnedAmount||0), available=Number(sale.total)-returned;
+    const id=attr(sale.id), number=escapeHtml(inv.number||'等待配號');
+    const button=(key,text,style='ghost',extra='')=>'<button type="button" class="ops-button '+style+'" data-id="'+id+'" data-action="'+key+'" '+extra+'>'+text+'</button>';
+    const formats=ok&&!inv.carrier&&!inv.donation?(inv.printFormats||[]).filter(f=>['thermal','a4'].includes(f)):[];
+    const proofButtons=formats.map(f=>button('invoice-preview',f==='a4'?'查看 A4 發票':'查看發票','soft','data-format="'+f+'" data-number="'+attr(inv.number)+'" data-revision="'+Number(inv.revision)+'"')).join('');
+    const printButtons=formats.map(f=>button('invoice-proof',f==='a4'?'開啟 A4 列印檔':'開啟列印檔','ghost','data-format="'+f+'" data-number="'+attr(inv.number)+'" data-revision="'+Number(inv.revision)+'"')).join('');
+    const history=(inv.history||[]).map(row=>'<li>'+escapeHtml((labels[row.action]||'發票')+' '+row.number+' ・ '+(row.code==='00000'?'成功':row.code))+'</li>').join('');
+    const printLink=live?'<a href="https://www.einvoice.nat.gov.tw/dashboard/btb/btb411w/online" target="_blank" rel="noopener">到財政部查詢</a>':'';
+    const items=sale.items.map(item=>'<div class="pos-line"><span>'+escapeHtml(item.name)+' × '+formatNumber(item.qty)+'</span><b>'+money(item.lineTotal)+'</b></div>').join('');
+    const correction=ok&&!returned?'<details><summary>發票開錯了？</summary><p>原交易仍成立才使用。系統會先作廢原票，等'+platform+'確認，再用新號碼開票。</p>'+
+      button('invoice-test-amount','改商品、數量或售價','soft')+
+      '<details><summary>改統編或抬頭</summary><form id="invoiceCorrectionForm" data-id="'+id+'" data-revision="'+Number(inv.revision)+'"><label>買方統編（個人留白）<input class="ops-input" name="buyer" pattern="[0-9]{8}" maxlength="8" value="'+attr(inv.buyer==='0000000000'?'':inv.buyer)+'"></label>'+
+      (live?'<label>買方抬頭<input class="ops-input" name="buyerName" maxlength="60" value="'+attr(inv.buyer==='0000000000'?'':inv.buyerName)+'"></label>':'')+
+      '<label>更正原因<input class="ops-input" name="reason" required maxlength="20"></label><button type="submit" class="ops-button primary">作廢原票並重開新號</button></form></details>'+
+      '<p>沒有實際交易、只需作廢？請交由會計核對，這裡不提供單獨作廢。</p></details>':'';
+    openDrawer(live?'發票與退貨':'測試發票與退貨',sale.saleNo,
+      '<section class="pos-invoice"><div class="pos-ticket"><div class="pos-line"><strong>'+number+'</strong><span class="pos-status '+(ok?'good':'')+'">'+escapeHtml(status)+'</span></div>'+
+      '<div class="pos-basket">'+items+'</div>'+
+      (sale.subtotal>sale.total?'<div class="pos-line"><span>折扣與折抵</span><b>− '+money(sale.subtotal-sale.total)+'</b></div>':'')+
+      '<div class="pos-line"><span>原單金額</span><b>'+money(sale.total)+'</b></div>'+
+      (returned?'<div class="pos-line"><span>已登記退貨</span><b>− '+money(returned)+'</b></div><div class="pos-line"><span>剩餘金額</span><b>'+money(available)+'</b></div>':'')+
+      (inv.error||inv.printError?'<p role="alert">'+escapeHtml(inv.error||inv.printError)+'</p>':'')+
+      (!ok?'<p>請稍後查看最新狀態，勿重複送出。</p>':'')+
+      '<div class="pos-actions">'+proofButtons+button('invoice-test-refresh','查看最新狀態')+'</div></div>'+
+      (ok&&available>0?button('sale-return','辦理退貨','primary pos-return-start')+'<p>可全退或部分退貨。系統會送出折讓，退款或退刷請另外辦理。</p>':ok&&returned?'<p>已全額退貨，請確認已退款或退刷。</p>':'')+
+      correction+'<details><summary>處理紀錄與列印</summary><ol>'+history+'</ol><div class="pos-actions">'+printButtons+printLink+'</div></details></section>');
+    byId('opsDrawerBody').scrollTop=0;
   }
-  async function openInvoiceProof(id,format,originalRef,expected){
+  async function openInvoiceProof(id,format,originalRef,expected,previewOnly=false){
     const tab=global.open('about:blank','_blank');
     if(!tab)throw Error('請允許開啟列印視窗');
     tab.opener=null;
@@ -3698,14 +3721,15 @@ function posCustomerBarV5(){
       const pdf=await state.db.runTransaction(async tx=>{
         const sale=(await tx.get(saleRef)).data(),invoice=sale?.posInvoice||sale?.testInvoice;
         if(expected&&(invoice?.number!==expected.number||invoice?.revision!==expected.revision||
-            sale?.invoicePending!==false||sale.requestId!==expected.requestId))
-          throw Error('發票已異動，請更新回執並核對新發票後再列印。');
+            (originalRef?(sale?.invoicePending!==false||sale.requestId!==expected.requestId):!!sale.invoicePending)))
+          throw Error('發票已異動，請查看最新狀態後再開啟。');
         if(!invoice||invoice.state!=='accepted'||invoice.carrier||invoice.donation||!invoice.printFormats?.includes(format))throw Error('這張發票目前無法列印');
         const folder=saleRef.collection('invoiceProofs'),ledger=folder.doc(invoice.number+'-opened');
-        const history=await tx.get(ledger),copy=history.exists;
+        // Preview only the marked copy. Never consume a first print or reserve the printer.
+        const history=previewOnly?null:await tx.get(ledger),copy=previewOnly||history.exists;
         const file=await tx.get(folder.doc(invoice.number+'-'+format+(copy?'-copy':'')));
         if(!file.exists||file.data().number!==invoice.number||file.data().layout!==format)throw Error('尚未取得對應這張發票的列印檔');
-        tx.set(ledger,{count:(history.data()?.count||0)+1,format,openedAt:serverTimestamp(),openedBy:userLabel()});
+        if(!previewOnly)tx.set(ledger,{count:(history.data()?.count||0)+1,format,openedAt:serverTimestamp(),openedBy:userLabel()});
         return file.data().pdf.toUint8Array();
       });
       const url=URL.createObjectURL(new Blob([pdf],{type:'application/pdf'}));
@@ -3715,7 +3739,17 @@ function posCustomerBarV5(){
   }
   async function refreshInvoiceDetail(id){
     const doc=await state.db.collection(COLLECTIONS.sales).doc(id).get();
-    if(doc.exists)invoiceDetail(normalizeSale(Object.assign({__id:id},doc.data())));
+    if(!doc.exists)throw Error('找不到原銷售單');
+    const sale=normalizeSale(Object.assign({__id:id},doc.data()));
+    const records=sale.returnedAmount||sale.returnStatus||doc.data().returnRevision?
+      await state.db.collection(COLLECTIONS.salesReturns).where('saleId','==',id).get():{docs:[]};
+    const returns=records.docs.map(d=>normalizeSaleReturn(Object.assign({__id:d.id},d.data())));
+    if(sum(returns,r=>r.refundAmount)!==sale.returnedAmount)throw Error('退貨紀錄正在更新，請重新開啟原單。');
+    state.salesReturns=state.salesReturns.filter(r=>r.saleId!==id).concat(returns);
+    const index=state.sales.findIndex(r=>r.id===id);
+    if(index>=0)state.sales[index]=sale;
+    else state.sales.push(sale);
+    invoiceDetail(sale);
   }
   async function loadInvoiceCounter(){
     const read=async name=>(await state.db.collection(name).get()).docs.map(doc=>Object.assign({__id:doc.id},doc.data()));
@@ -3913,7 +3947,7 @@ function renderSalesV5(){
         return '<tr><td>'+escapeHtml(dateTimeText(income.occurredAt))+'</td><td><b>'+escapeHtml(type)+'</b><br><small>'+escapeHtml(income.incomeNo||income.id)+'</small></td><td>'+escapeHtml(income.customerName||'門市散客')+'</td><td>'+escapeHtml(content)+'</td><td>'+statusTag(status,paymentStatus==='paid'?'green':'yellow')+methodTag+'</td><td class="num"><b>'+money(income.amount)+'</b></td><td class="num">'+money(0)+'</td><td class="num"><b>'+money(income.amount)+'</b></td><td><button class="ops-button small ghost" data-action="income-edit" data-id="'+attr(income.id)+'">修改</button></td></tr>';
       }
       const sale=entry.row,internalUse=sale.saleType==='internalUse',preorder=sale.saleType==='preorder',tracking=preorder||sale.installment?preorderTrackingState(sale):null,items=(sale.items||[]),paymentStatus=preorder?tracking.paymentStatus:(clean(sale.paymentStatus)||'paid'),paymentLabel=preorder?tracking.paymentLabel:(paymentStatus==='paid'?'已收清':paymentStatus==='partial'?'部分收款':'未收款'),ownerText=internalUse?(sale.usageReason||'內部耗用／報廢'):(sale.customerName||'門市散客'),type=preorder?'預購成交':sale.installment?'會員分期':internalUse?'內部耗用／報廢':'商品銷售',saleAmount=preorder?tracking.orderTotal:Number(sale.total||0),saleCost=preorder?tracking.cost:Number(sale.costTotal||0),saleProfit=preorder?tracking.profit:(numberOrNull(sale.grossProfit)==null?saleAmount-saleCost:Number(sale.grossProfit)),costEstimated=preorder&&sale.costEstimated===true,itemDetails=items.length?items.map(function(item){const qty=Math.max(1,Number(item.qty||1)),lineAmount=Number(item.lineTotal==null?qty*Number(item.unitPrice||0):item.lineTotal),lineCost=Number(item.lineCost||0),name=clean(item.name)||clean(item.sku)||'商品',estimated=preorder&&(item.costEstimated===true||costEstimated);return '<div class="ops-sales-item-analysis"><b>'+escapeHtml(name)+'</b><small>'+escapeHtml(item.sku||'未設定編號')+' × '+formatNumber(qty)+'｜小計 '+money(lineAmount)+'｜成本 '+money(lineCost)+(estimated?'（成交時預估）':'')+'</small></div>';}).join(''):'—',statusHtml=preorder?'<div class="ops-preorder-status-pair">'+statusTag('收款：'+paymentLabel,paymentStatus==='paid'?'green':'yellow')+statusTag('交貨：'+tracking.deliveryLabel,tracking.delivered?'green':'yellow')+'</div>':statusTag(internalUse?'已扣庫存':paymentLabel,internalUse?'yellow':paymentStatus==='paid'?'green':'yellow'),amountHtml='<b>'+money(saleAmount)+'</b>'+(tracking?'<br><small>已收 '+money(tracking.received)+'／未收 '+money(tracking.outstanding)+'</small>':''),dateHtml='<b>成交 '+escapeHtml(dateTimeText(entry.date))+'</b>'+(preorder&&tracking.delivered?'<br><small>交貨 '+escapeHtml(dateTimeText(sale.deliveredAt))+'</small>':'');
-      return '<tr><td>'+dateHtml+'</td><td><b>'+escapeHtml(type)+'</b><br><small>'+escapeHtml(sale.saleNo||sale.id)+'</small></td><td>'+escapeHtml(ownerText)+'</td><td>'+itemDetails+(sale.returnStatus?'<div class="ops-sales-return-note">已退回／處理中</div>':'')+'</td><td>'+statusHtml+methodTag+'</td><td class="num">'+amountHtml+'</td><td class="num">'+money(saleCost)+(costEstimated?'<br><small>交貨後校正</small>':'')+'</td><td class="num"><b>'+money(saleProfit)+'</b>'+(costEstimated?'<br><small>預估毛利</small>':'')+'</td><td>'+(preorder?'<button class="ops-button small primary" data-action="preorder-track" data-id="'+attr(sale.id)+'">查看整張訂單</button>':'<button class="ops-button small ghost" data-action="sale-edit" data-id="'+attr(sale.id)+'">'+((sale.posInvoice||sale.testInvoice)?'發票／退貨':'修改')+'</button>')+'</td></tr>';
+      return '<tr><td>'+dateHtml+'</td><td><b>'+escapeHtml(type)+'</b><br><small>'+escapeHtml(sale.saleNo||sale.id)+'</small></td><td>'+escapeHtml(ownerText)+'</td><td>'+itemDetails+(sale.returnStatus?'<div class="ops-sales-return-note">已退回／處理中</div>':'')+'</td><td>'+statusHtml+methodTag+'</td><td class="num">'+amountHtml+'</td><td class="num">'+money(saleCost)+(costEstimated?'<br><small>交貨後校正</small>':'')+'</td><td class="num"><b>'+money(saleProfit)+'</b>'+(costEstimated?'<br><small>預估毛利</small>':'')+'</td><td>'+(preorder?'<button class="ops-button small primary" data-action="preorder-track" data-id="'+attr(sale.id)+'">查看整張訂單</button>':'<button class="ops-button small ghost" data-action="sale-edit" data-id="'+attr(sale.id)+'">'+((sale.posInvoice||sale.testInvoice)?'發票與退貨':'修改')+'</button>')+'</td></tr>';
     }).join(''):'';
     const table=rowHtml?'<div class="ops-table-wrap"><table class="ops-table ops-v8-sales-history-table"><thead><tr><th>成交／交貨時間</th><th>類型／單號</th><th>客戶／用途</th><th>商品與成本明細</th><th>收款／交貨</th><th class="num">成交金額</th><th class="num">成本</th><th class="num">毛利</th><th></th></tr></thead><tbody>'+rowHtml+'</tbody></table></div>':emptyHtml('找不到符合條件的紀錄','請調整搜尋文字或日期區間。');
     return '<section class="ops-card ops-v8-sales-history"><div class="ops-v8-section-head"><div><h2>最近銷售、預購、收入與耗用紀錄</h2><p>商品一律依原成交日顯示；收款與交貨日期不會搬動成交與毛利。</p></div></div>'+toolbar+table+'</section>';
@@ -7725,14 +7759,14 @@ executionPolicy:{workflowVersion:PRODUCT_LISTING_WORKFLOW_VERSION,imageStandardV
   }
 
   function openSaleEdit(id,correctAmounts){
-    const invoiced=state.sales.find(row=>row.id===id&&(row.posInvoice||row.testInvoice));if(invoiced&&(invoiced.posInvoice||invoiceSandbox())&&!correctAmounts)return refreshInvoiceDetail(id);
+    const invoiced=state.sales.find(row=>row.id===id&&(row.posInvoice||row.testInvoice));if(invoiced&&(invoiced.posInvoice||invoiceSandbox())&&!correctAmounts)return refreshInvoiceDetail(id).catch(error=>toast('無法查詢發票',errorMessage(error),'error'));
     const sale=state.sales.find(function(x){return x.id===id;});if(!sale)return;if(sale.saleType==='preorder'&&sale.fulfillmentStatus!=='delivered')return openPreorderFulfillment(id);if(sale.saleType==='internalUse'){
       const reasonOptions=['店內自用','消耗品','報廢','其他'].map(function(value){return '<option value="'+attr(value)+'" '+((sale.usageReason||'店內自用')===value?'selected':'')+'>'+escapeHtml(value)+'</option>';}).join(''),items=(sale.items||[]).map(function(item){return '<div class="ops-sale-edit-row" data-internal-usage-edit-row><input type="hidden" name="productId" value="'+attr(item.productId)+'"><div><b>'+escapeHtml(item.name)+'</b><span>'+escapeHtml(item.sku||'')+'｜原成本 '+money(item.lineCost)+'</span></div><label>數量<input class="ops-input ops-number-clean" type="number" min="1" step="1" name="qty" value="'+Math.max(1,Number(item.qty||1))+'"></label><label>記錄金額<input class="ops-input ops-number-clean" type="number" min="0" step="1" name="unitPrice" value="'+Math.max(0,Number(item.unitPrice||0))+'"></label></div>';}).join('');
       openDrawer('修改內部耗用／報廢',sale.saleNo,'<form id="internalUsageEditForm" data-id="'+attr(sale.id)+'"><div class="ops-form-grid"><div class="ops-field"><label>紀錄時間</label><input class="ops-input" type="datetime-local" name="soldAt" value="'+attr(inputDateTime(dateFrom(sale.soldAt)||new Date()))+'" required></div><div class="ops-field"><label>處理原因</label><select class="ops-select" name="usageReason">'+reasonOptions+'</select></div><div class="ops-field full"><label>備註</label><textarea class="ops-textarea" name="usageNote">'+escapeHtml(sale.usageNote||'')+'</textarea></div></div><div class="ops-sale-edit-items">'+items+'</div><div class="ops-callout">修改數量時，系統會依差額更正中央庫存，並重新排入三個平台的庫存同步。</div><div class="ops-drawer-footer"><button class="ops-button ghost" type="button" data-action="drawer-close">取消</button><button class="ops-button danger-outline" type="button" data-action="sale-void" data-id="'+attr(sale.id)+'">刪除這筆紀錄</button><button class="ops-button primary" type="submit">儲存修改</button></div></form>');return;
     }const customer=state.customers.find(function(x){return x.id===sale.customerId;})||null,member=customer&&customer.customerType==='member',walkin=!sale.customerId,items=sale.items.map(function(item){return '<div class="ops-sale-edit-row" data-sale-edit-row><input type="hidden" name="productId" value="'+attr(item.productId)+'">'+(correctAmounts&&sale.posInvoice?'<label>更換商品編號（選填）<input class="ops-input" name="replacementSku" placeholder="換品項時輸入正確 SKU"></label>':'')+'<div><b>'+escapeHtml(item.name)+'</b><span>'+escapeHtml(item.sku||'')+'</span></div><label>數量<input class="ops-input ops-number-clean" type="number" min="1" step="1" name="qty" value="'+Math.max(1,Number(item.qty||1))+'"></label><label>售價<input class="ops-input ops-number-clean" type="number" min="0" step="1" name="unitPrice" value="'+Math.max(0,Number(item.unitPrice||0))+'"></label></div>';}).join(''),methodTiles=posPaymentMethods().map(function(value){return '<label class="ops-radio-tile"><input type="radio" name="paymentMethod" value="'+value+'" '+(sale.paymentMethod===value?'checked':'')+'><span>'+value+'</span></label>';}).join(''),statusValues=walkin?['paid']:['paid','partial','unpaid'],statusLabels={paid:'已收清',partial:'部分收款',unpaid:'未收款'},statusTiles=statusValues.map(function(value){return '<label class="ops-radio-tile"><input type="radio" name="paymentStatus" value="'+value+'" '+(sale.paymentStatus===value?'checked':'')+'><span>'+statusLabels[value]+'</span></label>';}).join('');
     const returnedRefund=sum(state.salesReturns.filter(function(row){return row.saleId===sale.id;}),function(row){return row.refundAmount;}),availablePoints=member?Number(customer.pointBalance||0)+Number(sale.pointsRedeemed||0):0,maxPoints=member?maxRedeemablePoints(Object.assign({},customer,{pointBalance:availablePoints}),Math.max(0,Number(sale.subtotal||0)-Number(sale.manualDiscount||0))):0,hasPointHistory=member&&!!(sale.pointsRedeemed||sale.pointsEarned||sale.pendingPointsEarned||sale.earnPointsEnabled),memberInfo=hasPointHistory?'<div class="ops-member-payment-summary"><div><span>會員</span><b>'+escapeHtml(customer.name)+' '+escapeHtml(customer.memberNo||'')+'</b></div><div><span>目前可用</span><b>'+formatNumber(customer.pointBalance)+' 點</b></div><div><span>本單折抵</span><b>'+formatNumber(sale.pointsRedeemed)+' 點／'+money(sale.pointDiscount)+'</b></div><div><span>本單累積</span><b>'+(sale.earnPointsEnabled===false?'不累積':formatNumber(sale.pointsEarned)+' 點')+'</b></div></div>':'',saleSummary='<div class="ops-summary-list"><div class="ops-summary-line"><span>商品金額</span><b>'+money(sale.subtotal)+'</b></div><div class="ops-summary-line"><span>額外折扣</span><b>'+money(sale.manualDiscount)+'</b></div>'+(sale.pointDiscount?'<div class="ops-summary-line"><span>點數折抵</span><b>'+money(sale.pointDiscount)+'</b></div>':'')+''+(returnedRefund?'<div class="ops-summary-line"><span>已退金額</span><b>'+money(returnedRefund)+'</b></div>':'')+'<div class="ops-summary-line total"><span>訂單總額</span><b>'+money(sale.total)+'</b></div>'+(sale.installment?'<div class="ops-summary-line"><span>分期累計已收</span><b>'+money(sale.receivedAmount)+'</b></div><div class="ops-summary-line"><span>剩餘應收</span><b>'+money(Math.max(0,sale.total-sale.receivedAmount))+'</b></div>':'')+'</div>';
     const pointFields=hasPointHistory?'<div class="ops-checkout-block"><label>本次點數</label><div class="ops-choice-grid two"><label class="ops-radio-tile"><input type="radio" name="earnPointsEnabled" value="true" '+(sale.earnPointsEnabled!==false?'checked':'')+'><span>累積點數</span></label><label class="ops-radio-tile"><input type="radio" name="earnPointsEnabled" value="false" '+(sale.earnPointsEnabled===false?'checked':'')+'><span>不累積點數</span></label></div></div><div class="ops-field"><label>點數折抵</label><input class="ops-input ops-number-clean" type="number" min="0" max="'+maxPoints+'" step="1" name="pointsToRedeem" value="'+Math.max(0,Number(sale.pointsRedeemed||0))+'"></div>':'<input type="hidden" name="earnPointsEnabled" value="false"><input type="hidden" name="pointsToRedeem" value="0">';
-    openDrawer(correctAmounts?'更正銷售明細並重開發票':'修改單據',sale.saleNo,'<form id="saleEditForm" data-invoice-revision="'+attr(sale.posInvoice?.revision||sale.testInvoice?.revision||'')+'" data-id="'+attr(sale.id)+'">'+memberInfo+saleSummary+'<div class="ops-sale-edit-items">'+items+'</div><div class="ops-checkout-block"><label>付款方式</label><div class="ops-choice-grid four">'+methodTiles+'</div></div><div class="ops-checkout-block"><label>收款狀態</label><div class="ops-choice-grid '+(statusValues.length===1?'one':'')+'">'+statusTiles+'</div></div><div class="ops-form-grid"><div class="ops-field"><label>額外折扣</label><input class="ops-input ops-number-clean" type="number" min="0" step="1" name="discount" value="'+sale.manualDiscount+'"></div>'+pointFields+'<div class="ops-field '+(sale.paymentStatus==='partial'?'':'hidden')+'" id="saleEditReceivedField"><label>本次已收</label><input class="ops-input ops-number-clean" type="number" min="0" step="1" name="receivedAmount" value="'+sale.receivedAmount+'"></div></div><div class="ops-drawer-footer"><button class="ops-button ghost" type="button" data-action="drawer-close">取消</button>'+(correctAmounts?'<button class="ops-button primary" type="submit">確認作廢原發票並重開</button>':'<button class="ops-button danger-outline" type="button" data-action="sale-void" data-id="'+attr(sale.id)+'">刪除這筆訂單</button><button class="ops-button soft" type="button" data-action="sale-return" data-id="'+attr(sale.id)+'">退貨／報廢</button><button class="ops-button primary" type="submit">儲存修改</button>')+'</div></form>');
+    openDrawer(correctAmounts?'改銷售明細並重開新號':'修改單據',sale.saleNo,'<form id="saleEditForm" data-invoice-revision="'+attr(sale.posInvoice?.revision||sale.testInvoice?.revision||'')+'" data-id="'+attr(sale.id)+'">'+memberInfo+saleSummary+'<div class="ops-sale-edit-items">'+items+'</div><div class="ops-checkout-block"><label>付款方式</label><div class="ops-choice-grid four">'+methodTiles+'</div></div><div class="ops-checkout-block"><label>收款狀態</label><div class="ops-choice-grid '+(statusValues.length===1?'one':'')+'">'+statusTiles+'</div></div><div class="ops-form-grid"><div class="ops-field"><label>額外折扣</label><input class="ops-input ops-number-clean" type="number" min="0" step="1" name="discount" value="'+sale.manualDiscount+'"></div>'+pointFields+'<div class="ops-field '+(sale.paymentStatus==='partial'?'':'hidden')+'" id="saleEditReceivedField"><label>本次已收</label><input class="ops-input ops-number-clean" type="number" min="0" step="1" name="receivedAmount" value="'+sale.receivedAmount+'"></div></div><div class="ops-drawer-footer"><button class="ops-button ghost" type="button" data-action="drawer-close">取消</button>'+(correctAmounts?'<button class="ops-button primary" type="submit">作廢原票並重開新號</button>':'<button class="ops-button danger-outline" type="button" data-action="sale-void" data-id="'+attr(sale.id)+'">刪除這筆訂單</button><button class="ops-button soft" type="button" data-action="sale-return" data-id="'+attr(sale.id)+'">退貨／報廢</button><button class="ops-button primary" type="submit">儲存修改</button>')+'</div></form>');
   }
   async function saveInternalUsageEdit(form){
     const id=clean(form.dataset.id),data=new FormData(form),saleRef=state.db.collection(COLLECTIONS.sales).doc(id),rows=queryAll('[data-internal-usage-edit-row]',form),requested=rows.map(function(row){return {productId:clean(query('[name="productId"]',row).value),qty:Math.max(1,Math.floor(Number(query('[name="qty"]',row).value||1))),unitPrice:Math.max(0,Number(query('[name="unitPrice"]',row).value||0))};}),usageReason=clean(data.get('usageReason'))||'店內自用',usageNote=clean(data.get('usageNote')),soldAt=new Date(clean(data.get('soldAt')));if(!requested.length)throw new Error('沒有可修改的商品');if(Number.isNaN(soldAt.getTime()))throw new Error('紀錄時間不正確');
@@ -7795,16 +7829,100 @@ executionPolicy:{workflowVersion:PRODUCT_LISTING_WORKFLOW_VERSION,imageStandardV
       prepared.forEach(function(x){tx.update(x.ref,{currentStock:x.after,costLayers:x.fifo.layers,averageCost:x.fifo.averageCost,inventoryValue:x.fifo.inventoryValue,costIncomplete:x.fifo.costIncomplete,updatedAt:serverTimestamp(),updatedBy:userLabel()});const oldQty=Math.max(0,Number(x.oldItem.qty||0)),delta=oldQty-x.requested.qty;if(delta){queueInventorySyncInTransaction(tx,x.ref.id,x.oldItem.sku,x.after,'saleCorrection');const inventoryRef=state.db.collection(COLLECTIONS.inventory).doc();tx.set(inventoryRef,{type:'saleCorrection',productId:x.requested.productId,productName:clean(x.oldItem.name),sku:clean(x.oldItem.sku),qtyChange:delta,beforeStock:Number(x.raw.currentStock||0),afterStock:x.after,referenceType:'storeSaleEdit',referenceId:clean(rawSale.saleNo),note:'修改銷售單據',occurredAt:serverTimestamp(),createdAt:serverTimestamp(),createdBy:userLabel(),version:VERSION});}});
       if(paymentStatus==='paid'){if(receivableSnap&&receivableSnap.exists)tx.delete(receivableRef);}else{tx.set(receivableRef,{receivableNo:existingReceivable?existingReceivable.receivableNo:uid('AR'),sourceType:'sale',saleId:id,saleNo:clean(rawSale.saleNo),customerId:clean(rawSale.customerId),customerName:clean(rawSale.customerName),totalAmount:total,receivedAmount:receivedAmount,outstandingAmount:total-receivedAmount,status:paymentStatus,updatedAt:serverTimestamp(),updatedBy:userLabel(),createdAt:existingReceivable?existingReceivable.createdAt:serverTimestamp(),version:VERSION},{merge:true});}
     });
-    await writeAudit('修改銷售單據','storeSale',id,id);closeDrawer();toast('單據已修改','','success');await loadAll(true);
+    await writeAudit('修改銷售單據','storeSale',id,id);closeDrawer();toast(form.dataset.invoiceRevision?'已送出作廢及重開申請':'單據已修改',form.dataset.invoiceRevision?'請回到「發票與退貨」查看最新狀態及新號碼。':'','success');await loadAll(true);
   }
   function returnedQtyForItem(saleId,productId){return sum(state.salesReturns.filter(function(row){return row.saleId===saleId;}).flatMap(function(row){return row.items||[];}).filter(function(item){return clean(item.productId)===clean(productId);}),function(item){return Number(item.qty||0);});}
   function returnPreview(form){
-    const sale=state.sales.find(function(x){return x.id===clean(form.dataset.id);});if(!sale)return;const customer=state.customers.find(function(x){return x.id===sale.customerId;})||null,rows=queryAll('[data-return-row]',form),returned=sum(rows,function(row){const item=sale.items[Number(row.dataset.index)],qty=Math.max(0,Math.min(Number(item.qty||0),Math.floor(Number(query('[name="qty"]',row).value||0))));return Number(item.lineTotal||0)*(qty/Math.max(1,Number(item.qty||1)));}),ratio=Number(sale.subtotal||0)>0?Math.min(1,returned/Number(sale.subtotal||0)):0,refund=Math.round(Number(sale.total||0)*ratio),restore=Math.round(Number(sale.pointsRedeemed||0)*ratio),reverse=Math.round(Number(sale.pointsEarned||0)*ratio),shortfall=customer?Math.max(0,reverse-(Number(customer.pointBalance||0)+restore)):0;setText('returnRefundAmount',money(refund));setText('returnPointsRestore',formatNumber(restore)+' 點');setText('returnPointsReverse',formatNumber(reverse)+' 點');setText('returnPointShortfall',shortfall?formatNumber(shortfall)+' 點需補收':'無');
+    const sale=state.sales.find(x=>x.id===form.dataset.id);
+    if(!sale)return;
+    const customer=state.customers.find(x=>x.id===sale.customerId);
+    const previous=state.salesReturns.filter(row=>row.saleId===sale.id);
+    let valid=true, count=0;
+    const gross=sum(queryAll('[data-return-row]',form),row=>{
+      const item=sale.items[Number(row.dataset.index)],input=query('[name="qty"]',row);
+      const qty=Number(input.value), max=Number(input.max);
+      const good=input.value!==''&&Number.isSafeInteger(qty)&&qty>=0&&qty<=max;
+      if(!good)valid=false;
+      query('[name="disposition"]',row).disabled=!good||!qty;
+      query('[data-step="-1"]',row).disabled=!max||qty<=0;
+      query('[data-step="1"]',row).disabled=!max||qty>=max;
+      count+=good?qty:0;
+      return good?Number(item.lineTotal||0)*(qty/Math.max(1,Number(item.qty||1))):0;
+    });
+    const ratio=sale.subtotal>0?Math.min(1,gross/sale.subtotal):0;
+    const share=(value,key)=>Math.min(Math.max(0,Number(value||0)-sum(previous,r=>r[key])),Math.round(Number(value||0)*ratio));
+    const refund=share(sale.total,'refundAmount'),restore=share(sale.pointsRedeemed,'pointsRestored'),reverse=share(sale.pointsEarned,'pointsReversed');
+    const shortfall=customer?Math.max(0,reverse-(Number(customer.pointBalance||0)+restore)):0;
+    setText('returnRefundAmount',valid?money(refund):'—');
+    setText('returnCount',valid?'本次退貨 '+formatNumber(count)+' 件':'請輸入可退範圍內的整數');
+    setText('returnPointsRestore',formatNumber(restore)+' 點');
+    setText('returnPointsReverse',formatNumber(reverse)+' 點');
+    setText('returnPointShortfall',shortfall?formatNumber(shortfall)+' 點需補收':'無');
+    const button=query('[type="submit"]',form);
+    if(!form.dataset.saving)button.disabled=!valid||!count||(!!sale.posInvoice&&!refund);
+    return {valid,count,refund};
+  }
+  function changeReturnQuantity(el){
+    const form=el.closest('#saleReturnForm');
+    if(!form||form.dataset.saving)return;
+    const row=el.closest('[data-return-row]');
+    const inputs=row?[query('[name="qty"]',row)]:queryAll('[name="qty"]',form);
+    for(const input of inputs){
+      if(input.disabled)continue;
+      const max=Number(input.max);
+      input.value=String(row?Math.max(0,Math.min(max,Math.trunc(Number(input.value)||0)+Number(el.dataset.step))):el.dataset.fill==='all'?max:0);
+    }
+    returnPreview(form);
   }
   function openSaleReturn(id){
-    const sale=state.sales.find(function(x){return x.id===id;});if(!sale)return;const customer=state.customers.find(function(x){return x.id===sale.customerId;})||null,rows=sale.items.map(function(item,index){const remaining=Math.max(0,Number(item.qty||0)-returnedQtyForItem(sale.id,item.productId));return '<div class="ops-return-row" data-return-row data-index="'+index+'"><div><b>'+escapeHtml(item.name)+'</b><span>'+escapeHtml(item.sku||'')+'・可退 '+formatNumber(remaining)+'</span></div><label>退貨數量<input class="ops-input ops-number-clean" type="number" min="0" max="'+remaining+'" step="1" name="qty" value="0" '+(remaining?'':'disabled')+'></label><label>處理<select class="ops-select" name="disposition"><option value="restock">回庫存</option><option value="scrap">瑕疵報廢</option></select></label></div>';}).join('');
+    const sale=state.sales.find(x=>x.id===id);
+    if(!sale)return;
+    const customer=state.customers.find(x=>x.id===sale.customerId);
+    const inv=sale.posInvoice||sale.testInvoice;
+    if(inv&&(inv.state!=='accepted'||sale.invoicePending||inv.action==='cancel'||sale.returnedAmount>=sale.total))return refreshInvoiceDetail(id);
+    const rows=sale.items.map((item,index)=>{
+      const remaining=Math.max(0,Number(item.qty||0)-returnedQtyForItem(sale.id,item.productId));
+      const name=escapeHtml(item.name),number=index+1;
+      return '<div class="pos-return-row" data-return-row data-index="'+index+'"><div class="pos-line"><b>'+name+'</b><span>'+money(item.lineTotal)+'</span></div>'+
+        '<small>'+escapeHtml(item.sku||'')+'　原購 '+formatNumber(item.qty)+' 件 · 可退 '+formatNumber(remaining)+' 件</small>'+
+        '<div class="pos-controls" '+(remaining?'':'hidden')+'><div><label for="returnQty'+index+'">退貨數量</label><div class="pos-stepper">'+
+        '<button type="button" data-action="return-qty" data-step="-1" aria-label="減少第 '+number+' 項">−</button>'+
+        '<input id="returnQty'+index+'" class="ops-number-clean" type="number" inputmode="numeric" min="0" max="'+remaining+'" step="1" name="qty" required value="'+remaining+'" '+(remaining?'':'disabled')+'>'+
+        '<button type="button" data-action="return-qty" data-step="1" aria-label="增加第 '+number+' 項">＋</button></div></div>'+
+        '<label>商品去向<select class="ops-select" name="disposition"><option value="restock">放回庫存</option><option value="scrap">瑕疵報廢</option></select></label></div></div>';
+    }).join('');
     const memberFields=customer&&customer.customerType==='member'?'<div class="ops-member-payment-summary"><div><span>會員</span><b>'+escapeHtml(customer.name)+' '+escapeHtml(customer.memberNo||'')+'</b></div><div><span>目前點數</span><b>'+formatNumber(customer.pointBalance)+' 點</b></div><div><span>退還已用點數</span><b id="returnPointsRestore">0 點</b></div><div><span>扣回本單累積</span><b id="returnPointsReverse">0 點</b></div><div><span>點數不足</span><b id="returnPointShortfall">無</b></div></div><div class="ops-field"><label>點數不足處理</label><select class="ops-select" name="pointRecoveryMode"><option value="cash">現金補收</option><option value="receivable">登記未收款</option></select></div>':'';
-    openDrawer('退貨／報廢',sale.saleNo,'<form id="saleReturnForm" data-id="'+attr(sale.id)+'"><div class="ops-summary-list"><div class="ops-summary-line"><span>原單實收</span><b>'+money(sale.total)+'</b></div><div class="ops-summary-line"><span>本次退款</span><b id="returnRefundAmount">NT$ 0</b></div></div>'+memberFields+'<div class="ops-return-items">'+rows+'</div><div class="ops-form-grid"><div class="ops-field"><label>退款方式</label><select class="ops-select" name="refundMethod"><option>'+escapeHtml(sale.paymentMethod||'現金')+'</option><option>現金</option><option>信用卡</option><option>轉帳</option></select></div><div class="ops-field full"><label>退貨原因</label><input class="ops-input" name="note" required></div></div>'+(sale.posInvoice?'<label class="ops-field"><span><input type="checkbox" name="invoiceAgreed" required> 已與買方確認退貨及折讓金額</span>合意佐證位置<input class="ops-input" name="invoiceEvidence" maxlength="80" required placeholder="例如簽收單編號或訊息日期"></label><p>確認後登記退貨並送出折讓申請，請查看平台回執。實際退款或退刷另行辦理。</p>':'')+'<div class="ops-drawer-footer"><button class="ops-button ghost" type="button" data-action="drawer-close">取消</button><button class="ops-button primary" type="submit">確認退貨</button></div></form>');
+    const methods=[...new Set([sale.paymentMethod||'現金','現金','信用卡','轉帳'])].map(method=>'<option>'+escapeHtml(method)+'</option>').join('');
+    openDrawer('辦理退貨',[sale.saleNo,inv?.number].filter(Boolean).join(' · '),
+      '<form id="saleReturnForm" data-id="'+attr(sale.id)+'" data-number="'+attr(inv?.number||'')+'" data-revision="'+attr(inv?.revision||'')+'">'+
+      '<div class="pos-line"><b>選擇退貨商品</b><div class="pos-actions"><button type="button" class="ops-button small soft" data-action="return-qty" data-fill="all">全部退</button><button type="button" class="ops-button small ghost" data-action="return-qty" data-fill="none">清零</button></div></div>'+
+      '<p>已填入可退數量，不退的商品改成 0。</p>'+rows+memberFields+
+      (sale.subtotal>sale.total?'<p>原單已折抵 '+money(sale.subtotal-sale.total)+'，退款按折抵後金額比例計算。</p>':'')+
+      '<label>退款方式<select class="ops-select" name="refundMethod">'+methods+'</select></label>'+
+      (sale.posInvoice?'<label class="pos-agree"><input type="checkbox" name="invoiceAgreed" required>客人已同意退貨及折讓金額</label>'+
+      '<label>確認紀錄在哪裡？<input class="ops-input" name="invoiceEvidence" maxlength="80" required pattern=".*&#92;S.*" placeholder="例：簽收單編號、LINE 確認日期"></label>':'')+
+      '<div class="pos-return-total" aria-live="polite"><span id="returnCount"></span><span>應退 <b id="returnRefundAmount"></b></span></div>'+
+      '<p>'+(inv?'送出後登記退貨並申請折讓。':'')+'請另外退款或退刷。</p>'+
+      '<div class="ops-drawer-footer"><button class="ops-button ghost" type="button" data-id="'+attr(sale.id)+'" data-action="'+(inv?'invoice-test-refresh':'drawer-close')+'">'+(inv?'回發票':'取消')+'</button><button class="ops-button primary" type="submit">核對退貨</button></div></form>');
+    byId('opsDrawerBody').scrollTop=0;
+    returnPreview(byId('saleReturnForm'));
+  }
+  async function confirmSaleReturn(form){
+    if(form.dataset.saving)return;
+    form.dataset.saving='1';
+    try{
+      const quote=returnPreview(form);
+      if(!quote?.valid||!quote.count)throw Error('請核對退貨數量');
+      const data=new FormData(form), number=form.dataset.number;
+      const details=queryAll('[data-return-row]',form).map(row=>{
+        const qty=Number(query('[name="qty"]',row).value);
+        return qty?query('b',row).textContent+' × '+qty+'（'+query('select',row).selectedOptions[0].textContent+'）':'';
+      }).filter(Boolean).join('、');
+      const message=details+'。'+data.get('refundMethod')+'應退 '+money(quote.refund)+'。'+(number?'將送出折讓，原發票保留。':'')+'請另外退款或退刷。';
+      if(!await confirmAction('確認退貨'+(number?' · '+number:''),message,number?'登記退貨並送出折讓':'確認退貨'))return;
+      if(!form.isConnected||JSON.stringify([...data])!==JSON.stringify([...new FormData(form)]))throw Error('退貨內容已變更，請重新核對。');
+      await saveSaleReturn(form,quote.refund);
+    }finally{delete form.dataset.saving;}
   }
   function returnLedgerVersion(sale){
     return JSON.stringify([sale.returnRevision||0,sale.returnedAmount||0,sale.returnedCost||0,sale.status||'',sale.items||[],sale.total||0,sale.subtotal||0,sale.customerId||'',sale.pointsEarned||0,sale.pointsRedeemed||0]);
@@ -7832,8 +7950,8 @@ executionPolicy:{workflowVersion:PRODUCT_LISTING_WORKFLOW_VERSION,imageStandardV
       }catch(error){if(!error.retryReturnLedger||attempt===3)throw error;}
     }
   }
-  async function saveSaleReturn(form){
-    const id=clean(form.dataset.id),sale=state.sales.find(function(x){return x.id===id;});if(!sale)throw new Error('找不到原始單據');const data=new FormData(form),rowEls=queryAll('[data-return-row]',form),requested=[];rowEls.forEach(function(row){const index=Number(row.dataset.index),item=sale.items[index],already=returnedQtyForItem(sale.id,item.productId),qty=Math.max(0,Math.min(Math.max(0,Number(item.qty||0)-already),Math.floor(Number(query('[name="qty"]',row).value||0))));if(qty)requested.push({index:index,item:item,qty:qty,disposition:clean(query('[name="disposition"]',row).value)||'restock'});});if(!requested.length)throw new Error('請至少填寫一項退貨數量');
+  async function saveSaleReturn(form,expectedRefund){
+    const id=clean(form.dataset.id),sale=state.sales.find(function(x){return x.id===id;});if(!sale)throw new Error('找不到原始單據');const data=new FormData(form),rowEls=queryAll('[data-return-row]',form),requested=[];rowEls.forEach(function(row){const index=Number(row.dataset.index),item=sale.items[index],already=returnedQtyForItem(sale.id,item.productId),qty=Number(query('[name="qty"]',row).value);if(!Number.isSafeInteger(qty)||qty<0||qty>Number(item.qty||0)-already)throw Error('請重新核對可退數量。');if(qty)requested.push({index:index,item:item,qty:qty,disposition:clean(query('[name="disposition"]',row).value)||'restock'});});if(!requested.length)throw new Error('請至少填寫一項退貨數量');
     const requestFingerprint=JSON.stringify({saleId:id,items:requested.map(function(row){return {index:row.index,productId:row.item.productId,qty:row.qty,disposition:row.disposition};}),refundMethod:clean(data.get('refundMethod')),note:clean(data.get('note')),pointRecoveryMode:clean(data.get('pointRecoveryMode'))});
     const operationKey='youzi-return-operation:'+clean(state.user&&(state.user.id||state.user.email))+':'+id;
     let pending;
@@ -7855,6 +7973,12 @@ executionPolicy:{workflowVersion:PRODUCT_LISTING_WORKFLOW_VERSION,imageStandardV
       });
       const customerSnap=customerRef?await tx.get(customerRef):null,restockItems=requested.filter(function(row){return row.disposition==='restock';}),productRefs=restockItems.map(function(row){return state.db.collection(COLLECTIONS.products).doc(row.item.productId);}),productSnaps=[];for(const ref of productRefs)productSnaps.push(await tx.get(ref));
       const previousRefund=sum(previousReturns,function(row){return Number(row.refundAmount||0);}),previousRestore=sum(previousReturns,function(row){return Number(row.pointsRestored||0);}),previousReverse=sum(previousReturns,function(row){return Number(row.pointsReversed||0);}),returnedGross=sum(requested,function(row){return Number(row.item.lineTotal||0)*(row.qty/Math.max(1,Number(row.item.qty||1)));}),restockedCost=sum(requested.filter(function(row){return row.disposition==='restock';}),function(row){return Number(row.item.lineCost||0)*(row.qty/Math.max(1,Number(row.item.qty||1)));}),ratio=Number(rawSale.subtotal||0)>0?Math.min(1,returnedGross/Number(rawSale.subtotal||0)):0,refundAmount=Math.min(Math.max(0,Number(rawSale.total||0)-previousRefund),Math.round(Number(rawSale.total||0)*ratio)),pointsRestored=Math.min(Math.max(0,Number(rawSale.pointsRedeemed||0)-previousRestore),Math.round(Number(rawSale.pointsRedeemed||0)*ratio)),pointsReversed=Math.min(Math.max(0,Number(rawSale.pointsEarned||0)-previousReverse),Math.round(Number(rawSale.pointsEarned||0)*ratio)),customerRaw=customerSnap&&customerSnap.exists?(customerSnap.data()||{}):null,isMember=customerRaw&&clean(customerRaw.customerType)==='member',startingBalance=Math.max(0,Number(customerRaw&&customerRaw.pointBalance||0)),requestedBalance=startingBalance+pointsRestored-pointsReversed,pointRecoveryAmount=isMember?Math.max(0,-requestedBalance):0,newBalance=isMember?Math.max(0,requestedBalance):0;
+      if(expectedRefund!==undefined){
+        const current=rawSale.posInvoice||rawSale.testInvoice;
+        if((current?.number||'')!==form.dataset.number||String(current?.revision||'')!==form.dataset.revision||
+           expectedRefund!==refundAmount||requested.some(row=>row.item.name!==sale.items[row.index].name))
+          throw Error('發票或退款金額已變更，請重新開啟原單。');
+      }
       const returnItems=requested.map(function(row){return {productId:row.item.productId,name:row.item.name,sku:row.item.sku,qty:row.qty,disposition:row.disposition,lineAmount:Number(row.item.lineTotal||0)*(row.qty/Math.max(1,Number(row.item.qty||1)))};});
       if(rawSale.posInvoice){
         await global.YouziPosInvoice.requireReady(tx,state.db);
@@ -7877,7 +8001,7 @@ executionPolicy:{workflowVersion:PRODUCT_LISTING_WORKFLOW_VERSION,imageStandardV
       const oldReturned=Math.max(0,Number(rawSale.returnedAmount||0)),oldReturnedCost=Math.max(0,Number(rawSale.returnedCost||0)),newReturned=oldReturned+refundAmount;tx.set(saleRef,{returnRevision:Number(rawSale.returnRevision||0)+1,returnedAmount:newReturned,returnedCost:oldReturnedCost+restockedCost,returnStatus:newReturned>=Number(rawSale.total||0)?'returned':'partialReturn',updatedAt:serverTimestamp(),updatedBy:userLabel()},{merge:true});
     });
     try{sessionStorage.removeItem(operationKey);}catch(error){console.warn('return journal cleanup deferred',error);}
-    await writeAudit('完成退貨','storeSaleReturn',returnRef.id,returnNo);closeDrawer();toast(sale.posInvoice?'退貨已登記，折讓待平台回執':'退貨已完成',returnNo,'success');await loadAll(true);
+    await writeAudit('完成退貨','storeSaleReturn',returnRef.id,returnNo);closeDrawer();toast(sale.posInvoice?'已登記退貨，等候財政部確認折讓。請另行退款或退刷。':'退貨已登記，請另行退款或退刷。',returnNo,'success');await loadAll(true);
   }
   function openSalesHistory(){
     const rows=state.sales.sort(function(a,b){return (dateFrom(b.soldAt)||0)-(dateFrom(a.soldAt)||0);}).slice(0,100);
@@ -8996,9 +9120,11 @@ async function finishPlatformOrderSync(task){
     if(action==='product-search-again')return openProductSearchDialog();
     if(action==='product-search-close')return byId('productSearchDialog').close();
     if(action==='product-shopee-compare')return openShopeeCompare();
-    if(action==='invoice-proof')return openInvoiceProof(el.dataset.id,el.dataset.format);
+    if(action==='invoice-preview'||action==='invoice-proof')return openInvoiceProof(el.dataset.id,el.dataset.format,null,
+      {number:el.dataset.number,revision:Number(el.dataset.revision)},action==='invoice-preview')
+      .catch(error=>toast('無法開啟發票',errorMessage(error),'error'));
     if(action==='invoice-test-amount')return openSaleEdit(el.dataset.id,true);
-    if(action==='invoice-test-refresh')return refreshInvoiceDetail(el.dataset.id);
+    if(action==='invoice-test-refresh')return refreshInvoiceDetail(el.dataset.id).catch(error=>toast('無法更新發票狀態',errorMessage(error),'error'));
     if(action==='sync-easystore-api'){ syncEasyStoreApi(); return; }
     if(action==='refresh'){ try{localStorage.removeItem(DASHBOARD_CACHE_KEY);}catch(err){} return (state.view==='products'||state.view==='media')?loadProductsOnly(false):loadAll(false); }
     if(action==='platform-sync-now') return syncPlatformOrdersNow();
@@ -9287,7 +9413,8 @@ async function finishPlatformOrderSync(task){
     if(action==='preorder-fulfill') return openPreorderFulfillment(el.dataset.id);
     if(action==='sale-edit') return openSaleEdit(el.dataset.id);
     if(action==='income-edit') return openIncomeEdit(el.dataset.id);
-    if(action==='sale-return') return openSaleReturn(el.dataset.id);
+    if(action==='return-qty')return changeReturnQuantity(el);
+    if(action==='sale-return')return openSaleReturn(el.dataset.id);
     if(action==='sale-void') return voidSaleRecord(el.dataset.id);
     if(action==='income-void') return voidIncomeRecord(el.dataset.id);
     if(action==='open-quick-income') return openQuickIncome(el.dataset.category||'');
@@ -9362,6 +9489,10 @@ async function finishPlatformOrderSync(task){
     const submit=query('[type="submit"]',form); if(submit) submit.disabled=true;
     if(workspace){workspace.inert=true;workspace.setAttribute('aria-busy','true');}
     try{
+      if(form.id==='invoiceCorrectionForm'||(form.id==='saleEditForm'&&form.dataset.invoiceRevision)){
+        const detail=form.id==='saleEditForm'?'同步修改銷售單及庫存。':'';
+        if(!await confirmAction('確認作廢並重開？',detail+'原票作廢成功後，系統會用新號碼開立發票。若是客人退貨，請取消並選「辦理退貨」。','作廢並重開'))return;
+      }
       if(form.id==='invoiceCorrectionForm'){
         if(!invoiceSandbox()){
           const ref=state.db.collection(COLLECTIONS.sales).doc(form.dataset.id);
@@ -9393,7 +9524,7 @@ async function finishPlatformOrderSync(task){
       else if(form.id==='saleEditForm') await saveSaleEdit(form);
       else if(form.id==='internalUsageEditForm') await saveInternalUsageEdit(form);
       else if(form.id==='incomeEditForm') await saveIncomeEdit(form);
-      else if(form.id==='saleReturnForm') await saveSaleReturn(form);
+      else if(form.id==='saleReturnForm') await confirmSaleReturn(form);
       else if(form.id==='customerFormV4') await saveCustomerV4(form);
       else if(form.id==='membershipSettingsForm') await saveMembershipSettings(form);
       else if(form.id==='membershipSettingsFormV5') await saveMembershipSettingsV5(form);
@@ -9414,6 +9545,10 @@ async function finishPlatformOrderSync(task){
       else if(form.id==='expenseForm') await saveExpense(form);
     }catch(error){ if(!error.productSaveCancelled)toast('無法儲存',errorMessage(error),'error'); if(submit) submit.disabled=false; }
     finally{
+      if(submit&&form.isConnected){
+        if(form.id==='saleReturnForm')returnPreview(form);
+        if(form.id==='invoiceCorrectionForm'||(form.id==='saleEditForm'&&form.dataset.invoiceRevision))submit.disabled=false;
+      }
       if(workspace){workspace.inert=false;workspace.removeAttribute('aria-busy');}
       if(isPayment)state.processingPayment=false;
     }

@@ -2897,3 +2897,46 @@ html,body.ops-body{max-width:100%;overflow-x:hidden}
   #checkoutFormInline .ops-choice-grid.ops-invoice-options{gap:5px}
   #checkoutFormInline .ops-invoice-options .ops-radio-tile span{min-height:52px;font-size:clamp(14px,4vw,16px);padding-inline:2px}
 }
+
+/* Counter invoice and item returns */
+.pos-invoice,#saleReturnForm{color:var(--ops-navy);font-size:15px;line-height:1.5;overflow-wrap:anywhere}
+.pos-invoice p,#saleReturnForm p{margin:7px 0 16px;color:#506677;font-size:14px}
+.pos-invoice .pos-ticket,#saleReturnForm .pos-return-row{padding:16px;border:1px solid var(--ops-line);border-radius:15px;margin-bottom:16px}
+.pos-invoice .pos-line,#saleReturnForm .pos-line,.pos-return-total{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.pos-ticket strong{font-size:21px;letter-spacing:.04em}
+.pos-ticket .pos-status{padding:4px 10px;border-radius:16px;font-size:13px;font-weight:700;color:#844300;background:#fff3de}
+.pos-ticket .pos-status.good,.pos-return-total{color:#0b6348;background:var(--ops-green-soft)}
+.pos-ticket .pos-basket{margin:14px 0 10px;padding:12px 0 6px;border-block:1px dashed var(--ops-line)}
+.pos-ticket .pos-line{margin-bottom:6px}
+.pos-ticket .pos-line b,.pos-return-row .pos-line span{white-space:nowrap}
+.pos-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.pos-ticket .pos-actions{margin-top:14px}
+.pos-invoice .pos-return-start{width:100%;min-height:46px;font-size:16px}
+.pos-invoice details{border-top:1px solid var(--ops-line);margin-top:12px}
+.pos-invoice summary{cursor:pointer;font-weight:700;padding:14px 0 6px}
+.pos-invoice details form,#saleReturnForm>label{display:grid;gap:10px;margin:12px 0;font-weight:600}
+.pos-invoice .ops-input,#saleReturnForm .ops-input,#saleReturnForm .ops-select{display:block;width:100%;min-width:0;font-size:16px;margin-top:4px;min-height:42px}
+#saleReturnForm small{display:block;color:#506677;font-size:13px;margin-top:3px}
+#saleReturnForm .pos-controls:not([hidden]){display:grid;grid-template-columns:minmax(124px,160px) minmax(0,1fr);gap:16px;align-items:end;margin-top:12px}
+#saleReturnForm label{font-size:14px;font-weight:650}
+#saleReturnForm .pos-stepper{display:grid;grid-template-columns:40px minmax(0,1fr) 40px;border:1px solid #b7c9d0;border-radius:10px;overflow:hidden;margin-top:4px}
+.pos-stepper button,.pos-stepper input{border:0;height:42px;min-width:0;padding:0;background:white;text-align:center;font-weight:600;color:var(--ops-navy)}
+#saleReturnForm .pos-stepper input{width:100%;font-size:17px;font-weight:700;outline-offset:-3px}
+.pos-stepper button{background:var(--ops-green-soft);cursor:pointer;color:var(--ops-green-2);font-size:19px}
+.pos-stepper button:disabled{background:#f4f6f7;color:#9faeb6;cursor:default}
+#saleReturnForm .pos-agree{display:flex;align-items:center;gap:8px;margin:18px 0 10px}
+.pos-agree input{width:19px;height:19px;accent-color:var(--ops-green)}
+.pos-return-total{padding:14px;border-radius:12px;margin-top:18px;font-weight:650}
+.pos-return-total b{font-size:20px}
+#saleReturnForm .ops-drawer-footer{bottom:0;padding:12px 0;margin:0}
+#opsConfirmMessage{max-height:48vh;overflow:auto;overflow-wrap:anywhere}
+@media(max-width:480px){
+  #saleReturnForm .pos-return-row,.pos-invoice .pos-ticket{padding:12px}
+  #saleReturnForm .pos-controls:not([hidden]){grid-template-columns:minmax(124px,1fr) minmax(108px,1fr);gap:10px}
+  #saleReturnForm .ops-select{padding-inline:6px}
+}
+@media(max-width:780px){
+  #opsDrawer .pos-invoice .ops-button,#opsDrawer #saleReturnForm .ops-button,#opsConfirmModal .ops-button{font-size:14px!important;min-height:42px!important;padding:8px 12px!important}
+  #opsDrawer #saleReturnForm .ops-button.small{font-size:13px!important;padding:6px 10px!important}
+  #opsDrawer #saleReturnForm :is(.ops-input,.ops-select){font-size:16px!important;min-height:44px!important}
+}
