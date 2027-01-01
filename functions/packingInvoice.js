@@ -3,33 +3,22 @@
 // A packing session can choose billing only for a shipment on the live work list.
 // It cannot issue, look up history, reprint, correct, void or return an invoice.
 const {isDeepStrictEqual}=require('node:util');
-const {validateCommand}=require('./shippingInvoiceDesk');
+const {validateCommand,orderError,quoteReply}=require('./shippingInvoiceDesk');
 const {findName:registry}=require('./invoiceBusinessName');
 const {hash}=require('./shippingDeskAccess');
 function fail(status,message){throw Object.assign(new Error(message),{status});}
 function checkOrder(state,action,body,time){
-  if(!Number.isFinite(state?.agentSeenAt)||time-state.agentSeenAt>=90000)
-    fail(503,'出貨主機未連線，請稍後再試。');
-  const rows=(state.snapshot?.orders||[]).filter(r=>r.key===body.key);
-  const row=rows[0];
-  if(rows.length!==1||row.platform!=='EasyStore'||row.orderNo!==body.orderNo||
-     row.channel!==body.channel||row.stale||row.handlingChanged||['cancelled','review'].includes(row.stage))
-    fail(409,'這筆訂單已變更，請重新讀取出貨清單。');
-  const done=!!row.handled||Number(row.printCount)>0||row.recentWebsitePrint||
-    ['printed','print_requested','processed','shipped'].includes(row.handlingAction);
-  if(action==='detail'){
-    if(!done)fail(409,'只可查詢清單內已處理訂單的開票結果。');
-  }else if(done||row.stage!=='pending'){
-    fail(409,'這筆訂單已處理或狀態改變，請先查看最新紀錄，勿重複送印。');
-  }
+  const error=orderError(state,action,body,time);
+  if(error)fail(error.status,error.message);
 }
 function reply(row,uid,time){
-  if(!row||row.uid!==uid||!['select','detail'].includes(row.action))fail(404,'找不到本次出貨的發票操作。');
+  if(!row||row.uid!==uid||!['select','detail','quote'].includes(row.action))fail(404,'找不到本次出貨的發票操作。');
   if(!Number.isSafeInteger(row.expiresAtMs)||row.expiresAtMs<=time)
     return {status:'error',error:'已逾時，請先核對原訂單，勿重複送出。'};
   if(row.status==='error')return {status:'error',error:String(row.error||'請核對原訂單。').slice(0,200)};
   if(row.status!=='done')return {status:'pending'};
-  const allowed=row.action==='select'?['saved','review','version','amount','discount','paid']:
+  if(row.action==='quote')return quoteReply(row.result);
+  const allowed=row.action==='select'?['saved','review','version','amount','invoiceTotal','discount','paid']:
     ['state','kind','number','total','paper','printed','message','date'];
   const result={};
   for(const field of allowed){
@@ -47,7 +36,7 @@ function createPackingInvoice({db,access,now=Date.now,findName=registry}){
     if(owner.scope!=='packing'||owner.desktop!==true||owner.source==='system')
       fail(403,'請重新登入電腦版包貨工作台。');
     const {action,requestId,body}=cmd||{};
-    if(!['select','detail','result','lookup'].includes(action))fail(403,'包貨工作台僅支援本次出貨的發票選擇與狀態。');
+    if(!['select','detail','result','lookup','quote'].includes(action))fail(403,'包貨工作台僅支援本次出貨的發票選擇與狀態。');
     if(action==='lookup'){
       if(!/^(?!00000000)\d{8}$/.test(cmd.ban)||typeof cmd.ban!=='string')fail(400,'請核對 8 碼統編。');
       if(!body||typeof body!=='object'||!['蝦皮','官網'].includes(body.channel)||!/^EasyStore:\d{1,30}$/.test(body.key)||!body.orderNo)

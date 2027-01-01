@@ -5,6 +5,8 @@ on:
     paths:
       - 'functions/shippingDesk.js'
       - 'functions/shippingDeskAccess.js'
+      - 'functions/shippingInvoiceDesk.js'
+      - 'functions/packingInvoice.js'
       - '.github/workflows/deploy-shipping-desk.yml'
   workflow_dispatch:
 permissions:
@@ -26,6 +28,10 @@ jobs:
       - run: node --test tests/shipping-desk-access.test.cjs tests/shipping-system-login.test.cjs tests/shipping-system-ui.test.cjs
       - run: npm ci
         working-directory: functions
+      - name: Test packing and manager invoice commands
+        env:
+          NODE_PATH: functions/node_modules
+        run: node --test tests/shipping-invoice-desk.test.cjs tests/shipping-packing-invoice.test.cjs
       - run: npm install --global firebase-tools@15.24.0
       - name: Deploy shipping API
         env:
@@ -35,7 +41,7 @@ jobs:
           set -euo pipefail
           printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$GOOGLE_APPLICATION_CREDENTIALS"
           chmod 600 "$GOOGLE_APPLICATION_CREDENTIALS"
-          firebase deploy --project youzi-c1b74 --non-interactive --only functions:shippingDeskApi
+          firebase deploy --project youzi-c1b74 --non-interactive --only functions:shippingDeskApi,functions:shippingInvoiceDesk
       - name: Clean up credentials
         if: always()
         run: rm -f "${{ runner.temp }}/shipping-firebase.json"

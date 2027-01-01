@@ -13,8 +13,15 @@ const shopee={key:'EasyStore:100',orderNo:'261200XY000031',channel:'蝦皮'};
 const web={key:'EasyStore:101',orderNo:'#1034',channel:'官網'};
 const company={kind:'company',buyer:'12345675',title:'測試樂器企業社'};
 const handled={handled:true,handlingAction:'printed',printCount:1};
+const quote={basis:'1a'.repeat(32),amount:3384,discount:216,freight:0,items:[
+  {id:'21',sku:'A',name:'鍵盤',qty:1,unitPrice:3500},
+  {id:'22',sku:'B',name:'譜夾',qty:1,unitPrice:100}
+]};
+const adjustment={basis:quote.basis,total:3284,reason:'取消譜夾',confirmed:true,
+  items:quote.items.map(({sku,...line},i)=>({...line,qty:i?0:1}))};
 const request=(action,body)=>({requestId:randomUUID(),action,body});
 const select=(id=shopee)=>request('select',{...id,kind:'personal'});
+const adjusted=()=>request('select',{...shopee,...company,adjustment});
 const lookup=(body=shopee)=>({action:'lookup',ban:company.buyer,body});
 const result=({requestId})=>({requestId,action:'result'});
 
@@ -187,4 +194,65 @@ test('worker errors and expired requests do not leak partial results or enqueue 
   }
   assert.deepEqual(f.jobs(),[queue+req.requestId]);
   assert.equal(f.rows.get(queue+req.requestId).status,'error');
+});
+
+test('a desktop packing quote discloses only original invoice lines and amounts to its own session',async()=>{
+  const f=await fixture(),other=await f.login('desktop');
+  const req=request('quote',shopee);
+  assert.deepEqual(await f.call(req),{status:'pending'});
+  const job=f.rows.get(queue+req.requestId);
+  assert.deepEqual(job.body,shopee);
+  Object.assign(job,{status:'done',result:{...quote,...company,internal:'secret',
+    items:quote.items.map(line=>({...line,cost:44,meta:{hidden:true}}))}});
+  for(const cmd of [req,result(req)]){
+    await denied(f.call(cmd,other),404);
+    assert.deepEqual(await f.call(cmd),{status:'done',result:quote});
+  }
+  job.result.items[0].name={private:'secret'};
+  const malformed=await f.call(result(req));
+  assert.equal(malformed.status,'error');
+  assert.equal(malformed.result,undefined);
+  await f.access.logout(f.token);
+  await denied(f.call(result(req)),401);
+  assert.deepEqual(f.jobs(),[queue+req.requestId]);
+});
+
+test('an adjusted packing selection keeps original and invoice totals separate on poll and replay',async()=>{
+  const f=await fixture(),req=adjusted(),other=await f.login('desktop');
+  assert.deepEqual(await f.call(req),{status:'pending'});
+  const job=f.rows.get(queue+req.requestId);
+  assert.deepEqual(job.body.adjustment,adjustment);
+  await denied(f.call({...req,body:{...req.body,adjustment:{...adjustment,reason:'原因變更'}}}));
+  const saved={saved:true,amount:3384,invoiceTotal:3284,version:randomUUID()};
+  Object.assign(job,{status:'done',result:{...saved,...company,adjustment,operator:'hidden'}});
+  for(const cmd of [req,result(req)]){
+    assert.deepEqual(await f.call(cmd),{status:'done',result:saved});
+    await denied(f.call(cmd,other),404);
+  }
+  assert.deepEqual(f.jobs(),[queue+req.requestId]);
+});
+
+test('packing quotes and invoice changes cannot cross channels, sessions or shipment state',async()=>{
+  const f=await fixture(),mobile=await f.login(),original=f.orders[0];
+  const cmds=[request('quote',shopee),adjusted()];
+  for(const req of cmds){
+    await denied(f.call(req,mobile),403);
+    await denied(f.call(req,''),401);
+    await denied(f.call({...req,body:{...req.body,...web}}),400);
+    await denied(f.call({...req,body:{...req.body,operator:'manager'}}),400);
+    for(const patch of [handled,{handlingAction:'reopen'},{printCount:1},{stage:'shipped'},
+      {stale:true},{handlingChanged:true},{platformPrinted:true},{platformAcquired:true}]){
+      f.orders[0]={...original,...patch};
+      await denied(f.call(req));
+    }
+    f.orders[0]=original;
+  }
+  for(const cmd of [request('quote',{...shopee,version:'v1'}),request('quote',{...shopee,adjustment}),
+    request('select',{...shopee,kind:'personal',adjustment:{...adjustment,confirmed:false}}),
+    request('select',{...shopee,kind:'personal',adjustment:{...adjustment,freight:0}})]){
+    await denied(f.call(cmd),400);
+  }
+  f.rows.get(host).shippingDeskEnabled=false;
+  for(const req of cmds)await denied(f.call(req),503);
+  assert.deepEqual(f.jobs(),[]);
 });

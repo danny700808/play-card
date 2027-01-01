@@ -1,14 +1,14 @@
 'use strict';
 
-// A packing PIN grants no fiscal access. This top-level queue is deliberately
-// outside opsSettings/**, which is writable by legacy manager clients.
+// Manager calls and restricted desktop packing sessions use separate entry points.
+// Their queue is outside opsSettings/**, which is writable by legacy manager clients.
 const { isDeepStrictEqual } = require('node:util');
 const { HttpsError, onCall } = require('firebase-functions/v2/https');
 const { createManagerAccess } = require('./managerAccess');
 const TTL_MS = 120000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const fields = {
-  detail: [], select: ['kind','buyer','title'], reprint: ['confirm'], retry: ['confirm'],
+  detail: [], quote: [], select: ['kind','buyer','title','adjustment'], reprint: ['confirm'], retry: ['confirm'],
   correct: ['buyer','title','reason','evidence','paperRecovered','neverDelivered','queueClear','consent','unreported'],
   return: ['quantities','ref','reason','evidence','consent','refund'],
 };
@@ -21,6 +21,59 @@ function keys(value, allowed) {
 function text(value, max, pattern) {
   if (typeof value !== 'string' || value.length>max || !value.trim() || value!==value.trim() ||
       /[\x00-\x1f\x7f\ufffe\uffff]/.test(value) || (pattern && !pattern.test(value))) invalid();
+}
+const bounded=(n,min=1)=>Number.isSafeInteger(n)&&n>=min&&n<=999999999;
+const validBasis=v=>typeof v==='string'&&/^[0-9a-f]{64}$/.test(v);
+// Count Unicode code points, as the invoicing host does, including non-BMP names.
+const invoiceText=(v,max)=>typeof v==='string'&&v.length>0&&v.trim()===v&&[...v].length<=max&&
+  !/[\x00-\x1f\x7f\ufffe\uffff\ud800-\udfff]/u.test(v);
+function validLines(items,quote){
+  if(!Array.isArray(items)||!items.length||items.length>999)return false;
+  const ids=new Set();
+  let included=false;
+  for(const item of items){
+    if(!quote)keys(item,['id','name','qty','unitPrice']);
+    if(typeof item?.id!=='string'||!/^\d{1,30}$/.test(item.id)||ids.has(item.id)||
+       !invoiceText(item.name,100)||!bounded(item.qty,quote?1:0)||!bounded(item.unitPrice)||
+       (quote&&typeof item.sku!=='string'))return false;
+    ids.add(item.id);
+    if(item.qty>0)included=true;
+  }
+  return included;
+}
+function validateAdjustment(a){
+  keys(a,['basis','items','total','reason','confirmed']);
+  // The host checks every original line ID and quantity, then recomputes the total
+  // using the original freight and order discount. Neither comes from the client.
+  if(!validBasis(a.basis)||!bounded(a.total)||!invoiceText(a.reason,80)||a.confirmed!==true||
+     !validLines(a.items,false))invalid('請核對發票明細、金額及調整原因，並確認調整。');
+}
+function quoteReply(value){
+  if(!validBasis(value?.basis)||!bounded(value.amount)||!bounded(value.discount,0)||
+     !bounded(value.freight,0)||!validLines(value.items,true))
+    return {status:'error',error:'無法核對發票明細，請重新讀取訂單。'};
+  const {basis,amount,discount,freight,items}=value;
+  return {status:'done',result:{basis,amount,discount,freight,
+    items:items.map(({id,sku,name,qty,unitPrice})=>({id,sku,name,qty,unitPrice}))}};
+}
+// Both entry points check the same live snapshot before asking the host to
+// quote or change a shipment. The host checks the live order and event log again.
+function orderError(state,action,body,time){
+  if(!Number.isFinite(state?.agentSeenAt)||time-state.agentSeenAt>=90000)
+    return {status:503,message:'出貨主機未連線，請稍後再試。'};
+  const rows=(state.snapshot?.orders||[]).filter(r=>r.key===body.key);
+  const row=rows[0];
+  if(rows.length!==1||row.platform!=='EasyStore'||row.orderNo!==body.orderNo||
+     row.channel!==body.channel||row.stale||row.handlingChanged||['cancelled','review'].includes(row.stage))
+    return {status:409,message:'這筆訂單已變更，請重新讀取出貨清單。'};
+  const done=!!row.handled||Number(row.printCount)>0||row.recentWebsitePrint||
+    ['printed','print_requested','processed','shipped'].includes(row.handlingAction);
+  if(action==='detail'){
+    if(!done)return {status:409,message:'只可查詢清單內已處理訂單的開票結果。'};
+  }else if(done||row.stage!=='pending'||((action==='quote'||body.adjustment)&&
+           (row.handlingAction||row.platformPrinted||row.platformAcquired))){
+    return {status:409,message:'這筆訂單已處理或狀態改變，請先查看最新紀錄，勿重複送印。'};
+  }
 }
 function validateCommand(data) {
   keys(data,['requestId','action','body']);
@@ -39,16 +92,20 @@ function validateCommand(data) {
     return;
   }
   if (typeof action!=='string' || !Object.hasOwn(fields,action)) invalid('不支援此發票操作。');
-  keys(body,['key','orderNo','channel','number','revision','version',...fields[action]]);
+  const extra=action==='quote'?[]:action==='select'?['version']:['number','revision','version'];
+  keys(body,['key','orderNo','channel',...extra,...fields[action]]);
   text(body.key,40,/^EasyStore:\d{1,30}$/);
   if (!['蝦皮','官網'].includes(body.channel)) invalid('僅適用蝦皮或官網訂單。');
   text(body.orderNo,31,body.channel==='蝦皮'?/^[0-9A-Z]{14}$/:/^#\d{1,30}$/);
+  if((action==='quote'||Object.hasOwn(body,'adjustment'))&&body.channel!=='蝦皮')
+    invalid('僅限調整未處理的蝦皮訂單發票。');
   if (body.version!==undefined) text(body.version,160);
   if (body.number!==undefined) text(body.number,10,/^[A-Z]{2}\d{8}$/);
   if (body.revision!==undefined && (!Number.isSafeInteger(body.revision)||body.revision<1)) invalid();
   if (['return','correct','retry','reprint'].includes(action) && (!body.number || !body.revision))
     invalid('請先更新原發票號碼與狀態。');
   if (action==='select') {
+    if(Object.hasOwn(body,'adjustment'))validateAdjustment(body.adjustment);
     if (!['personal','company'].includes(body.kind)) invalid();
     if (body.kind==='personal' && ![body.buyer,body.title].every(v=>v===undefined||v===''))
       invalid('二聯發票請移除統編及抬頭。');
@@ -82,7 +139,7 @@ function answer(row,uid,now) {
   if (!row || row.uid!==uid) throw new HttpsError('not-found','找不到本次發票操作。');
   if (!Number.isSafeInteger(row.expiresAtMs)||row.expiresAtMs<=now)
     return {status:'error',error:'本次查詢已逾時，請重新查詢發票狀態，請勿重複送出。'};
-  if (row.status==='done') return {status:'done',result:row.result??null};
+  if (row.status==='done') return row.action==='quote'?quoteReply(row.result):{status:'done',result:row.result??null};
   if (row.status==='error') return {status:'error',error:
     typeof row.error==='string'&&row.error?row.error.slice(0,300):'主機無法完成操作，請核對原發票。'};
   return {status:'pending'};
@@ -116,6 +173,11 @@ function createDesk({db,auth,now=Date.now}) {
       if (status?.shippingDeskEnabled!==true || !Number.isSafeInteger(status.shippingDeskAvailableUntil) ||
           status.shippingDeskAvailableUntil<=createdAtMs)
         return {status:'error',error:'出貨發票服務尚未啟用或主機未連線，未送出本次發票操作。'};
+      if(action==='quote'||body?.adjustment){
+        const state=await tx.get(db.collection('shippingDeskPrivate').doc('state'));
+        const error=orderError(state.data(),action,body,createdAtMs);
+        if(error)return {status:'error',error:error.message};
+      }
       tx.create(doc,{requestId:doc.id,action,body,uid,operator,status:'pending',createdAtMs,
         expiresAtMs:createdAtMs+TTL_MS});
       return {status:'pending'};
@@ -127,4 +189,4 @@ function register(target) {
   target.shippingInvoiceDesk=onCall({region:'asia-east1',cors:['https://danny700808.github.io'],
     timeoutSeconds:20,maxInstances:3},createDesk({db:admin.firestore(),auth:admin.auth()}));
 }
-module.exports={register,createDesk,validateCommand};
+module.exports={register,createDesk,validateCommand,orderError,quoteReply};
