@@ -107,3 +107,41 @@ class Matching(unittest.TestCase):
             lines=si.net_lines(rows,n,1050-n)
             self.assertEqual(sum(l["qty"]*l["unitPrice"] for l in lines),1050-n)
             self.assertEqual(sum(l["qty"] for l in lines),3)
+    def test_overview_exact_order_shared_allowance_no_second_return(self):
+        raw=special(984,'sf',True,50)
+        b=self.pick(raw)
+        self.select(dict(b,version=self.select(b)["version"]))
+        doc=self.event(raw)
+        self.tick()
+        self.tick()
+        self.ack("ORIG984")
+        desk=self.w.invoice_desk
+        rows=desk.handle("search",dict(query="YZES984"),"demo")["rows"]
+        self.assertEqual([r["key"] for r in rows],[b["key"]])
+        self.assertFalse(desk.handle("search",dict(query="YZES98"),"demo")["rows"])
+        target={k:b[k] for k in ("key","channel","orderNo")}
+        info=desk.handle("detail",target,"demo")
+        self.assertTrue(info["canReturn"])
+        self.assertEqual(info["total"],1000)
+        for k in ["SRC","BAK"]:
+            (self.src.parent.parent/"G0401"/k).mkdir(exist_ok=True,parents=True)
+        def credit(d,qty,refund,ref):
+            return dict(target,number=d["number"],revision=d["revision"],quantities=qty,
+                       refund=refund,consent=True,reason="退貨",ref=ref,evidence="已確認")
+        cmd=credit(info,[1,0],475,"SIM-A")
+        desk.handle("return",cmd,"demo")
+        self.assertRaises(ValueError,desk.handle,"return",cmd,"demo")
+        self.tick()
+        self.ack("RET984",kind="G0401")
+        updated=desk.handle("detail",target,"demo")
+        self.assertEqual(sum(i["value"] for i in updated["items"]),525)
+        self.assertRaises(ValueError,desk.handle,"return",cmd,"demo")
+        self.assertRaises(ValueError,desk.handle,"return",credit(updated,[1,0],475,"SIM-A"),"demo")
+        desk.handle("return",credit(updated,[1,1],525,"SIM-B"),"demo")
+        self.tick()
+        self.ack("RESTALL984",kind="G0401")
+        final=desk.handle("detail",target,"demo")
+        self.assertFalse(final["canReturn"])
+        self.assertEqual(final["number"],info["number"])
+        self.assertEqual(len(self.sent),1)
+

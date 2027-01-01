@@ -52,6 +52,8 @@ def search(shipping_db, query, *, invoice_db=None, rows=(), limit=25, unresolved
     q = re.sub(r"[- ]", "", q)
     if not re.fullmatch(r"[A-Z0-9]{3,30}|#[0-9]{1,30}", q):
         raise ValueError("請輸入至少 3 碼訂單號、完整官網 #單號或發票號碼")
+    exact = re.fullmatch(r"YZES([0-9]{1,26})",q)
+    requested_key = "EasyStore:"+exact[1] if exact else None
     limit = min(50, max(1, int(limit)))
     sources, dates, states, numbers = {}, {}, {}, {}
     def add(key, channel, ref, when):
@@ -115,6 +117,8 @@ def search(shipping_db, query, *, invoice_db=None, rows=(), limit=25, unresolved
     # Only re-use a host lookup for the same handled shipment. Never use a
     # caller-provided order number or a conflicting record to fill this gap.
     for key,(binding,when) in handled.items():
+        if requested_key and key!=requested_key:
+            continue
         if key in sources or not binding or not re.fullmatch(r"EasyStore:[0-9]{1,30}",key):
             continue
         pair = (verified_refs or {}).get((key,binding))
@@ -128,7 +132,10 @@ def search(shipping_db, query, *, invoice_db=None, rows=(), limit=25, unresolved
             continue
         channel, ref = next(iter(refs))
         invoices = sorted(numbers.get(ref, []), reverse=True)
-        if q not in ref and not any(q in num for _, num in invoices):
+        if requested_key:
+            if key != requested_key:
+                continue
+        elif q not in ref and not any(q in num for _, num in invoices):
             continue
         result.append(dict(platform="EasyStore", key=key, channel=channel, orderNo=ref,
                            handled=True, handledAt=dates[key], invoiceNumber=invoices[0][1] if invoices else "",

@@ -214,9 +214,10 @@ class InvoiceDesk:
         doc = self.docs.document(doc_id(ref))
         if action=="select":
             return self.select(b,doc,operator)
-        rows=self.search(ref)
+        exact_query = "YZES"+key.split(":")[1] if len(key.split(":")[1])<=26 else ref
+        rows=self.search(exact_query)
         if action=="detail" and not rows:
-            rows=self.search(ref,resolve=True)
+            rows=self.search(exact_query,resolve=True)
         if not any((row["key"],row["channel"],row["orderNo"])==(key,channel,ref) for row in rows):
             raise Review("尚未找到可核對的已處理訂單，請更新紀錄")
         snap = doc.get()

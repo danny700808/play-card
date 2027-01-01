@@ -1,4 +1,4 @@
-/* Limited to the authenticated embedded operations desk. No label endpoints in this module. */
+/* Shared manager invoice dialog for embedded shipping and order overview. No label endpoints. */
 (function(W){
 'use strict';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -33,7 +33,7 @@ function expectedAmount(r){
    r.paidAmountStatus==='pending_collection'?r.payableAmount:null);
  return Number.isSafeInteger(n)&&n>0?n:0;
 }
-function install(api,lookup,mode=()=>'live',recheck=()=>{}){
+function install(api,lookup,mode=()=>'live',recheck=()=>{},overview=false){
  const drafts=new Map(),saved=new Map(),cache=new Map(),reads=new Map();
  function forget(k){cache.delete(k);reads.delete(k)}
  const available=()=>mode()==='live';
@@ -76,6 +76,7 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{}){
  const ready=(d)=>d?.state==='accepted'&&d.number;
  function actions(d){
    if(!ready(d))return button('detail','查看發票狀態');
+   if(overview)return (d.canReturn?button('return','發票退貨／折讓','si-risk'):'')+button('detail','更新狀態','si-link');
    return [d.paper?button(d.printed?'reprint':'retry',d.printed?'補印發票':'列印原發票','si-main'):'',
      d.canCorrect?button('correct','作廢改開三聯'):'',
      d.canReturn?button('return','退貨／折讓'):'',button('detail','更新狀態','si-link')].join('');
@@ -83,7 +84,9 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{}){
  function summary(d){
    if(!d)return '正在讀取發票…';
    if(!ready(d))return esc(d.message||'尚未找到已開立的發票');
-   return `<strong>${d.kind==='company'?'三聯發票':'二聯發票'} ・ ${esc(d.number)}</strong>　${dollars(d.total)}
+   const left=Array.isArray(d.items)?d.items.reduce((sum,i)=>sum+i.value,0):d.total;
+   const credit=left<d.total?'<div>已折讓 '+dollars(d.total-left)+'　剩餘可退 '+dollars(left)+'</div>':'';
+   return `<strong>${d.kind==='company'?'三聯發票':'二聯發票'} ・ ${esc(d.number)}</strong>　${dollars(d.total)}${credit}
    <div class="si-help">${esc([d.date,d.buyer,d.title,d.paper?d.message||'紙本發票':'載具或捐贈，不印紙本'].filter(Boolean).join('　'))}</div>`;
  }
  function mount(r,done,locked){
@@ -217,6 +220,18 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{}){
    f.elements.q.focus();if(q)f.requestSubmit();
  }
 
+ async function openOrder(orderId){
+   if(pending||!/^\d{1,26}$/.test(orderId))return;
+   const active=frame('訂單發票',null,'<p>正在核對原訂單與發票…</p>');
+   try{
+     check(available(),'開票主機尚未連線，請稍後重新查詢。');
+     const {rows}=await api('search',{query:'YZES'+orderId});
+     if(!active())return;
+     const hits=rows.filter(r=>validSource(r)&&r.key==='EasyStore:'+orderId);
+     check(hits.length===1,'這筆訂單尚無可核對的蝦皮或官網出貨發票。請確認已出貨並收到開票回執。');
+     return open(hits[0]);
+   }catch(e){if(active())msg(dialog,e.message,true)}
+ }
  async function open(r,act='detail',back){
    const active=frame('發票處理',r,'<p>核對原發票中…</p>',back);
    try{
@@ -241,7 +256,7 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{}){
      }else if(act==='return'){
        check(d.canReturn,'此發票目前無可退明細。');
        label='確認送出退貨折讓';
-       body=`<p class="si-caution">只處理發票折讓，平台退款及商品入庫須另行核對。</p>
+       body=`<p class="si-caution">只處理發票折讓，平台退款及商品入庫須另行核對。</p><div class="si-actions">${button('all','全部退貨')}${button('clear','清除數量','si-link')}</div>
         ${d.items.map((i,n)=>`<label class="si-line"><span>${esc(i.name)}<small>可退 ${i.qty} 件 ・ ${dollars(i.value)}</small></span><input aria-label="第 ${n+1} 項退貨件數" name="qty${n}" type="number" value="0" min="0" max="${i.qty}" step="1" ${i.qty?'':'disabled'}></label>`).join('')}
         <div class="si-total">本次折讓 <strong id="si-refund">NT$0</strong></div>
         ${field('退貨單號','ref')}${field('退貨原因','reason',80,'','商品退貨')}${field('合意紀錄','evidence',80,'例如平台退貨紀錄編號')}
@@ -265,7 +280,14 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{}){
        });
        return {quantities,refund};
      }
-     if(act==='return')f.oninput=()=>{
+     if(act==='return'){
+       for(const action of ['all','clear'])f.querySelector('[data-si='+action+']').onclick=()=>{
+         d.items.forEach((item,n)=>{f.elements['qty'+n].value=action==='all'?item.qty:0});
+         f.dispatchEvent(new W.Event('input',{bubbles:true}));
+       };
+     }
+     if(act==='return')f.oninput=e=>{
+       if(e.target!==f.elements.consent)f.elements.consent.checked=false;
        try{f.querySelector('#si-refund').textContent=dollars(quote().refund);msg(dialog,'')}
        catch(e){f.querySelector('#si-refund').textContent='—';msg(dialog,e.message,true)}
      };
@@ -285,6 +307,7 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{}){
            check(val('reason')&&val('evidence')&&has('consent'),'請填寫原因、合意紀錄並勾選確認。');
            Object.assign(data,{reason:val('reason'),evidence:val('evidence'),consent:true});
          }else{check(has('confirm'),'請先檢查副機佇列及出紙情況。');data.confirm=true}
+         if(overview&&act==='return'&&!W.confirm(r.channel+' '+r.orderNo+'　發票 '+d.number+'\n確認送出 '+dollars(data.refund)+' 的退貨折讓？\n不會自動退款或回補庫存。'))return;
          pending=true;dialog.querySelectorAll('button').forEach(b=>b.disabled=true);
          msg(dialog,'主機核對中，請勿重複操作。');
          const result=await api(act,data);
@@ -317,20 +340,21 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{}){
    drafts.clear();saved.clear();cache.clear();reads.clear();if(dialog.open)dialog.close();
    document.querySelector('#detail .si-panel')?.remove();document.getElementById('si-history')?.remove();
  }
- return {eligible:validSource,historyButton,mount,prepare,submitted,reset,available,
+ return {openOrder,eligible:validSource,historyButton,mount,prepare,submitted,reset,available,
    needsCheck:()=>mode()!=='waiting',
    invalidate:()=>{cache.clear();reads.clear();if(!pending&&dialog.open)dialog.close()},
    destroy:()=>{reset();dialog.remove()}};
 }
 // The preview generator replaces this bootstrap with an isolated simulator.
 function start(){
- if(W.parent===W||new URLSearchParams(location.search).get('embedded')!=='1')return;
+ const overview=W.parent===W&&document.currentScript?.hasAttribute('data-order-invoices');
+ if(!overview&&(W.parent===W||new URLSearchParams(location.search).get('embedded')!=='1'))return;
  try{if(W.parent.location.origin!==location.origin)return}catch{return}
  const fb=W.parent.firebase;
  if(!fb?.auth||!fb?.firestore)return;
- let unsub=null,expiry;
+ let unsub=null,expiry,stopView;
  fb.auth().onAuthStateChanged(user=>{
-   unsub?.();clearTimeout(expiry);W.YouziShippingInvoice?.destroy();delete W.YouziShippingInvoice;
+   stopView?.();unsub?.();clearTimeout(expiry);W.YouziShippingInvoice?.destroy();delete W.YouziShippingInvoice;
    if(!user)return;
    let mode='checking',wasLive=false,generation=0;
    const fn=name=>fb.app().functions('asia-east1').httpsCallable(name,{timeout:20000});
@@ -364,12 +388,12 @@ function start(){
      }
      throw uncertain();
    }
-   const desk=install(api,async ban=>(await fn('invoiceBusinessName')({ban})).data,()=>mode,watch);
+   const desk=install(api,async ban=>(await fn('invoiceBusinessName')({ban})).data,()=>mode,watch,overview);
    W.YouziShippingInvoice=desk;
    function update(next){
      if(fb.auth().currentUser!==user||desk!==W.YouziShippingInvoice||mode===next)return;
      mode=next;desk.invalidate();
-     if(typeof render==='function'&&document.getElementById('packingApp')?.hidden===false)render();
+     if(!overview&&typeof render==='function'&&document.getElementById('packingApp')?.hidden===false)render();
    }
    function watch(){
     if(fb.auth().currentUser!==user||desk!==W.YouziShippingInvoice)return;
@@ -388,7 +412,18 @@ function start(){
      else update(p?.shippingDeskEnabled===undefined||p?.shippingDeskEnabled===false?'waiting':'unknown');
     },()=>{if(own===generation)update(wasLive?'offline':'unknown')});
    }
-   watch();
+   if(overview){
+     const route=()=>{
+       if(location.hash.slice(1).split('?')[0]==='sync')watch();
+       else{
+         generation++;unsub?.();unsub=null;clearTimeout(expiry);
+         mode='waiting';desk.invalidate();
+       }
+     };
+     W.addEventListener('hashchange',route);
+     stopView=()=>W.removeEventListener('hashchange',route);
+     route();
+   }else watch();
  });
 }
 start();

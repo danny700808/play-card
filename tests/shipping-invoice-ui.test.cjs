@@ -37,7 +37,7 @@ function fixture(t,options={}) {
   },async ban=>{
     lookups.push(ban);
     return options.lookup?options.lookup(ban):{ban,name:company.title};
-  });
+  },undefined,undefined,options.overview===true);
   const $=s=>doc.querySelector(s);
   function mount(r,done=false,locked=false) {
     $('#detail').innerHTML='<div class="actions"><button>列印貨運單</button></div>';
@@ -240,7 +240,7 @@ test('return shows the prorated amount and disallows excessive quantity or missi
   input('qty0','2');input('qty1','1');
   assert.equal($('#si-refund').textContent,'NT$717');
   await submit();assert.deepEqual(sent('return'),[]);
-  input('evidence','退回物品已點收');await submit();
+  input('evidence','退回物品已點收');assert.equal($('[name=consent]').checked,false);input('consent',true);await submit();
   assert.deepEqual(sent('return'),[{...identity(web),number:receipt.number,revision:1,quantities:[2,1],
     refund:717,reason:'商品退貨',ref:'R-001',consent:true,evidence:'退回物品已點收'}]);
 });
@@ -269,3 +269,33 @@ test('net price review uses the order amount, requires a click and never resends
   await assert.rejects(desk.prepare(changed),/金額已變動/);
 });
 
+
+test('overview matches the exact host key and asks before sending the full remaining allowance',async t=>{
+  const {$,desk,sent,click,input,submit}=fixture(t,{overview:true});
+  await desk.openOrder('42');
+  assert.deepEqual(sent('search'),[{query:'YZES42'}]);
+  assert.deepEqual(sent('detail'),[identity(web)]);
+  assert.equal($('dialog [data-si=reprint]'),null);
+  await click('return','dialog');
+  await click('all','dialog');
+  assert.equal($('#si-refund').textContent,'NT$1,050');
+  input('ref','R-113','dialog');input('evidence','已核對','dialog');input('consent',true,'dialog');
+  const w=$('dialog').ownerDocument.defaultView;
+  w.confirm=()=>false;
+  await submit();
+  assert.equal(sent('return').length,0);
+  w.confirm=()=>true;
+  await submit();
+  assert.equal(sent('return').length,1);
+  assert.deepEqual(sent('return')[0].quantities,[3,1]);
+  assert.equal(sent('return')[0].refund,1050);
+  assert.equal(sent('return')[0].number,receipt.number);
+  assert.equal(sent('select').length,0);
+});
+test('overview does not substitute a different order on a missing or ambiguous match',async t=>{
+  const {$,desk,sent}=fixture(t,{overview:true});
+  await desk.openOrder('999');
+  assert.equal(sent('detail').length,0);
+  assert.equal(sent('return').length,0);
+  assert.match($('dialog').textContent,/尚無可核對/);
+});
