@@ -271,19 +271,30 @@ test('net price review uses the order amount, requires a click and never resends
 });
 
 
-test('Shopee prepaid review checks the buyer total and duplicate invoices without attributing the voucher',async t=>{
+test('prepaid Shopee submits once on the current host and completes an older host review without a popup',async t=>{
   const row={...shopee,paidAmountStatus:'confirmed',paidAmount:3384};
-  const {$,desk,mount,sent}=fixture(t,{select:()=>({review:true,saved:false,paid:true,
-    amount:3384,discount:216,version:'review-11111111-2222-4333-8444-555555555555'})});
-  mount(row);
-  const prompts=[];
-  $('.si-panel').ownerDocument.defaultView.confirm=message=>{prompts.push(message);return false};
-  await assert.rejects(desk.prepare(row),/已取消/);
-  assert.equal(prompts.length,1);
-  assert.match(prompts[0],/216.*買家總支付金額/);
-  assert.match(prompts[0],/未開過發票/);
-  assert.doesNotMatch(prompts[0],/店家折扣/);
-  assert.equal(sent('select').length,1);
+  const token='review-11111111-2222-4333-8444-555555555555',version='aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  for(const legacy of [true,false]){
+    const f=fixture(t,{select:b=>legacy&&!b.version?{review:true,saved:false,paid:true,
+      amount:3384,discount:216,version:token}:{saved:true,amount:3384,version}});
+    f.mount(row);
+    f.w.confirm=()=>assert.fail('unexpected prepaid confirmation');
+    const accepted=[];
+    await f.desk.prepare(row,v=>accepted.push(v));
+    const choice={...identity(row),kind:'personal',buyer:'',title:''};
+    assert.deepEqual(f.sent('select'),legacy?[choice,{...choice,version:token}]:[choice]);
+    assert.deepEqual(accepted,[version]);
+  }
+});
+test('a mismatched or repeated Shopee prepaid review cannot authorize a new selection',async t=>{
+  const row={...shopee,paidAmountStatus:'confirmed',paidAmount:3384};
+  const review={review:true,saved:false,paid:true,amount:3384,discount:216,version:'review-11111111-2222-4333-8444-555555555555'};
+  for(const patch of [{amount:3383},{invoiceTotal:3385},{paid:false},{saved:true},{discount:-1},{version:'review-'+'1'.repeat(36)},{}]){
+    const f=fixture(t,{select:()=>({...review,...patch})});
+    f.mount(row);f.w.confirm=()=>assert.fail('unexpected prepaid confirmation');
+    await assert.rejects(f.desk.prepare(row),/已變動|尚未確認/);
+    assert.equal(f.sent('select').length,Object.keys(patch).length?1:2);
+  }
 });
 
 test('overview matches the exact host key and asks before sending the full remaining allowance',async t=>{
@@ -339,11 +350,12 @@ test('Shopee prices load once per snapshot and ordinary selection stays unchange
   assert.equal(f.$('.si-bill'),null);
   f.mount(structuredClone(editable));await tick();
   assert.deepEqual(f.sent('quote'),[identity(editable)]);
-  assert.equal(f.$('[data-si=edit]').textContent,'修改二聯發票');
+  assert.deepEqual(Array.from(f.w.document.querySelectorAll('.si-switch + .si-edits button'),b=>[b.textContent,b.disabled]),
+    [['修改二聯發票',false],['修改三聯發票',false]]);
   await f.desk.prepare(editable);
   assert.deepEqual(f.sent('select'),[{...identity(editable),kind:'personal',buyer:'',title:''}]);
   for(const row of [{...editable,stage:'shipped'},{...editable,stale:true},{...editable,handled:true},{...editable,channel:'官網'}]){
-    f.mount(row);assert.equal(f.$('[data-si=edit]'),null);
+    f.mount(row);assert.equal(f.$('.si-edits'),null);
   }
   assert.equal(f.sent('quote').length,1);
 });
@@ -351,8 +363,8 @@ test('adjustment stays scoped to its order and survives refresh and invoice type
   const f=fixture(t,{quote:()=>structuredClone(source),select:()=>({saved:true,amount:960,invoiceTotal:310,version:'a'})});
   f.mount(editable);await tick();await f.click('company');
   f.input('buyer',company.buyer);f.input('title',company.title);
-  assert.equal(f.$('[data-si=edit]').textContent,'修改三聯發票');
-  await f.click('edit');
+  assert.equal(f.$('[data-si=edit-company]').textContent,'修改三聯發票');
+  await f.click('edit-company');
   change(f,'[data-line="0"] [data-field=name]','新琴弦');
   change(f,'[data-line="0"] [data-field=qty]','1');
   change(f,'[data-line="0"] [data-field=unitPrice]','350');
@@ -373,6 +385,37 @@ test('adjustment stays scoped to its order and survives refresh and invoice type
       {id:'2',name:'測試背帶',qty:0,unitPrice:200}],total:310,reason:'缺貨',confirmed:true}}]);
   f.desk.submitted(editable);f.mount(editable);await tick();
   assert.equal(f.$('[data-si=restore]'),null);
+});
+test('both edit buttons switch type and preserve one draft while three-part invoices still require buyer and title',async t=>{
+  const f=fixture(t,{quote:()=>source,select:()=>({saved:true,amount:960,invoiceTotal:860,version:'ok'})});
+  f.mount(editable);await tick();
+  await f.click('edit-company');
+  assert.equal(f.$('[data-si=company]').getAttribute('aria-pressed'),'true');
+  assert.equal(f.$('.si-bill b').textContent,'修改三聯發票');
+  change(f,'[data-line="0"] [data-field=unitPrice]','350');
+  await f.click('price');f.$('[name=agreed]').click();
+  await f.click('edit');
+  assert.equal(f.$('[data-si=personal]').getAttribute('aria-pressed'),'true');
+  assert.equal(f.$('[name=buyer]'),null);
+  assert.equal(f.$('.si-bill b').textContent,'修改二聯發票');
+  assert.equal(f.$('[data-field=unitPrice]').value,'350');
+  assert.equal(f.$('[name=adjustReason]').value,'議價');
+  assert.equal(f.$('[name=agreed]').checked,true);
+  await f.click('apply');await f.click('company');
+  await assert.rejects(f.desk.prepare(editable),/統編/);
+  f.input('buyer',company.buyer);
+  await assert.rejects(f.desk.prepare(editable),/抬頭/);
+  assert.equal(f.sent('select').length,0);
+  f.input('title',company.title);
+  await f.click('edit-company');
+  assert.equal(f.$('[name=title]').value,company.title);
+  assert.equal(f.$('[data-field=unitPrice]').value,'350');
+  assert.equal(f.$('[name=agreed]').checked,false);
+  f.$('[name=agreed]').click();await f.click('apply');
+  await f.desk.prepare(editable);
+  assert.equal(f.sent('select')[0].kind,'company');
+  assert.equal(f.sent('select')[0].adjustment.total,860);
+  assert.equal(f.sent('quote').length,1);
 });
 test('invalid drafts, stale consent, expired quotes and lost edits cannot fall back to original pricing',async t=>{
   let now=12345,quote=source;
@@ -416,7 +459,7 @@ test('paid check uses the original and adjusted amounts, rejects missing or wron
   await assert.rejects(f.desk.prepare(row),/金額已變動/);
   final=960;await assert.rejects(f.desk.prepare(row),/金額已變動/);
   final=860;await f.desk.prepare(row);
-  assert.match(prompts[0],/已收款　NT\$960[\s\S]*開立 NT\$860/);
+  assert.deepEqual(prompts,[]);
   assert.deepEqual(f.sent('select')[0].adjustment,f.sent('select')[1].adjustment);
 });
 test('unmatched lines never receive an edit control and an explicit retry can recover',async t=>{

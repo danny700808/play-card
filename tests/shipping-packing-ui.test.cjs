@@ -3,7 +3,8 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),{JSDOM}=require('jsdom');
 const read=p=>fs.readFileSync(p,'utf8');
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
-async function station(t,{live=true,lostReply=false,handled=false,saveFailed=false,editable=false,documentReady=false,choiceVersion='v1'}={}){
+async function station(t,{live=true,lostReply=false,handled=false,saveFailed=false,editable=false,documentReady=false,
+    choiceVersion='v1',sellerReady=false,awaitingTracking}={}){
   const {window:w}=new JSDOM(read('shipping-desk.html'),{runScripts:'outside-only',
     url:'https://test.invalid/shipping-desk.html',pretendToBeVisual:true});
   t.after(()=>w.close());
@@ -42,6 +43,7 @@ async function station(t,{live=true,lostReply=false,handled=false,saveFailed=fal
     if(d.action==='orders'){
       orders=[{...row}];
       return reply({orders,errors:{},connectors:[],updated:new Date().toISOString(),
+        ...(sellerReady?{deskHealth:{seller:'ready',sellerAt:new Date().toISOString()}}:{}),
         agentOnline:true,localShopeePrintEvent:true,invoiceReadyMs:live?90000:0});
     }
     if(d.action==='packingInvoice'){
@@ -57,14 +59,15 @@ async function station(t,{live=true,lostReply=false,handled=false,saveFailed=fal
         return reply({status:'done',result});
       }
       if(c.action==='select'&&lostReply)throw new TypeError('network');
-      if(c.action==='select'&&c.body.adjustment)return reply({status:'done',result:{saved:true,amount:3384,invoiceTotal:1784,version:choiceVersion}});
-      if(['result','select'].includes(c.action))return reply({status:'done',result:{saved:true,amount:3384,version:choiceVersion}});
+      if(['result','select'].includes(c.action))return reply({status:'done',result:{saved:true,amount:3384,version:choiceVersion,
+        ...(awaitingTracking===undefined?{}:{awaitingTracking}),...(c.body?.adjustment?{invoiceTotal:1784}:{})}});
     }
     if(d.action==='enqueue'){
       if(d.command==='print-event')reports.push(d.body);
       events.push(d.command);return reply({jobId:'fake-'+d.command});
     }
-    if(d.action==='result'&&d.jobId==='fake-document-link')return reply({status:'done',result:{label:'blob:fixture'}});
+    if(d.action==='result'&&d.jobId==='fake-document-link')return reply({status:'done',result:sellerReady&&!documentReady
+      ?{sellerAction:'fallback',key:row.key,orderNo:row.orderNo}:{label:'blob:fixture'}});
     if(d.action==='result')return reply(saveFailed?{status:'error',error:'測試未保存'}:{status:'done',result:{ok:true}});
     if(d.action==='logout')return reply({ok:true});
     throw Error('unexpected simulated request');
@@ -85,11 +88,17 @@ async function station(t,{live=true,lostReply=false,handled=false,saveFailed=fal
 const choiceVersion='11111111-2222-4333-8444-555555555555';
 async function withLocalPrint(t,options={}){
   const desk=await station(t,{choiceVersion,...options});
-  const {w,events}=desk,transport=w.fetch,requests=[];
+  const {w,events}=desk,transport=w.fetch,requests=[],waybills=[];
   w.eval(read('shipping-local-print.js'));
   w.FileReader=class{readAsDataURL(){this.result='data:application/pdf;base64,JVBERi0=';this.onload();}};
-  w.YouziShopeeBridge.getDocument=async()=>{
+  if(options.sellerReady)w.YouziShopeeBridge.canStartNew=async()=>{
+    events.push('probe');
+    return options.canStartNew!==false;
+  };
+  w.YouziShopeeBridge.getDocument=async(order,onProgress,mode)=>{
     events.push('waybill');
+    waybills.push({key:order.key,reprint:mode.reprint});
+    if(options.helperFails)throw Error('取單助手已接手，等待貨運單逾時。');
     return {tracking:'TW1234R',pdf:new Uint8Array([1]),...options.document};
   };
   let prepares=0;
@@ -119,8 +128,52 @@ async function withLocalPrint(t,options={}){
     }
     return transport(url,opts);
   };
-  return {...desk,requests};
+  return {...desk,requests,waybills};
 }
+test('a confirmed new Shopee parcel goes straight to a ready helper even when the seller host is available',async t=>{
+  const {find,events,waybills,requests,reports,row}=await withLocalPrint(t,{sellerReady:true,awaitingTracking:true});
+  find('#shopeeDirectPrint').click();await tick();
+  assert.deepEqual(events,['select','probe','waybill','prepare','prepare','printer','shopee-invoice','print-event'],find('#notice').textContent);
+  assert.deepEqual(waybills,[{key:row.key,reprint:false}]);
+  assert.deepEqual(requests,[{key:row.key,orderNo:row.orderNo,tracking:'TW1234R',version:choiceVersion}]);
+  assert.deepEqual(reports,[{key:row.key}]);
+});
+test('a legacy selection or unavailable direct helper still asks the seller host before using its fallback',async t=>{
+  for(const options of [{},{awaitingTracking:true,choiceVersion:'legacy'},{awaitingTracking:true,canStartNew:false}]){
+    const {find,events,waybills,reports,row}=await withLocalPrint(t,{sellerReady:true,...options});
+    find('#shopeeDirectPrint').click();await tick();
+    assert.deepEqual(events.filter(e=>['select','document-link','waybill','printer','print-event'].includes(e)),
+      ['select','document-link','waybill','printer','print-event'],find('#notice').textContent);
+    assert.deepEqual(waybills,[{key:row.key,reprint:false}]);
+    assert.deepEqual(reports,[{key:row.key}]);
+  }
+});
+test('a tracking update during the capability check stops both routes before either can request shipping',async t=>{
+  const {w,find,events,orders}=await withLocalPrint(t,{sellerReady:true,awaitingTracking:true});
+  w.YouziShopeeBridge.canStartNew=async()=>{
+    events.push('probe');
+    orders[0].tracking='TW9999R';
+    return true;
+  };
+  find('#shopeeDirectPrint').click();await tick();
+  assert.deepEqual(events,['select','probe']);
+  assert.match(find('#notice').textContent,/狀態已變更.*尚未送印/);
+});
+test('an existing fulfillment never asks the helper to create a new parcel or dispatches another invoice',async t=>{
+  const {find,events,waybills,requests,row}=await withLocalPrint(t,{sellerReady:true,awaitingTracking:false});
+  find('#shopeeDirectPrint').click();await tick();
+  assert.deepEqual(waybills,[{key:row.key,reprint:true}],find('#notice').textContent);
+  assert.deepEqual(requests,[]);
+  assert.equal(events.filter(e=>e==='printer').length,1);
+});
+test('a direct Shopee helper failure after handoff never falls back to another creation request',async t=>{
+  const {find,events,waybills,requests,reports,row}=await withLocalPrint(t,{sellerReady:true,awaitingTracking:true,helperFails:true});
+  find('#shopeeDirectPrint').click();await tick();
+  assert.deepEqual(events,['select','probe','waybill']);
+  assert.deepEqual(waybills,[{key:row.key,reprint:false}]);
+  assert.deepEqual(requests,[]);assert.deepEqual(reports,[]);
+  assert.match(find('#notice').textContent,/等待貨運單逾時/);
+});
 test('a fresh Shopee label and its selected invoice start together, and print-event only waits for the label',async t=>{
   let releaseLabel,releaseInvoice;
   const holdLabel=new Promise(resolve=>{releaseLabel=resolve;});

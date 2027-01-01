@@ -35,22 +35,30 @@ class Matching(unittest.TestCase):
     def select(self,b,actor="demo"):
         return self.w.invoice_desk.handle("select",b,actor)
 
-    def test_discount_and_prepaid_ack_only_once(self):
+    def test_only_storefront_prompts_for_discount_or_prepayment(self):
         for i,(site,paid,off,company) in enumerate((("shopee",False,216,False),("sf",True,0,True),
                 ("shopee",True,51,True),("sf",False,0,False),
-                ("sf",False,50,False),("shopee",False,75,True)),1):
+                ("sf",False,50,False),("shopee",False,75,True),
+                ("shopee",True,0,False)),1):
             raw=special(900+i,site,paid,off)
             b=self.pick(raw,company)
             choice=self.select(b)
-            if paid or (off and site!="shopee"):
+            if site=="sf" and (paid or off):
                 self.assertEqual((choice["review"],choice["amount"],choice["discount"]),(True,1050-off,off))
                 self.assertRaises(si.Review,self.w.invoice_desk.choice,core.normalize_es(raw))
                 choice=self.select(dict(b,version=choice["version"]))
             self.assertTrue(choice["saved"])
             self.assertFalse(choice.get("review"))
-            if off and not paid and site=="shopee":
+            if site=="shopee":
+                expected=not core.normalize_es(raw).get("tracking") and not raw.get("fulfillments")
+                self.assertIs(choice["awaitingTracking"],expected)
+            else:
+                self.assertNotIn("awaitingTracking",choice)
+            if site=="shopee" and (paid or off):
                 saved=self.w.invoice_desk.choice(core.normalize_es(raw))
                 self.assertEqual(saved["basis"],saved["approvedBasis"])
+                self.assertEqual(choice["amount"],1050-off)
+                self.assertFalse(self.w.invoice_desk.offers)
             self.tick()
             self.assertFalse(list(self.src.glob("*.xml")))
             self.assertEqual(len(self.sent),i-1)
@@ -70,13 +78,13 @@ class Matching(unittest.TestCase):
             self.assertFalse(list(self.src.glob("*.xml")))
 
     def test_confirmation_tied_to_selection_manager_and_amount(self):
-        raw=special(911,paid=True,off=100)
+        raw=special(911,"sf",paid=True,off=100)
         b=self.pick(raw)
         for mismatch in ("manager","buyer","amount"):
             prompt=self.select(b)
             confirm=dict(b,version=prompt["version"])
             if mismatch=="amount":
-                raw.update(special(911,paid=True,off=99))
+                raw.update(special(911,"sf",paid=True,off=99))
             if mismatch=="buyer":
                 confirm.update(kind="company",buyer="12345675",title="模擬商店")
             self.assertRaises(si.Review,self.select,confirm,"other" if mismatch=="manager" else "demo")
@@ -85,6 +93,22 @@ class Matching(unittest.TestCase):
         self.tick()
         self.assertFalse(doc.get().exists)
         self.assertFalse(self.sent)
+
+    def test_prepaid_shopee_rejects_stale_prompt_mismatch_and_late_change(self):
+        raw=special(915,paid=True,off=100)
+        b=self.pick(raw)
+        self.assertRaises(si.Review,self.select,dict(b,version="review-stale"))
+        raw.update(total_paid_amount=949)
+        self.assertRaises(si.Review,self.select,b)
+        self.assertRaises(si.Review,self.w.invoice_desk.choice,core.normalize_es(raw))
+        raw.update(total_paid_amount=950)
+        self.assertTrue(self.select(b)["saved"])
+        raw.update(special(915,paid=True,off=99))
+        doc=self.event(raw)
+        self.tick()
+        self.assertFalse(doc.get().exists)
+        self.assertFalse(self.sent)
+        self.assertFalse(list(self.src.glob("*.xml")))
 
     def test_no_opt_in_no_invoice_and_changed_amount_blocked(self):
         raw=special(914)

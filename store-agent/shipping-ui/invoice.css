@@ -10,6 +10,12 @@
 .si-dot{color:#166246;background:#dcefe6;margin-left:4px;padding:3px 8px;border-radius:30px;font-size:12px;font-weight:700}
 .si-switch{display:flex;gap:4px;background:#fff;border:1px solid #c8dcd5;padding:3px;border-radius:10px}
 .si-switch button{border:0;min-height:38px;padding:8px 15px;font-size:15px}
+.si-kinds{flex:1 1 318px;min-width:0;max-width:440px}
+.si-kinds .si-switch,.si-edits{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.si-edits:not(:empty){margin:7px 4px 0}
+.si-edits button{min-height:44px;padding:8px 4px;border:1.5px solid var(--accent);color:var(--accent);font-weight:750;cursor:pointer}
+.si-edits button:hover{background:#d9eee5}
+.si-edits button:disabled{border-color:#abc9bd;color:#59756c;cursor:default}
 .si button[aria-pressed=true],.si .si-main{background:var(--accent);color:white;border-color:var(--accent)}
 .si button[aria-pressed=true]:hover,.si .si-main:hover{background:#0d513f}
 .si-help,.si small{display:block;font-size:13px;color:#4e6760;font-weight:450;line-height:1.55;margin:6px 0 0}
@@ -50,6 +56,7 @@
 @media(max-width:680px){
  .si-panel{margin:10px;padding:12px}
  .si-switch{width:100%}.si-switch button{flex:1;padding:7px 5px;min-height:42px}
+ .si-kinds{flex-basis:100%;max-width:none}
  .si .si-fields{grid-template-columns:1fr max-content}
  .si-fields label:last-child{grid-column:1/-1}
  .si-dialog header{padding:10px 14px;gap:6px}.si-dialog h2{font-size:17px}

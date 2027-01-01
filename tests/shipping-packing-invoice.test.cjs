@@ -151,7 +151,7 @@ test('one request has a single owner, no cross-session replay or changed buyer',
   assert.deepEqual(f.jobs(),[queue+req.requestId]);
   const job=f.rows.get(queue+req.requestId);
   assert.deepEqual(job.body,req.body);
-  const receipt={saved:true,version:randomUUID(),amount:3384};
+  const receipt={saved:true,version:randomUUID(),amount:3384,awaitingTracking:true};
   Object.assign(job,{status:'done',result:receipt});
   assert.deepEqual((await f.call(poll)).result,receipt);
   await denied(f.call(poll,other),404);

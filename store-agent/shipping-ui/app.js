@@ -38,12 +38,12 @@ function renderPrintProgress(){
   }
   const hint=$('printActionHint');
   if(hint){
-    const show=p.state==='error'||(p.state==='running'&&p.reprint);
+    const show=p.state==='error'||(p.state==='running'&&(p.reprint||p.shopee)&&!!p.message);
     hint.hidden=!show;hint.textContent=show?p.message:'';
   }
 }
 function startPrintProgress(row){
-  printProgress={key:row.key,step:1,state:'running',message:'',reprint:row.channel==='蝦皮'&&row.handled,batch:batchRun?`第 ${batchRun.index}／${batchRun.total} 筆`:''};
+  printProgress={key:row.key,step:1,state:'running',message:'',shopee:row.channel==='蝦皮',reprint:row.channel==='蝦皮'&&row.handled,batch:batchRun?`第 ${batchRun.index}／${batchRun.total} 筆`:''};
   renderPrintProgress();
 }
 function finishPrintProgress(outcome){
@@ -586,6 +586,9 @@ async function recordLocalSubmission(printedRow,manifest,supportsShopeeEvent=dat
   // between acquiring its PDF and the printer confirming submission.
   const helperDocument=printedRow.platform==='EasyStore'&&printedRow.channel==='蝦皮';
   const legacyShopee=helperDocument&&!supportsShopeeEvent;
+  // An already completed parcel is a reprint. Do not generate a first-print
+  // event for it, even if a stale page calls the submission hook directly.
+  if(helperDocument&&printedRow.handled&&['printed','shipped'].includes(printedRow.handlingAction))return true;
   const latest=data.orders.find(r=>r.key===printedRow.key);
   if(!latest&&(!helperDocument||legacyShopee))return false;
   const row=latest||printedRow;
@@ -691,7 +694,14 @@ function sellerReady(){
   const h=data.deskHealth,age=Date.now()-Date.parse(h?.sellerAt);
   return !!(remote&&data.agentOnline!==false&&h?.seller==='ready'&&age>=-30000&&age<480000&&window.YouziLocalPrint?.sellerDocument);
 }
-async function getShopeePrintDocument(row,reprinting,onProgress=message=>directProgress(message,2),direct=true){
+function newShopeeParcel(row){
+  return row.platform==='EasyStore'&&row.channel==='蝦皮'&&row.stage==='pending'&&
+    row.key==='EasyStore:'+row.externalId&&/^\d{1,20}$/.test(row.externalId)&&/^[A-Z0-9]{14}$/.test(row.orderNo)&&
+    !row.handled&&!row.handlingAction&&!row.handlingChanged&&!row.stale&&!row.tracking&&!row.savedOriginalTracking&&
+    !row.documentReady&&!row.canDownload&&!row.canLookupShopeeOriginal&&!ShippingModel.wasPrinted(row)&&
+    !sellerHome(row)&&!ShippingModel.deadlineExpired(row);
+}
+async function getShopeePrintDocument(row,reprinting,onProgress=message=>directProgress(message,2),direct=true,awaitingTracking){
   if(sellerHome(row))throw Error('請使用賣家宅配單列印，不需要向蝦皮申請物流單。');
   const own=documentGeneration;
   function checkActive(){
@@ -701,7 +711,16 @@ async function getShopeePrintDocument(row,reprinting,onProgress=message=>directP
   const savedTracking=row.savedOriginalTracking;
   if(savedTracking && row.tracking && savedTracking!==row.tracking)throw Error('原單與訂單物流號碼不一致，請核對包裹。');
   if(savedTracking){reprinting=true;row={...row,tracking:savedTracking};}
-  if(sellerReady()){
+  // Only a fresh, saved invoice selection can establish that there is no fulfillment.
+  // Probe capability only. Never race two routes or retry a shipment after handing it off.
+  if(awaitingTracking===false)reprinting=true;
+  let useHelperFirst=false;
+  if(direct&&!reprinting&&awaitingTracking===true&&newShopeeParcel(row)&&sellerReady()){
+    useHelperFirst=await window.YouziShopeeBridge?.canStartNew?.()===true;
+    checkActive();
+    if(!newShopeeParcel(row))throw Error('配送或出貨狀態已變更，請重新核對。尚未送印。');
+  }
+  if(!useHelperFirst&&sellerReady()){
     // A bound reprint needs no network round trip when its original is already here.
     if(savedTracking){
       const saved=await window.YouziLocalPrint.savedShopeeDocument?.(row).catch(e=>{if(e.code!=='peer_unavailable')throw e;return null;});
@@ -744,11 +763,13 @@ async function getShopeePrintDocument(row,reprinting,onProgress=message=>directP
     }
   }
   if(!window.YouziShopeeBridge)throw Error('請先開啟蝦皮取單助手，再取回原貨運單。');
-  if(!reprinting&&localMetadataTask){
+  if(!reprinting&&localMetadataTask&&!window.YouziShopeeBridge.prioritizesPrint?.()){
     onProgress('正在等待備援助手完成配送資料核對…');
     await localMetadataTask;
   }
   checkActive();
+  if(!reprinting&&sellerHome(row))throw Error('配送方式已變成賣家宅配，請重新核對。尚未送印。');
+  if(useHelperFirst)onProgress('正在透過 EasyStore 核對這筆蝦皮新單並取得寄件單…');
   if(reprinting)directProgress('正在向蝦皮取單助手查詢平台原單，尚未送交印表機。',2);
   const label=await window.YouziShopeeBridge.getDocument(row,onProgress,{direct,reprint:reprinting});
   return {...label,newShipment:!reprinting&&!label.reprint&&!label.alreadySubmitted};
@@ -771,13 +792,9 @@ async function printOrder(original,shipmentOptions={},printOptions={},batchOwner
   let row=original,links,needsOptions=false;
   const outcome={submitted:false,recorded:false,error:''};
   try{
-    // Only new Shopee shipments share the EasyStore browser helper.
-    if(original.channel==='蝦皮'&&!sellerHome(original)&&!sellerReady()&&!original.handled&&!original.tracking&&!original.canDownload){
-      if(localMetadataTask)directProgress('正在核對蝦皮配送資料，尚未申請出貨…',1);
-      const reading=localMetadataTask;
-      if(reading)await reading;
-      if(localMetadataTask&&localMetadataTask!==reading)await localMetadataTask;
-    }
+    // Run read-only helper discovery while the invoice host validates the order.
+    // The helper starts a shipment only in getShopeePrintDocument after that succeeds.
+    if(newShopeeParcel(original))window.YouziShopeeBridge?.connect?.().catch(()=>{});
     if(!active())return;
     if(canPickMomo(row)){
       const seqs=selectedMomoItems(row);
@@ -796,7 +813,7 @@ async function printOrder(original,shipmentOptions={},printOptions={},batchOwner
     // Validate items before creating or retrieving a shipment.
     directProgress('正在核對商品、數量與訂單狀態…',1);
     ShippingModel.packingLabel(row);
-    let manifest=null,printRow=row,invoicePacking,invoiceVersion,invoiceRequest;
+    let manifest=null,printRow=row,invoicePacking,invoiceVersion,invoiceRequest,awaitingTracking;
     const supportsShopeeEvent=data.localShopeePrintEvent===true;
     const seller=sellerHome(row);
     if(seller){
@@ -824,7 +841,7 @@ async function printOrder(original,shipmentOptions={},printOptions={},batchOwner
         validateInvoiceParcel(row,manifest);
       }
       directProgress('正在核對這筆訂單的發票選擇…',1);
-      invoicePacking=await window.YouziShippingInvoice.prepare(row,version=>{invoiceVersion=version;});
+      invoicePacking=await window.YouziShippingInvoice.prepare(row,(version,fresh)=>{invoiceVersion=version;awaitingTracking=fresh;});
       if(!active())return;
       outcome.invoicePrepared=true;
     }
@@ -843,7 +860,7 @@ async function printOrder(original,shipmentOptions={},printOptions={},batchOwner
       links=await api('/api/document-link',{key:row.key});
     }else if(row.platform==='EasyStore'&&row.channel==='蝦皮'){
       directProgress('正在連接蝦皮取單助手…',2);
-      const result=await getShopeePrintDocument(row,reprinting||row.handled);
+      const result=await getShopeePrintDocument(row,reprinting||row.handled,undefined,true,awaitingTracking);
       if(!active())return;
       const current=data.orders.find(r=>r.key===row.key);
       if(invoiceVersion&&supportsShopeeEvent&&result.newShipment&&!result.alreadySubmitted&&!reprinting&&

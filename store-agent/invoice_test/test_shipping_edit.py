@@ -112,22 +112,22 @@ class ShippingEdits(unittest.TestCase):
         self.assertEqual(sale["posInvoice"]["buyerName"], b["title"])
         self.assertEqual(sale["items"][0], dict(lineId="1", name="電吉他弦", qty=2, unitPrice=450, lineTotal=900))
 
-    def test_prepaid_confirm_is_bound_to_the_exact_agreement(self):
+    def test_prepaid_saves_once_and_is_bound_to_the_exact_agreement(self):
         raw = sr.special(1502, paid=True, off=25)
         b = self.pick(raw)
         q = self.quote(b)
         a = edit(q, 525, qty=1)
         cmd = dict(b, adjustment=a)
-        first = self.select(cmd)
-        self.assertTrue(first["paid"] and first["review"])
-        self.assertEqual((first["saved"], first["amount"], first["invoiceTotal"]), (False, 1025, 525))
+        self.assertRaises(si.Review, self.select, dict(cmd, adjustment=dict(a, confirmed=False)))
+        self.assertRaises(si.Review, self.select, cmd, "other")
         self.assertRaises(si.Review, self.w.invoice_desk.choice, core.normalize_es(raw))
-        altered = dict(cmd, version=first["version"], adjustment=dict(a, reason="改成其他原因"))
+        first = self.select(cmd)
+        self.assertEqual((first["saved"], first["amount"], first["invoiceTotal"]), (True, 1025, 525))
+        self.assertFalse(first.get("review"))
+        self.assertFalse(self.w.invoice_desk.offers)
+        altered = dict(cmd, adjustment=dict(a, reason="改成其他原因"))
         self.assertRaises(si.Review, self.select, altered)
-        second = self.select(cmd)
-        accepted = self.select(dict(cmd, version=second["version"]))
-        self.assertTrue(accepted["saved"])
-        self.assertEqual(accepted["invoiceTotal"], 525)
+        self.assertEqual(self.w.invoice_desk.choice(core.normalize_es(raw))["adjustment"], a)
         self.issue(raw, q, a)
 
     def test_reject_spoofed_identity_and_invalid_agreement(self):

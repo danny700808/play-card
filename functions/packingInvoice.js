@@ -25,6 +25,8 @@ function reply(row,uid,time){
     const value=row.result?.[field];
     if(['string','number','boolean'].includes(typeof value))result[field]=value;
   }
+  if(row.action==='select'&&row.body?.channel==='蝦皮'&&result.saved===true&&typeof row.result?.awaitingTracking==='boolean')
+    result.awaitingTracking=row.result.awaitingTracking;
   // Reprints need the final packing rows, never the buyer, author or negotiation notes.
   const edit=row.result?.packingAdjustment;
   if(row.action==='detail'&&row.body?.channel==='蝦皮'&&edit){

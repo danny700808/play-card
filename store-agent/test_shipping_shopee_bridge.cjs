@@ -2,7 +2,7 @@ const test=require('node:test'),assert=require('node:assert/strict'),vm=require(
 const row={key:'EasyStore:123',platform:'EasyStore',channel:'蝦皮',externalId:'123',orderNo:'ORDER-123',stage:'shipped',tracking:'TRACK-1'};
 const newOrder={...row,stage:'pending',tracking:''};
 function harness(){
-  const sent=[],timers=new Map();let listener,n=0;
+  const sent=[],timers=new Map(),durations=new Map();let listener,n=0,now=1000;
   const elements=new Map();
   const element=()=>({children:[],open:false,dataset:{},style:{},append(...items){this.children.push(...items);},remove(){},addEventListener(){}});
   elements.set('documentDialog',element());elements.set('directShipmentOptions',element());
@@ -10,12 +10,12 @@ function harness(){
   const window={postMessage:m=>sent.push(m),addEventListener:(name,fn)=>{if(name==='message')listener=fn;},dispatchEvent(){}};
   vm.runInNewContext(fs.readFileSync(__dirname+'/../shipping-shopee-bridge.js','utf8'),{
     window,document:{getElementById:id=>elements.get(id),createElement:element,createTextNode:text=>text},location:{origin},crypto:{randomUUID:()=>String(++n)},Event:class{},atob,Uint8Array,
-    setTimeout:(fn)=>{timers.set(n,fn);return n;},clearTimeout:id=>timers.delete(id)});
+    Date:{now:()=>now},setTimeout:(fn,ms)=>{durations.set(n,ms);timers.set(n,fn);return n;},clearTimeout:id=>timers.delete(id)});
   function reply(message,overrides={}){listener({source:window,origin,...overrides,data:{namespace:'youzi-shipping-helper',version:1,direction:'helper',...message}});}
   const ready=()=>reply({requestId:sent.find(m=>m.type==='probe').requestId,type:'ready',capabilities:{unifiedDocument:true}});
   const document=()=>({type:'document',key:row.key,orderNo:row.orderNo,tracking:row.tracking,
     pdfBase64:Buffer.from('%PDF-1.7\noriginal').toString('base64'),previewDataUrl:'data:image/png;base64,iVBORw0KGgo='});
-  return {bridge:window.YouziShopeeBridge,sent,reply,ready,document,timers,elements};
+  return {bridge:window.YouziShopeeBridge,sent,reply,ready,document,timers,elements,durations,advance:ms=>now+=ms};
 }
 const flush=()=>new Promise(setImmediate);
 test('loading only probes; getting an existing label requests reprint and returns bytes, never print',async()=>{
@@ -102,4 +102,39 @@ test('a handled order cannot start a shipment even without an explicit reprint o
  await assert.rejects(result,/停止補印/);
  assert.equal(h.sent.at(-1).type,'cancel');
  assert.equal(h.sent.some(m=>m.type==='shipment-choice'),false);
+});
+
+function modern(h){
+  h.reply({requestId:h.sent.at(-1).requestId,type:'ready',helperVersion:'1.2.10',
+    capabilities:{unifiedDocument:true,createShipment:true,readMetadata:true}});
+}
+test('only a responsive helper advertises creation and priority, stale probes never submit',async()=>{
+  const h=harness();modern(h);
+  assert.equal(await h.bridge.canStartNew(),true);assert.equal(h.bridge.prioritizesPrint(),true);
+  h.advance(16000);assert.equal(h.bridge.prioritizesPrint(),false);
+  const a=h.bridge.canStartNew(),b=h.bridge.canStartNew();
+  assert.deepEqual(h.sent.map(x=>x.type),['probe','probe']);
+  h.timers.get(Number(h.sent.at(-1).requestId))();
+  assert.deepEqual(await Promise.all([a,b]),[false,false]);
+  assert.equal(h.sent.some(m=>m.type==='get-document'),false);
+  const old=harness();old.ready();assert.equal(await old.bridge.canStartNew(),false);
+});
+test('silent initial loading fails promptly without retry, a pending original keeps its full wait',async()=>{
+  for(const stage of ['checking_login','reading_order','getting_document']){
+    const h=harness();modern(h);const promise=h.bridge.getDocument(newOrder);await flush();
+    const id=h.sent.at(-1).requestId;
+    assert.equal(h.durations.get(Number(id)),25000);
+    h.reply({type:'progress',stage,key:row.key,orderNo:row.orderNo,requestId:id});
+    assert.equal(h.durations.get(Number(id)),stage==='getting_document'?180000:25000);
+    h.timers.get(Number(id))();await assert.rejects(promise,/不會自動重送/);
+    assert.deepEqual(h.sent.map(m=>m.type),['probe','get-document','cancel']);
+  }
+});
+test('a valid form ends the initial timeout; original flags cannot launch a first invoice',async()=>{
+  const h=harness();modern(h);const promise=h.bridge.getDocument(newOrder,()=>{},{direct:true});await flush();
+  const id=h.sent.at(-1).requestId;
+  h.reply({type:'shipment-form',phase:'confirm',fields:[],key:row.key,orderNo:row.orderNo,requestId:id});
+  assert.equal(h.durations.get(Number(id)),180000);
+  h.reply({...h.document(),requestId:id,reprint:true,alreadySubmitted:true});
+  const d=await promise;assert.equal(d.reprint,true);assert.equal(d.alreadySubmitted,true);
 });

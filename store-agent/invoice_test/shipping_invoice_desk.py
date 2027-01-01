@@ -163,9 +163,9 @@ class InvoiceDesk:
             preview = new_request(raw,r,amounts,self.sync.cod_channels,choice)
             if "adjustment" in choice:
                 extra["invoiceTotal"] = preview["total"]
-            # Shopee COD uses the reconciled buyer total. Funding of a voucher is
-            # a separate settlement question, not an attestation by the packer.
-            if strict and (paid or (discount and r["channel"] != "蝦皮")):
+            # Shopee saves the validated selection in one step for both prepaid
+            # and COD orders. Keep the extra review for the storefront.
+            if strict and r["channel"] != "蝦皮" and (paid or discount):
                 now = time.monotonic()
                 self.offers = {k:v for k,v in self.offers.items() if v[0]>now}
                 scope = (manager,choice["basis"],choice["kind"],choice["buyer"],choice["title"],choice.get("labelBinding"))
@@ -189,6 +189,10 @@ class InvoiceDesk:
             self.w.sql.execute("INSERT OR REPLACE INTO shipping_choice VALUES(?,?,?,?,?,?)",
                 (r["key"],r["orderNo"],r["channel"],token,int(time.time()+900),json.dumps(choice)))
         if strict and r["channel"]=="蝦皮":
+            # Permit the packing PC to skip the read-only seller lookup only
+            # after this selection checked the fresh order, not the list snapshot.
+            if not snap.exists:
+                extra["awaitingTracking"] = choice["awaitingTracking"]
             # Wake the existing relay briefly. No invoice choice or order data leaves this database.
             try:
                 (self.sync.events.path.parent/"invoice-ready.signal").touch()
