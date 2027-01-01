@@ -1158,7 +1158,9 @@ async function pollSnapshot(manual=false){
   }}
   finally{pollingSnapshot=false;}
 }
-setInterval(pollSnapshot,60000);
+// Both signed-in packing stations read the same host snapshot. Leave the
+// local fallback and standalone picking clients on their original cadence.
+setInterval(pollSnapshot,window.ShippingTransport?.managesInvoices?15000:60000);
 document.addEventListener?.('visibilitychange',()=>{if(!document.hidden&&remote)pollSnapshot();});
 
 

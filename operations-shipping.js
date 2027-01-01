@@ -10,7 +10,7 @@
     const status=document.getElementById('opsShippingStatus');
     if(status){status.hidden=false;status.textContent='正在載入出貨工作台…';}
     frame.onload=function(){ready=true;if(status)status.hidden=true;};
-    frame.src='shipping-desk.html?embedded=1&v=20270101-net1';
+    frame.src='shipping-desk.html?embedded=1&v=20270101-sync1';
   }
   function connect(){
     if(useRemote()){connectRemote();return;}
@@ -36,7 +36,7 @@
     mount(content){
       // Preserve an open document/review when the portal refreshes its own data.
       if(frame&&content.contains(frame))return;
-      content.innerHTML='<div class="ops-shipping-workspace"><div id="opsShippingStatus" class="ops-shipping-status"></div><iframe title="出貨工作台" id="opsShippingFrame" allow="local-network-access; loopback-network"></iframe><details class="ops-shipping-help"><summary>工作台沒有顯示？</summary><p>主機與副機共用訂單處理紀錄。</p><button type="button" class="ops-button ghost" id="opsShippingReconnect">重新連線</button><button type="button" class="ops-button ghost" id="opsShippingRemote">開啟本機工作台</button></details></div>';
+      content.innerHTML='<div class="ops-shipping-workspace"><div id="opsShippingStatus" class="ops-shipping-status"></div><iframe title="出貨工作台" id="opsShippingFrame" allow="local-network-access; loopback-network"></iframe><details class="ops-shipping-help"><summary>工作台沒有顯示？</summary><p>主機與副機共用訂單處理紀錄。</p><button type="button" class="ops-button ghost" id="opsShippingReconnect">重新連線</button><button type="button" class="ops-button ghost" id="opsShippingRemote">本機備援（不開發票）</button></details></div>';
       frame=document.getElementById('opsShippingFrame');
       document.getElementById('opsShippingReconnect').onclick=connectRemote;
       const local=document.getElementById('opsShippingRemote');local.hidden=useRemote();local.onclick=connect;

@@ -112,6 +112,16 @@
         }catch(e){locked('無法讀取系統登入狀態，請重新整理系統後再試。');}
         return;
       }
+      // Old desktop bookmarks must use the same signed-in invoice flow as the portal.
+      // Never carry a packing token or user-supplied query into the manager page.
+      const device=window.navigator;
+      if(window.top===window&&!window.YouziMobilePicking?.active()&&
+         !/Android|iPhone|iPad|iPod/i.test(device.userAgent)&&
+         !(device.platform==='MacIntel'&&device.maxTouchPoints>1)){
+        $('packingLogin').hidden=true;
+        location.replace('portal.html#shipping');
+        return;
+      }
       $('packingLoginForm').addEventListener('submit',async e=>{
         e.preventDefault();const button=$('packingLoginButton');if(button.disabled)return;button.disabled=true;$('loginError').textContent='';
         try{
