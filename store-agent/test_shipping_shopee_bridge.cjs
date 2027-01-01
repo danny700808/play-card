@@ -163,3 +163,28 @@ test('updated helper distinguishes missing order fields from login, without retr
     assert.deepEqual(h.sent.map(m=>m.type),['probe','get-document']);
   }
 });
+
+test('automatic defaults skip the form but end the initial read timeout at the verification pass',async()=>{
+  for(const helperVersion of ['1.2.10','1.2.11']){
+    const h=harness();
+    h.reply({requestId:h.sent.at(-1).requestId,type:'ready',helperVersion,
+      capabilities:{unifiedDocument:true,createShipment:true}});
+    const progress=[];
+    const p=h.bridge.getDocument(newOrder,msg=>progress.push(msg),{direct:true});await flush();
+    const requestId=h.sent.at(-1).requestId;
+    const send=stage=>h.reply({type:'progress',stage,key:row.key,orderNo:row.orderNo,requestId});
+    send('checking_login');send('reading_order');
+    assert.equal(h.durations.get(Number(requestId)),25000);
+    const initial=h.timers.get(Number(requestId));
+    send('reading_order');
+    const verified=h.timers.get(Number(requestId));
+    assert.equal(h.durations.get(Number(requestId)),180000);
+    assert.match(progress.at(-1),/出貨狀態/);
+    send('getting_document');
+    assert.equal(h.timers.get(Number(requestId)),verified);
+    h.reply({...h.document(),requestId});
+    assert.equal((await p).tracking,row.tracking);
+    assert.equal(h.timers.size,0);assert.equal(typeof initial,'function');
+    assert.deepEqual(h.sent.map(m=>m.type),['probe','get-document']);
+  }
+});

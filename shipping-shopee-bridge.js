@@ -112,8 +112,8 @@
     return new Promise((resolve,reject)=>{
       const requestId=crypto.randomUUID();
       const reprint=!!(row&&(options.reprint||row.handled||row.tracking||row.stage==='shipped'||row.canDownload));
-      // Until the first form the current helper has not been authorized to
-      // submit. A dead tab must not monopolize the desk for the whole 3 minutes.
+      // Limit only the first read. With complete official defaults the helper
+      // may enter final verification without ever opening a choice form.
       const initial=type!=='probe'&&!reprint&&printPriority;
       const timeout=()=>{
         send({type:'cancel',requestId});
@@ -158,12 +158,16 @@
     }
     if(m.type==='progress'){
       if(!item.formElement&&progress[m.stage]){
+        // 1.2.10+ emits reading_order on entering the form, then again for
+        // verifyBeforeSubmission. Automatic choices send no form to this page.
+        const verifying=m.stage==='reading_order'&&item.stage==='reading_order';
         item.stage=m.stage;
-        if(item.initial&&!item.formSeen&&['getting_document','preparing_preview','waiting_document'].includes(m.stage)){
-          // A stored attempt may be retrieving its original or waiting for review.
+        if(item.initial&&!item.formSeen&&(verifying||['getting_document','preparing_preview','waiting_document'].includes(m.stage))){
+          // A verified request could already be in flight. Never retry it or
+          // interrupt it with the initial connection timeout.
           item.initial=false;clearTimeout(item.timer);item.timer=setTimeout(item.timeout,180000);
         }
-        item.onProgress?.(progress[m.stage]);
+        item.onProgress?.(verifying?'正在核對出貨狀態並取得貨運單，請勿重複送出。':progress[m.stage]);
         if(m.stage==='waiting_document'){
           const placeholder=document.getElementById('documentPlaceholder');
           if(placeholder)placeholder.textContent=progress[m.stage];
