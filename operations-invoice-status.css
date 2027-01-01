@@ -1,0 +1,39 @@
+#opsInvoiceHealth{position:relative;margin-left:auto;flex:0 0 auto;font-size:13px;color:#183b39;line-height:1.5;letter-spacing:0}
+#opsInvoiceHealth summary{display:flex;gap:11px;align-items:center;min-height:35px;box-sizing:border-box;padding:6px 10px 6px 13px;background:white;border:1px solid #d6e3df;border-radius:12px;cursor:pointer;list-style:none;box-shadow:0 2px 6px #153f3310}
+#opsInvoiceHealth summary::-webkit-details-marker{display:none}
+#opsInvoiceHealth summary:focus-visible,#opsInvoiceHealth button:focus-visible{outline:3px solid #498873;outline-offset:2px}
+#opsInvoiceHealth summary:hover,#opsInvoiceHealth[open] summary{border-color:#88b6a7}
+#opsInvoiceHealth summary svg{color:#57716b}
+#opsInvoiceHealth[open] summary svg{transform:rotate(180deg)}
+#opsInvoiceHealth .ih-chip{display:inline-flex;gap:6px;align-items:center;font-weight:700;white-space:nowrap}
+#opsInvoiceHealth .ih-chip+.ih-chip{padding-left:12px;border-left:1px solid #d9e6e2}
+#opsInvoiceHealth [data-tone]{--ih-ink:#50677d;--ih-dot:#8095a4}
+#opsInvoiceHealth [data-tone=ok]{--ih-ink:#126745;--ih-dot:#189661}
+#opsInvoiceHealth [data-tone=warn]{--ih-ink:#945000;--ih-dot:#e08b13}
+#opsInvoiceHealth [data-tone=bad]{--ih-ink:#b32730;--ih-dot:#db434b}
+#opsInvoiceHealth b{color:var(--ih-ink);font-weight:750;font-size:12px}
+#opsInvoiceHealth .ih-chip i{display:block;width:8px;height:8px;border-radius:50%;background:var(--ih-dot)}
+#opsInvoiceHealth .ih-panel{position:absolute;z-index:5;right:0;top:calc(100% + 8px);width:min(350px,calc(100vw - 24px));background:#fff;border:1px solid #d6e3df;border-radius:15px;padding:13px 18px 15px;box-sizing:border-box;max-height:calc(100dvh - 126px);overflow:auto;box-shadow:0 12px 40px #153c3633}
+#opsInvoiceHealth header,#opsInvoiceHealth h3{display:flex;align-items:center;justify-content:space-between;margin:0;font-size:15px;line-height:1.45}
+#opsInvoiceHealth header button{font:inherit;line-height:1;font-size:22px;border:0;background:#f1f6f4;color:#46645c;border-radius:50%;width:30px;height:30px;cursor:pointer}
+#opsInvoiceHealth h3{font-size:14px;color:#173247}
+#opsInvoiceHealth section{border-top:1px solid #e1ebe7;margin:11px 0 0;padding-top:12px}
+#opsInvoiceHealth p{margin:5px 0 8px;font-size:13px;color:#415b62;line-height:1.55}
+#opsInvoiceHealth dl{display:grid;grid-template-columns:auto auto;gap:3px;margin:0;font-size:12px;color:#49636c;font-variant-numeric:tabular-nums}
+#opsInvoiceHealth dd{margin:0;text-align:right;font-weight:600}
+#opsInvoiceHealth footer{margin-top:13px;border-radius:8px;background:#f1f6f4;padding:8px 10px;font-size:12px;color:#46645c}
+@media(max-width:820px){
+  body.ops-approved-mobile-home .ops-topbar:has(#opsInvoiceHealth){display:flex!important;min-height:0!important;padding:6px 7px!important}
+  body.ops-approved-mobile-home .ops-topbar:has(#opsInvoiceHealth)>:not(#opsInvoiceHealth){display:none!important}
+  #opsInvoiceHealth{font-size:12px}
+  #opsInvoiceHealth summary{gap:7px;min-height:36px;padding:5px 8px}
+  #opsInvoiceHealth .ih-chip{gap:4px}
+  #opsInvoiceHealth .ih-chip+.ih-chip{padding-left:7px}
+}
+@media(max-width:620px){
+  body.ops-body .ops-topbar:has(#opsInvoiceHealth){flex-wrap:wrap!important}
+  #opsInvoiceHealth{flex-basis:100%;max-width:100%}
+  #opsInvoiceHealth summary{justify-content:center}
+  #opsInvoiceHealth .ih-panel{width:min(350px,100%);max-height:calc(100dvh - 155px)}
+}
+@media print{#opsInvoiceHealth{display:none!important}}

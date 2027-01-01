@@ -210,6 +210,7 @@
       expand(!$('opsSalesGroup').classList.contains('open'));
     });
     session=global.firebase.auth().currentUser?.uid;
+    try { global.YouziInvoiceStatus?.start(session); } catch (_) { /* Independent of checkout. */ }
     const syncOrder=setupSorting($('opsNav'),session);
     global.firebase.auth().onAuthStateChanged(user=>{
       syncOrder(user);
