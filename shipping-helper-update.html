@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>更新蝦皮取單助手｜柚子樂器</title>
+  <style>
+    *{box-sizing:border-box}
+    body{margin:0;background:#f3f6f3;color:#183831;font:17px/1.65 system-ui,"Microsoft JhengHei",sans-serif}
+    main{margin:clamp(16px,6vh,64px) auto;padding:0 16px;max-width:680px}
+    header{font-weight:700;color:#176553;padding:0 0 14px}
+    section{background:white;border:1px solid #d6e3db;border-radius:18px;padding:clamp(18px,4vw,34px);box-shadow:0 8px 28px #0b452209}
+    h1{font-size:clamp(23px,4vw,30px);line-height:1.35;margin:0 0 10px}
+    h2{font-size:20px;margin:22px 0 6px}
+    p{margin:0 0 12px}
+    span{display:inline-block;color:#16604a;background:#eaf5ee;font-size:15px;padding:4px 10px;border-radius:7px;vertical-align:middle}
+    button{border:0;border-radius:10px;color:#fff;background:#00664a;padding:13px 16px;font:inherit;font-weight:bold;cursor:pointer;width:100%}
+    button:hover{background:#084d3b}
+    button:disabled{opacity:.65;cursor:default}
+    #status{background:#edf6f1;color:#15513e;margin-top:10px;padding:12px;border-radius:8px;font-weight:600}
+    #status:empty{display:none}
+    #status[data-state="error"]{color:#852e13;background:#fff2e9}
+    li+li{margin-top:6px}
+    ol{padding-left:24px;margin:0}
+    code{font:inherit;font-family:monospace;overflow-wrap:anywhere}
+    details{padding:16px 0;color:#40564d}
+    summary{cursor:pointer;font-weight:bold;margin-bottom:8px;color:#25453c}
+    a{color:#005939;text-underline-offset:4px;font-weight:bold}
+    .note{font-size:15px;color:#455d53}
+  </style>
+  <script defer src="shipping-helper-update.js?v=1.2.11"></script>
+</head>
+<body>
+  <main>
+    <header>柚子樂器　／　包貨工作台</header>
+    <section>
+      <h1>更新蝦皮取單助手 <span>1.2.10 → 1.2.11</span></h1>
+      <p>修正商品沒有官網連結時，取單一直卡在核對訂單的問題。</p>
+      <h2>在平常按「列印」的電腦上操作</h2>
+      <p>請先等目前的取單工作結束。用 Chrome 選取原本的助手資料夾，常見名稱是 <code>Youzi-Shopee-1.2.10</code>，裡面應有 <code>manifest.json</code>。若 Chrome 詢問，請允許編輯這個資料夾。</p>
+      <p class="note">只在本機核對、備份並更新三個檔案。保留原助手及防重複出貨紀錄。更新本身不會出貨、開票或列印。</p>
+      <button type="button" id="update">選取原資料夾並更新</button>
+      <p id="status" role="status" aria-live="polite"></p>
+      <h2>更新後讓新版生效</h2>
+      <ol>
+        <li>另開分頁，在網址列輸入 <code>chrome://extensions</code>。</li>
+        <li>找到「柚子樂器－蝦皮貨運單列印」，按圓形箭頭「重新載入」，確認版本為 <strong>1.2.11</strong>。請保留原擴充功能。</li>
+        <li>回到原本的包貨頁，按 <strong>Ctrl + Shift + R</strong> 重新整理，確認上方顯示「蝦皮取單助手 1.2.11」。</li>
+      </ol>
+    </section>
+    <details>
+      <summary>找不到原資料夾，或 Chrome 無法寫入？</summary>
+      <p>在 <code>chrome://extensions</code> 找到原助手，點「詳細資料」查看載入來源。請選擇該資料夾，勿另裝第二份。</p>
+      <p>若 Chrome 禁止寫入且原助手確定是 1.2.10，可先備份原資料夾，再<a href="shipping-helper-1.2.11.zip" download>下載 1.2.11 更新檔</a>。將三個檔案解壓縮並覆蓋到原資料夾，接著照上方步驟重新載入。若版本或內容不符，請先停止更新。</p>
+    </details>
+    <noscript>請在副機 Chrome 開啟這個頁面並允許 JavaScript，或使用上方的手動更新方式。</noscript>
+  </main>
+</body>
+</html>
