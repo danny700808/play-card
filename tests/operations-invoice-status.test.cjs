@@ -53,7 +53,35 @@ for (const file of ['portal.html','operations-hub.html']) test(file+' · authent
   callbacks.posInvoiceTransport.err();assert.equal(label('pos'),'讀取失敗');
   by('#opsInvoiceHealth button').click();assert.ok(!by('#opsInvoiceHealth').open);
   assert.equal(content.firstElementChild,field);assert.equal(field.value,'keep me');
+  const go=hash=>{
+    w.history.replaceState(null,'',hash);
+    w.dispatchEvent(new w.HashChangeEvent('hashchange'));
+  };
+  by('#opsInvoiceHealth summary').click();
+  go('#course-calendar');
+  assert.equal(by('#opsInvoiceHealth'),null);assert.equal(unsubs,2);
+  for(const hash of ['#overview','#other-invoices?tab=issue','#sales?cart=1','#sales-summary','#products','#customers','#shipping','#sync','#course-students','#other-invoices','#sales']){
+    go(hash);
+    const allowed=['#sales','#sales?cart=1','#other-invoices','#other-invoices?tab=issue'].includes(hash);
+    assert.equal(d.querySelectorAll('#opsInvoiceHealth').length,allowed?1:0,hash);
+    if(allowed) assert.equal(by('#opsInvoiceHealth').open,false);
+  }
+  assert.equal(unsubs,4);
   auth.currentUser=null;
-  authCallbacks.forEach(f=>f(null));assert.equal(unsubs,2);assert.equal(by('#opsInvoiceHealth'),null);
+  authCallbacks.forEach(f=>f(null));assert.equal(unsubs,6);assert.equal(by('#opsInvoiceHealth'),null);
+  go('#other-invoices');assert.equal(by('#opsInvoiceHealth'),null);
  }finally{w.close();}
+});
+test('no invoice header or status subscription on initial calendar or mobile home',()=>{
+ for(const hash of ['#course-calendar','#overview','#products','']){
+  const dom=new JSDOM(read('portal.html'),{url:'https://example.test/portal.html'+hash,runScripts:'outside-only'});
+  const w=dom.window;
+  try{
+   let reads=0;
+   w.firebase={auth:()=>({currentUser:{uid:'manager'},onAuthStateChanged:()=>()=>{}}),firestore(){reads++;}};
+   w.eval(read('operations-invoice-status.js'));
+   w.YouziInvoiceStatus.start('manager');
+   assert.equal(w.document.getElementById('opsInvoiceHealth'),null);assert.equal(reads,0);
+  }finally{w.close();}
+ }
 });

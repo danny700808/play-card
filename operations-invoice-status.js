@@ -48,6 +48,31 @@
     const bar = document.querySelector('.ops-topbar');
     if (started || !bar || !uid || global.firebase.auth().currentUser?.uid !== uid) return;
     started = true;
+    let unmount = null;
+    function syncView() {
+      const view = global.location.hash.slice(1).split('?')[0];
+      if (view === 'sales' || view === 'other-invoices') {
+        if (!unmount) unmount = mount(bar);
+      } else if (unmount) {
+        unmount();
+        unmount = null;
+      }
+    }
+    global.addEventListener('hashchange', syncView);
+    global.addEventListener('pageshow', syncView);
+    const detach = global.firebase.auth().onAuthStateChanged(user => {
+      if (user?.uid === uid) return;
+      global.removeEventListener('hashchange', syncView);
+      global.removeEventListener('pageshow', syncView);
+      unmount?.();
+      unmount = null;
+      started = false;
+      detach();
+    });
+    syncView();
+  }
+
+  function mount(bar) {
     const box = document.createElement('details');
     box.id = 'opsInvoiceHealth';
     box.innerHTML = `<summary aria-label="查看 Turnkey 和門市開票連線詳情">
@@ -116,9 +141,9 @@
     paint();
     watch('tk','posTurnkeyHealth');
     watch('pos','posInvoiceTransport');
-    const detach = global.firebase.auth().onAuthStateChanged(user => {
-      if (user?.uid === uid) return;
+    return () => {
       ended = true;
+      box.open = false;
       unsubs.forEach(stop => stop());
       global.clearInterval(timer);
       events.forEach(event=>global.removeEventListener(event,paint));
@@ -126,8 +151,7 @@
       document.removeEventListener('pointerdown',outside);
       document.removeEventListener('keydown',esc);
       box.remove();
-      detach();
-    });
+    };
   }
   global.YouziInvoiceStatus = {start};
 })(typeof window === 'undefined' ? globalThis : window);
