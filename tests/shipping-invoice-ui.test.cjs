@@ -37,7 +37,7 @@ function fixture(t,options={}) {
   },async ban=>{
     lookups.push(ban);
     return options.lookup?options.lookup(ban):{ban,name:company.title};
-  },undefined,undefined,options.overview===true);
+  },options.mode,undefined,options.overview===true);
   const $=s=>doc.querySelector(s);
   function mount(r,done=false,locked=false) {
     $('#detail').innerHTML='<div class="actions"><button>列印貨運單</button></div>';
@@ -427,4 +427,140 @@ test('unmatched lines never receive an edit control and an explicit retry can re
   quote=source;await f.click('reload');
   assert.equal(f.$('[data-si=edit]').textContent,'修改二聯發票');
   assert.equal(f.sent('quote').length,2);
+});
+
+// Exercise the real v1 bridge request builder, with every fetch (including
+// the PDF and local printer) handled by this in-memory fixture.
+function localPrint(f,afterPrepare=()=>{}){
+  const {w}=f,requests=[],jobs=[];
+  w.document.body.insertAdjacentHTML('beforeend','<p id="printerHint"></p>');
+  w.ShippingModel=require('../store-agent/shipping-ui/model.js');
+  w.AbortSignal=AbortSignal;
+  w.FileReader=class {
+    readAsDataURL(){this.result='data:application/pdf;base64,JVBERi1URVNU';this.onload();}
+  };
+  w.fetch=async(url,opts)=>{
+    const reply=data=>({ok:true,json:async()=>data});
+    if(url==='blob:original')return {ok:true,blob:async()=>new Blob(['%PDF-TEST'])};
+    if(url.endsWith('/health'))return reply({service:'youzi-shipping-print',
+      packingLayouts:['packing-footer-v1'],packingSheets:['packing-sheet-v1']});
+    const body=JSON.parse(opts.body);
+    if(url.endsWith('/prepare')){
+      requests.push(body);
+      afterPrepare(requests.length);
+      return reply({status:'prepared',jobId:'demo',preview:'data:image/png;base64,VEVTVA==',
+        layoutVersion:'packing-footer-v1',pages:body.packingSheet?2:1,shippingPages:1,
+        packingPages:1,packingSheetVersion:'packing-sheet-v1'});
+    }
+    assert.ok(url.endsWith('/print'));
+    jobs.push(body);
+    return reply({status:'submitted'});
+  };
+  w.eval(fs.readFileSync('shipping-local-print.js','utf8'));
+  return {jobs,requests,print:(row,invoicePacking,packingSheet=true)=>
+    w.YouziLocalPrint.printDocument(row,{print:'blob:original'},()=>{},{packingSheet,invoicePacking})};
+}
+test('the shop footer and photo sheet use the saved agreement, never the order amount or omitted lines',async t=>{
+  const row=structuredClone(editable);
+  row.items[0].variant='細弦';
+  row.items[1].image='https://test.invalid/omitted.jpg';
+  row.items.reverse();
+  const original=structuredClone(row);
+  const f=fixture(t,{quote:()=>source,select:()=>({saved:true,amount:960,invoiceTotal:310,version:'x'})});
+  const local=localPrint(f);
+  f.mount(row);await tick();await f.click('edit');
+  change(f,'[data-line="0"] [data-field=name]','改訂琴弦');
+  change(f,'[data-line="0"] [data-field=qty]','1');
+  change(f,'[data-line="0"] [data-field=unitPrice]','350');
+  await f.click('omit','[data-line="1"]');await f.click('short');
+  f.$('[name=agreed]').click();await f.click('apply');
+  const packing=await f.desk.prepare(row);
+  const shipping={...row,tracking:'SHIP-41'};
+  await local.print(shipping,packing);
+  assert.deepEqual(local.jobs,[{jobId:'demo'}]);
+  assert.equal(local.requests.length,2);
+  for(const body of local.requests){
+    assert.equal(body.tracking,'SHIP-41');
+    assert.equal(body.pdfBase64,'JVBERi1URVNU');
+    assert.equal(body.orderKey,row.key);
+    assert.deepEqual(body.packingFooter,{version:'packing-footer-v1',orderNo:row.orderNo,
+      paidAmountStatus:'confirmed',paidAmount:310,paidCurrency:'TWD',
+      items:[{name:'改訂琴弦 / 細弦',sku:'230-0129',quantity:1}]});
+    assert.deepEqual(body.packingSheet.items,[{name:'改訂琴弦',variant:'細弦',sku:'230-0129',quantity:1,imageBase64:''}]);
+    assert.ok(!JSON.stringify(body).includes('缺貨'));
+  }
+  assert.deepEqual(row,original);
+  f.desk.submitted(shipping);
+  assert.throws(()=>packing(shipping),/尚未送印/);
+  const done={...shipping,stage:'shipped',handled:true,printCount:1};
+  const reprint=await f.desk.reprintPacking(done);
+  assert.equal(f.sent('detail').length,0);
+  await local.print(done,reprint,false);
+  assert.deepEqual(local.requests.at(-1).packingFooter,local.requests[0].packingFooter);
+  assert.equal(local.requests.at(-1).packingSheet,undefined);
+  assert.equal(local.requests.at(-1).reprint,true);
+  assert.equal(f.sent('select').length,1);
+  await assert.rejects(f.desk.reprintPacking({...done,tracking:'WRONG'}),/尚未補印/);
+  f.desk.reset();
+  assert.throws(()=>reprint(done),/尚未補印/);
+});
+test('a changed order or expired approval stops the adjusted label before submission',async t=>{
+  const f=fixture(t,{quote:()=>source,select:()=>({saved:true,amount:960,invoiceTotal:860,version:'x'})});
+  let time=300;
+  f.w.Date.now=()=>time;
+  const local=localPrint(f,n=>{if(n===2)time+=900001;});
+  f.mount(editable);await tick();await applyPrice(f);
+  const packing=await f.desk.prepare(editable);
+  for(const patch of [{key:'EasyStore:77'},{orderNo:'261200XY000070'},{stale:true},{paidCurrency:'USD'},
+      {payableAmount:961},{items:editable.items.map(i=>({...i,sku:'OTHER'}))}]){
+    assert.throws(()=>packing({...editable,...patch}),/尚未送印/);
+  }
+  await assert.rejects(local.print(editable,packing),/逾時/);
+  assert.equal(local.requests.length,2);
+  assert.deepEqual(local.jobs,[]);
+});
+test('a different station restores the agreed contents from detail only, after validating the original lines',async t=>{
+  const {basis,...original}=source;
+  const agreed={total:360,items:source.items.map(({sku,...i},n)=>({...i,qty:n?0:1}))};
+  const done={...editable,stage:'shipped',handled:true,tracking:'TR',printCount:1};
+  const f=fixture(t,{detail:()=>({state:'accepted',total:360,packingAdjustment:{original,agreed}})});
+  const local=localPrint(f);
+  const packing=await f.desk.reprintPacking(done);
+  await local.print(done,packing);
+  assert.deepEqual(local.requests[0].packingFooter.items,[{name:'測試琴弦',sku:'230-0129',quantity:1}]);
+  assert.equal(local.requests[0].packingFooter.paidAmount,360);
+  assert.equal(local.requests[0].packingSheet.items.length,1);
+  assert.deepEqual(f.calls.map(c=>c.action),['detail']);
+  for(const patch of [{payableAmount:359},{items:[editable.items[1]]},
+      {items:editable.items.map(i=>({...i,sku:'OTHER'}))}]){
+    await assert.rejects(f.desk.reprintPacking({...done,...patch}),/明細|金額/);
+  }
+  f.desk.reset();
+  const bad=fixture(t,{detail:()=>({state:'accepted',total:999,packingAdjustment:{original,agreed}})});
+  await assert.rejects(bad.desk.reprintPacking(done),/無法核對/);
+  const pending=fixture(t,{detail:()=>({state:'pending',printed:true,total:360,packingAdjustment:{original,agreed}})});
+  const issued=await pending.desk.reprintPacking(done);
+  assert.equal(issued(done).total,360);
+  const unverified=fixture(t,{detail:()=>({state:'pending',printed:false,total:360,packingAdjustment:{original,agreed}})});
+  await assert.rejects(unverified.desk.reprintPacking(done),/無法核對/);
+});
+test('ordinary labels, legacy orders and inactive invoice service keep the standard printing route',async t=>{
+  const done={...editable,handled:true,stage:'shipped'};
+  let mode='waiting';
+  const f=fixture(t,{mode:()=>mode,detail:()=>({state:'missing'}),select:()=>({saved:true,amount:960,version:'x'})});
+  const local=localPrint(f);
+  assert.equal(await f.desk.reprintPacking(done),undefined);
+  mode='offline';
+  await assert.rejects(f.desk.reprintPacking(done),/無法核對原發票品項/);
+  mode='live';
+  assert.equal(await f.desk.reprintPacking({...web,handled:true}),undefined);
+  assert.equal(await f.desk.reprintPacking(editable),undefined);
+  assert.deepEqual(f.calls,[]);
+  assert.equal(await f.desk.reprintPacking(done),undefined);
+  assert.equal(f.sent('detail').length,1);
+  const packing=await f.desk.prepare(editable);
+  assert.equal(packing,undefined);
+  await local.print(editable,packing);
+  assert.equal(local.requests[0].packingFooter.paidAmount,960);
+  assert.equal(local.requests[0].packingSheet.items.length,2);
 });

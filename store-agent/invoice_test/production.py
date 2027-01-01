@@ -6,6 +6,7 @@ import os
 import re
 import sqlite3
 import time
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from xml.etree import ElementTree as ET
@@ -102,7 +103,13 @@ class ProductionWorker(Worker):
             if job["action"] == "issue" and "shippingOrigin" in sale and not sent:
                 if not getattr(self,"shipping_sync",None) or not getattr(self,"invoice_desk",None):
                     raise ValueError("出貨發票連動尚未啟用")
-                self.shipping_sync.before_issue(sale)
+                from shipping_invoice import AwaitShipment
+                try:
+                    self.shipping_sync.before_issue(sale)
+                except AwaitShipment:
+                    # The order may arrive in two updates. Leave the same request pending.
+                    # Do not reserve or dispatch; the next queue cycle rechecks the order.
+                    return
             if local:
                 ident = hashlib.sha256(key.encode()).hexdigest()[:24]
                 saved = self.db.collection("posInvoiceReservations").document(ident).get().to_dict() or {}
@@ -283,6 +290,58 @@ class ProductionWorker(Worker):
             self.status.set(public_status, merge=True)
 
 
+def _shipping_due(station, deadline):
+    """Observe only committed work. Events.next remains the sole intake and replay guard."""
+    events = station.shipping_sync.events
+    # The worker alone advances these two tables, so read them once per wait.
+    cursor = station.sql.execute("SELECT last_id FROM shipping_cursor WHERE id=1").fetchone()
+    if not cursor:
+        return False
+    after = max(cursor[0],events.start_id)
+    due = station.sql.execute("""SELECT MIN(due) FROM shipping_invoice
+        WHERE event_id>? AND state IN ('new','waiting')""",(events.start_id,)).fetchone()[0]
+    with closing(sqlite3.connect(events.uri,uri=True,timeout=0.02,isolation_level=None)) as source:
+        while (left := deadline-time.monotonic())>0:
+            time.sleep(min(0.12,left))
+            if time.monotonic()>=deadline:
+                break
+            if due is not None and time.time()>=due:
+                return True
+            if source.execute("""SELECT 1 FROM events WHERE id>? AND order_key LIKE 'EasyStore:%'
+                    AND action IN ('handling-print_requested','invoice-dispatch') LIMIT 1""",
+                    (after,)).fetchone():
+                return True
+    return False
+
+
+def wait_for_shipping(station, seconds=3):
+    """Use only idle time for shipping, without polling the cloud queues any faster."""
+    deadline = time.monotonic()+seconds
+    if getattr(station,"shipping_immediate",False) and station.shipping_sync:
+        while time.monotonic()<deadline:
+            try:
+                if not _shipping_due(station,deadline):
+                    break
+            except sqlite3.Error:
+                # Busy or not initialized: fall back to the regular guarded pass.
+                break
+            station.assert_environment()
+            try:
+                # A duplicate label acknowledgement can advance the cursor without
+                # producing another invoice. Keep watching for the next parcel.
+                cursor = "SELECT last_id FROM shipping_cursor WHERE id=1"
+                before = station.sql.execute(cursor).fetchone()
+                if not station.shipping_sync.tick() and station.sql.execute(cursor).fetchone()==before:
+                    break
+            except Exception as err:
+                station.shipping_healthy = False
+                print("出貨發票處理異常，請核對狀態。",type(err).__name__,flush=True)
+                break
+    left = deadline-time.monotonic()
+    if left>0:
+        time.sleep(left)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--settings", type=Path, required=True)
@@ -302,4 +361,4 @@ if __name__ == "__main__":
                 station.run()
             except Exception as err:
                 print(f"{type(err).__name__}: {err}",flush=True)
-            time.sleep(3)
+            wait_for_shipping(station)

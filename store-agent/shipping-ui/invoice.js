@@ -34,11 +34,11 @@ function expectedAmount(r){
  return Number.isSafeInteger(n)&&n>0?n:0;
 }
 function install(api,lookup,mode=()=>'live',recheck=()=>{},overview=false,packingOnly=false){
- const drafts=new Map(),saved=new Map(),cache=new Map(),reads=new Map();
+ const drafts=new Map(),saved=new Map(),cache=new Map(),reads=new Map(),printedPacking=new Map();
  function forget(k){cache.delete(k);reads.delete(k)}
  const available=()=>mode()==='live';
- // The original shipping lines and COD amount always stay on the shipment.
- // Only the selection sent to the invoice worker can receive an adjustment.
+ // The official shipment and COD stay unchanged. Only a host-accepted
+ // adjustment may supply a separate set of lines for our packing printouts.
  const whole=(n,min=0)=>Number.isSafeInteger(n)&&n>=min&&n<=999999999;
  const validText=(v,max)=>typeof v==='string'&&v.trim()&&[...v].length<=max&&!/[\x00-\x1f\x7f\ufffe\uffff\ud800-\udfff]/u.test(v);
  const changeKey=r=>'youziInvoiceDraft:'+r.key;
@@ -62,20 +62,25 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{},overview=false,packin
    return JSON.stringify([id(r),r.paidAmountStatus,expectedAmount(r),
      r.items.map(i=>[String(i.id),i.name,i.sku,i.variant,i.quantity])]);
  }
- function validateQuote(q,r){
+ function validateSourceLines(q,r){
    const bad='原單明細或金額已變動，請更新清單後重試。';
-   check(q&&typeof q.basis==='string'&&/^[0-9a-f]{64}$/.test(q.basis)&&whole(q.amount,1)&&q.amount===expectedAmount(r)&&
-     whole(q.discount)&&whole(q.freight)&&Array.isArray(q.items)&&q.items.length===r.items.length,bad);
+   check(q&&whole(q.amount,1)&&q.amount===expectedAmount(r)&&(!r.paidCurrency||r.paidCurrency==='TWD')&&
+     whole(q.discount)&&whole(q.freight)&&Array.isArray(q.items)&&Array.isArray(r.items)&&q.items.length===r.items.length,bad);
    const rows=new Map(r.items.map(i=>[String(i.id),i]));
    let sum=0;
    for(const item of q.items){
      const original=rows.get(item.id);
      check(original&&validText(item.name,100)&&item.name===original.name&&
+       String(item.sku||'').trim()===String(original.sku||'').trim()&&
        whole(item.qty,1)&&item.qty===original.quantity&&whole(item.unitPrice,1),bad);
      rows.delete(item.id);
      sum+=item.qty*item.unitPrice;
    }
    check(!rows.size&&Number.isSafeInteger(sum)&&sum+q.freight-q.discount===q.amount,bad);
+ }
+ function validateQuote(q,r){
+   check(typeof q?.basis==='string'&&/^[0-9a-f]{64}$/.test(q.basis),'原單明細已變動，請更新清單後重試。');
+   validateSourceLines(q,r);
    return q;
  }
  function getQuote(r,s){
@@ -160,13 +165,13 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{},overview=false,packin
    }else if(edit.applied){
      area.innerHTML=`<div class="si-row"><b>已套用開票明細</b>${button('revise',label)}${reset}</div>`+
        edit.applied.items.map(i=>`<div class="si-line"><span>${esc(i.name)}</span><b>${i.qty?i.qty+' × '+dollars(i.unitPrice):'不出貨'}</b></div>`).join('')+
-       `<div class="si-balance">${totals(q,calculate(edit))}</div><div class="si-help">修改原因　${esc(edit.reason)}。蝦皮代收和出貨內容維持原單，差額須另行處理。</div>`;
+       `<div class="si-balance">${totals(q,calculate(edit))}</div><div class="si-help">修改原因　${esc(edit.reason)}。包貨明細與貨運單底端會同步更新。蝦皮原單與代收金額不變，差額須另行處理。</div>`;
      bind('revise',()=>{delete edit.applied;edit.confirmed=false;paint()});
    }else{
      const input=(name,value,qty=false)=>`<input data-field="${name}" autocomplete="off" value="${esc(value)}" `+
        (name==='name'?'maxlength="100"':`inputmode="numeric" maxlength="9" aria-label="${qty?'開票數量':'開票單價'}"`)+'>';
      area.innerHTML=`<div class="si-row"><b>${label}</b>${reset}</div>
-       <p class="si-caution">只修改發票，不會變更蝦皮代收金額、出貨內容或自動退款。運費與整單折扣固定。</p>`+
+       <p class="si-caution">發票、包貨明細與貨運單底端會同步更新。蝦皮原單與代收金額不變，不會自動退款。運費與整單折扣固定。</p>`+
        edit.items.map((i,n)=>{
          const original=q.items[n],sku=W.ShippingModel?.formatSku(original.sku)||original.sku;
          return `<div class="si-product" data-line="${n}">
@@ -318,7 +323,7 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{},overview=false,packin
    const amount=expectedAmount(r);
    for(const b of before.querySelectorAll('#prepare,#shopeeDirectPrint,#showProvidedDocument,#packing')){
      if(!locked&&!b.disabled&&!b.textContent.includes('補印')&&!b.textContent.includes('發票')){
-       if(b.id==='packing'){b.textContent='包貨明細＋貨運單＋發票';b.title='先印包貨明細與貨運單，發票核對開立後立即送印';}
+       if(b.id==='packing'){b.textContent='包貨明細＋貨運單＋發票';b.title='包貨明細與貨運單合併列印，發票另送發票機';}
        else if(b.textContent.includes('列印'))b.textContent+='＋發票';
      }
    }
@@ -332,7 +337,7 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{},overview=false,packin
        <div class="si-switch"><button type="button" data-si="personal" aria-pressed="${!company}">二聯發票</button><button type="button" data-si="company" aria-pressed="${company}">${company?'三聯發票':'改成三聯發票'}</button></div></div>
        ${company?companyFields(s):''}
        ${showBill?'<div class="si-bill"></div>':''}
-       <div class="si-help">${!showBill&&amount?'<strong>預計開票 '+dollars(amount)+'</strong>（'+(r.paidAmountStatus==='confirmed'?'實付':'貨到付款應收')+'）　':''}${company?'請核對統編與抬頭。':''}貨運單送印後，發票核對開立即送印，平台回執在背景處理。補印貨運單不會重開發票。</div>${hint}</fieldset>`;
+       <div class="si-help">${!showBill&&amount?'<strong>預計開票 '+dollars(amount)+'</strong>（'+(r.paidAmountStatus==='confirmed'?'實付':'貨到付款應收')+'）　':''}${company?'請核對統編與抬頭。':''}貨運單與發票分別送印。發票核對開立後立即送印，平台回執在背景處理。補印貨運單不會重開發票。</div>${hint}</fieldset>`;
      for(const b of box.querySelectorAll('.si-switch button'))b.onclick=()=>{
        if(s.kind===b.dataset.si)return;
        s.kind=b.dataset.si;paint();box.querySelector('[name=buyer]')?.focus();
@@ -342,10 +347,60 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{},overview=false,packin
    };
    paint();
  }
- async function prepare(r){
+ function packingLines(row,{original,agreed}){
+   validateSourceLines(original,row);
+   const bad='請核對包貨明細與開票總額，尚未送印。';
+   check(Array.isArray(agreed?.items)&&agreed.items.length===row.items.length&&whole(agreed.total,1),bad);
+   // Match immutable source line IDs, not position or SKU. The same SKU can
+   // appear multiple times. Keep each original variant and product image.
+   const byId=new Map(agreed.items.map(line=>[line.id,line]));
+   const items=[];
+   let subtotal=0;
+   for(const item of row.items){
+     const line=byId.get(String(item.id));
+     check(line&&whole(line.qty)&&line.qty<=item.quantity&&whole(line.unitPrice,1)&&validText(line.name,100),
+       '商品或數量與已確認明細不符，尚未送印。');
+     byId.delete(line.id);
+     subtotal+=line.qty*line.unitPrice;
+     if(line.qty)items.push({...item,name:line.name,quantity:line.qty,remaining:line.qty});
+   }
+   check(!byId.size&&items.length&&Number.isSafeInteger(subtotal)&&subtotal>original.discount&&
+     subtotal+original.freight-original.discount===agreed.total,bad);
+   return {items,total:agreed.total};
+ }
+ async function reprintPacking(r){
+   if(!validSource(r)||r.channel!=='蝦皮'||!(r.handled||W.ShippingModel?.wasPrinted(r)))return;
+   const k=id(r),tracking=r.tracking;
+   let savedPrint=printedPacking.get(k);
+   if(!savedPrint){
+     if(mode()==='waiting')return;
+     check(available(),'暫時無法核對原發票品項，請重新查詢開票主機後再補印。');
+     const hit=cache.get(k);
+     const detail=hit&&ready(hit.value)&&Date.now()<hit.until?hit.value:await fetchDetail(r);
+     if(!detail?.packingAdjustment)return;
+     check((detail.state==='accepted'||(detail.state==='pending'&&detail.printed===true))&&
+       detail.total===detail.packingAdjustment.agreed?.total,
+       '原發票與包貨紀錄無法核對，尚未補印。');
+     savedPrint={tracking,data:detail.packingAdjustment};
+     packingLines(r,savedPrint.data);
+     printedPacking.set(k,savedPrint);
+   }
+   if(!savedPrint.data)return;
+   const render=row=>{
+     check(printedPacking.get(k)===savedPrint&&validSource(row)&&id(row)===k&&
+       !row.stale&&!row.handlingChanged&&!['partial','cancelled','review'].includes(row.stage)&&
+       (!tracking||tracking===row.tracking)&&(!savedPrint.tracking||!row.tracking||savedPrint.tracking===row.tracking),
+       '原貨運單或包貨紀錄已變更，尚未補印。');
+     return packingLines(row,savedPrint.data);
+   };
+   render(r);
+   return render;
+ }
+ async function prepare(r,onSavedVersion){
    if(!validSource(r))return;
    check(available(),'尚未確認開票主機狀態，請按「重新查詢開票狀態」，尚未取單。');
    const k=id(r),s=drafts.get(k)||{kind:'personal'};
+   delete s.packing;
    if(s.kind==='company'){
      check(validBan(s.buyer)&&s.title&&!/^\d{8}$/.test(s.title),'三聯發票須填寫 8 碼統編和公司抬頭，尚未取單。');
    }
@@ -363,11 +418,12 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{},overview=false,packin
      check(JSON.stringify(b.adjustment)===JSON.stringify(edit.applied),'開票內容已變更，請重新套用。');
    }
    if(saved.has(k))b.version=saved.get(k);
+   const applied=edit?.applied,tracking=r.tracking,started=Date.now();
    let receipt=await api('select',b);
    const amount=expectedAmount(r);
    const invoiceTotal=b.adjustment?.total??amount;
    const matches=p=>(!amount||p?.amount===amount)&&(edit?(p?.invoiceTotal===invoiceTotal&&
-     drafts.get(k)===s&&s.edit===edit&&edit.applied&&signature(r)===edit.key):
+     drafts.get(k)===s&&s.edit===edit&&edit.applied===applied&&signature(r)===edit.key):
      p?.invoiceTotal===undefined||p.invoiceTotal===amount);
    check(matches(receipt),'訂單金額已變動，請重新讀取並核對。尚未取單。');
    if(receipt?.review===true){
@@ -386,6 +442,28 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{},overview=false,packin
    check(available(),'開票主機狀態已變更，請先重新核對，尚未取單。');
    check(receipt?.saved===true,'尚未確認發票選擇，請先重新核對。');
    saved.set(k,receipt.version);
+   // Only expose this submission's final saved choice, never a review token
+   // or a previously cached version belonging to a different attempt.
+   if(r.channel==='蝦皮'&&typeof receipt.version==='string'&&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(receipt.version))
+     onSavedVersion?.(receipt.version);
+   if(!edit)return;
+   const {amount:originalAmount,discount,freight,items}=edit.source;
+   const packing={original:{amount:originalAmount,discount,freight,items},
+     agreed:{items:b.adjustment.items,total:invoiceTotal}};
+   s.packing=packing;
+   // Keep the 15-minute host lease scoped to this preparation. A tracking
+   // number may be filled in by Shopee after select, before composing the PDF.
+   const invoicePacking=row=>{
+     check(available()&&drafts.get(k)===s&&s.packing===packing&&
+       s.edit===edit&&edit.applied===applied&&s.kind===b.kind&&
+       (b.kind!=='company'||s.buyer===b.buyer&&s.title===b.title)&&
+       Date.now()-started<900000&&validSource(row)&&canQuote(row)&&
+       signature(row)===edit.key&&(!tracking||row.tracking===tracking),
+       '訂單或開票明細已變更或逾時，請重新核對，尚未送印。');
+     return packingLines(row,packing);
+   };
+   return invoicePacking;
  }
  function fetchDetail(r,force=false){
    const k=id(r);
@@ -548,15 +626,19 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{},overview=false,packin
  }
  function submitted(r){
    if(!validSource(r))return;
-   if(r.channel==='蝦皮')markEdit(r,false);
-   drafts.delete(id(r));saved.delete(id(r));forget(id(r));
+   const k=id(r);
+   if(r.channel==='蝦皮'){
+     markEdit(r,false);
+     if(saved.has(k))printedPacking.set(k,{tracking:r.tracking,data:drafts.get(k)?.packing});
+   }
+   drafts.delete(k);saved.delete(k);forget(k);
  }
  function reset(){
-   drafts.clear();saved.clear();cache.clear();reads.clear();if(dialog.open)dialog.close();
+   drafts.clear();saved.clear();cache.clear();reads.clear();printedPacking.clear();if(dialog.open)dialog.close();
    document.querySelectorAll('#detail .si-price').forEach(el=>el.remove());
    document.querySelector('#detail .si-panel')?.remove();document.getElementById('si-history')?.remove();
  }
- return {openOrder,eligible:validSource,historyButton,mount,prepare,submitted,reset,available,statusText,
+ return {openOrder,eligible:validSource,historyButton,mount,prepare,reprintPacking,submitted,reset,available,statusText,
    needsCheck:r=>mode()!=='waiting'||!!(r&&(drafts.get(id(r))?.edit||needsRestore(r))),
    invalidate:()=>{cache.clear();reads.clear();for(const s of drafts.values())delete s.quote;if(!pending&&dialog.open)dialog.close()},
    destroy:()=>{reset();dialog.remove()}};

@@ -10,7 +10,7 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 import manual
 import shipping_history
 import shipping_correction
-from shipping_invoice import TZ, Review, doc_id, reconcile, original_bytes, new_request
+from shipping_invoice import TZ, Review, doc_id, reconcile, original_bytes, new_request, dispatched_original
 from worker import CONSUMER, checked_text
 
 
@@ -131,6 +131,11 @@ class InvoiceDesk:
         if strict:
             choice["basis"] = payable_basis(raw,r,amounts)
             choice["afterEvent"] = self.sync.events.before_selection(r["key"])
+            if r["channel"] == "蝦皮":
+                # Save the pre-fulfillment snapshot, not a newly generated timestamp.
+                # The existing 900s lease records when the manager selected this invoice.
+                choice["labelBinding"] = self.sync.core.Workbench.handling_binding(r)
+                choice["awaitingTracking"] = not r.get("tracking") and not raw.get("fulfillments")
         extra = {}
         if "adjustment" in b:
             if not strict or not manager or r["channel"]!="蝦皮" or snap.exists:
@@ -163,7 +168,7 @@ class InvoiceDesk:
             if strict and (paid or (discount and r["channel"] != "蝦皮")):
                 now = time.monotonic()
                 self.offers = {k:v for k,v in self.offers.items() if v[0]>now}
-                scope = (manager,choice["basis"],choice["kind"],choice["buyer"],choice["title"])
+                scope = (manager,choice["basis"],choice["kind"],choice["buyer"],choice["title"],choice.get("labelBinding"))
                 scope += (manual.fingerprint(choice.get("adjustment")),)
                 if str(previous).startswith("review-"):
                     offer = self.offers.pop(previous,None)
@@ -183,6 +188,12 @@ class InvoiceDesk:
                 raise Review("另一個視窗已確認不同的發票選擇，請核對，勿重複出貨")
             self.w.sql.execute("INSERT OR REPLACE INTO shipping_choice VALUES(?,?,?,?,?,?)",
                 (r["key"],r["orderNo"],r["channel"],token,int(time.time()+900),json.dumps(choice)))
+        if strict and r["channel"]=="蝦皮":
+            # Wake the existing relay briefly. No invoice choice or order data leaves this database.
+            try:
+                (self.sync.events.path.parent/"invoice-ready.signal").touch()
+            except OSError:
+                pass
         return dict(saved=True,version=token,amount=amounts[1],**extra)
 
     def verified(self,snap,b):
@@ -199,6 +210,38 @@ class InvoiceDesk:
                 any(h["code"]!="00000" or not h["receipt"] for h in job["history"])):
             raise Review("原單、買方或平台回執未通過核對，請查原紀錄")
         return sale
+
+    def packing_fields(self,snap,b,*,pending_number=None):
+        """Only expose a sealed or dispatched agreement, never the operator's draft."""
+        sale = snap.to_dict()
+        edit = sale.get("shippingAdjustment")
+        if (not edit or b["channel"]!="蝦皮" or sale.get("shippingOrigin")!=b["key"]
+                or sale.get("sourceRef")!=b["orderNo"] or sale.get("orderKey")!=snap.id):
+            return {}
+        if pending_number is not None:
+            # The spool receipt alone cannot authenticate the prices. Re-check the
+            # reservation command, number and XML against this exact shipment.
+            if sale["posInvoice"]["state"]!="pending" or not self.w.sql.execute(
+                    "SELECT 1 FROM shipping_invoice WHERE order_key=? AND ref=? AND state='submitted'",
+                    (b["key"],b["orderNo"])).fetchone():
+                return {}
+            expected = dict(sale,shippingOrigin=b["key"],sourceRef=b["orderNo"],orderKey=doc_id(b["orderNo"]))
+            try:
+                dispatched = dispatched_original(self.w,snap,expected)
+            except (ValueError,KeyError,TypeError,OSError):
+                return {}
+            if not dispatched or dispatched[0]["number"]!=pending_number:
+                return {}
+        # Accepted sales arrive here only after verified() checks the receipt seal.
+        original,agreed = edit["original"],edit["agreed"]
+        if agreed["total"]!=sale["total"]:
+            return {}
+        fields = ("id","name","qty","unitPrice")
+        return {"packingAdjustment": {
+            "original": dict(amount=original["amount"],discount=original["discount"],freight=original["freight"],
+                             items=[{k:i[k] for k in (*fields,"sku")} for i in original["items"]]),
+            "agreed": dict(total=agreed["total"],items=[{k:i[k] for k in fields} for i in agreed["items"]])
+        }}
 
     def print_one(self,snap,invoice,total,copy,operator):
         raw = original_bytes(self.w,snap,invoice,total,copy=copy)
@@ -268,8 +311,9 @@ class InvoiceDesk:
                     paper = "已送至副機 Q90EC，請確認出紙。" if sent else "送印結果待確認，請檢查副機佇列與出紙。"
                     status = ("平台回執在背景處理中。" if job["state"]=="pending"
                               else "回傳異常，請立即核對原票與回執。")
+                    extra = self.packing_fields(snap,b,pending_number=record[0]) if sent else {}
                     return dict(state="pending",paper=True,printed=sent,number=record[0],total=snap.to_dict()["total"],
-                                message="發票 "+record[0]+" "+paper+status+"請勿重開或重印。")
+                                message="發票 "+record[0]+" "+paper+status+"請勿重開或重印。",**extra)
         if action=="detail" and job["action"]=="issue" and job["state"]=="pending":
             if state=="review":
                 return dict(state="pending",message=detail or "開票資料待人工核對，請勿重送。")
@@ -284,9 +328,10 @@ class InvoiceDesk:
         paper = not (job.get("carrier") or job.get("donation"))
         company = job["buyer"] != CONSUMER
         if action=="detail":
+            extra = self.packing_fields(snap,b)
             log = doc.collection("invoiceProofs").document(job["number"]+"-opened").get()
             if paper and job["action"]=="issue" and state=="waiting" and not log.exists:
-                return dict(state="pending",message="發票已開立，主機正在核對送印資料，請勿重印。")
+                return dict(state="pending",message="發票已開立，主機正在核對送印資料，請勿重印。",**extra)
             can_correct = self.w.buyer_corrections_enabled and paper and not company and job["revision"]==1
             alert = "已開啟或送印，請確認出紙。" if log.exists else "尚未列印原聯"
             delivery = (log.to_dict() or {}).get("delivery")
@@ -306,7 +351,7 @@ class InvoiceDesk:
                 kind="company" if company else "personal",buyer=job["buyer"] if company else "",
                 title=job["buyerName"] if company else "",total=sale["total"],paper=paper,printed=log.exists,
                 canCorrect=can_correct,canReturn=any(i["value"] and i["qty"] for i in items),
-                items=items,message=alert)
+                items=items,message=alert,**extra)
         if (job["number"],job["revision"]) != (b["number"],b["revision"]):
             raise Review("發票版本已變更，請重新核對")
         if action in ("reprint","retry") and b["confirm"] is True and paper:

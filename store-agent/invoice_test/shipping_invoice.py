@@ -1,4 +1,4 @@
-"""Invoice matching after a successful label submission. No shipping, payment or stock writes."""
+"""Match confirmed shipment intents and label submissions exactly once. No shipping, payment or stock writes."""
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
@@ -23,6 +23,10 @@ TZ = timezone(timedelta(hours=8))
 
 class Review(ValueError):
     pass
+
+
+class AwaitShipment(Review):
+    """A newly assigned Shopee parcel has only partially synchronized."""
 
 
 def dollars(v):
@@ -240,7 +244,7 @@ def doc_id(ref):
 
 
 class Events:
-    """Watch the existing durable acknowledgement log read-only, never a button click."""
+    """Read committed label acknowledgements and parcel-bound dispatch requests."""
     def __init__(self, path):
         self.path = Path(path).resolve()
         self.uri = Path(path).resolve().as_uri()+"?mode=ro"
@@ -252,7 +256,7 @@ class Events:
     def before_selection(self, key):
         with closing(sqlite3.connect(self.uri,uri=True,timeout=2)) as db:
             if db.execute("""SELECT 1 FROM events WHERE order_key=? AND action IN
-                ('handling-print_requested','handling-printed','handling-processed',
+                ('invoice-dispatch','handling-print_requested','handling-printed','handling-processed',
                  'handling-shipped','handling-reopen') LIMIT 1""",(key,)).fetchone():
                 raise Review("這筆訂單已有處理紀錄，請查原發票，勿再次開立")
             return db.execute("SELECT COALESCE(MAX(id),0) FROM events").fetchone()[0]
@@ -260,9 +264,12 @@ class Events:
     def next(self, sql):
         with closing(sqlite3.connect(self.uri,uri=True,timeout=1)) as db, sql:
             sql.execute("CREATE TABLE IF NOT EXISTS shipping_cursor(id INTEGER PRIMARY KEY, last_id INTEGER)")
+            sql.execute("CREATE TABLE IF NOT EXISTS shipping_tracking_lock(order_key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL)")
             sql.execute("""CREATE TABLE IF NOT EXISTS shipping_invoice(
                 order_key TEXT PRIMARY KEY, event_id INTEGER UNIQUE, created TEXT, binding TEXT,
                 state TEXT, detail TEXT, ref TEXT, attempts INTEGER DEFAULT 0, due REAL DEFAULT 0)""")
+            sql.execute("""CREATE TABLE IF NOT EXISTS shipping_parallel(
+                event_id INTEGER PRIMARY KEY, tracking TEXT NOT NULL, version TEXT NOT NULL)""")
             latest = db.execute("SELECT COALESCE(MAX(id),0) FROM events").fetchone()[0]
             sql.execute("INSERT OR IGNORE INTO shipping_cursor VALUES (1,?)",(latest,))
             pos = sql.execute("SELECT last_id FROM shipping_cursor WHERE id=1").fetchone()[0]
@@ -271,14 +278,32 @@ class Events:
                 raise Review("工作台紀錄已還原，請核對同步起點")
             sql.execute("""UPDATE shipping_invoice SET state='review',detail='主機重啟前的送印紀錄，請查原發票'
                            WHERE event_id<=? AND state IN ('new','waiting')""",(self.start_id,))
-            for ident,key,created in db.execute("""SELECT id,order_key,created FROM events
-                    WHERE id>? AND id<=? AND action='handling-print_requested'
+            for ident,key,created,action in db.execute("""SELECT id,order_key,created,action FROM events
+                    WHERE id>? AND id<=? AND action IN ('invoice-dispatch','handling-print_requested')
                     AND order_key LIKE 'EasyStore:%' ORDER BY id""",(pos,latest)):
                 if not re.fullmatch(r"EasyStore:[0-9]{1,30}",key):
                     continue
                 prior = db.execute("""SELECT 1 FROM events WHERE order_key=? AND id<? AND
                      action IN ('handling-print_requested','handling-printed','handling-processed',
                                 'handling-shipped','handling-reopen') LIMIT 1""",(key,ident)).fetchone()
+                if action=="invoice-dispatch":
+                    intent = db.execute("""SELECT order_no,tracking,selection,binding FROM invoice_dispatch
+                        WHERE event_id=? AND order_key=?""",(ident,key)).fetchone()
+                    if prior or not intent or not sql.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='shipping_choice'").fetchone():
+                        continue
+                    chosen = sql.execute("""SELECT selection FROM shipping_choice WHERE id=? AND ref=?
+                        AND channel='蝦皮' AND version=? AND expires>=?""",(key,intent[0],intent[2],time.time())).fetchone()
+                    if not chosen:
+                        continue
+                    choice = json.loads(chosen[0])
+                    if (choice.get("labelBinding")!=intent[3] or choice.get("awaitingTracking") is not True
+                            or choice.get("existing") or not re.fullmatch(r"[A-Za-z0-9-]{4,64}",intent[1])):
+                        continue
+                    added = sql.execute("INSERT OR IGNORE INTO shipping_invoice VALUES (?,?,?,?,'new','',NULL,0,0)",
+                                        (key,ident,created,intent[3]))
+                    if added.rowcount:
+                        sql.execute("INSERT INTO shipping_parallel VALUES(?,?,?)",(ident,intent[1],intent[2]))
+                    continue
                 current = db.execute("SELECT binding,print_count,action FROM handling WHERE order_key=?",(key,)).fetchone()
                 if prior or not current or current[1:] != (1,"print_requested"):
                     continue
@@ -351,11 +376,18 @@ def dispatched_original(worker, snap, expected):
         return None
     number,date,payload = record
     expected["requestId"] = sale["requestId"]
-    manual.validate(snap.id,sale,worker.anchor(snap).get().to_dict())
     ident = hashlib.sha256(key.encode()).hexdigest()[:24]
-    reserved = worker.db.collection("posInvoiceReservations").document(ident).get().to_dict() or {}
     index = worker.seller["Identifier"]+worker.period+number
-    used = worker.db.collection("posInvoiceNumbers").document(index).get().to_dict() or {}
+    # One batch read instead of three round trips. Replies may be unordered.
+    anchor = worker.anchor(snap)
+    reservation = worker.db.collection("posInvoiceReservations").document(ident)
+    allocation = worker.db.collection("posInvoiceNumbers").document(index)
+    refs = [anchor,reservation,allocation]
+    records = {d.reference.path:d.to_dict() for d in worker.db.get_all(refs)}
+    if set(records)!={ref.path for ref in refs}:
+        raise Review("開票核對資料不完整，請查原票，勿重開")
+    manual.validate(snap.id,sale,records[anchor.path])
+    reserved,used = records[reservation.path] or {},records[allocation.path] or {}
     if (sale.get("shippingOrigin")!=expected["shippingOrigin"] or reserved.get("shippingOrigin")!=sale["shippingOrigin"]
             or manual.command(sale)!=manual.command(expected) or reserved.get("command")!=manual.command(sale)
             or reserved.get("station")!=worker.station or used.get("saleId")!=snap.id or used.get("reservation")!=ident
@@ -452,6 +484,81 @@ class ShippingSync:
                 raise Review("發票選擇、金額或送印順序已變更，未自動開票")
         return selection
 
+    def check_shipment(self, raw, row, binding, selection, created):
+        """Match the fresh order at intake, immediately before issue, and before paper."""
+        if row["channel"] != "蝦皮" or not getattr(self.worker,"shipping_strict",False):
+            check_binding(self.core,row,binding)
+            if row["channel"] == "蝦皮" and row["stage"] != "pending":
+                raise Review("蝦皮已出貨，請先核對原發票")
+            return
+        # Only a selection made while the order was pending can authorize this event.
+        sql = self.worker.sql
+        key = row["key"]
+        fp = self.core.Workbench.handling_binding
+        current = fp(row)
+        original = selection.get("labelBinding")
+        if not original:
+            raise Review("找不到出貨前的訂單資料，請核對原發票。")
+        lock = sql.execute("SELECT fingerprint FROM shipping_tracking_lock WHERE order_key=?", (key,)).fetchone()
+        new_tracking = selection.get("awaitingTracking") is True
+        tracking = row.get("tracking")
+        shipments = raw.get("fulfillments") or []
+        dispatch = sql.execute("""SELECT p.tracking,p.version,c.version FROM shipping_invoice i
+                JOIN shipping_parallel p ON i.event_id=p.event_id
+                LEFT JOIN shipping_choice c ON c.id=i.order_key WHERE i.order_key=?""",(key,)).fetchone()
+        if dispatch and (not new_tracking or dispatch[1]!=dispatch[2] or (tracking and dispatch[0]!=tracking)):
+            raise Review("蝦皮託運單號或發票選擇有變動，請核對原單。")
+        # The independent route has no label acknowledgement to rely on. Never
+        # allocate against it until the exact new tracking and shipment are live.
+        if not dispatch and row["stage"] == "pending" and current == original and not (new_tracking and shipments):
+            if lock:
+                raise Review("蝦皮出貨狀態已變更，請核對原貨運單與發票。")
+            if current != binding:
+                raise Review("蝦皮待出貨資料已改變，請核對原貨運單與訂單。")
+            return
+        if (row["stage"],raw.get("fulfillment_status")) not in {("shipped","fulfilled"),("pending","unfulfilled")}:
+            raise Review("蝦皮訂單不是整筆出貨，請核對訂單。")
+        # Only the first, newly created tracking number may fill an empty slot.
+        if not new_tracking or len(shipments) > 1:
+            raise Review("蝦皮物流單號或出貨筆數需核對，請查看原貨運單。")
+        if original != fp(dict(row,tracking="")) or binding not in (original,current):
+            raise Review("出貨資料與原訂單不同，請核對收件地址、配送方式及商品明細。")
+        def settling():
+            age = (datetime.now(TZ)-datetime.fromisoformat(created)).total_seconds()
+            if -5 <= age <= 45:
+                raise AwaitShipment("正在等蝦皮更新物流單號與出貨狀態。")
+            raise Review("蝦皮物流單號與出貨狀態未同步，請核對原貨運單。")
+        if not tracking and not lock:
+            settling()
+        if not tracking or len(shipments) != 1:
+            raise Review("蝦皮物流單號或出貨筆數需核對，請查看原貨運單。")
+        f = shipments[0]
+        if (not f.get("id") or f.get("cancelled_at") or f.get("status") not in {"pending","success","fulfilled","shipped"}
+                or str(f.get("order_id")) != str(raw["id"]) or f.get("tracking_number") != tracking
+                or not tracking.strip()):
+            raise Review("蝦皮物流單號與出貨紀錄無法核對，請查看原貨運單。")
+        pick = sql.execute("SELECT expires FROM shipping_choice WHERE id=?", (key,)).fetchone()
+        try:
+            event_at = datetime.fromisoformat(created)
+            issued_at = datetime.fromisoformat(f["created_at"].replace("Z","+00:00"))
+            if not pick or not event_at.tzinfo or not issued_at.tzinfo:
+                raise ValueError()
+            event_s, issued_s = event_at.timestamp(), issued_at.timestamp()
+            if not (pick[0]-900 <= event_s <= pick[0] and
+                    pick[0]-900-5 <= issued_s <= event_s+30):
+                raise ValueError()
+        except (KeyError,TypeError,AttributeError,ValueError,OverflowError):
+            raise Review("蝦皮出貨時間與本次送印不符，請先核對原發票。")
+        fingerprint = manual.fingerprint([original,current,str(f["id"]),f["created_at"],f.get("tracking_company")])
+        if not lock:
+            with sql:
+                sql.execute("INSERT OR IGNORE INTO shipping_tracking_lock VALUES (?,?)",(key,fingerprint))
+            lock = sql.execute("SELECT fingerprint FROM shipping_tracking_lock WHERE order_key=?", (key,)).fetchone()
+        if not lock or lock[0] != fingerprint:
+            raise Review("蝦皮物流單號或出貨紀錄再次變更，請核對原貨運單。")
+        if row["stage"] != "shipped":
+            settling()
+
     def before_issue(self, sale):
         # A posted request can wait during a restart. Check it again before allocating a number.
         key = sale["shippingOrigin"]
@@ -466,11 +573,12 @@ class ShippingSync:
         try:
             raw = self.read(key)
             row = self.core.normalize_es(raw)
-            check_binding(self.core,row,stored[1])
-            if (row["channel"],row["stage"]) not in {("官網","shipped"),("蝦皮","pending")}:
+            if row.get("key") != key or (row["channel"] == "官網" and row["stage"] != "shipped"):
                 raise Review("出貨狀態已改變")
             amounts = reconcile(raw,row)
-            expected = new_request(raw,row,amounts,self.cod_channels,self.selected(raw,row,amounts))
+            selection = self.selected(raw,row,amounts)
+            self.check_shipment(raw,row,stored[1],selection,stored[0])
+            expected = new_request(raw,row,amounts,self.cod_channels,selection)
             expected["requestId"] = sale["requestId"]
             if manual.command(sale) != manual.command(expected):
                 raise Review("出貨金額、商品或發票需求已變更")
@@ -485,10 +593,10 @@ class ShippingSync:
         if not event:
             return
         key,created,binding,ref,attempts = event
-        def finish(state,detail=""):
+        def finish(state,detail="",delay=5):
             with w.sql:
                 w.sql.execute("""UPDATE shipping_invoice SET state=?,detail=?,ref=?,attempts=attempts+1,due=?
-                         WHERE order_key=?""",(state,detail,ref,time.time()+5,key))
+                         WHERE order_key=?""",(state,detail,ref,time.time()+delay,key))
             if state == "review":
                 print("出貨發票待確認",key,detail,flush=True)
             return state
@@ -502,7 +610,6 @@ class ShippingSync:
                 raise Review("即時訂單編號不符")
             if row["channel"] not in CHANNELS:
                 return finish("excluded")
-            check_binding(self.core,row,binding)
             amounts = reconcile(raw,row)
             if ref and ref != amounts[0]:
                 raise Review("來源單號已變更")
@@ -512,6 +619,7 @@ class ShippingSync:
             selection = None
             if getattr(w,"shipping_strict",False):
                 selection = self.selected(raw,row,amounts)
+            self.check_shipment(raw,row,binding,selection,created)
             if not snap.exists:
                 if selection and selection.get("existing"):
                     raise Review("原發票已變動，請重新核對")
@@ -521,8 +629,8 @@ class ShippingSync:
                     raise Review("另有同號官網發票，請人工核對")
                 if row["channel"] == "官網" and row["stage"] != "shipped":
                     return finish("waiting","等待官網確認整筆出貨")
-                if age > 300 or row["stage"] == "shipped" and row["channel"] == "蝦皮":
-                    raise Review("送印過久或蝦皮已出貨，請先核對原發票")
+                if age > 300:
+                    raise Review("貨運單送印已超過五分鐘，請先核對原發票")
                 # Atomic create only. A request that raced another desk is read back, never overwritten.
                 request = new_request(raw,row,amounts,self.cod_channels,selection or self.choice(row))
                 doc.create(request)
@@ -586,6 +694,8 @@ class ShippingSync:
                         pass
                     return finish("review","送印結果不確定，請核對副機，不自動重印")
             return finish("submitted")
+        except AwaitShipment as e:
+            return finish("waiting",str(e),delay=(0.5,1,2)[min(attempts,2)])
         except Review as e:
             return finish("review",str(e))
         except (KeyError,IndexError,TypeError,ValueError):

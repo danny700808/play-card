@@ -129,9 +129,25 @@
     const postal = vendor || row.documentType === 'postal-address-v1' && shippingMethod === 'postal' && ['官網','LINE'].includes(row.channel);
     const seller = row.documentType === SELLER || shippingMethod === 'seller-home' || links.sellerAddress !== undefined;
     const printProfile = seller ? SELLER : vendor ? 'momo-address-v1' : postal ? 'postal-address-v1' : momoStore ? 'momo-cvs-v1' : '';
+    // Use the saved invoice choice only for the two shop-created print areas.
+    // Seller address, tracking, the carrier PDF and the shipment event always use row.
+    function packingData(){
+      if(options.invoicePacking===undefined)return {row,footer:window.ShippingModel.packingLabel(row)};
+      if(row.platform!=='EasyStore'||row.channel!=='蝦皮'||typeof options.invoicePacking!=='function')
+        throw Error('無法核對本次包貨明細，尚未送印。');
+      const agreed=options.invoicePacking(row);
+      if(!Number.isSafeInteger(agreed?.total)||agreed.total<1||agreed.total>999999999)
+        throw Error('開票金額有誤，尚未送印。');
+      const packingRow={...row,items:agreed.items};
+      // The v1 helper calls the footer's number paidAmount. Do not assign
+      // either this number or its display status to the actual payment.
+      const footer={...window.ShippingModel.packingLabel(packingRow),
+        paidAmount:agreed.total,paidCurrency:'TWD',paidAmountStatus:'confirmed'};
+      return {row:packingRow,footer};
+    }
     const prepareBody = () => ({channel: row.channel, ...(seller ? {sellerAddress:sellerContact(row, links)} : {pdfBase64}),
       orderKey: row.key, orderNo: row.orderNo, tracking: row.tracking || '',
-      packingFooter: window.ShippingModel.packingLabel(row),
+      packingFooter: packingData().footer,
       ...(sheet ? {packingSheet:sheet} : {}),
       ...(printProfile ? {printProfile, shippingMethod} : {})});
     function checkPrepared(job) {
@@ -210,7 +226,7 @@
         report('正在下載正式貨運單 PDF…',3);
         pdfBase64 = await documentBase64(links.print || links.label);
       }
-      if (options.packingSheet) {report('正在讀取商品圖片並整理包貨明細…',4);sheet = await packingSheet(row);}
+      if (options.packingSheet) {report('正在讀取商品圖片並整理包貨明細…',4);sheet = await packingSheet(packingData().row);}
       if (!active()) return;
       report(seller ? '本機助手正在製作賣家宅配標籤、核對收件資料與頁數…' : '本機助手正在轉換列印版面、核對條碼與頁數…',4);
       preparedJob = checkPrepared(await local('/prepare', prepareBody()));
@@ -249,14 +265,29 @@
         let job = checkPrepared(await local('/prepare', {...prepareBody(), reprint}));
         if (!active()) return;
         if (job.status === 'submitted' && !reprint) {
+          reprint = true;
           job = checkPrepared(await local('/prepare', {...prepareBody(), reprint: true}));
           if (!active()) return;
         }
         if (job.status !== 'prepared') throw Error('這份單據正在處理或送印結果不明，請先查看印表機。');
         showPrepared(job);
+        // Recheck the same selection after asynchronous rendering. Never fall
+        // back to the original contents if the selection expired in the meantime.
+        if(options.invoicePacking!==undefined)packingData();
         report(`${postal||seller?'寄件資料核對完成':'條碼檢查通過'}，正在送交印表機 ${job.pages} 張…`,5);
         phase = '副機送交印表機';
-        const result = await local('/print', {jobId: job.jobId});
+        const submission = local('/print', {jobId: job.jobId});
+        // Only an explicit direct print of a newly prepared label may start
+        // the separate invoice request. Never couple the two responses.
+        if (options.silent && options.onFirstPrint && !seller && !reprint &&
+            row.platform === 'EasyStore' && row.channel === '蝦皮' && !row.handled &&
+            preparedJob.status === 'prepared' && !preparedJob.alreadySubmitted &&
+            !job.alreadySubmitted && job.jobId && job.jobId === preparedJob.jobId) {
+          void Promise.resolve().then(options.onFirstPrint).catch(() => {
+            if (generation === own) status.textContent = '發票請求未確認，請在「已處理」核對。';
+          });
+        }
+        const result = await submission;
         if (result.status !== 'submitted') throw Error('送印結果不明，請先查看印表機。');
         // Submitted to Windows is not proof that labels physically printed.
         if (generation === own) {
