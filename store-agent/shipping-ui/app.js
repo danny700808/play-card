@@ -191,10 +191,13 @@ function packingItems(row) {
   return [...grouped.values()];
 }
 function itemHtml(item) {
+  const isReference = item.imageSource === '參考圖';
+  const label = isReference || item.imageSource === '商品主圖' ? item.imageSource : '';
+  const photoTitle = escapeHtml(isReference ? [item.name, item.variant || item.imageVariant, label].filter(Boolean).join(' · ') : item.variant || item.name);
   const image = item.image && item.image.startsWith('https:')
-    ? `<div class="photo-wrap"><button class="item-photo" type="button" data-image="${escapeHtml(item.image)}" data-title="${escapeHtml(item.variant || item.name)}" aria-label="放大圖片：${escapeHtml(item.variant || item.name)}"><img src="${escapeHtml(item.image)}" alt="${escapeHtml(item.variant || item.name)}" referrerpolicy="no-referrer"></button>${item.imageSource==='商品主圖'?'<span class="image-kind">商品主圖</span>':''}</div>`
+    ? `<div class="photo-wrap"><button class="item-photo" type="button" data-image="${escapeHtml(item.image)}" data-title="${photoTitle}" aria-label="放大圖片：${photoTitle}"><img src="${escapeHtml(item.image)}" alt="${photoTitle}" referrerpolicy="no-referrer"></button>${label ? '<span class="image-kind">'+label+'</span>' : ''}</div>`
     : '<div class="image-placeholder">尚無圖片</div>';
-  return `<div class="item">${image}<div class="item-info" data-line-id="${escapeHtml(item.id)}"><div class="sku"><span>SKU</span> ${escapeHtml(ShippingModel.formatSku(item.sku)||'未提供')}</div><div class="item-name">${escapeHtml(item.name)}</div><div class="item-variant">${escapeHtml(item.variant || '未提供規格')}</div>${item.heldQuantity ? '<div class="item-variant">有取消申請，請先核對</div>':''}</div><div class="qty">${Number(item.quantity)}<small>件</small></div></div>`;
+  return `<div class="item">${image}<div class="item-info" data-line-id="${escapeHtml(item.id)}"><div class="sku"><span>SKU</span> ${escapeHtml(ShippingModel.formatSku(item.sku)||'未提供')}</div><div class="item-name">${escapeHtml(item.name)}</div><div class="item-variant">${escapeHtml(item.variant || (isReference && item.imageVariant) || '未提供規格')}</div>${item.heldQuantity ? '<div class="item-variant">有取消申請，請先核對</div>':''}</div><div class="qty">${Number(item.quantity)}<small>件</small></div></div>`;
 }
 function webShipment(row){return row.platform==='EasyStore'&&row.channel==='官網';}
 const syncStorage='youzi-es-submitted-v1';

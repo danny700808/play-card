@@ -32,7 +32,9 @@
     const {escapeHtml:e} = helpers;
     const url = typeof item.image === 'string' && item.image.startsWith('https:') ? e(item.image) : '';
     if (!url) return '<span class="pick-photo missing">尚無圖片</span>';
-    const img = `<img src="${url}" loading="lazy" decoding="async" referrerpolicy="no-referrer" alt="${e(item.variant || item.name)}">${item.imageSource === '商品主圖' ? '<small>商品主圖</small>' : ''}`;
+    const label = item.imageSource === '參考圖' || item.imageSource === '商品主圖' ? item.imageSource : '';
+    const title = item.imageSource === '參考圖' ? [item.name, item.variant || item.imageVariant, label].filter(Boolean).join(' · ') : item.variant || item.name;
+    const img = `<img src="${url}" loading="lazy" decoding="async" referrerpolicy="no-referrer" alt="${e(title)}">${label ? '<small>'+label+'</small>' : ''}`;
     return zoom ? `<button type="button" class="pick-photo" data-zoom="${url}" aria-label="放大${e(item.name)}">${img}</button>`
       : `<span class="pick-photo">${img}</span>`;
   }
@@ -41,7 +43,7 @@
     if (!item) return '<span class="pick-missing">沒有可揀商品</span>';
     return `<span class="pick-visual">${photo(item,zoom)}<b class="pick-qty">${Number(item.quantity)} 件</b></span>
       <b class="pick-sku">${e(ShippingModel.formatSku(item.sku) || '未提供貨號')}</b>
-      <span class="pick-variant">${e(item.variant || '未提供規格')}</span>
+      <span class="pick-variant">${e(item.variant || (item.imageSource === '參考圖' && item.imageVariant) || '未提供規格')}</span>
       <span class="pick-name">${e(item.name)}</span>
       ${item.heldQuantity ? '<strong class="pick-warning">有取消申請，請先核對</strong>' : ''}`;
   }

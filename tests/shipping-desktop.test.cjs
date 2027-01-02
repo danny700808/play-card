@@ -6,7 +6,7 @@ const {JSDOM}=require('jsdom');
 const read=path=>fs.readFileSync(path,'utf8');
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
 
-async function station(t,{phone=false,offline=false,momo}={}){
+async function station(t,{phone=false,offline=false,momo,shopeeItem}={}){
   const {window:w}=new JSDOM(read('shipping-desk.html'),{
     runScripts:'outside-only',url:'https://fixture.invalid/shipping-desk.html',pretendToBeVisual:true
   });
@@ -22,6 +22,7 @@ async function station(t,{phone=false,offline=false,momo}={}){
     ...(i===2?{shippingDeadlineAt:past,shippingDeadlineText:past,shippingDeadlinePrecision:'minute',
       shippingDeadlineSource:'測試',shippingDeadlineVerifiedAt:now}:{})
   }));
+  if(shopeeItem)orders[0].items=[shopeeItem];
   if(momo)Object.assign(orders.find(row=>row.channel==='MOMO'),{
     key:'MOMO:TEST0000000004:1',platform:'MOMO',shippingMethod:'third',carrier:'新竹貨運',deliveryMethod:'新竹貨運',...momo
   });
@@ -49,6 +50,21 @@ async function station(t,{phone=false,offline=false,momo}={}){
   await start();await settle();
   return {w,find,all,media,calls,snapshot};
 }
+
+test('verified reference displays the colour and source on thumbnail and zoom without mutating the order',async t=>{
+  const item={name:'AROMA TG-08 音箱-黃色',variant:'',sku:'2040930-4',quantity:1,
+    image:'https://fixture.invalid/yellow.png',imageSource:'參考圖',imageVariant:'黃色'};
+  const {find}=await station(t,{shopeeItem:item});
+  find('[data-channel="蝦皮"]').click();
+  assert.equal(find('#detail .item-variant').textContent,'黃色');
+  assert.equal(find('#detail .image-kind').textContent,'參考圖');
+  assert.equal(find('#detail .item-photo img').getAttribute('referrerpolicy'),'no-referrer');
+  find('#imageDialog').showModal=()=>{};
+  find('#detail .item-photo').click();
+  assert.equal(find('#largeImage').src,item.image);
+  assert.match(find('#imageTitle').textContent,/黃色.*參考圖/);
+  assert.equal(item.variant,'');
+});
 
 test('desktop shows one print option, keeps company entry, and groups other sources with overdue warnings',async t=>{
   const {w,find,all,calls,media}=await station(t);

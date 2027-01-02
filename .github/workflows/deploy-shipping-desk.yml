@@ -5,6 +5,7 @@ on:
     paths:
       - 'functions/shippingDesk.js'
       - 'functions/shippingDeskAccess.js'
+      - 'functions/shippingImages.js'
       - 'functions/shippingInvoiceDesk.js'
       - 'functions/packingInvoice.js'
       - '.github/workflows/deploy-shipping-desk.yml'

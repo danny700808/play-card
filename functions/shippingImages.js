@@ -7,6 +7,27 @@ const list = value => Array.isArray(value) ? value : [];
 const fields = ['internalSku', 'enabled', 'easyStoreMatchStatus', 'archivedProductImageUrls',
   'variantImageUrls', 'variantImageUrl', 'parentImageUrls', 'imageUrl', 'imageUrls'];
 
+// Packing-only references reviewed against the seller's SKU and colour. Never
+// infer a match from a similar number or use this to remap inventory.
+// https://melodicamusicstore.com/products/aroma-tg-08-portable-electric-guitar-amplifier-red (Yellow)
+const references = new Map([
+  ['2040930-4', {model:/\bAROMA[\s-]+TG[- ]?08(?=\s|$|[（(｜|])/i, variant:'黃色',
+    image:'https://melodicamusicstore.com/cdn/shop/files/4_48e4f9da-c92b-4275-b692-c7aff5950953_large.png?v=1767685410'}]
+]);
+
+function referencePhoto(item) {
+  const ref = references.get(skuOf(item.sku));
+  if (!ref) return null;
+  const name = String(item.name || '').trim(), variant = String(item.variant || '').trim();
+  // Shopee can put the option only at the end of product_name.
+  const suffix = name.match(/[\s－｜|-]\s*([^\s－｜|-]+色)$/u)?.[1];
+  if (!ref.model.test(name) || (variant || suffix) !== ref.variant || (suffix && suffix !== ref.variant)) return null;
+  return {image:ref.image, imageSource:'參考圖', imageVariant:ref.variant};
+}
+
+const needsPhoto = item => item && (!isPhoto(item.image) ||
+  (item.imageSource === '商品主圖' && referencePhoto(item)));
+
 function isPhoto(value) {
   if (typeof value !== 'string' || !value.startsWith('https://')) return false;
   try {
@@ -23,7 +44,31 @@ function catalogPhoto(product) {
   if (usable(variant)) return {image:variant, imageSource:'規格圖'};
   const main = list(product.parentImageUrls).find(usable) ||
     (usable(product.imageUrl) ? product.imageUrl : list(product.imageUrls).find(usable));
-  return main ? {image:main, imageSource:'商品主圖'} : null;
+  if (main) return {image:main, imageSource:'商品主圖'};
+  return archived.size ? null : undefined;
+}
+
+// A platform SKU may not yet have an internal product. The EasyStore mirror
+// retains old rows, so accept only one match from the last completed sync.
+async function storePhotos(db, skus, matches) {
+  if (!skus.length) return;
+  const sync = (await db.collection('opsSettings').doc('easyStoreCatalogSync').get()).data();
+  if (sync?.ok !== true || !sync.runId) return;
+  const {docs} = await db.collection('opsEasyStoreCatalog').where('sku', 'in', skus)
+    .select('sku','syncRunId','variantImageUrls','productVariantCount','parentImageUrls','productName','variantName').get();
+  for (const doc of docs) {
+    const row = doc.data(), sku = skuOf(row.sku);
+    if (row.syncRunId !== sync.runId || !skus.includes(sku)) continue;
+    if (matches.has(sku) || (references.has(sku) &&
+        !referencePhoto({sku,name:row.productName,variant:row.variantName}))) {
+      matches.set(sku, null);
+      continue;
+    }
+    const variant = list(row.variantImageUrls).find(isPhoto);
+    const main = row.productVariantCount === 1 && list(row.parentImageUrls).find(isPhoto);
+    matches.set(sku, variant ? {image:variant,imageSource:'規格圖'} :
+      main ? {image:main,imageSource:'商品主圖'} : undefined);
+  }
 }
 
 function createShippingImages(db, now = Date.now) {
@@ -38,12 +83,22 @@ function createShippingImages(db, now = Date.now) {
       // Even identical photos cannot disambiguate duplicate SKU assignments.
       matches.set(sku, matches.has(sku) ? null : catalogPhoto(product));
     }
+    // null vetoes disabled, archived or duplicate SKUs. Publish internal
+    // matches first so a timeout in the secondary lookup cannot drop them.
+    const missing = [];
     for (const sku of skus) {
-      const photo = matches.get(sku) || null;
-      found.set(sku, photo);
-      cache.set(sku, {photo, expires:now() + (photo ? 300000 : 60000)});
-      if (cache.size > 512) cache.delete(cache.keys().next().value);
+      if (matches.get(sku) === undefined) missing.push(sku);
+      else remember(sku, matches.get(sku), found);
     }
+    const store = new Map();
+    await storePhotos(db, missing, store);
+    for (const sku of missing) remember(sku, store.get(sku), found);
+  }
+
+  function remember(sku, photo, found) {
+    found.set(sku, photo);
+    cache.set(sku, {photo, expires:now() + (photo ? 300000 : 60000)});
+    if (cache.size > 512) cache.delete(cache.keys().next().value);
   }
 
   return async function withImages(snapshot) {
@@ -51,7 +106,7 @@ function createShippingImages(db, now = Date.now) {
     const missing = new Set(), found = new Map();
     for (const row of snapshot.orders) {
       for (const item of list(row?.items)) {
-        if (!item || isPhoto(item.image)) continue;
+        if (!needsPhoto(item)) continue;
         const sku = skuOf(item.sku);
         if (!sku || sku.length > 200) continue;
         const cached = cache.get(sku);
@@ -74,8 +129,13 @@ function createShippingImages(db, now = Date.now) {
     // Display only. Do not change the host's order or saved document bindings.
     return {...snapshot, orders:snapshot.orders.map(row => !Array.isArray(row?.items) ? row : {
       ...row, items:row.items.map(item => {
-        if (!item || isPhoto(item.image)) return item;
-        return {...item, ...(found.get(skuOf(item.sku)) || {image:'', imageSource:''})};
+        if (!needsPhoto(item)) return item;
+        const sku = skuOf(item.sku), photo = found.get(sku);
+        const reference = referencePhoto(item);
+        if (references.has(sku) && (item.name || item.variant) && !reference) return {...item, image:'', imageSource:''};
+        if (photo?.imageSource === '規格圖') return {...item, ...photo};
+        if (reference && found.has(sku) && photo !== null) return {...item, ...reference};
+        return isPhoto(item.image) ? item : {...item, ...(photo || {image:'', imageSource:''})};
       })
     })};
   };

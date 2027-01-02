@@ -124,15 +124,16 @@ test('a current manager identity also supports the same narrow Shopee invoice co
 });
 
 const placeholder='https://s3.dualstack.ap-southeast-1.amazonaws.com/eesb.public/images/products/no_image.png';
-function photoFixture(products) {
+function photoFixture(products, catalog) {
   const f=fixture(), queries=[];
+  if (catalog) f.rows.set('opsSettings/easyStoreCatalogSync',{ok:true,runId:'current'});
   const collection=f.db.collection;
-  f.db.collection=name=>name!=='opsInternalProducts'?collection(name):{
+  f.db.collection=name=>!['opsInternalProducts','opsEasyStoreCatalog'].includes(name)?collection(name):{
     where(field,op,skus) {
       queries.push({field,op,skus});
       return {select(...fields) {
         return {async get() {
-          const rows=products().filter(row=>skus.includes(row[field]));
+          const rows=(name==='opsInternalProducts'?products():catalog()).filter(row=>skus.includes(row[field]));
           return {docs:rows.map(row=>({data:()=>Object.fromEntries(fields.map(k=>[k,row[k]]))}))};
         }};
       }};
@@ -140,6 +141,50 @@ function photoFixture(products) {
   };
   return {...f,queries};
 }
+
+test('TG08: use a verified packing reference only for the exact yellow line, including cached reads',async()=>{
+  const name='AROMA TG-08 桌面數字電吉他音箱｜柚子樂器-黃色';
+  const item={sku:'2040930-4',name,variant:'',image:placeholder};
+  const main='https://shop.test/black.jpg', original='https://shop.test/order-yellow.jpg';
+  const f=photoFixture(()=>[{internalSku:'2040903-4',imageUrl:main}],()=>[
+    {sku:item.sku,syncRunId:'current',productName:'AROMA TG-08 桌上型電吉他音箱',variantName:'黃色',
+      productVariantCount:4,variantImageUrls:[],parentImageUrls:[main]},
+    {sku:item.sku,syncRunId:'old',variantImageUrls:[main]}
+  ]);
+  const snapshot={orders:[{items:[item,{...item,variant:'紅色'}, {...item,name:name.replace('黃色','白色')},
+    {...item,name:name.replace('08','08-Pro')},{...item,name:name.replace('AROMA','Other')},
+    {...item,sku:'2040930-1'},{...item,image:original},{...item,image:main,imageSource:'商品主圖'}]}]};
+  await f.api.updateSnapshot(f.agent,snapshot);
+  const {token}=await f.api.login('test-only-password','ip');
+  for(let i=0;i<2;i++){
+    const items=(await f.api.orders(token)).orders[0].items;
+    assert.equal(items[0].imageSource,'參考圖');
+    assert.match(items[0].image,/^https:\/\/melodicamusicstore\.com\/cdn\/shop\/files\/4_48e4f9da/);
+    assert.equal(items[0].imageVariant,'黃色');
+    assert.equal(items[0].variant,'');
+    assert.ok(items.slice(1,6).every(row=>row.image===''));
+    assert.equal(items[6].image,original);
+    assert.equal(items[7].image,items[0].image);
+  }
+  assert.equal(f.queries.length,2);
+  assert.deepEqual(f.rows.get('shippingDeskPrivate/state').snapshot,snapshot);
+});
+
+test('missing internal SKU uses only unique current store variants or a single-option main',async()=>{
+  const image='https://shop.test/variant.jpg',main='https://shop.test/parent.jpg';
+  const current={syncRunId:'current',variantImageUrls:[image],productVariantCount:4,parentImageUrls:[main]};
+  const f=photoFixture(()=>[{internalSku:'DISABLED',enabled:false},{internalSku:'EMPTY'}],()=>[
+    ...['exact','dup','dup','disabled','empty'].map(sku=>({...current,sku})),
+    {...current,sku:'stale',syncRunId:'old'},
+    {...current,sku:'multi',variantImageUrls:[placeholder]},
+    {...current,sku:'single',variantImageUrls:[],productVariantCount:1},
+    {...current,sku:'2040930-4',productName:'AROMA TG-08',variantName:'黑色'}
+  ].map(r=>({...r,sku:r.sku.toUpperCase()})));
+  const items=['exact','dup','disabled','stale','multi','single','empty','2040930-4'].map(sku=>({sku,name:'AROMA TG-08 音箱-黃色'}));
+  await f.api.updateSnapshot(f.agent,{orders:[{items}]});
+  const {token}=await f.api.login('test-only-password','ip');
+  assert.deepEqual((await f.api.orders(token)).orders[0].items.map(i=>i.image),[image,'','','','',main,image,'']);
+});
 
 test('orders and refresh recover exact variant then labeled main without modifying saved data',async()=>{
   const variant='https://shop.test/yellow.jpg', main='https://shop.test/mallet.jpg';
