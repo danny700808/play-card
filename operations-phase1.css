@@ -486,6 +486,16 @@ a{color:inherit;text-decoration:none}
 .ops-return-row label{font-size:10px;color:var(--ops-muted);font-weight:800}
 .ops-checkout-block{margin-bottom:12px}
 .ops-checkout-block>label{display:block;font-size:12px;font-weight:800;margin-bottom:6px;color:#435762}
+/* Three-part invoice details in both the desktop review and the mobile checkout. */
+.ops-checkout-fields.ops-buyer-fields{margin-top:14px}
+.ops-buyer-fields .ops-field label{font-size:14px!important}
+.ops-buyer-fields .ops-input{font-size:16px!important;min-height:44px!important}
+.ops-buyer-search{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+.ops-buyer-search input{min-width:0;font-variant-numeric:tabular-nums}
+.ops-buyer-fields .ops-button.small{border:1px solid #acd7c8;min-height:44px!important;font-size:14px!important;padding:6px 10px!important}
+.ops-buyer-search .ops-button:focus-visible,.ops-buyer-status .ops-button:focus-visible{outline:3px solid var(--ops-green);outline-offset:2px}
+.ops-buyer-status:not(:empty){margin-top:6px;line-height:1.55;color:var(--ops-navy);font-size:13px;overflow-wrap:anywhere}
+.ops-buyer-status .ops-button{margin-inline-start:6px}
 .ops-checkout-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-bottom:12px}
 .ops-number-clean{-moz-appearance:textfield}
 .ops-number-clean::-webkit-outer-spin-button,.ops-number-clean::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}

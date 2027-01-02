@@ -3670,6 +3670,80 @@ function posCustomerBarV5(){
 }
 
   function invoiceSandbox(){return !!global.YouziInvoiceTest;}
+  function checkoutBuyerFields(prefix){
+    return '<div class="ops-checkout-fields ops-buyer-fields">'+
+      '<div class="ops-field full"><label for="'+prefix+'Ban">公司統編</label><div class="ops-buyer-search">'+
+      '<input id="'+prefix+'Ban" class="ops-input" name="invoiceBuyer" inputmode="numeric" enterkeyhint="search" pattern="[0-9]{8}" maxlength="8" required autocomplete="off" placeholder="輸入 8 碼統編" value="'+attr(state.checkoutInvoiceBuyer||'')+'">'+
+      '<button type="button" class="ops-button soft small" data-action="pos-buyer-lookup" aria-controls="'+prefix+'Name '+prefix+'Status">'+
+      '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15.5 15.5 5 5"/></svg>查抬頭</button></div></div>'+
+      '<div class="ops-field full"><label for="'+prefix+'Name">公司抬頭</label>'+
+      '<input id="'+prefix+'Name" class="ops-input" name="invoiceBuyerName" maxlength="60" required autocomplete="off" placeholder="查詢帶入或手動輸入完整抬頭" value="'+attr(state.checkoutInvoiceName||'')+'">'+
+      '<div id="'+prefix+'Status" class="ops-buyer-status" role="status" aria-atomic="true"></div></div></div>';
+  }
+  function updateCheckoutBuyer(field){
+    const form=field.form,button=form.querySelector('[data-action="pos-buyer-lookup"]');
+    const buyer=form.elements.invoiceBuyer,title=form.elements.invoiceBuyerName;
+    const info=form.querySelector('.ops-buyer-status');
+    // Invalidate even if a cashier edits a value and later restores it.
+    button.dataset.version=String(Number(button.dataset.version||0)+1);
+    button.disabled=false;
+    info.textContent='';
+    if(field===buyer){
+      const previous=buyer.dataset.previousBan??buyer.defaultValue;
+      if(previous!==buyer.value&&/^\d{8}$/.test(previous)&&title.value){
+        title.value='';
+        info.textContent='統編已變更，請重新查詢或填寫抬頭。';
+      }
+      buyer.dataset.previousBan=buyer.value;
+    }
+    if(form.id==='checkoutFormInline'){
+      state.checkoutInvoiceBuyer=buyer.value;
+      state.checkoutInvoiceName=title.value;
+    }
+  }
+  async function lookupCheckoutBuyer(button){
+    if(button.disabled||!button.isConnected||state.processingPayment)return;
+    const form=button.form,buyer=form.elements.invoiceBuyer,title=form.elements.invoiceBuyerName;
+    const info=form.querySelector('.ops-buyer-status'),ban=buyer.value,original=title.value;
+    if(!/^\d{8}$/.test(ban)||ban==='00000000'){
+      info.textContent='請輸入正確的 8 碼統編。';
+      buyer.focus();
+      return;
+    }
+    const version=String(Number(button.dataset.version||0)+1);
+    button.dataset.version=version;
+    const current=()=>button.isConnected&&button.dataset.version===version&&buyer.value===ban&&
+      title.value===original&&!state.processingPayment&&!form.closest('#opsDrawer:not(.open)');
+    const apply=name=>{
+      if(!current())return;
+      title.value=name;
+      if(form.id==='checkoutFormInline')state.checkoutInvoiceName=name;
+      info.textContent='已帶入財政部稅籍名稱，請與客人核對。';
+    };
+    button.disabled=true;
+    info.textContent='正在查詢財政部稅籍…';
+    try{
+      const lookup=global.firebase.app().functions('asia-east1').httpsCallable('invoiceBusinessName',{timeout:16000});
+      const {data}=await lookup({ban});
+      if(!current())return;
+      const name=typeof data?.name==='string'?data.name.trim():'';
+      if(data?.ban!==ban||!name||name.length>60||/^\d{8}$|[\u0000-\u001f\ufffe\uffff]/.test(name))throw Error();
+      if(!original.trim()||original.trim()===name)return apply(name);
+      info.textContent='稅籍名稱為「'+name+'」，與手填抬頭不同。';
+      const use=document.createElement('button');
+      use.type='button';
+      use.className='ops-button soft small';
+      use.textContent='改用稅籍名稱';
+      use.onclick=()=>apply(name);
+      info.append(use);
+    }catch(error){
+      if(!current())return;
+      info.textContent=error?.code==='functions/not-found'?'查無營業稅籍。請核對統編，或手動填寫完整抬頭。':
+        error?.code==='functions/permission-denied'?'查詢須以管理者身分登入，也可以手動填寫抬頭。':'暫時無法核對稅籍，請重試或手動填寫抬頭。';
+    }finally{
+      if(button.dataset.version===version)button.disabled=false;
+    }
+  }
   function invoiceCheckoutFields(preorder){
     if(preorder)return '';
     {
@@ -3678,8 +3752,8 @@ function posCustomerBarV5(){
       const mode=state.checkoutInvoiceMode||(ready?'personal':'none');
       const choices=[...(!sandbox?[['none','僅結帳']]:[]),['personal','二聯發票'],['company','三聯發票']];
       const options=choices.map(([value,label])=>'<label class="ops-radio-tile"><input type="radio" name="invoiceMode" value="'+value+'" '+(mode===value?'checked ':'')+(!ready&&value!=='none'?'disabled':'')+'><span>'+label+'</span></label>').join('');
-      const buyer=mode==='company'?'<div class="ops-checkout-fields"><label>公司統編<input class="ops-input" name="invoiceBuyer" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" required value="'+attr(state.checkoutInvoiceBuyer)+'"></label><label>公司抬頭<input class="ops-input" name="invoiceBuyerName" maxlength="60" required value="'+attr(state.checkoutInvoiceName)+'"></label></div>':'';
-      const delivery=ready&&mode!=='none'?'<div class="ops-checkout-fields"><label>載具條碼（選填）<input class="ops-input" name="invoiceCarrier" autocapitalize="characters" maxlength="16" autocomplete="off" value="'+attr(state.invoiceDelivery?.carrier||'')+'" placeholder="掃描或輸入載具條碼"></label>'+(mode==='personal'?'<label>捐贈碼（選填）<input class="ops-input" name="invoiceDonation" inputmode="numeric" pattern="[0-9]{3,8}" maxlength="8" value="'+attr(state.invoiceDelivery?.donation||'')+'"></label>':'')+'</div><p class="ops-payment-hint">'+(mode==='personal'?'留白開紙本發票。存載具和捐贈請擇一填寫，捐贈碼由客人指定。':'留白開紙本發票。')+'</p>':'';
+      const buyer=mode==='company'?checkoutBuyerFields('inlineBuyer'):'';
+      const delivery=ready&&mode!=='none'?'<div class="ops-checkout-fields"><label>載具條碼（選填）<input class="ops-input" name="invoiceCarrier" autocapitalize="characters" maxlength="16" autocomplete="off" value="'+attr(state.invoiceDelivery?.carrier||'')+'" placeholder="掃描或輸入載具條碼"></label>'+(mode==='personal'?'<label>捐贈碼（選填）<input class="ops-input" name="invoiceDonation" inputmode="numeric" pattern="[0-9]{3,8}" maxlength="8" value="'+attr(state.invoiceDelivery?.donation||'')+'"></label>':'')+'</div><p class="ops-payment-hint">'+(mode==='personal'?'留白開紙本發票。存載具和捐贈請擇一填寫，捐贈碼由客人指定。':'公司報帳要印紙本時，載具請留空。')+'</p>':'';
       const audit=state.invoiceTransport?.audit;
       const auditMessage=!sandbox&&audit&&(audit.review||audit.missing)?'<p role="alert">發票對帳待核對：逐批回執或日彙總 '+Number(audit.review||0)+' 批，昨日尚未傳出的單據 '+Number(audit.missing||0)+' 筆。請查看 Turnkey 傳輸紀錄。</p>':'';
       return (sandbox?'<input type="hidden" name="invoiceTest" value="yes">':'')+'<div class="ops-checkout-block" role="group" aria-label="電子發票"><b>結帳與電子發票</b><div class="ops-choice-grid ops-invoice-options">'+options+'</div>'+buyer+delivery+auditMessage+(!ready?'<p>正式開票服務尚未啟用或已離線，目前僅能結帳。</p>':'')+'</div>';
@@ -3952,6 +4026,7 @@ function posCustomerBarV5(){
     const c=selectedCustomer();
     if((preorder||installment)&&(!c||c.customerType!=='member'||state.posCustomerMode!=='member'||data.get('customerId')!==c.id))throw Error('請先選擇或新增會員');
     if((mode==='personal'||mode==='company')&&!invoiceSandbox()&&!global.YouziPosInvoice?.ready(state.invoiceTransport))throw Error('開票服務尚未就緒，請稍後重試');
+    if(state.checkoutInvoiceMode!==mode)state.invoiceDelivery={};
     state.checkoutInvoiceMode=preorder?'none':mode;
     const excluded=new Set(['invoiceMode','invoiceTest','invoiceLive','invoiceBuyer','invoiceBuyerName','invoiceCarrier','invoiceDonation']);
     const hidden=Array.from(data.entries()).filter(function(row){return !excluded.has(row[0]);}).map(function(row){return '<input type="hidden" name="'+attr(row[0])+'" value="'+attr(row[1])+'">';}).join('');
@@ -3965,8 +4040,8 @@ function posCustomerBarV5(){
     const balance=(preorder||installment)?'<div class="ops-summary-line"><span>'+(preorder?'本次訂金':'本次實收')+'</span><b>'+money(amount)+'</b></div>'+
       '<div class="ops-summary-line"><span>'+(preorder?'待收尾款':'剩餘應收')+'</span><b>'+money(due)+'</b></div>'+
       '<p class="ops-payment-hint">'+(preorder?'預購待交貨，交貨時才扣庫存。':'本次交貨並扣庫存。')+(due>0?'餘額將列入這位會員的應收帳款。':'已收清，不另建應收帳款。')+'</p>':'';
-    const buyer=mode==='company'?'<div class="ops-checkout-fields"><div class="ops-field"><label>公司統編</label><input class="ops-input" name="invoiceBuyer" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" required value="'+attr(state.checkoutInvoiceBuyer||'')+'"></div><div class="ops-field"><label>公司抬頭</label><input class="ops-input" name="invoiceBuyerName" maxlength="60" required value="'+attr(state.checkoutInvoiceName||'')+'"></div></div>':'';
-    const delivery=mode==='personal'||mode==='company'?'<div class="ops-checkout-fields"><div class="ops-field"><label for="reviewCarrier">載具條碼（選填）</label><input id="reviewCarrier" placeholder="掃描或輸入載具條碼" class="ops-input" name="invoiceCarrier" autocapitalize="characters" maxlength="16" autocomplete="off" value="'+attr(state.invoiceDelivery?.carrier||'')+'"></div>'+(mode==='personal'?'<div class="ops-field"><label for="reviewDonation">捐贈碼（選填）</label><input id="reviewDonation" placeholder="客人指定的團體代碼" class="ops-input" name="invoiceDonation" inputmode="numeric" pattern="[0-9]{3,8}" maxlength="8" value="'+attr(state.invoiceDelivery?.donation||'')+'"></div>':'')+'</div><p class="ops-payment-hint">'+(mode==='personal'?'留白開紙本發票。存載具和捐贈請擇一填寫，捐贈碼由客人指定。':'留白開紙本發票。')+'</p>':'';
+    const buyer=mode==='company'?checkoutBuyerFields('reviewBuyer'):'';
+    const delivery=mode==='personal'||mode==='company'?'<div class="ops-checkout-fields"><div class="ops-field"><label for="reviewCarrier">載具條碼（選填）</label><input id="reviewCarrier" placeholder="掃描或輸入載具條碼" class="ops-input" name="invoiceCarrier" autocapitalize="characters" maxlength="16" autocomplete="off" value="'+attr(state.invoiceDelivery?.carrier||'')+'"></div>'+(mode==='personal'?'<div class="ops-field"><label for="reviewDonation">捐贈碼（選填）</label><input id="reviewDonation" placeholder="客人指定的團體代碼" class="ops-input" name="invoiceDonation" inputmode="numeric" pattern="[0-9]{3,8}" maxlength="8" value="'+attr(state.invoiceDelivery?.donation||'')+'"></div>':'')+'</div><p class="ops-payment-hint">'+(mode==='personal'?'留白開紙本發票。存載具和捐贈請擇一填寫，捐贈碼由客人指定。':'公司報帳要印紙本時，載具請留空。')+'</p>':'';
     const items=state.cart.map(function(item){return '<div class="ops-summary-line"><span>'+escapeHtml(item.name)+' × '+formatNumber(item.qty)+'</span><b>'+money(item.qty*item.unitPrice)+'</b></div>';}).join('');
     const title=preorder?'核對預購與訂金':installment?'核對會員分期':mode==='company'?'三聯發票':'二聯發票';
     openDrawer(title,'核對資料後按完成，才會建立這筆交易。','<form id="desktopCheckoutReviewForm">'+hidden+'<input type="hidden" name="reviewTotal" value="'+total+'"><input type="hidden" name="invoiceMode" value="'+(preorder?'none':mode)+'">'+(invoiceSandbox()&&mode!=='none'&&!preorder?'<input type="hidden" name="invoiceTest" value="yes">':'')+'<div class="ops-summary-list"><div class="ops-summary-line"><span>客戶</span><b>'+escapeHtml(c&&state.posCustomerMode==='member'?c.name:'門市散客')+'</b></div><div class="ops-summary-line"><span>付款方式</span><b>'+escapeHtml(data.get('paymentMethod'))+'</b></div>'+items+'<div class="ops-summary-line"><span>折扣</span><b>'+money(discount)+'</b></div><div class="ops-summary-line total"><span>'+(preorder||installment?'訂單總額':'應收金額')+'</span><b>'+money(total)+'</b></div>'+balance+'</div>'+buyer+delivery+'<div class="ops-drawer-footer"><button type="button" class="ops-button ghost" data-action="drawer-close">返回修改</button><button type="submit" class="ops-button primary">'+(preorder?'完成預購':'完成並開立發票')+'</button></div></form>');
@@ -9419,6 +9494,7 @@ async function finishPlatformOrderSync(task){
     if(action==='sales-history-toggle'){state.salesHistoryExpanded=!state.salesHistoryExpanded;if(!state.salesHistoryExpanded){state.saleInvoiceSearch='';state.saleInvoiceFrom='';state.saleInvoiceTo='';}return renderKeepingViewport();}
     if(action==='pos-customer-mode'){const mode=el.dataset.mode||'walkin';if(mode==='walkin'){state.posCustomerMode='walkin';state.checkoutReceived='';state.selectedCustomerId='';state.posMemberSearch='';state.posMemberPickerOpen=false;state.checkoutPaymentStatus='paid';state.checkoutPoints=0;state.checkoutPointsTouched=false;state.checkoutEarnPoints=true;}else{const alreadyMember=state.posCustomerMode==='member';state.posCustomerMode='member';state.posMemberPickerOpen=alreadyMember?!state.posMemberPickerOpen:true;}return renderKeepingViewport();}
     if(action==='pos-member-select'){if(state.selectedCustomerId!==el.dataset.id)state.checkoutReceived='';state.selectedCustomerId=el.dataset.id||'';state.posCustomerMode='member';state.posMemberPickerOpen=false;state.checkoutPaymentStatus='paid';state.checkoutPoints=0;state.checkoutPointsTouched=false;state.checkoutEarnPoints=true;return renderKeepingViewport();}
+    if(action==='pos-buyer-lookup')return lookupCheckoutBuyer(el);
     if(action==='pos-checkout-next'){
       if(el.disabled||!el.isConnected)return;
       try{return openDesktopCheckoutReview(el.dataset.mode)}
@@ -9784,7 +9860,13 @@ function rerenderKeepingFocus(id,value){
 
   function stopInvoiceScanSubmit(event){
     // Keyboard scanners often append Enter. Only the cashier should confirm payment.
-    if(event.key==='Enter'&&!event.isComposing&&event.target.matches?.(
+    if(event.key!=='Enter'||event.isComposing)return;
+    if(event.target.matches?.('.ops-buyer-fields input')){
+      event.preventDefault();
+      if(event.target.name==='invoiceBuyer'&&!event.repeat)event.target.form.querySelector('[data-action="pos-buyer-lookup"]').click();
+      return;
+    }
+    if(event.target.matches?.(
       '#checkoutFormInline [name="invoiceCarrier"],#checkoutFormInline [name="invoiceDonation"],#desktopCheckoutReviewForm [name="invoiceCarrier"],#desktopCheckoutReviewForm [name="invoiceDonation"]'
     ))event.preventDefault();
   }
@@ -9896,8 +9978,7 @@ function rerenderKeepingFocus(id,value){
     },true);
     document.addEventListener('input',function(event){
       if(event.target.matches('#checkoutFormInline [name="invoiceCarrier"],#checkoutFormInline [name="invoiceDonation"]')){state.invoiceDelivery||={};state.invoiceDelivery[event.target.name==='invoiceCarrier'?'carrier':'donation']=event.target.value;}
-      if(event.target.matches('#checkoutFormInline [name="invoiceBuyer"]'))state.checkoutInvoiceBuyer=event.target.value;
-      if(event.target.matches('#checkoutFormInline [name="invoiceBuyerName"]'))state.checkoutInvoiceName=event.target.value;
+      if(event.target.matches('.ops-buyer-fields input'))updateCheckoutBuyer(event.target);
       const listingCaseForm=event.target.closest&&event.target.closest('#productListingCaseForm');if(listingCaseForm)listingCaseForm.dataset.dirty='1';
       if(isOpsSearchInput(event.target)){
         // iOS Safari 的注音組字期間會觸發 input；此時完全不重新 render。
@@ -9951,8 +10032,7 @@ function rerenderKeepingFocus(id,value){
     document.addEventListener('change',function(event){
       if(event.target.matches('#checkoutFormInline [name="invoiceMode"]')){
         state.checkoutInvoiceMode=event.target.value;
-        if(state.invoiceDelivery&&event.target.value!=='personal')state.invoiceDelivery.donation='';
-        if(event.target.value==='none')state.invoiceDelivery={};
+        state.invoiceDelivery={}; // Do not carry a different buyer's barcode into a new invoice mode.
         if(event.target.value!=='company'){state.checkoutInvoiceBuyer='';state.checkoutInvoiceName='';}
         renderKeepingViewport();
         if(event.target.value==='company')query('#checkoutFormInline [name="invoiceBuyer"]')?.focus();

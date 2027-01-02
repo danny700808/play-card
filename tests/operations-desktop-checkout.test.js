@@ -6,7 +6,9 @@ function harness({desktop=true,preorder=false,member=false,ready=true}={}){
  const values={orderType:preorder?'preorder':'sale',customerId:member?'member1':'',paymentMethod:'轉帳',paymentStatus:preorder?'partial':'paid',discount:'50',pointsToRedeem:'0',earnPointsEnabled:'false',receivedAmount:'200'};
  let drawer;
  const ctx={state:{cart:[{productId:'p1',name:'測試琴弦',qty:2,unitPrice:300}],checkoutOrderType:values.orderType,posCustomerMode:member?'member':'walkin',checkoutPaymentMethod:'轉帳',checkoutPaymentStatus:'unpaid',checkoutPoints:0,checkoutDiscount:50,checkoutReceived:'200',checkoutActualCash:''},global:{matchMedia:()=>({matches:desktop}),YouziPosInvoice:{ready:()=>ready}},sum:(a,f)=>a.reduce((n,x)=>n+f(x),0),selectedCustomer:()=>customer,membershipRuleForDate:()=>({}),maxRedeemablePoints:()=>20,pointDiscount:n=>n,catalogById:()=>({}),calculatePreparedRewardPoints:()=>0,clean:v=>String(v??'').trim(),attr:v=>String(v??''),escapeHtml:v=>String(v??''),formatNumber:v=>v,money:v=>'NT$ '+v,byId:()=>({reportValidity:()=>true}),FormData:class {get(k){return values[k]??null;}entries(){return Object.entries(values);}},openDrawer:(title,subtitle,html)=>{drawer={title,subtitle,html};}};
- vm.createContext(ctx);vm.runInContext(['selectCheckoutType','checkoutAmounts','checkoutBalanceText','desktopSalesCheckout','desktopCheckoutActions','openDesktopCheckoutReview','invoiceSandbox','invoiceCheckoutFields','posChoiceButtons','posPaymentMethods','posPaymentButtons','selectCheckoutPaymentMethod','renderInlineCheckout'].map(code).join('\n'),ctx);
+ vm.createContext(ctx);vm.runInContext(['selectCheckoutType','checkoutAmounts','checkoutBalanceText','desktopSalesCheckout','desktopCheckoutActions','openDesktopCheckoutReview','invoiceSandbox','invoiceCheckoutFields',
+   'checkoutBuyerFields','updateCheckoutBuyer','lookupCheckoutBuyer','stopInvoiceScanSubmit',
+   'posChoiceButtons','posPaymentMethods','posPaymentButtons','selectCheckoutPaymentMethod','renderInlineCheckout'].map(code).join('\n'),ctx);
  return {ctx,values,drawer:()=>drawer};
 }
 test('desktop sale has clearly labelled no-invoice and invoice choices without implicit form submission',()=>{
@@ -34,6 +36,113 @@ test('company next step carries payment amounts and requires company details; no
  assert.match(review,/name="invoiceMode" value="company"/);assert.match(review,/name="discount" value="50"/);assert.match(review,/name="paymentMethod" value="轉帳"/);
  assert.match(review,/name="invoiceBuyer"[^>]*required/);assert.match(review,/name="invoiceBuyerName"[^>]*required/);assert.match(review,/應收金額<\/span><b>NT\$ 550/);
 });
+
+const company={ban:'00123456',name:'樂器試驗行'};
+function buyerForm(t,desktop,lookup=()=>({data:company})){
+ const h=harness({desktop}),{ctx}=h;
+ ctx.state.checkoutInvoiceMode='company';
+ if(desktop)ctx.openDesktopCheckoutReview('company');
+ const {JSDOM}=require('jsdom');
+ const {window:w}=new JSDOM(desktop?'<aside id="opsDrawer" class="open">'+h.drawer().html+'</aside>':ctx.renderInlineCheckout());
+ const doc=w.document,form=doc.querySelector(desktop?'#desktopCheckoutReviewForm':'#checkoutFormInline');
+ const vat=form.elements.invoiceBuyer,title=form.elements.invoiceBuyerName;
+ const button=form.querySelector('[data-action="pos-buyer-lookup"]'),status=form.querySelector('.ops-buyer-status');
+ const calls=[];
+ let pending,submissions=0;
+ t.after(()=>{w.close();assert.equal(submissions,0,'lookup cannot submit a sale')});
+ Object.assign(ctx,{document:doc,byId:id=>doc.getElementById(id)});
+ vm.runInContext(code('handleAction'),ctx);
+ ctx.global.firebase={app:()=>({functions:region=>({httpsCallable:(name,options)=>args=>{
+   calls.push({region,name,timeout:options.timeout,args:{...args}});
+   return lookup(args);
+ }})})};
+ doc.addEventListener('keydown',ctx.stopInvoiceScanSubmit,true);
+ form.addEventListener('input',e=>{if(e.target.matches('.ops-buyer-fields input'))ctx.updateCheckoutBuyer(e.target)});
+ form.addEventListener('submit',e=>{e.preventDefault();submissions++});
+ button.addEventListener('click',()=>{pending=ctx.handleAction(button.dataset.action,button)});
+ const type=(field,value)=>{field.value=value;field.dispatchEvent(new w.Event('input',{bubbles:true}))};
+ const enter=field=>{
+   const e=new w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true});
+   field.dispatchEvent(e);assert.ok(e.defaultPrevented);
+   return pending;
+ };
+ return {ctx,form,vat,title,button,status,calls,type,enter,search(){button.click();return pending}};
+}
+for(const desktop of [true,false]){
+ const layout=desktop?'desktop':'mobile';
+ test(layout+' company lookup sends only the eight-digit ID, keeps leading zeroes and cannot confirm payment',async t=>{
+   const {ctx,form,vat,title,button,status,calls,type,enter,search}=buyerForm(t,desktop);
+   assert.equal(button.type,'button');assert.ok(vat.required&&title.required);
+   assert.equal(vat.maxLength,8);assert.equal(title.maxLength,60);
+   for(const id of ['','00000000','1234567','1234567A']){
+     type(vat,id);await search();assert.equal(calls.length,0);
+   }
+   type(vat,company.ban);assert.equal(calls.length,0);
+   await enter(vat);
+   assert.deepEqual(calls,[{region:'asia-east1',name:'invoiceBusinessName',timeout:16000,args:{ban:company.ban}}]);
+   assert.equal(title.value,company.name);assert.ok(status.textContent);
+   await enter(title);assert.equal(calls.length,1);
+   assert.equal(form.elements.invoiceDonation,undefined);
+   const carrier=form.elements.invoiceCarrier;
+   assert.equal(carrier.required,false);assert.equal(carrier.value,'');assert.ok(carrier.checkValidity());
+   assert.match(form.textContent,/紙本.*載具.*留空/);
+   const fields=new ctx.document.defaultView.FormData(form);
+   assert.equal(fields.get('invoiceCarrier'),'');
+   assert.equal(fields.get('invoiceBuyer'),company.ban);
+   assert.equal(fields.get('invoiceBuyerName'),company.name);
+   if(!desktop)assert.ok(ctx.renderInlineCheckout().includes(company.name));
+   type(vat,'88888888');assert.equal(title.value,'');
+ });
+}
+test('a conflicting title requires explicit replacement, failed lookups preserve manual entry',async t=>{
+ let error;
+ const {vat,title,button,status,type,search}=buyerForm(t,true,async()=>{
+   if(error)throw {code:error};
+   return {data:company};
+ });
+ type(vat,company.ban);type(title,'手動填寫的抬頭');await search();
+ assert.equal(title.value,'手動填寫的抬頭');assert.ok(status.textContent.includes(company.name));
+ const apply=status.querySelector('button');assert.equal(apply.type,'button');
+ apply.click();assert.equal(title.value,company.name);
+ type(title,'保留名稱');
+ for(const code of ['functions/not-found','functions/permission-denied','functions/unavailable']){
+   error=code;await search();
+   assert.equal(title.value,'保留名稱');assert.equal(button.disabled,false);
+   assert.ok(!title.readOnly&&!title.disabled);assert.equal(status.querySelector('button'),null);
+   if(code==='functions/not-found')assert.match(status.textContent,/查無/);
+ }
+});
+test('old or mismatched replies never fill a different company, edited title or closed form',async t=>{
+ let resolve;
+ const {form,vat,title,button,status,type,search}=buyerForm(t,false,()=>new Promise(r=>{resolve=r}));
+ type(vat,company.ban);const first=search(),finishFirst=resolve;
+ assert.equal(button.disabled,true);
+ type(vat,'88888888');assert.equal(button.disabled,false);
+ const second=search();finishFirst({data:company});await first;
+ assert.equal(title.value,'');assert.equal(button.disabled,true);
+ resolve({data:company});await second;assert.equal(title.value,'');
+ type(vat,company.ban);const third=search();type(title,'自行填寫');
+ resolve({data:company});await third;
+ assert.equal(title.value,'自行填寫');assert.equal(status.querySelector('button'),null);
+ type(title,'');const fourth=search();form.remove();
+ resolve({data:company});await fourth;assert.equal(title.value,'');
+});
+test('invalid names, closed checkout or a payment already in progress cannot populate the title',async t=>{
+ let data=company;
+ const {ctx,form,vat,title,type,search,calls}=buyerForm(t,true,async()=>({data}));
+ type(vat,company.ban);
+ for(const name of [' ',company.ban,'過'.repeat(61),'無\x00效']){
+   data={ban:company.ban,name};await search();assert.equal(title.value,'');
+ }
+ data=company;
+ const pending=search();form.closest('#opsDrawer').classList.remove('open');
+ await pending;assert.equal(title.value,'');
+ form.closest('#opsDrawer').classList.add('open');
+ const paying=search();ctx.state.processingPayment=true;
+ await paying;assert.equal(title.value,'');
+ const sent=calls.length;await search();assert.equal(calls.length,sent);
+});
+
 test('unavailable invoices cannot advance and switching to no invoice removes the prior invoice intent',()=>{
  const h=harness({ready:false});assert.match(h.ctx.desktopCheckoutActions(false),/data-mode="company" disabled/);assert.throws(()=>h.ctx.openDesktopCheckoutReview('company'),/尚未就緒/);
  let direct;
@@ -125,7 +234,6 @@ test('both invoice choices keep explicit review and carrier scanner Enter cannot
  const {JSDOM}=require('jsdom'),dom=new JSDOM('<form id="desktopCheckoutReviewForm"><input name="invoiceCarrier"><input name="invoiceDonation"><button>完成</button></form>');
  const w=dom.window;
  try{
-   vm.runInContext(code('stopInvoiceScanSubmit'),h.ctx);
    w.document.addEventListener('keydown',h.ctx.stopInvoiceScanSubmit,true);
    for(const el of w.document.querySelectorAll('input,button')){
      const event=new w.KeyboardEvent('keydown',{bubbles:true,cancelable:true,key:'Enter'});
