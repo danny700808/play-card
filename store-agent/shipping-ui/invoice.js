@@ -361,7 +361,7 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{},overview=false,packin
        ${showBill?`<div class="si-kinds">${kinds}<div class="si-edits" role="group" aria-label="修改發票明細"></div></div>`:kinds}</div>
        ${company?companyFields(s):''}
        ${showBill?'<div class="si-bill"></div>':''}
-       <div class="si-help">${!showBill&&amount?'<strong>預計開票 '+dollars(amount)+'</strong>（'+(r.paidAmountStatus==='confirmed'?'實付':'貨到付款應收')+'）　':''}${company?'請核對統編與抬頭。':''}二聯經買方同意免附明細時只印證明聯，三聯含明細。貨運單與發票分別送印，補印貨運單不會重開發票。</div>${hint}</fieldset>`;
+       <div class="si-help">${!showBill&&amount?'<strong>預計開票 '+dollars(amount)+'</strong>（'+(r.paidAmountStatus==='confirmed'?'實付':'貨到付款應收')+'）　':''}${company?'請核對統編與抬頭。':''}${W.YouziDeskLayout?.compact()?'':'二聯經買方同意免附明細時只印證明聯，三聯含明細。貨運單與發票分別送印，補印貨運單不會重開發票。'}</div>${hint}</fieldset>`;
      for(const b of box.querySelectorAll('.si-switch button'))b.onclick=()=>{
        if(s.kind===b.dataset.si)return;
        s.kind=b.dataset.si;paint();box.querySelector('[name=buyer]')?.focus();

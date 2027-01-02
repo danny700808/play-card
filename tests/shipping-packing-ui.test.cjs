@@ -4,7 +4,7 @@ const fs=require('node:fs'),{JSDOM}=require('jsdom');
 const read=p=>fs.readFileSync(p,'utf8');
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 async function station(t,{live=true,lostReply=false,handled=false,saveFailed=false,editable=false,documentReady=false,
-    choiceVersion='v1',sellerReady=false,awaitingTracking}={}){
+    choiceVersion='v1',sellerReady=false,awaitingTracking,compact=false}={}){
   const {window:w}=new JSDOM(read('shipping-desk.html'),{runScripts:'outside-only',
     url:'https://test.invalid/shipping-desk.html',pretendToBeVisual:true});
   t.after(()=>w.close());
@@ -23,7 +23,7 @@ async function station(t,{live=true,lostReply=false,handled=false,saveFailed=fal
   w.URL.revokeObjectURL=()=>{};
   w.setTimeout=fn=>{queueMicrotask(fn);return 1;};
   w.setInterval=()=>0;
-  w.matchMedia=()=>({matches:false,addEventListener(){}});
+  w.matchMedia=query=>({matches:compact&&query.includes('min-width'),addEventListener(){}});
   w.YouziShopeeBridge={cancel(){},available:()=>true,async getDocument(){
     events.push('waybill');return {tracking:'TEST',pdf:new Uint8Array([1])};
   }};
@@ -72,7 +72,7 @@ async function station(t,{live=true,lostReply=false,handled=false,saveFailed=fal
     if(d.action==='logout')return reply({ok:true});
     throw Error('unexpected simulated request');
   };
-  for(const p of ['shipping-desk.js','shipping-mobile-picking.js','store-agent/shipping-ui/invoice.js','store-agent/shipping-ui/app.js'])w.eval(read(p));
+  for(const p of ['shipping-desk.js','shipping-mobile-picking.js','shipping-desk-layout.js','store-agent/shipping-ui/invoice.js','store-agent/shipping-ui/app.js'])w.eval(read(p));
   assert.equal(w.location.pathname,'/shipping-desk.html');
   assert.equal(w.firebase,undefined);
   assert.equal(find('#packingLogin').hidden,false);
@@ -130,6 +130,15 @@ async function withLocalPrint(t,options={}){
   };
   return {...desk,requests,waybills};
 }
+test('compact desktop sends one simulated waybill and one invoice without the packing sheet action',async t=>{
+  const {find,events,requests,reports}=await withLocalPrint(t,{compact:true,sellerReady:true,awaitingTracking:true});
+  assert.equal(find('#packing, [data-check]'),null);
+  assert.equal(find('#shopeeDirectPrint').textContent,'列印貨運單＋發票');
+  find('#shopeeDirectPrint').click();await tick();
+  assert.deepEqual(events,['select','probe','waybill','prepare','prepare','printer','shopee-invoice','print-event']);
+  assert.equal(requests.length,1);
+  assert.equal(reports.length,1);
+});
 test('a confirmed new Shopee parcel goes straight to a ready helper even when the seller host is available',async t=>{
   const {find,events,waybills,requests,reports,row}=await withLocalPrint(t,{sellerReady:true,awaitingTracking:true});
   find('#shopeeDirectPrint').click();await tick();

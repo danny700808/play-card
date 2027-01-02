@@ -1,0 +1,216 @@
+/* Only style the two-column desk. Keep picking, print previews and paper layouts independent. */
+@media screen {
+  .compact-desk #packingApp {
+    --inset:clamp(12px,1.25vw,22px);
+    margin:auto;
+    max-width:1920px;
+    padding:12px var(--inset) var(--inset);
+    height:100dvh;
+    min-height:530px;
+    display:flex;
+    flex-direction:column;
+  }
+  .compact-desk.embedded #packingApp {padding:0 2px 8px}
+  .compact-desk #packingApp > header {margin-bottom:10px;gap:12px}
+  .compact-desk .page-title h1 {font-size:23px}
+  .compact-desk #refresh {min-height:40px;font-size:16px;padding:8px 16px;border-radius:8px}
+  .compact-desk #notice {margin:0 0 10px;padding:7px 12px}
+  .compact-desk .date-range,
+  .compact-desk .list-caption,
+  .compact-desk .group-heading,
+  .compact-desk .batch-controls:has(#batchStop[hidden]),
+  .compact-desk .order-check,
+  .compact-desk #packing {display:none}
+  .compact-desk .workspace {
+    flex:1;
+    min-height:340px;
+    grid-template-columns:minmax(320px,41fr) minmax(0,59fr);
+    grid-template-rows:minmax(0,1fr);
+    gap:var(--inset);
+  }
+  .compact-desk .list-panel,.compact-desk .detail-panel {
+    max-height:100%;
+    min-height:0;
+    min-width:0;
+    border-radius:12px;
+  }
+  .compact-desk .list-panel {
+    display:flex;
+    flex-direction:column;
+    overflow:auto;
+    container:desk-list / inline-size;
+  }
+  .compact-desk .list-panel > :not(#orders) {flex-shrink:0}
+  .compact-desk #channels {
+    display:grid;
+    grid-template-columns:repeat(3,1fr) 1.3fr 1fr 1fr;
+    padding:2px 8px 0;
+    gap:0;
+  }
+  .compact-desk #channels button {
+    padding:10px 1px 8px;
+    font-size:clamp(14px,3.35cqi,17px);
+    color:#4e6069;
+  }
+  .compact-desk #channels button.active {background:none;color:#0b7350}
+  .compact-desk #channels button:hover {background:#f0f8f4}
+  .compact-desk #workTabs {
+    grid-template-columns:repeat(2,minmax(0,1fr))!important;
+    padding:10px 12px 0;
+  }
+  .compact-desk #workTabs button {padding-block:7px;font-size:16px}
+  .compact-desk #logisticsTabs {
+    display:grid;
+    grid-template-columns:1fr 1.38fr 1fr 1.15fr;
+    padding:8px 12px 0;
+    gap:5px;
+  }
+  .compact-desk #logisticsTabs button {
+    padding:6px 1px;
+    border-radius:6px;
+    font-size:clamp(12px,2.85cqi,15px);
+    font-weight:550;
+    color:#455b69;
+  }
+  .compact-desk #logisticsTabs button.active {color:#086344;font-weight:700}
+  .compact-desk .filters {padding:9px 12px 11px}
+  .compact-desk #search {padding:8px 10px;font-size:15px}
+  .compact-desk #orders {
+    min-height:145px;
+    max-height:none;
+    overflow-y:auto;
+    border-top:1px solid var(--line);
+  }
+  .compact-desk #orders button:focus-visible {outline-offset:-3px}
+  .compact-desk .desk-card {padding:10px 12px;line-height:1.45}
+  .compact-desk .order-card:last-child {border-bottom:0}
+  .compact-desk .desk-id,.compact-desk .desk-delivery,.compact-desk .desk-meta {
+    display:flex;
+    align-items:center;
+    gap:4px 8px;
+    flex-wrap:wrap;
+    min-width:0;
+  }
+  .compact-desk .desk-id {font-variant-numeric:tabular-nums}
+  .compact-desk .desk-id .badge {padding:2px 7px;font-size:15px}
+  .compact-desk .desk-id .order-no {font-size:15px;color:#192f40}
+  .compact-desk .desk-meta {margin-left:auto;font-size:13px;color:#526774;white-space:nowrap}
+  .compact-desk .desk-meta strong {color:#0d7051;font-size:15px}
+  .compact-desk .desk-delivery {margin-top:5px;gap:4px 6px}
+  .compact-desk .desk-card :is(.paid-amount,.status,.delivery-method,.shipping-deadline) {
+    padding:2px 5px;
+    margin:0;
+    font-size:13px;
+    border-radius:4px;
+    max-width:100%;
+    white-space:normal;
+  }
+  .compact-desk .desk-card .paid-amount {font-size:14px}
+  .compact-desk .desk-card .shipping-deadline:not(.today):not(.overdue) {font-weight:550}
+  .compact-desk .shipping-deadline.overdue {color:#9c2619;background:#ffebe5}
+  .compact-desk .shipping-deadline-reason {margin:0;font-size:13px;line-height:1.45}
+  .compact-desk .desk-card .order-name {
+    display:block;
+    margin:5px 0 0;
+    color:#3d515e;
+    font-size:14px;
+    line-height:1.45;
+    overflow:hidden;
+    text-overflow:ellipsis;
+    white-space:nowrap;
+  }
+  @container desk-list (max-width:465px) {
+    .compact-desk #logisticsTabs {grid-template-columns:1fr 1fr}
+    .compact-desk #logisticsTabs button {font-size:13px}
+    .compact-desk .desk-card {padding:9px 8px}
+    .compact-desk .desk-id {gap:4px}
+    .compact-desk .desk-id .order-no,.compact-desk .desk-id .badge {font-size:14px}
+    .compact-desk .desk-id .badge {padding-inline:4px}
+    .compact-desk .desk-id .paid-amount {font-size:13px;padding-inline:3px}
+    .compact-desk .desk-meta {gap:4px;flex-wrap:nowrap}
+    .compact-desk .desk-meta strong {font-size:14px}
+    .compact-desk .desk-meta span {font-size:12px}
+  }
+  @container desk-list (min-width:390px) and (max-width:440px) {
+    .compact-desk .desk-id .order-no {font-size:13px}
+    .compact-desk .desk-id .paid-amount {font-size:12px}
+  }
+  @container desk-list (max-width:389px) {
+    .compact-desk .desk-id .paid-amount {order:1}
+    .compact-desk .desk-id .desk-meta {margin-left:auto}
+  }
+
+  .compact-desk #detail {position:static;overflow:auto;container:desk-detail / inline-size}
+  .compact-desk .detail-header {padding:7px var(--inset);gap:8px}
+  .compact-desk .detail-header .badge {font-size:17px;padding:4px 9px}
+  .compact-desk .detail-header .status {margin-left:8px;font-size:14px}
+  .compact-desk .packing-total {font-size:16px}
+  .compact-desk .packing-total strong {font-size:26px}
+  .compact-desk .handling-summary {font-size:15px;padding:8px var(--inset)}
+  .compact-desk #detail > details {padding:8px var(--inset)}
+  .compact-desk .detail-section {padding:8px var(--inset);overflow-wrap:anywhere}
+  .compact-desk .packing-section {padding-block:0;--photo:clamp(78px,11.6vh,108px)}
+  .compact-desk .packing-section > .item:only-child {--photo:clamp(115px,23cqi,180px);padding-block:18px}
+  .compact-desk .packing-section .item {
+    grid-template-columns:var(--photo) minmax(0,1fr) auto;
+    gap:clamp(8px,2cqi,18px);
+    padding:6px 0;
+    min-width:0;
+  }
+  .compact-desk .packing-section :is(.item-photo,.image-placeholder) {
+    width:var(--photo);
+    height:var(--photo);
+    font-size:13px;
+  }
+  .compact-desk .packing-section .image-kind {font-size:11px;padding:2px 4px}
+  .compact-desk .packing-section .sku {font-size:clamp(17px,3.2cqi,23px);padding:2px 7px;margin:0 0 4px;max-width:100%}
+  .compact-desk .packing-section .item-variant {font-size:clamp(17px,2.8cqi,21px);margin-top:2px;line-height:1.35}
+  .compact-desk .packing-section > .item:not(:only-child) .item-info {
+    display:flex;
+    flex-wrap:wrap;
+    align-items:center;
+    gap:3px 10px;
+  }
+  .compact-desk .packing-section > .item:not(:only-child) .sku {margin:0;font-size:clamp(17px,2.8cqi,21px)}
+  .compact-desk .packing-section > .item:not(:only-child) .item-variant {margin:0}
+  .compact-desk .packing-section > .item:not(:only-child) .item-name {order:1;width:100%}
+  .compact-desk .packing-section > .item:not(:only-child) .si-price {order:2;margin-top:0}
+  .compact-desk .packing-section .item-name {font-size:15px;line-height:1.4}
+  .compact-desk .packing-section .si-price {margin-top:3px;line-height:1.35;font-size:14px}
+  .compact-desk .packing-section .si-price b {font-size:15px}
+  .compact-desk .packing-section .qty {font-size:32px;min-width:36px}
+  .compact-desk .packing-section .qty small {font-size:15px;margin-top:1px}
+  .compact-desk .packing-section fieldset {margin:8px 0;min-width:0;border:1px solid var(--line);border-radius:8px}
+  .compact-desk .packing-section .momo-parcel-item input {flex-shrink:0}
+  .compact-desk .detail-order-summary {
+    display:flex;
+    flex-wrap:wrap;
+    align-items:center;
+    padding:8px var(--inset);
+    gap:5px 7px;
+  }
+  .compact-desk .detail-order-summary .detail-identity {display:contents}
+  .compact-desk .detail-order-summary h2 {font-size:16px}
+  .compact-desk .detail-order-summary :is(.paid-amount,.delivery-method,.shipping-deadline) {
+    margin:0;
+    font-size:14px;
+    padding:3px 5px;
+    line-height:1.5;
+  }
+  .compact-desk .order-note,.compact-desk .block-note {margin:6px var(--inset) 10px}
+  .compact-desk .shipping-note {padding:4px var(--inset)}
+  .compact-desk .si-panel {margin:2px var(--inset) 8px;padding:8px 12px}
+  .compact-desk .si-panel .si-switch button,
+  .compact-desk .si-panel .si-edits button {min-height:34px;padding:5px;font-size:14px}
+  .compact-desk .si-panel .si-edits:not(:empty) {margin-top:5px}
+  .compact-desk .si-panel .si-bill {margin-top:6px;padding-top:5px}
+  .compact-desk .si-panel .si-help:empty {display:none}
+  .compact-desk #detail .actions {padding:9px var(--inset);gap:8px}
+  .compact-desk #detail .actions .primary {font-size:18px;padding:11px 14px}
+  @container desk-detail (max-width:510px) {
+    .compact-desk .si-panel .si-fields {grid-template-columns:1fr auto}
+    .compact-desk .si-panel .si-fields label:last-child {grid-column:1/-1}
+    .compact-desk .si-panel .si-kinds {max-width:none}
+    .compact-desk .packing-section > .item:only-child {--photo:96px}
+  }
+}

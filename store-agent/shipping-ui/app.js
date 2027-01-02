@@ -76,6 +76,12 @@ const embedded=window.self!==window.top;
 document.documentElement.classList.toggle('embedded',embedded);
 if(embedded)window.parent.postMessage({type:'youzi-shipping-ready'},'https://danny700808.github.io');
 const channels = ['全部','蝦皮','酷澎','MOMO','官網','LINE','來源待確認'];
+const deskChannels = ['全部','蝦皮','酷澎','MOMO','官網','其他'];
+const compactDesk = () => !!window.YouziDeskLayout?.compact();
+function matchesChannel(row) {
+  if (activeChannel==='其他') return row.channel==='LINE'||row.channel==='來源待確認';
+  return activeChannel==='全部'||row.channel===activeChannel;
+}
 const carriers = {TWL_HCT:'新竹物流',TWL_KERRY:'嘉里大榮',TWL_FM:'全家',TWL_711:'7-11'};
 function localDay(value) {
   if(!value)return '';
@@ -106,11 +112,15 @@ async function localApi(path,body,snapshot){
 }
 function notice(message, error=false) { $('notice').textContent=message;$('notice').hidden=!message;$('notice').classList.toggle('error',error); }
 function badge(row) { return `<span class="badge ${row.channel==='MOMO'?'momo':row.channel==='蝦皮'?'shopee':row.channel==='酷澎'?'coupang':''}">${escapeHtml(row.channel)}</span>`; }
-function paidAmountHtml(row) {
+function amountHtml(row) {
   const paid=ShippingModel.paidAmount(row);
-  const deliverySource=(row.deliveryMethodSource?`${row.deliveryMethodSource} · 核對 ${row.deliveryMethodVerifiedAt}`:'平台物流資料')+(row.deliveryMethodNote?` · ${row.deliveryMethodNote}`:'');
-  return `<span class="paid-amount ${paid.confirmed?'confirmed':'unconfirmed'}" title="${escapeHtml(paid.note)}">${escapeHtml(paid.text)}</span><span class="delivery-method" title="${escapeHtml(deliverySource)}">${escapeHtml(ShippingModel.deliveryMethod(row))}</span>`;
+  return `<span class="paid-amount ${paid.confirmed?'confirmed':'unconfirmed'}" title="${escapeHtml(paid.note)}">${escapeHtml(paid.text)}</span>`;
 }
+function deliveryHtml(row) {
+  const deliverySource=(row.deliveryMethodSource?`${row.deliveryMethodSource} · 核對 ${row.deliveryMethodVerifiedAt}`:'平台物流資料')+(row.deliveryMethodNote?` · ${row.deliveryMethodNote}`:'');
+  return `<span class="delivery-method" title="${escapeHtml(deliverySource)}">${escapeHtml(ShippingModel.deliveryMethod(row))}</span>`;
+}
+function paidAmountHtml(row) { return amountHtml(row)+deliveryHtml(row); }
 function deadlineHtml(row){
   const deadline=ShippingModel.shippingDeadline(row);
   const reason=deadline.tone==='unknown'&&row.shippingDeadlineNote
@@ -312,7 +322,7 @@ function renderBatch(){
   $('batchStatus').textContent=batchRun?`正在處理第 ${batchRun.index}／${batchRun.total} 筆 · ${batchRun.orderNo}${batchRun.stop?' · 本筆完成後停止':''}`:batchSummary;
 }
 async function printBatch(){
-  if(busy||batchRun||!checkedOrders.size)return;
+  if(compactDesk()||busy||batchRun||!checkedOrders.size)return;
   const keys=queueRows().filter(r=>checkedOrders.has(r.key)&&batchEligible(r)).sort(ShippingModel.compareShippingPriority).map(r=>r.key);
   if(!keys.length)return;
   const view={selected,activeChannel,activeWork,activeLogistics,search:$('search').value};
@@ -348,14 +358,26 @@ async function printBatch(){
     notice(batchSummary+(run.invoices?`已送印的貨運單中有 ${run.invoices} 筆需開票。${invoicePrintHint}`:''),!!issue);
   }
 }
+function compactCard(row,items,quantity) {
+  const status=ShippingModel.status(row);
+  const name=(items[0]?.name || row.items[0]?.name || '未取得商品明細')+(items.length>1?' 等 '+items.length+' 項':'');
+  const state=status==='未處理'?'':`<span class="status ${ShippingModel.isHandled(row)?'done':'pending'}">${escapeHtml(status)}</span>`;
+  return `<button type="button" class="order-card desk-card ${row.key===selected?'selected':''}" data-key="${escapeHtml(row.key)}" aria-pressed="${row.key===selected}">
+    <span class="desk-id">${badge(row)}<span class="order-no">${escapeHtml(row.orderNo)}</span>${amountHtml(row)}
+      <span class="desk-meta"><strong>${quantity} 件</strong><span>${escapeHtml(localDay(row.date))}</span></span></span>
+    <span class="desk-delivery">${deliveryHtml(row)}${deadlineHtml(row)}${state}${websiteStatusHtml(row)}</span>
+    <span class="order-name" title="${escapeHtml(name)}">${escapeHtml(name)}</span>
+  </button>`;
+}
 function filtered() {
-  const term=$('search').value.toLowerCase().trim(), compact=ShippingModel.searchCode(term);
-  return queueRows().filter(r => (activeChannel==='全部'||r.channel===activeChannel) &&
+  const term=$('search').value.toLowerCase().trim(), skuSearch=ShippingModel.searchCode(term);
+  const compact=compactDesk();
+  return queueRows().filter(r => matchesChannel(r) &&
     (activeWork==='expired'?ShippingModel.deadlineExpired(r)&&!ShippingModel.isHandled(r):
-      !ShippingModel.deadlineExpired(r)&&(activeWork==='all'||(activeWork==='done'?ShippingModel.isHandled(r):!ShippingModel.isHandled(r)))) &&
+      (compact||!ShippingModel.deadlineExpired(r))&&(activeWork==='all'||(activeWork==='done'?ShippingModel.isHandled(r):!ShippingModel.isHandled(r)))) &&
     (activeWork!=='pending'||activeLogistics==='all'||ShippingModel.logisticsGroup(r)===activeLogistics) &&
     (!term||[r.orderNo,r.recipient,r.tracking,...r.items.map(i=>`${i.name} ${i.sku} ${i.variant}`)].join(' ').toLowerCase().includes(term)||
-      (compact&&r.items.some(i=>ShippingModel.searchCode(i.sku).includes(compact)))))
+      (skuSearch&&r.items.some(i=>ShippingModel.searchCode(i.sku).includes(skuSearch)))))
     .sort((a,b)=>activeWork==='pending'?ShippingModel.compareShippingPriority(a,b):channels.indexOf(a.channel)-channels.indexOf(b.channel)||
       b.date.localeCompare(a.date)||b.orderNo.localeCompare(a.orderNo));
 }
@@ -368,12 +390,20 @@ function render() {
     const row=data.orders.find(r=>r.key===key);
     if(!sellerHome(row)||draft.binding!==sellerBinding(row))sellerPhones.delete(key);
   }
-  $('channels').innerHTML=channels.map(c=>`<button data-channel="${escapeHtml(c)}" aria-pressed="${c===activeChannel}" class="${c===activeChannel?'active':''}">${escapeHtml(c)}</button>`).join('');
-  const channelRows=queueRows().filter(r=>activeChannel==='全部'||r.channel===activeChannel);
-  const normalRows=channelRows.filter(r=>!ShippingModel.deadlineExpired(r));
-  $('workTabs').innerHTML=[['pending','未處理',normalRows.filter(r=>!ShippingModel.isHandled(r)).length],['done','已處理',normalRows.filter(r=>ShippingModel.isHandled(r)).length],['all','全部',normalRows.length],['expired','時間到未處理',channelRows.filter(r=>ShippingModel.deadlineExpired(r)&&!ShippingModel.isHandled(r)).length]].map(([key,label,count])=>
-    `<button data-work="${key}" class="${activeWork===key?'active':''}" aria-pressed="${activeWork===key}">${label} <strong>${count}</strong></button>`).join('');
+  const compact=compactDesk(), sources=compact?deskChannels:channels;
+  // A change of window size must not leave an invisible filter selected.
+  if (compact && (activeWork==='expired'||activeWork==='all')) activeWork='pending';
+  if (compact && ['LINE','來源待確認'].includes(activeChannel)) activeChannel='其他';
+  if (!compact && activeChannel==='其他') activeChannel='全部';
+  $('channels').innerHTML=sources.map(c=>`<button data-channel="${escapeHtml(c)}" aria-pressed="${c===activeChannel}" class="${c===activeChannel?'active':''}">${escapeHtml(c)}</button>`).join('');
+  const channelRows=queueRows().filter(matchesChannel);
+  // Keep overdue orders accessible with their original warnings on the two-tab desktop.
+  const normalRows=compact?channelRows:channelRows.filter(r=>!ShippingModel.deadlineExpired(r));
   const pendingRows=normalRows.filter(r=>!ShippingModel.isHandled(r));
+  const tabs=[['pending','未處理',pendingRows.length],['done','已處理',normalRows.length-pendingRows.length]];
+  if(!compact)tabs.push(['all','全部',normalRows.length],['expired','時間到未處理',channelRows.filter(r=>ShippingModel.deadlineExpired(r)&&!ShippingModel.isHandled(r)).length]);
+  $('workTabs').innerHTML=tabs.map(([key,label,count])=>
+    `<button data-work="${key}" class="${activeWork===key?'active':''}" aria-pressed="${activeWork===key}">${label} <strong>${count}</strong></button>`).join('');
   const logistics=[['all','全部物流'],['hct',picking?'新竹物流':'新竹物流／貨運'],['other','其他物流'],['unknown','物流待確認']];
   $('logisticsTabs').hidden=activeWork!=='pending';
   $('logisticsTabs').innerHTML=logistics.map(([key,label])=>`<button data-logistics="${key}" aria-pressed="${activeLogistics===key}" class="${activeLogistics===key?'active':''}">${label} <strong>${pendingRows.filter(r=>key==='all'||ShippingModel.logisticsGroup(r)===key).length}</strong></button>`).join('');
@@ -383,7 +413,7 @@ function render() {
   else if(!rows.some(r=>r.key===selected))selected=rows[0]?.key||'';
   $('resultCount').textContent=`${rows.length} 筆`;
   $('syncTime').textContent=data.updated?`更新 ${new Date(data.updated).toLocaleTimeString('zh-TW',{hour:'2-digit',minute:'2-digit'})}`:'';
-  const groups=activeWork==='pending'?(activeLogistics==='all'?[{label:'依出貨期限排序',rows}]:logistics.slice(1).map(([key,label])=>({label,rows:rows.filter(r=>ShippingModel.logisticsGroup(r)===key)}))):
+  const groups=compact?[{label:activeWork==='done'?'已處理':'未處理',rows}]:activeWork==='pending'?(activeLogistics==='all'?[{label:'依出貨期限排序',rows}]:logistics.slice(1).map(([key,label])=>({label,rows:rows.filter(r=>ShippingModel.logisticsGroup(r)===key)}))):
     channels.slice(1).map(label=>({label,rows:rows.filter(r=>r.channel===label)}));
   if(picking){
     window.YouziMobilePicking.render(groups,{escapeHtml,packingItems,badge,deadlineHtml,websiteStatusHtml,paidAmountHtml,localDay});
@@ -393,11 +423,17 @@ function render() {
     if(!group.length)return '';
     return `<section class="platform-group" aria-label="${escapeHtml(label)}訂單"><div class="group-heading"><strong>${escapeHtml(label)}</strong><span>${group.length} 筆</span></div>${group.map(r=>{
       const items=packingItems(r),quantity=items.reduce((n,i)=>n+i.quantity,0);
+      if(compact)return compactCard(r,items,quantity);
       return `<div class="order-select-row"><label class="order-check"><input type="checkbox" data-check="${escapeHtml(r.key)}" aria-label="選取訂單 ${escapeHtml(r.orderNo)}" ${checkedOrders.has(r.key)?'checked':''} ${busy||batchRun||!batchEligible(r)?'disabled':''}></label><button class="order-card ${r.key===selected?'selected':''}" data-key="${escapeHtml(r.key)}" aria-pressed="${r.key===selected}"><div class="line"><span class="order-identity">${badge(r)}<span class="order-no">${escapeHtml(r.orderNo)}</span>${paidAmountHtml(r)}</span><span class="order-states"><span class="status ${ShippingModel.isHandled(r)?'done':'pending'}">${escapeHtml(ShippingModel.status(r))}</span>${websiteStatusHtml(r)}</span></div>${deadlineHtml(r)}<div class="order-name">${escapeHtml(items[0]?.name || r.items[0]?.name || '未取得商品明細')}${items.length>1?` 等 ${items.length} 項`:''}</div><div class="line order-meta"><strong>${quantity} 件</strong><span>${escapeHtml(localDay(r.date))}</span></div></button></div>`;
     }).join('')}</section>`;
   }).join(''):'<div class="empty">沒有符合條件的訂單</div>');
   window.YouziShippingInvoice?.historyButton(activeWork,activeChannel);
-  renderBatch();renderDetail();
+  if(!compact||batchRun)renderBatch();
+  else {
+    checkedOrders.clear();
+    $('batchPrint').disabled=true;
+  }
+  renderDetail();
 }
 // This seller books the carrier separately. Never request a Shopee shipment or use a store label.
 function sellerHome(row){
@@ -466,6 +502,11 @@ async function verifySellerOrder(row){
 function renderDetail() {
   if(window.YouziMobilePicking?.active())return;
   const row=data.orders.find(r=>r.key===selected);
+  const panel=$('detail');
+  if(compactDesk() && panel.dataset.orderKey!==selected) {
+    panel.dataset.orderKey=selected;
+    panel.scrollTop=0;
+  }
   if(!row) {$('detail').innerHTML='<div class="empty">選擇訂單查看包貨內容</div>';return;}
   const expired=ShippingModel.deadlineExpired(row)&&!ShippingModel.isHandled(row);
   const enabled=(row.canCreate||row.canDownload||ShippingModel.wasPrinted(row))&&!row.stale;
@@ -520,6 +561,7 @@ function renderDetail() {
     ${expired?'<p class="block-note">已超過平台出貨期限，仍可嘗試取得及列印貨運單；不需繼續追蹤時，可標記管理人已處理。</p>':''}
     ${row.momoTwoBoxes?'<div class="block-note"><strong>這筆訂單保留了先前的兩箱設定。</strong> 請按「恢復逐單列印」後勾選要印的訂單。</div>':''}
     <div class="actions">${row.momoTwoBoxes&&row.canSelectMomoBoxes?`<button id="momoBoxes" class="quiet" ${busy||batchRun?'disabled':''}>恢復逐單列印</button>`:''}${row.momoTwoBoxes?'':shippingAction}${shopeeViaEasyStore&&row.handled&&shopeePrintUrl?`<a class="action-link" target="_blank" rel="noopener noreferrer" href="${escapeHtml(shopeePrintUrl)}">查看平台原單</a>`:''}<button id="packing" ${row.momoTwoBoxes?'hidden disabled':''} title="包貨明細與同筆訂單的貨運單合併列印" ${busy||sellerBlocked||originalOnly&&!savedDocument||['cancelled','review'].includes(row.stage)?'disabled':''}>列印包貨明細</button>${savedDocument?'<button id="showDocument" '+(busy?'disabled':'')+'>預覽正式貨運單</button>':''}${!seller&&!remote&&row.platform==='EasyStore'&&!ShippingModel.websiteOriginal(row)?'<button id="provideDocument">提供貨運單給副機</button>':''}${expired?`<button id="resolveExpired" ${busy?'disabled':''}>管理人已處理</button>`:''}</div><p id="printActionHint" class="print-action-hint" role="alert" hidden></p><div id="directShipmentOptions"></div>`;
+  if(compactDesk())$('packing')?.remove();
   window.YouziShippingInvoice?.mount(row,ShippingModel.isHandled(row),!!(busy||batchRun));
   renderPrintProgress();
   $('momoBoxes')?.addEventListener('click',async()=>{
@@ -1210,11 +1252,24 @@ async function initializeWorkbench(){
   data=payload;
   if(!data.updated){data.orders=[];render();if(window.YouziMobilePicking?.active())notice('尚未取得訂單，請稍後更新清單。',true);else refresh();}
   else{render();notice(Object.values(data.errors).join(' '),!!Object.keys(data.errors).length);refreshLocalMetadata();}
-}).catch(e=>{if(own===snapshotEpoch)notice(e.message,true);});}
+}).catch(e=>{
+  if(own!==snapshotEpoch)return;
+  if(compactDesk())markHostDisconnected();
+  notice(e.message,true);
+});}
 window.YouziMobilePicking?.onChange(render);
+window.YouziDeskLayout?.onChange(()=>{
+  if(!window.ShippingTransport?.loggedIn()||busy||batchRun)return;
+  render();
+});
 if(remote)window.ShippingTransport.ready(initializeWorkbench);
 else initializeWorkbench();
 // Poll while this workbench is visible. Reading orders never creates shipments.
+function markHostDisconnected(){
+  // Selecting a different order must not restore a green light from the old snapshot.
+  if(compactDesk())data={...data,agentOnline:false};
+  window.YouziHealth?.update({...data,agentOnline:false});
+}
 let pollingSnapshot=false;
 async function pollSnapshot(manual=false){
   if(pollingSnapshot||refreshingOrders||!canPaintSnapshot())return;
@@ -1233,7 +1288,7 @@ async function pollSnapshot(manual=false){
         (window.YouziMobilePicking?.active()&&data.updated))notice(errors,!!errors);
   }
   catch{if(current()){
-    window.YouziHealth?.update({...data,agentOnline:false});
+    markHostDisconnected();
     if(manual||window.YouziMobilePicking?.active())notice('未能更新，請確認網路後再試。',true);
   }}
   finally{pollingSnapshot=false;}

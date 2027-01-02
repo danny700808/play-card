@@ -1,0 +1,65 @@
+@media screen {
+  html.compact-desk .packing-session > a,
+  html.compact-desk #hostStatus,
+  .desk-health-menu #deskHealth > strong { display:none }
+
+  .desk-health-menu { position:relative }
+  #deskHealthToggle {
+    display:grid;
+    place-items:center;
+    width:36px;
+    height:36px;
+    padding:0;
+    border:0;
+    border-radius:50%;
+    --light:#bc352b;
+  }
+  #deskHealthToggle[data-state="ready"] { --light:#117b59 }
+  #deskHealthToggle:hover,
+  #deskHealthToggle[aria-expanded="true"] { background:#fff }
+  #deskHealthToggle::before {
+    content:"!";
+    display:grid;
+    place-items:center;
+    width:17px;
+    height:17px;
+    color:white;
+    font:bold 13px/1 system-ui,sans-serif;
+    border-radius:50%;
+    background:var(--light);
+    box-shadow:0 0 0 4px color-mix(in srgb, var(--light) 12%, transparent);
+  }
+  #deskHealthToggle[data-state="ready"]::before { content:"✓" }
+
+  .desk-health-menu #deskHealth:not([hidden]) {
+    display:grid;
+    position:absolute;
+    z-index:20;
+    top:calc(100% + 6px);
+    right:0;
+    width:300px;
+    max-height:calc(100dvh - 90px);
+    overflow:auto;
+    margin:0;
+    padding:6px;
+    gap:2px;
+    border-radius:12px;
+    box-shadow:0 8px 28px #17324726;
+  }
+  .desk-health-menu #deskHealth > :is(a, span, div):not([hidden]) {
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    flex-wrap:wrap;
+    gap:4px 12px;
+    margin:0;
+    padding:7px 10px;
+    border-radius:6px;
+  }
+  .desk-health-menu #deskHealth > :has(b:not([data-state="ready"])) {
+    color:#91281d;
+    background:#fff0ee;
+  }
+  .desk-health-menu #deskHealth b:not([data-state="ready"]) { color:#91281d }
+  .desk-health-menu #shopeeHelperUpdate { margin-left:auto }
+}
