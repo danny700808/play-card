@@ -1295,9 +1295,23 @@ html,body.ops-body{max-width:100%;overflow-x:hidden}
 .ops-product-series-tabs button{border:1px solid #d9e2e7;background:#fff;color:#243946;border-radius:9px;padding:8px 12px;font-size:12px;font-weight:800;cursor:pointer;white-space:nowrap;transition:.15s}
 .ops-product-series-tabs button:hover{border-color:#79b69f;background:#f2faf6}
 .ops-product-series-tabs button.active{border-color:var(--ops-green);background:var(--ops-green);color:#fff}
+@media(min-width:781px){
+  .ops-product-series-tabs{display:grid;grid-template-columns:repeat(16,auto);gap:5px;padding:8px;container:product-series / inline-size}
+  .ops-product-series-tabs button{min-width:0;padding:6px 3px;line-height:1.35;white-space:normal;overflow-wrap:anywhere;text-wrap:balance}
+  @container product-series (max-width:1390px){
+    .ops-product-series-tabs button span{display:block}
+  }
+  @container product-series (max-width:1000px){
+    .ops-product-series-tabs button{font-size:11px;padding:5px 1px}
+  }
+}
+@media(min-width:781px) and (max-width:1120px){
+  .ops-product-series-tabs{gap:3px;padding:4px}
+  .ops-product-series-tabs button{padding-inline:0;line-height:1.25}
+}
 .ops-product-platform-guide{display:flex;align-items:center;gap:10px;margin:0 0 10px;padding:9px 11px;border:1px solid #d6e2e7;border-radius:11px;background:#f8fbfc;color:#5b707b;font-size:11px;line-height:1.45}
 .ops-product-platform-guide b{color:#1c4f3f;white-space:nowrap}
-.ops-product-toolbar{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:10px;margin-bottom:14px;align-items:center}
+.ops-product-toolbar{display:grid;grid-template-columns:auto auto minmax(0,1fr);gap:10px;margin-bottom:14px;align-items:center}
 .ops-product-toolbar>.ops-input{min-width:0}
 .ops-product-toolbar>.ops-select{min-width:0}
 .ops-product-sort-select{width:100%;max-width:198px}
@@ -1343,6 +1357,8 @@ html,body.ops-body{max-width:100%;overflow-x:hidden}
   .ops-product-title-row>.ops-card-actions{justify-content:flex-start}
   .ops-product-series-tabs{flex-wrap:nowrap;overflow-x:auto;padding:9px}
   .ops-product-toolbar{grid-template-columns:minmax(0,1fr) minmax(180px,auto)}
+  .ops-product-toolbar>#productSearch{order:-2}
+  .ops-product-toolbar>#productSort{order:-1}
   .ops-product-text-row{grid-template-columns:110px minmax(240px,1.7fr) 72px repeat(3,100px) 280px repeat(2,90px);gap:8px;padding:10px}
 }
 @media(max-width:620px){
@@ -1742,8 +1758,8 @@ html,body.ops-body{max-width:100%;overflow-x:hidden}
 .ops-course-calendar-note b{white-space:nowrap}
 .ops-course-calendar-frame-wrap{min-height:720px;background:#edf2f5}
 .ops-course-calendar-frame{display:block;width:100%;height:calc(100vh - 205px);min-height:720px;border:0;background:#fff}
-.ops-rental-income-note{display:block;margin-top:5px;color:var(--ops-green-2);font-size:9px;font-weight:800}
-.ops-rental-income-note.muted{color:var(--ops-muted)}
+.ops-rental-head{align-items:center;justify-content:flex-start;flex-wrap:wrap}
+.ops-rental-kpis small:empty{display:none}
 @media(max-width:760px){
   .ops-course-calendar-head{flex-direction:column;padding:13px}
   .ops-course-calendar-head .ops-card-actions,.ops-course-calendar-head .ops-button{width:100%}

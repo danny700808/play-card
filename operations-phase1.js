@@ -496,7 +496,7 @@ const DEFAULT_PLATFORM_FEE_SETTINGS = {
     purchases:['庫存作業',''],
     'purchase-entry':['進貨入庫工作台',''],
     stocktake:['庫存盤點工作台',''],
-    rentals:['租賃營運','正式合約送出即列入租賃收入，押金不列入營業收入。'],
+    rentals:['租賃營運',''],
     sync:['平台訂單',''],
     shipping:['出貨工作台',''],
     connection:['資料備份','']
@@ -2585,7 +2585,12 @@ function renderOverviewV7(){
   function productSeriesLabel(row){return row[2]||row[0]+' '+row[1];}
   function hasListingSku(value){return !!normalizeCode(value);}
   function productSeriesTabs(){
-    return '<div class="ops-product-series-tabs"><button type="button" class="'+(state.productSeries==='all'?'active':'')+'" data-action="product-series" data-series="all">全部</button>'+PRODUCT_SERIES.map(function(row){return '<button type="button" class="'+(state.productSeries===row[0]?'active':'')+'" data-action="product-series" data-series="'+row[0]+'">'+escapeHtml(productSeriesLabel(row))+'</button>';}).join('')+'</div>';
+    const buttons=PRODUCT_SERIES.map(function(row){
+      const parts=productSeriesLabel(row).split(' '),code=parts.shift();
+      return '<button type="button" class="'+(state.productSeries===row[0]?'active':'')+'" data-action="product-series" data-series="'+attr(row[0])+'">'+
+        escapeHtml(code)+' <span>'+escapeHtml(parts.join(' '))+'</span></button>';
+    }).join('');
+    return '<div class="ops-product-series-tabs"><button type="button" class="'+(state.productSeries==='all'?'active':'')+'" data-action="product-series" data-series="all">全部</button>'+buttons+'</div>';
   }
   function compareCatalogSku(a,b){
     const aSku=clean(a&&a.sku),bSku=clean(b&&b.sku);
@@ -3571,8 +3576,24 @@ function renderOverviewV7(){
     const editingProduct=state.productEditId&&state.productEditId!=='__new__'?catalogById(state.productEditId):null;
     const editorHtml=state.productEditId?productFormHtml(editingProduct):'';
     const previewHtml=renderProductPreviewModal();
-    const recentCount=state.catalog.filter(function(p){return !(p.internal&&p.internal.productArchived)&&productAppearsInRecentListing(p);}).length,queueCount=productListingQueueRows().length+productMediaQueueRows().length;
-    return '<section class="ops-card ops-product-section"><div class="ops-product-title-row"><div class="ops-product-title-group"><h2>商品庫存</h2><div class="ops-product-title-stat">成本總額：<b>'+money(inventoryValue)+'</b></div></div><div class="ops-card-actions"><button class="ops-button primary" data-action="product-new">新增商品</button><button type="button" class="ops-button soft" data-action="same-variant-deals">官網多件優惠</button><button class="ops-button soft" data-action="product-listing-queue-open">待網路上架商品'+(queueCount?'（'+formatNumber(queueCount)+'）':'')+'</button><button class="ops-button soft '+(state.productRecentOnly?'active':'')+'" data-action="product-recent">新增未上架'+(recentCount?'（'+formatNumber(recentCount)+'）':'')+'</button><button class="ops-button soft" data-action="product-archived-toggle">'+(state.productArchivedOnly?'返回商品清單':'查看已下架')+'</button><button class="ops-button soft" data-action="product-platform-audit">檢測全部網路商品</button><button type="button" class="ops-button soft" data-action="product-shopee-compare">蝦皮價量比對</button></div></div>'+productSeriesTabs()+'<div class="ops-product-toolbar"><input class="ops-input" id="productSearch" type="search" inputmode="search" autocomplete="off" autocapitalize="off" enterkeyhint="search" spellcheck="false" aria-label="搜尋商品名稱或貨號" placeholder="搜尋商品名稱或貨號（SKU）" value="'+attr(state.productSearch)+'">'+productSortSelectHtml()+displayModeToggleHtml('product-display-mode',state.productDisplayMode,'商品顯示方式')+'</div>'+mobileSearchPadHtml('productSearch')+editorHtml+'<div id="productSearchResults" tabindex="-1">'+productSearchResultsHtml()+'</div></section>'+productSearchDialogHtml()+previewHtml;
+    let actions='<button class="ops-button primary" data-action="product-new">新增商品</button>';
+    // Keep the listing tools available for later use without scanning every SKU for hidden counts.
+    const showListingShortcuts=false;
+    if(showListingShortcuts){
+      const recentCount=state.catalog.filter(function(p){return !(p.internal&&p.internal.productArchived)&&productAppearsInRecentListing(p);}).length,queueCount=productListingQueueRows().length+productMediaQueueRows().length;
+      actions+='<button type="button" class="ops-button soft" data-action="same-variant-deals">官網多件優惠</button>'+
+        '<button class="ops-button soft" data-action="product-listing-queue-open">待網路上架商品'+(queueCount?'（'+formatNumber(queueCount)+'）':'')+'</button>'+
+        '<button class="ops-button soft '+(state.productRecentOnly?'active':'')+'" data-action="product-recent">新增未上架'+(recentCount?'（'+formatNumber(recentCount)+'）':'')+'</button>'+
+        '<button class="ops-button soft" data-action="product-archived-toggle">'+(state.productArchivedOnly?'返回商品清單':'查看已下架')+'</button>'+
+        '<button class="ops-button soft" data-action="product-platform-audit">檢測全部網路商品</button>'+
+        '<button type="button" class="ops-button soft" data-action="product-shopee-compare">蝦皮價量比對</button>';
+    }
+    return '<section class="ops-card ops-product-section"><div class="ops-product-title-row">'+
+      '<div class="ops-product-title-group"><h2>商品庫存</h2><div class="ops-product-title-stat">成本總額：<b>'+money(inventoryValue)+'</b></div></div>'+
+      '<div class="ops-card-actions">'+actions+'</div></div>'+productSeriesTabs()+
+      '<div class="ops-product-toolbar">'+displayModeToggleHtml('product-display-mode',state.productDisplayMode,'商品顯示方式')+productSortSelectHtml()+
+      '<input class="ops-input" id="productSearch" type="search" inputmode="search" autocomplete="off" autocapitalize="off" enterkeyhint="search" spellcheck="false" aria-label="搜尋商品名稱或貨號" placeholder="搜尋商品名稱或貨號（SKU）" value="'+attr(state.productSearch)+'"></div>'+
+      mobileSearchPadHtml('productSearch')+editorHtml+'<div id="productSearchResults" tabindex="-1">'+productSearchResultsHtml()+'</div></section>'+productSearchDialogHtml()+previewHtml;
   }
 
   function estimateFifoCostForProduct(p,qty){if(!p||!p.internal)return 0;try{return consumeFifo(p.internal,qty).costTotal;}catch(err){return qty*Number(p.averageCost||0);}}
@@ -4744,8 +4765,13 @@ function renderSalesV5(){
     const term=lower(state.rentalSearch);
     const rows=mergedRentals().filter(function(r){return !rentalIsCancelled(r);}).filter(function(r){return !term||lower([r.applicationNo,r.contractNo,r.id,r.customer,r.equipment,r.brand,r.model,r.assetNo,r.status].join(' ')).includes(term);}).sort(function(a,b){return (dateFrom(b.latestIncomeAt||b.raw&&b.raw.updatedAtText||b.startDate)||0)-(dateFrom(a.latestIncomeAt||a.raw&&a.raw.updatedAtText||a.startDate)||0);});
     const established=rows.filter(rentalIsEstablished),totalIncome=sum(established,function(r){return r.expectedIncome;}),active=established.filter(rentalIsActive),due=active.filter(function(r){const d=daysUntil(r.endDate);return d!==null&&d>=0&&d<=30;});
-    const table=rows.length?'<div class="ops-table-wrap"><table class="ops-table ops-rental-operations-table"><thead><tr><th>最近入帳／合約</th><th>客戶</th><th>設備</th><th>租期／到期</th><th class="num">累計租賃收入</th><th>狀態</th></tr></thead><tbody>'+rows.map(function(r){const isEstablished=rentalIsEstablished(r),d=daysUntil(r.endDate),status=rentalStatusText(r),color=!isEstablished?'gray':d!==null&&d<0?'blue':d!==null&&d<=30?'yellow':'green';return '<tr><td>'+escapeHtml(dateText(r.latestIncomeAt||r.raw&&r.raw.updatedAtText||r.startDate))+'<br><small>'+(r.applicationNo?'申請單號：'+escapeHtml(r.applicationNo)+'<br>':'')+'契約編號：'+escapeHtml(r.contractNo)+'</small></td><td><b>'+escapeHtml(r.customer)+'</b><br><small>'+escapeHtml(r.phone)+'</small></td><td><b>'+escapeHtml([r.brand,r.model].filter(Boolean).join(' ')||r.equipment)+'</b><br><small>'+escapeHtml(r.assetNo||r.equipment)+'</small></td><td>'+escapeHtml(dateText(r.startDate))+'<br><small>至 '+escapeHtml(dateText(r.endDate))+'</small></td><td class="num">'+(isEstablished?'<b>'+money(r.expectedIncome)+'</b><br><small>初約（含運）'+money(r.initialIncome)+'；續約 '+money(r.renewalIncome)+'；押金不計</small>':'<b>—</b><br><small>流程中，尚未列入收入</small>')+'</td><td>'+statusTag(status,color)+(isEstablished?'<small class="ops-rental-income-note">已列入租賃收入</small>':'<small class="ops-rental-income-note muted">保留顯示，尚未成立</small>')+'</td></tr>';}).join('')+'</tbody></table></div>':emptyHtml('尚無租賃合約資料','目前 rentalContracts 沒有可顯示的合約；可按右上角進入原租賃管理確認。');
-    return '<div class="ops-kpi-grid ops-rental-kpis">'+kpi('租賃收入',money(totalIncome),'已成立初約＋已確認續約；押金不計','＄')+kpi('成立合約',formatNumber(established.length),'同一合約續約不重複算件數','約')+kpi('租用中',formatNumber(active.length),'目前仍在租期內','租')+kpi('30 日內到期',formatNumber(due.length),'需要安排續租或退租','!')+'</div><section class="ops-card"><div class="ops-card-head"><div><h2>租賃營運</h2><p>續約確認後會以收款確認日列入收入；流程中的合約仍保留顯示但不入帳。</p></div><div class="ops-card-actions">'+(due.length?statusTag('30 日內到期 '+due.length+' 件','yellow'):'')+'<a class="ops-button ghost" href="rental-system-hub.html">原租賃管理</a></div></div><div class="ops-toolbar"><input class="ops-input grow" id="rentalSearch" placeholder="搜尋合約、客戶、設備、品牌或型號" value="'+attr(state.rentalSearch)+'"></div>'+table+'</section>';
+    const table=rows.length?'<div class="ops-table-wrap"><table class="ops-table ops-rental-operations-table"><thead><tr><th>最近入帳／合約</th><th>客戶</th><th>設備</th><th>租期／到期</th><th class="num">累計租賃收入</th><th>狀態</th></tr></thead><tbody>'+rows.map(function(r){const isEstablished=rentalIsEstablished(r),d=daysUntil(r.endDate),status=rentalStatusText(r),color=!isEstablished?'gray':d!==null&&d<0?'blue':d!==null&&d<=30?'yellow':'green';return '<tr><td>'+escapeHtml(dateText(r.latestIncomeAt||r.raw&&r.raw.updatedAtText||r.startDate))+'<br><small>'+(r.applicationNo?'申請單號：'+escapeHtml(r.applicationNo)+'<br>':'')+'契約編號：'+escapeHtml(r.contractNo)+'</small></td><td><b>'+escapeHtml(r.customer)+'</b><br><small>'+escapeHtml(r.phone)+'</small></td><td><b>'+escapeHtml([r.brand,r.model].filter(Boolean).join(' ')||r.equipment)+'</b><br><small>'+escapeHtml(r.assetNo||r.equipment)+'</small></td><td>'+escapeHtml(dateText(r.startDate))+'<br><small>至 '+escapeHtml(dateText(r.endDate))+'</small></td><td class="num">'+(isEstablished?'<b>'+money(r.expectedIncome)+'</b><br><small>初約（含運）'+money(r.initialIncome)+'；續約 '+money(r.renewalIncome)+'</small>':'<b>—</b>')+'</td><td>'+statusTag(status,color)+'</td></tr>';}).join('')+'</tbody></table></div>':emptyHtml(term?'找不到符合的租賃合約':'尚無租賃合約資料','');
+    return '<div class="ops-kpi-grid ops-rental-kpis">'+
+      kpi('租賃收入',money(totalIncome),'','＄')+kpi('成立合約',formatNumber(established.length),'','約')+
+      kpi('租用中',formatNumber(active.length),'','租')+kpi('30 日內到期',formatNumber(due.length),'','!')+'</div>'+
+      '<section class="ops-card"><div class="ops-card-head ops-rental-head"><h2>租賃營運</h2>'+
+      '<a class="ops-button ghost" href="rental-admin.html">原租賃管理</a></div>'+
+      '<div class="ops-toolbar"><input class="ops-input grow" id="rentalSearch" placeholder="搜尋合約、客戶、設備、品牌或型號" value="'+attr(state.rentalSearch)+'"></div>'+table+'</section>';
   }
 
   function renderCases(){
