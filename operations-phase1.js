@@ -1914,7 +1914,7 @@ function queueInventorySyncInTransaction(tx,productId,sku,stock,reason){const re
       if(invoiceSandbox()||!global.YouziOtherInvoices||!global.YouziPosInvoice){
         content.textContent=invoiceSandbox()?'其他發票不使用測試櫃台。':'發票功能尚未載入，請重新整理。';return;
       }
-      global.YouziOtherInvoices.mount(content,{db:state.db,operator:userLabel(),stamp:serverTimestamp,
+      global.YouziOtherInvoices.mount(content,{db:state.db,operator:userLabel(),stamp:serverTimestamp,watchIssueDelivery,
         proof:(ref,format,expected)=>openInvoiceProof(ref.id,format,ref,expected)});
       return;
     }
@@ -3884,6 +3884,31 @@ function posCustomerBarV5(){
     if(!previous)return;
     clearTimeout(previous.timer);
     previous.unsubscribe?.();
+    previous.stopDelivery?.();
+  }
+  // The issuing job stays untouched until its receipt arrives. Follow only this
+  // document's matching first-print ledger, never a proof PDF or a cached result.
+  function watchIssueDelivery(ref,inv,onChange){
+    if(inv.environment!=='production'||inv.state!=='pending'||inv.carrier||inv.donation||
+        !Array.isArray(inv.history)||!ref.collection)return;
+    const replacement=inv.action==='reissue'&&Number.isSafeInteger(inv.revision)&&inv.revision>=2&&
+      inv.history.length===2*(inv.revision-1)&&inv.history.at(-1)?.action==='cancel'&&
+      inv.history.at(-1).code==='00000'&&inv.history.at(-1).number===inv.number&&!!inv.history.at(-1).receipt;
+    if(!replacement&&(inv.action!=='issue'||inv.revision!==1||inv.history.length))return;
+    try{
+      const records=ref.collection('invoiceProofs').where('revision','==',inv.revision).limit(2);
+      return records.onSnapshot({includeMetadataChanges:true},snap=>{
+        if(snap.metadata?.fromCache||snap.metadata?.hasPendingWrites)return;
+        const doc=snap.docs.length===1?snap.docs[0]:null,log=doc?.data();
+        if(!log||log.revision!==inv.revision||log.format!=='thermal'||!Number.isInteger(log.count)||log.count<1||
+           !/^[A-Z]{2}\d{8}$/.test(log.number)||doc.id!==log.number+'-opened'||!/^\d{4}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$/.test(log.date)||
+           (replacement?inv.history.some(h=>h.number===log.number):
+             (inv.number&&inv.number!==log.number)||(inv.date&&inv.date!==log.date))||
+           (log.delivery==='submitted'&&(!Number.isSafeInteger(log.spoolId)||log.spoolId<1))||
+           !['submitted','reserved','uncertain'].includes(log.delivery))return onChange(null);
+        onChange({number:log.number,label:log.delivery==='submitted'?'已送印・回執處理中':'送印待核對，勿重印'});
+      },()=>onChange(null));
+    }catch{/* Receipt tracking must still work when print history is unavailable. */}
   }
   function watchInvoice(sale,inv){
     if(!state.db?.collection)return;
@@ -3907,6 +3932,15 @@ function posCustomerBarV5(){
       if(!next||key(next,data.invoicePending)===initial)return;
       try{await refreshInvoiceDetail(sale.id,doc);}catch{retry();}
     }
+    if(sale.posInvoice&&sale.invoicePending){
+      current.stopDelivery=watchIssueDelivery(ref,inv,record=>{
+        if(invoiceWatch!==current)return;
+        const panel=byId('opsDrawerBody').querySelector('.pos-invoice');
+        if(!panel)return;
+        panel.querySelector('[data-issue-number]').textContent=record?.number||inv.number||'發票';
+        panel.querySelector('.pos-status').textContent=record?.label||(inv.action==='reissue'?'原票已作廢，重開中':'開立中');
+      });
+    }
     if(typeof ref.onSnapshot!=='function')return retry();
     try{
       current.unsubscribe=ref.onSnapshot({includeMetadataChanges:true},update,retry);
@@ -3919,11 +3953,14 @@ function posCustomerBarV5(){
     const ok=inv.state==='accepted'&&!sale.invoicePending&&['issue','reissue','allowance'].includes(inv.action);
     const platform=live?'財政部':'測試平台', action=labels[inv.action]||'發票';
     const waiting=!voided&&!ok&&!['failed','review'].includes(inv.state);
+    const issuing=live&&inv.action==='issue'&&waiting;
+    const vat=inv.action==='reissue'&&waiting&&inv.newBuyer?inv.newBuyer:inv.buyer;
+    const company=live&&/^\d{8}$/.test(vat)&&vat!=='00000000';
     const status=voided?'作廢完成':ok?platform+'已確認'+(inv.action==='allowance'?'折讓':'開立'):
       inv.state==='failed'?action+'失敗':inv.state==='review'?action+'待核對':
-      (inv.action==='reissue'?'原票已作廢，重開中':action+'處理中');
+      (issuing?'開立中':inv.action==='reissue'?'原票已作廢，重開中':action+'處理中');
     const returned=Number(sale.returnedAmount||0), available=Number(sale.total)-returned;
-    const id=attr(sale.id), number=escapeHtml(inv.number||'等待配號');
+    const id=attr(sale.id), number=escapeHtml(inv.number||(live?'發票':'等待配號'));
     const button=(key,text,style='ghost',extra='')=>'<button type="button" class="ops-button '+style+'" data-id="'+id+'" data-action="'+key+'" '+extra+'>'+text+'</button>';
     const formats=ok&&!inv.carrier&&!inv.donation?(inv.printFormats||[]).filter(f=>['thermal','a4'].includes(f)):[];
     const proofButtons=formats.map(f=>button('invoice-preview',f==='a4'?'查看 A4 發票':'查看發票','soft','data-format="'+f+'" data-number="'+attr(inv.number)+'" data-revision="'+Number(inv.revision)+'"')).join('');
@@ -3940,15 +3977,17 @@ function posCustomerBarV5(){
     const result=review?'銷售和庫存待核對，請勿重送。':inv.stockProcessed?
       '已取消銷售，回補 '+restocked+' 件，不入庫 '+(voidCount(sale)-restocked)+' 件。':'銷售和庫存已保留。';
     openInvoiceWindow(live?'發票與退貨':'測試發票與退貨',sale.saleNo,
-      '<section class="pos-invoice"><div class="pos-ticket"><div class="pos-line"><strong>'+number+'</strong><span role="status" class="pos-status '+(ok||(voided&&!review)?'good':'')+'">'+escapeHtml(status)+'</span></div>'+
+      '<section class="pos-invoice"><div class="pos-ticket"><div class="pos-line"><strong data-issue-number>'+number+'</strong><span role="status" class="pos-status '+(ok||(voided&&!review)?'good':'')+'">'+escapeHtml(status)+'</span></div>'+
+      (company?'<div class="pos-line">三聯發票 · 統編 '+escapeHtml(vat)+'</div>':'')+
       '<div class="pos-line"><span>原單金額</span><b>'+money(sale.total)+'</b></div>'+
       (returned?'<div class="pos-line"><span>已登記退貨</span><b>− '+money(returned)+'</b></div><div class="pos-line"><span>剩餘金額</span><b>'+money(available)+'</b></div>':'')+
       (inv.error||inv.printError?'<p role="alert">'+escapeHtml(inv.error||inv.printError)+'</p>':'')+
       (voided?'<p role="status">'+platform+'已確認作廢。'+result+'</p>':
-        waiting?'<p>等候'+platform+'確認，結果會自動顯示。請勿重複送出。</p>':!ok?'<p>請先核對處理紀錄，勿重複送出。</p>':'')+
+        issuing?'':waiting?'<p>等候'+platform+'確認，結果會自動顯示。請勿重複送出。</p>':
+        !ok?(live&&['issue','reissue'].includes(inv.action)?(/勿重開/.test(inv.error)?'':'<p>請核對回執，勿重開或重印。</p>'):'<p>請先核對處理紀錄，勿重複送出。</p>'):'')+
       '</div>'+
       choices+(ok&&returned&&!available?'<p>已全額退貨，請確認已退款或退刷。</p>':'')+
-      '<details><summary>明細與列印</summary><div class="pos-ticket"><div class="pos-basket">'+items+'</div>'+
+      '<details><summary>'+(formats.length?'明細與列印':'明細')+'</summary><div class="pos-ticket"><div class="pos-basket">'+items+'</div>'+
       (sale.subtotal>sale.total?'<div class="pos-line"><span>折扣與折抵</span><b>− '+money(sale.subtotal-sale.total)+'</b></div>':'')+
       '<div class="pos-actions">'+proofButtons+printButtons+'</div>'+(history?'<ol>'+history+'</ol>':'')+
       '<div class="pos-actions">'+button('invoice-test-refresh','更新狀態')+printLink+'</div></div></details></section>');
@@ -3970,9 +4009,17 @@ function posCustomerBarV5(){
         const folder=saleRef.collection('invoiceProofs'),ledger=folder.doc(invoice.number+'-opened');
         // Preview only the marked copy. Never consume a first print or reserve the printer.
         const history=previewOnly?null:await tx.get(ledger),copy=previewOnly||history.exists;
+        const opened=history?.data();
+        if(opened?.delivery&&(opened.delivery!=='submitted'||opened.number&&opened.number!==invoice.number||
+            opened.date&&opened.date!==invoice.date))throw Error('送印待核對，請勿重印。');
         const file=await tx.get(folder.doc(invoice.number+'-'+format+(copy?'-copy':'')));
         if(!file.exists||file.data().number!==invoice.number||file.data().layout!==format)throw Error('尚未取得對應這張發票的列印檔');
-        if(!previewOnly)tx.set(ledger,{count:(history.data()?.count||0)+1,format,openedAt:serverTimestamp(),openedBy:userLabel()});
+        if(!previewOnly){
+          const count=(opened?.count||0)+1;
+          tx.set(ledger,opened?.delivery?
+            {count,lastOpenedFormat:format,lastOpenedAt:serverTimestamp(),lastOpenedBy:userLabel()}:
+            {count,format,openedAt:serverTimestamp(),openedBy:userLabel()},{merge:true});
+        }
         return file.data().pdf.toUint8Array();
       });
       const url=URL.createObjectURL(new Blob([pdf],{type:'application/pdf'}));

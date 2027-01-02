@@ -165,6 +165,20 @@ details>p{margin-top:9px}
 .invoice-actions .void-action:hover:not(:disabled),.void-confirm:hover:not(:disabled){background:#ffedcd;border-color:#c58239;color:#663500}
 .searchrow .search{flex:1;min-width:0;width:auto}
 .rec .product small{white-space:normal;margin-left:0;overflow-wrap:anywhere}
+.rec .company-invoice{color:#12624f;font-weight:700;font-size:14px;line-height:1.5}
+.company-invoice span{white-space:nowrap}
+@media(min-width:1101px){
+  .rec{grid-template-columns:minmax(220px,1.4fr) minmax(120px,2fr) minmax(85px,auto) minmax(92px,auto) auto;gap:14px}
+}
+.history{container-type:inline-size}
+@container(min-width:850px){
+  .history .rec{grid-template-columns:315px minmax(150px,1fr) auto auto auto;gap:16px}
+  .rec .company-invoice{display:inline-block;margin:0 0 0 12px}
+}
+@media(max-width:560px){
+  .history .rec{grid-template-columns:minmax(0,1fr) auto;gap:8px}
+  .rec .pill{max-width:110px;white-space:normal;text-align:center}
+}
 .wrap{padding-bottom:60px}
 .page{padding:0}
 #page{padding:0}

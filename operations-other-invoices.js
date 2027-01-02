@@ -216,7 +216,7 @@ async function submitCredit(ctx,d,form){
   });
 }
 
-const nameOf=d=>d.inv.number||d.ref||(d.invalid?'待核對':'待配號 · '+d.requestId.slice(0,8));
+const nameOf=d=>d.inv.number||d.delivery?.number||d.ref||(d.invalid?'待核對':'單號 · '+d.requestId.slice(0,8));
 const safeError=e=>e.code==='permission-denied'?'請以管理者身分登入後再試。':e.message||'請先重新整理開立紀錄。';
 class InvoiceDesk extends HTMLElement{
   connectedCallback(){this.start?.()}
@@ -224,7 +224,7 @@ class InvoiceDesk extends HTMLElement{
 }
 function setup(host,ctx){
   const root=host.attachShadow({mode:'open'}),$=id=>root.getElementById(id);
-  root.innerHTML=`<link rel="stylesheet" href="operations-other-invoices.css?v=20270102-1">
+  root.innerHTML=`<link rel="stylesheet" href="operations-other-invoices.css?v=20270102-paper1">
     <div class="wrap"><div id="transport" class="banner amber" role="status"></div>
     <div id="page"></div><dialog id="modal" aria-labelledby="modalTitle"></dialog><div role="status" id="notice"></div></div>`;
   const modal=$('modal');
@@ -404,12 +404,13 @@ function status(d){
   if(d.cancelled&&!d.confirmed)return pill(d.pending?'已作廢，重開中':'已作廢，重開待核對','');
   if(d.inv.action==='cancel')return pill(d.pending?'作廢待回執':'作廢待核對','');
   if(d.inv.action==='reissue'&&!d.pending&&!d.blocked)return pill('已改開三聯');
-  return d.pending?pill(d.inv.action==='issue'?'開立待回執':'折讓待回執',''):d.blocked?pill(d.inv.state==='failed'?'檢核失敗':'待人工核對',''):used(d)===total(d)?pill('全額折讓','faint'):used(d)?pill('部分折讓'):pill('平台已確認');
+  return d.pending?pill(d.inv.action==='issue'?d.delivery?.label||'開立中':'折讓待回執',''):d.blocked?pill(d.inv.state==='failed'?'檢核失敗':'待人工核對',''):used(d)===total(d)?pill('全額折讓','faint'):used(d)?pill('部分折讓'):pill('平台已確認');
 }
 function historyList(){
   const list=docs.filter(d=>[nameOf(d),d.cancelled,d.ref,d.title,d.vat,...d.items.map(i=>i.name),...d.credits.map(c=>c.ref)].join(' ').toLowerCase().includes(query.toLowerCase().trim()));
   $('history').innerHTML=list.map(d=>d.invalid?`<article class="rec"><b>${esc(nameOf(d))}</b><div class="product">${esc(d.ref)}<small>${esc(d.invalid)}</small></div>${pill('待人工核對','')}</article>`:
-    `<article class="rec"><div><b>${esc(nameOf(d))}</b><small>${d.time?.getFullYear()||''} ${stamp(d.time)}</small></div><div class="product">${d.items.map(r=>esc(r.name)+' × '+esc(r.qty)).join('、')}<small>${buyer(d)} ${esc(d.ref)}</small>${d.cancelled&&d.confirmed?'<small>原二聯 '+esc(d.cancelled)+' 已作廢</small>':''}</div><div class="sum"><b>${money(total(d))}</b>${used(d)?'<small>已折讓 '+fmt(used(d))+'</small>':''}</div>
+    `<article class="rec"><div><b>${esc(nameOf(d))}</b>${d.company?'<small class="company-invoice">三聯發票 · <span>統編 '+esc(d.vat)+'</span></small>':''}<small>${d.time?.getFullYear()||''} ${stamp(d.time)}</small></div>
+    <div class="product">${d.items.map(r=>esc(r.name)+' × '+esc(r.qty)).join('、')}<small>${d.company?esc(d.title):buyer(d)} ${esc(d.ref)}</small>${d.cancelled&&d.confirmed?'<small>原二聯 '+esc(d.cancelled)+' 已作廢</small>':''}</div><div class="sum"><b>${money(total(d))}</b>${used(d)?'<small>已折讓 '+fmt(used(d))+'</small>':''}</div>
   ${status(d)}${btn('detail',!activeInvoice(d)||used(d)===total(d)?'查看明細':'發票與退貨','','data-id="'+esc(d.id)+'"')}</article>`).join('')||'<div class="blank">'+(more?'已載入的紀錄中沒有符合的發票。':'沒有符合的開立紀錄。')+'</div>';
   if(more)$('history').innerHTML+=`<div class="between"><span>已搜尋最近 ${docs.length} 筆</span>${btn('more','載入更早的紀錄','text')}</div>`;
 }
@@ -472,23 +473,10 @@ function voidPrompt(){
 function detail(d){
   stopDetail?.();stopDetail=null;
   focusDoc=d;
-  if(d.pending){
-    const ref=reference(ctx.db).doc(d.id);
-    stopDetail=ref.onSnapshot?.(snap=>{
-      if(!modal.open||focusDoc!==d||snap.metadata.fromCache||snap.metadata.hasPendingWrites||!snap.exists)return;
-      try{
-        const s=snap.data();
-        if(s.orderKey!==d.id||s.requestId!==d.requestId)return;
-        const next=unpack(s);
-        if(next.pending)return;
-        docs=docs.map(item=>item.id===d.id?next:item);
-        if(view==='history')historyList();
-        detail(next);
-      }catch(err){dialogError(safeError(err))}
-    },()=>dialogError('連線中斷，請更新狀態。'));
-  }
   const pending=d.pending,available=total(d)-used(d),inv=d.inv;
-  const intro=pending?hint('處理中，請勿重複送出。',true):d.blocked?hint(esc(inv.error||'原單狀態未確認，請聯絡管理者。'),true):'';
+  const intro=pending?(inv.action==='issue'?'':hint('處理中，請勿重複送出。',true)):
+    d.blocked?hint(esc(inv.action==='issue'&&!/勿重開/.test(inv.error)?
+      (inv.error?inv.error+' ':'')+'請核對回執，勿重開或重印。':inv.error||'原單狀態未確認，請聯絡管理者。'),true):'';
   const actions=activeInvoice(d)&&available?`<div class="invoice-actions">
     ${btn('return',ic('undo')+'部分退貨／折讓','credit-action')}
     ${canVoid(d)?btn('voidOnly',ic('close')+'整張作廢','void-action'):''}
@@ -501,9 +489,35 @@ function detail(d){
     (d.confirmed?'列印及退貨請使用新三聯 '+esc(inv.number)+'。':'尚未確認新三聯，請勿補印、退貨或重複開立。'),!d.confirmed):
     inv.action==='cancel'?hint('尚未取得作廢成功回執，請先核對原單，勿另開三聯。',true):'';
   show('發票明細 · '+esc(nameOf(d)),actions+correction+intro+describe(d,true)+log+(inv.action==='allowance'&&(pending||d.blocked)?rowsum('尚未確認的折讓',money(inv.refund)):'')+
-    (!d.voided&&inv.printError?hint(esc(inv.printError),true):'')+(proofs?'<div class="flex">'+proofs+'</div><small>第一次開啟為正本，之後開啟會標為補印。</small>':'')+
+    (!d.voided&&inv.printError?hint(esc(inv.printError),true):'')+(proofs?'<div class="flex">'+proofs+'</div>':'')+
     (records?'<details><summary>處理紀錄</summary>'+records+'</details>':''),
     btn('close','關閉')+(!d.voided&&(pending||d.blocked)?btn('receipt','更新狀態'):''));
+  if(!pending)return;
+  const ref=reference(ctx.db).doc(d.id);
+  const current=()=>host.isConnected&&modal.open&&focusDoc===d;
+  const updateList=next=>{
+    docs=docs.map(item=>item.id===d.id&&item.requestId===d.requestId?next:item);
+    if(view==='history')historyList();
+  };
+  const stopReceipt=ref.onSnapshot?.(snap=>{
+    if(!current()||snap.metadata.fromCache||snap.metadata.hasPendingWrites||!snap.exists)return;
+    try{
+      const s=snap.data();
+      if(s.orderKey!==d.id||s.requestId!==d.requestId)return;
+      const next=unpack(s);
+      if(next.pending)return;
+      updateList(next);
+      detail(next);
+    }catch(err){dialogError(safeError(err))}
+  },()=>{if(current())dialogError('連線中斷，請更新狀態。')});
+  const stopDelivery=d.method===0&&ctx.watchIssueDelivery?.(ref,inv,delivery=>{
+    if(!current())return;
+    d.delivery=delivery;
+    $('modalTitle').textContent='發票明細 · '+nameOf(d);
+    modal.querySelector('.box .pill').textContent=delivery?.label||'開立中';
+    updateList(d);
+  });
+  stopDetail=()=>{stopReceipt?.();if(stopDelivery)stopDelivery()};
 }
 async function fresh(id){
   const snap=await reference(ctx.db).doc(id).get({source:'server'});

@@ -173,7 +173,7 @@ test('return qty and stock qty are independent',()=>{
   assert.equal(f.value,'1');
 });
 
-function pendingTicket(action='voidOnly'){
+function pendingTicket(action='voidOnly',options={}){
   const w=mock(),sale=w.state.sales[0],ticket={stops:0,w,sale};
   w.COLLECTIONS={sales:'sales',salesReturns:'returns'};
   w.normalizeSale=data=>({...data,id:data.__id});
@@ -182,15 +182,108 @@ function pendingTicket(action='voidOnly'){
   if(action==='voidOnly'){sale.returnedAmount=0;w.state.salesReturns=[];}
   sale.invoicePending=action==='allowance';
   Object.assign(sale.posInvoice,{action,state:'pending'});
+  if(action==='issue'||action==='reissue'){
+    sale.invoicePending=true;sale.returnedAmount=0;w.state.salesReturns=[];
+    Object.assign(sale.posInvoice,{number:'',revision:1,history:[],...options});
+  }
   const ref={onSnapshot(options,update,fail){
     ticket.ref=ref;ticket.emit=update;ticket.fail=fail;return ()=>ticket.stops++;
-  }};
+  },collection:name=>({where:(...where)=>({limit:n=>({onSnapshot:(options,update,fail)=>{
+    ticket.subscription={name,where,n};ticket.print=update;ticket.printError=fail;
+    return ()=>{ticket.printStopped=true};
+  }})})})};
   ticket.snapshot=(state,other={},metadata={})=>({exists:true,metadata,data:()=>({...sale,
     status:state==='voided'?'voided':'completed',invoicePending:false,posInvoice:{...sale.posInvoice,state,...other}})});
   w.state.db={collection:()=>({doc:()=>ref,where:()=>({get:async()=>({docs:w.state.salesReturns.map(r=>({data:()=>r}))})})})};
   w.invoiceDetail(sale);
   return ticket;
 }
+function ledger(changes={},id='ZZ12345678-opened'){
+  return {id,data:()=>({number:'ZZ12345678',date:'20270102',revision:1,count:1,format:'thermal',delivery:'submitted',spoolId:22,...changes})};
+}
+test('replacement reflects the new paper only after verified cancellation',t=>{
+  const original='ZZ12345677';
+  const a=pendingTicket('reissue',{number:original,date:'20270101',buyer:'0000000000',newBuyer:'12345675',
+    revision:2,history:[{action:'issue',code:'00000',number:original,receipt:'one'},
+    {action:'cancel',code:'00000',number:original,receipt:'two'}]});
+  t.after(()=>a.w.close());
+  const panel=a.w.document.querySelector('#opsDrawerBody .pos-invoice');
+  assert.deepEqual(a.subscription.where,['revision','==',2]);
+  a.print({docs:[ledger({number:original,revision:2},original+'-opened')]});
+  assert.doesNotMatch(panel.textContent,/已送印/);
+  a.print({docs:[ledger({revision:2})]});
+  assert.match(panel.textContent,/ZZ12345678已送印・回執處理中.*三聯發票 · 統編 12345675/);
+});
+test('paper issue tracks only one matching server print record, never consuming it or unlocking actions',async session=>{
+  const t=pendingTicket('issue',{buyer:'01234567'}),d=t.w.document;
+  session.after(()=>t.w.close());
+  const panel=d.querySelector('#opsDrawerBody .pos-invoice');
+  assert.match(panel.textContent,/開立中.*三聯發票 · 統編 01234567/);
+  assert.doesNotMatch(panel.textContent,/等待配號|已送印|明細與列印/);
+  assert.deepEqual(t.subscription,{name:'invoiceProofs',where:['revision','==',1],n:2});
+  for(const docs of [[],[ledger(),ledger()],[ledger({},'ZZ12345678-thermal')],[ledger({number:'ZZ12345679'})],
+      [ledger({revision:3})],[ledger({format:'a4'})],[ledger({count:0})],[ledger({delivery:'missing'})],[ledger({date:''})],
+      [ledger({spoolId:0})],[ledger({spoolId:null})],[ledger({date:'20270001'})]]){
+    t.print({docs});assert.doesNotMatch(panel.textContent,/已送印|ZZ12345678/);
+  }
+  for(const metadata of [{fromCache:true},{hasPendingWrites:true}])t.print({docs:[ledger()],metadata});
+  assert.doesNotMatch(panel.textContent,/已送印|ZZ12345678/);
+  for(const delivery of ['reserved','uncertain']){
+    t.print({docs:[ledger({delivery})]});
+    assert.match(panel.textContent,/送印待核對/);assert.doesNotMatch(panel.textContent,/已送印/);
+  }
+  t.print({docs:[ledger()]});
+  assert.match(panel.textContent,/ZZ12345678已送印・回執處理中/);
+  assert.equal(t.sale.posInvoice.number,'');assert.equal(t.sale.posInvoice.state,'pending');
+  assert.equal(panel.querySelector('[data-action="invoice-proof"],[data-action="invoice-preview"],[data-action="invoice-only-void"],[data-action="sale-return"]'),null);
+  await t.emit(t.snapshot('accepted',{number:'ZZ12345678',date:'20270102'}));
+  assert.equal(t.stops,1);assert.equal(t.printStopped,true);
+  t.print({docs:[ledger({delivery:'uncertain'})]});
+  assert.match(d.body.textContent,/財政部已確認開立/);
+  assert.doesNotMatch(d.body.textContent,/回執處理中|送印待核對/);
+});
+test('print monitoring is optional, skipped on carrier, donation and sandbox, and stopped on close or failure',async session=>{
+  for(const options of [{carrier:'/ABC1234'},{donation:'12345'},{environment:'test'},{revision:2}]){
+    const t=pendingTicket('issue',options);assert.equal(t.subscription,undefined);t.w.close();
+  }
+  const t=pendingTicket('issue'),d=t.w.document;
+  session.after(()=>t.w.close());
+  assert.doesNotMatch(d.body.textContent,/三聯發票|統編/);
+  t.printError();assert.match(d.body.textContent,/開立中/);
+  await t.emit(t.snapshot('failed',{error:'未受理'}));
+  assert.match(d.body.textContent,/未受理.*勿重開或重印/);
+  assert.equal(t.printStopped,true);
+  assert.equal(d.querySelector('[data-action="invoice-proof"]'),null);
+  const late=pendingTicket('issue');late.w.closeDrawer();
+  late.print({docs:[ledger()]});assert.equal(late.printStopped,true);
+  assert.doesNotMatch(late.w.document.body.textContent,/已送印/);late.w.close();
+});
+test('unconfirmed spool blocks reprints, submitted originals use marked copy and preserve printer metadata',async session=>{
+  const w=mock(),calls=[],writes=[];
+  session.after(()=>w.close());
+  const ref={collection:()=>({doc:key=>key})},saved={...ledger().data(),openedBy:'原送印',openedAt:1};
+  w.open=()=>({location:{replace(){}},close(){}});w.userLabel=()=> '測試';w.serverTimestamp=()=>2;
+  w.URL.createObjectURL=()=> 'blob:mock';w.setTimeout=()=>{};
+  w.state.db={runTransaction:fn=>fn({
+    get:async key=>{
+      if(key===ref)return {data:()=>({invoicePending:false,posInvoice:{...w.state.sales[0].posInvoice,date:'20270102',printFormats:['a4']}})};
+      calls.push(key);
+      if(key.endsWith('-opened'))return {exists:true,data:()=>saved};
+      return {exists:true,data:()=>({number:'ZZ12345678',layout:'a4',pdf:{toUint8Array:()=>new Uint8Array()}})};
+    },set:(key,data,options)=>writes.push({key,data,options})
+  })};
+  const open=()=>w.openInvoiceProof('s','a4',ref,{number:'ZZ12345678',revision:2});
+  for(const delivery of ['reserved','uncertain']){
+    saved.delivery=delivery;
+    await assert.rejects(open,/核對.*勿重印/);
+  }
+  assert.equal(writes.length,0);assert.ok(calls.every(key=>key.endsWith('-opened')));
+  saved.delivery='submitted';await open();assert.equal(calls.at(-1),'ZZ12345678-a4-copy');
+  assert.equal(writes.length,1);assert.equal(writes[0].key,'ZZ12345678-opened');assert.equal(writes[0].options.merge,true);
+  const after={...saved,...writes[0].data};
+  assert.equal(after.count,2);assert.equal(after.lastOpenedFormat,'a4');
+  for(const k of ['number','date','revision','format','delivery','spoolId','openedBy','openedAt'])assert.equal(after[k],saved[k]);
+});
 test('pending void switches to confirmed status and stock count only on server confirmation',async()=>{
   const t=pendingTicket(),d=t.w.document;
   assert.match(d.body.textContent,/作廢發票處理中.*自動顯示/);

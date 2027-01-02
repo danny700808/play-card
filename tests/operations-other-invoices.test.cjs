@@ -67,38 +67,88 @@ test('both entry pages link after POS and before platform, no synthetic receipts
  assert.doesNotMatch(read('operations-other-invoices.js'),/模擬開立|模擬送出|opsStoreSales|opsQuickIncomes|opsInternalProducts|state\s*=\s*['"]accepted/);
 });
 
-async function sampleDesk(t){
+async function sampleDesk(t,{pending=false,company=false}={}){
  const {JSDOM}=require('jsdom');
  const dom=new JSDOM('<main></main>',{url:'https://example.test/',runScripts:'outside-only'});
  const w=dom.window;t.after(()=>w.close());
  w.HTMLDialogElement.prototype.close=function(){this.open=false};
  w.HTMLDialogElement.prototype.showModal=function(){this.open=true};
- const s=m.makeIssue({...draft(),ref:''},'op',key);
- accept(s,'ZZ00000001');s.posInvoice.date=s.posInvoice.history[0].date=today();
+ const s=m.makeIssue({...draft(),ref:'',company,vat:company?'01234567':'',title:company?'琴行 & 公司':''},'op',key);
+ if(!pending){accept(s,'ZZ00000001');s.posInvoice.date=s.posInvoice.history[0].date=today()}
  s.posInvoice.printFormats=['thermal'];
  let writes=0;
  const row={exists:true,id:s.orderKey,data:()=>s};
+ const events={};
  const status={...iso,manualVoidProtocol:1,manualVoidUntil:Date.now()+60000,manualAvailableUntil:Date.now()+60000,availableUntil:Date.now()+60000};
  const transport={onSnapshot:(options,callback)=>{
    callback({data:()=>({...status}),metadata:{fromCache:false}});return ()=>{};
  },collection:n=>{
    assert.equal(n,'manualInvoices');
    return {orderBy:()=>({limit:()=>({get:async()=>({docs:[row],size:1})})}),
-           doc:id=>{assert.equal(id,row.id);return {id,get:async()=>row}}};
+           doc:id=>{assert.equal(id,row.id);return {id,get:async()=>row,
+             onSnapshot:fn=>{events.receipt=fn;return ()=>{events.stopReceipt=true}},
+             collection:name=>({where:(...where)=>({limit:n=>({onSnapshot:(options,fn,err)=>{
+               events.query={id,name,where,n};events.print=fn;events.printError=err;return ()=>{events.stopPrint=true};
+             }})})})}}};
  }};
  const db={collection:n=>{assert.equal(n,'opsSettings');return {doc:()=>transport}},
    runTransaction:fn=>fn({get:async ref=>ref===transport?{exists:true,data:()=>status}:row,
      update:(doc,changes)=>{assert.equal(doc.id,row.id);writes++;Object.assign(s,changes)}})};
  w.eval(read('operations-invoice-live.js'));w.eval(read('operations-other-invoices.js'));
- w.YouziOtherInvoices.mount(w.document.querySelector('main'),{operator:'op',db,stamp:()=>new Date()});
+ const src=read('operations-phase1.js');
+ w.eval(src.slice(src.indexOf('  function watchIssueDelivery('),src.indexOf('  function watchInvoice(')));
+ w.YouziOtherInvoices.mount(w.document.querySelector('main'),{operator:'op',db,stamp:()=>new Date(),watchIssueDelivery:w.watchIssueDelivery});
  const root=w.document.querySelector('youzi-other-invoices').shadowRoot;
  const $=sel=>root.querySelector(sel);
  const act=async a=>{$('[data-act="'+a+'"]').click();await new Promise(r=>setImmediate(r))};
  const input=(id,value)=>{const el=$('#'+id);el.value=value;el.dispatchEvent(new w.Event('input',{bubbles:true}))};
  assert.equal($('#transport').textContent,'');
  await act('history');await act('detail');
- return {s,$,act,input,status,writes:()=>writes};
+ return {s,$,act,input,status,events,writes:()=>writes};
 }
+test('company history puts the full tax number beside the invoice once and keeps the buyer name',async t=>{
+ const {$}=await sampleDesk(t,{company:true});
+ const first=$('#history .rec > div');
+ assert.equal(first.querySelector('b').textContent,'ZZ00000001');
+ assert.equal(first.querySelector('small').textContent,'三聯發票 · 統編 01234567');
+ assert.equal(($('#history').textContent.match(/01234567/g)||[]).length,1);
+ assert.match($('#history .product').textContent,/琴行 & 公司/);
+ assert.doesNotMatch($('#modal').textContent,/第一次開啟為正本/);
+ const personal=await sampleDesk(t);
+ assert.doesNotMatch(personal.$('#history').textContent,/三聯發票|統編|0000000000/);
+});
+test('manual paper follows only this request until a server receipt, never treating submitted as accepted',async t=>{
+ const {s,$,events,writes}=await sampleDesk(t,{pending:true,company:true});
+ assert.deepEqual(events.query,{id:s.orderKey,name:'invoiceProofs',where:['revision','==',1],n:2});
+ const mark={number:'ZZ00000001',date:today(),revision:1,format:'thermal',count:1,delivery:'submitted',spoolId:7};
+ const doc={id:mark.number+'-opened',data:()=>mark};
+ assert.match($('#modal').textContent,/開立中/);assert.doesNotMatch($('#modal').textContent,/待配號|已送印/);
+ events.print({docs:[doc],metadata:{fromCache:true}});
+ assert.doesNotMatch($('#modal').textContent,/已送印/);
+ events.print({docs:[doc]});
+ for(const sel of ['#modal','#history'])assert.match($(sel).textContent,/ZZ00000001[\s\S]*已送印・回執處理中/);
+ assert.equal($('[data-act="proof"],[data-act="return"],[data-act="voidOnly"]'),null);
+ assert.equal(s.posInvoice.number,undefined);assert.equal(s.invoicePending,true);
+ accept(s,mark.number);s.posInvoice.date=s.posInvoice.history[0].date=mark.date;
+ for(const requestId of ['other',s.requestId]){
+   events.receipt({metadata:{},exists:true,data:()=>({...s,requestId})});
+   if(requestId==='other')assert.match($('#modal').textContent,/回執處理中/);
+ }
+ assert.equal(events.stopPrint,true);assert.equal(events.stopReceipt,true);
+ events.print({docs:[doc]});
+ assert.match($('#modal').textContent,/平台已確認/);assert.doesNotMatch($('#modal').textContent,/回執處理中/);
+ assert.ok($('[data-act="proof"]'));assert.equal(writes(),0);
+});
+test('manual delivery read error never blocks a rejection or offers reprint',async t=>{
+ const {s,$,events,writes}=await sampleDesk(t,{pending:true});
+ events.printError();
+ assert.match($('#modal').textContent,/開立中/);
+ s.posInvoice.state='review';s.invoicePending=false;s.posInvoice.error='回執異常';
+ events.receipt({metadata:{},exists:true,data:()=>s});
+ assert.match($('#modal').textContent,/回執異常.*勿重開或重印/);
+ assert.equal($('[data-act="proof"],[data-act="return"],[data-act="voidOnly"]'),null);
+ assert.equal(writes(),0);
+});
 test('ordinary record offers credit and full void immediately, with no accidental write or print',async t=>{
  const {$,act,writes}=await sampleDesk(t);
  assert.equal($('.invoice-actions').children.length,2);
