@@ -90,6 +90,26 @@ test('offline or disabled hosts receive no commands, expired requests cannot be 
   assert.match((await call(req)).error,/逾時/);
   assert.equal(rows.get(path).status,'error');
 });
+test('manager-only void uses one queue request for a current invoice, never a correction or a refund',async()=>{
+  const {call,rows,advance}=fixture();
+  const body={...base,number:'ZZ00000001',revision:1,total:1200,reason:'誤開發票',confirm:true,paperCollected:true};
+  const cmd=request('voidOnly',body),cfg=rows.get(host);
+  await assert.rejects(call(cmd,'staff'),{code:'permission-denied'});
+  assert.equal((await call(cmd)).status,'error');
+  Object.assign(cfg,{manualVoidProtocol:1,manualVoidUntil:1760000060000});
+  for(const patch of [{confirm:false},{reason:'不明原因'},{paperCollected:1},{total:0},{revision:2},{number:''},
+                      {stockChoices:[]},{cancelSale:true},{change:{}},{buyer:'12345675'},{voidBy:'不明經辦人'}]){
+    await assert.rejects(call(request('voidOnly',{...body,...patch})),{code:'invalid-argument'});
+  }
+  assert.ok(!rows.has(queue+cmd.requestId));
+  assert.deepEqual(await call(cmd),pending);assert.deepEqual(await call(cmd),pending);
+  const job=rows.get(queue+cmd.requestId);
+  assert.equal(job.action,'voidOnly');assert.equal(job.operator,'主管 a');assert.deepEqual(job.body,body);
+  assert.equal([...rows.keys()].filter(k=>k.startsWith(queue)).length,1);
+  const webReq=request('voidOnly',{...body,...web,revision:3});
+  assert.deepEqual(await call(webReq),pending);
+  advance(60000);assert.equal((await call(request('voidOnly',body))).status,'error');
+});
 test('only explicit channel and valid fields are forwarded, no operator spoofing',async()=>{
   const {call,rows}=fixture();
   const receipt={number:'ZZ00000001',revision:1};

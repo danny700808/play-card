@@ -14,6 +14,46 @@ from shipping_invoice import TZ, Review, doc_id, reconcile, original_bytes, new_
 from worker import CONSUMER, checked_text
 
 
+VOID_REASONS = ("誤開發票","未成交誤開","重複開立","統編或抬頭錯誤","品項或金額錯誤")
+
+
+def void_eligible(sale, key, now):
+    """Only the current accepted invoice may be voided, never an allowance or an old replaced number."""
+    job = sale["posInvoice"]
+    history = job["history"]
+    if (sale.get("shippingOrigin") != key or sale.get("source") != "manual"
+            or sale.get("posVoidPending") or sale.get("invoicePending") is not False
+            or sale.get("reported") or sale.get("testInvoice") or sale.get("status") == "voided"
+            or sale.get("returnedAmount") or sale.get("returnRevision") or job.get("reported")
+            or job.get("donation") or job.get("state") != "accepted" or job.get("environment") != "production"
+            or any(k in job for k in ("change","newBuyer","newBuyerName","reason","refund","returnId",
+                                       "items","allowanceNumber","stockProcessed","stockReview","voidProtocol"))
+            or [h.get("action") for h in history] not in (["issue"],["issue","cancel","reissue"])
+            or job["action"] != history[-1]["action"] or job["revision"] != len(history)
+            or history[-1].get("number") != job["number"] or history[-1].get("date") != job["date"]
+            or any(h.get("code") != "00000" or not h.get("receipt") for h in history)):
+        return False
+    if len(history)==3 and (history[0]["number"]!=history[1]["number"] or history[0]["number"]==job["number"]):
+        return False
+    try:
+        shipping_correction.check_period(job["date"],now)
+    except (TypeError,ValueError):
+        return False
+    return True
+
+
+def void_request(sale, b, operator):
+    job = sale["posInvoice"]
+    if (not void_eligible(sale,b["key"],datetime.now(TZ)) or b.get("confirm") is not True
+            or b.get("reason") not in VOID_REASONS or type(b.get("total")) is not int or b["total"]!=sale["total"]
+            or b.get("paperCollected") is not (not bool(job.get("carrier")))):
+        raise Review("請核對原發票、作廢原因與紙本收回狀態")
+    return dict(invoicePending=False,posVoidPending=True,posInvoice=dict(job,
+        action="voidOnly",state="pending",revision=job["revision"]+1,voidProtocol=1,voidConfirmed=True,
+        cancelSale=False,voidBy=checked_text(operator,180,"經辦人"),reason=b["reason"],
+        paperCollected=b["paperCollected"],stockChoices=[]))
+
+
 def remaining(sale):
     lines = [dict(name=i["name"],qty=i["qty"],value=i["lineTotal"]) for i in sale["items"]]
     for entry in sale["posInvoice"]["history"]:
@@ -204,7 +244,7 @@ class InvoiceDesk:
         sale = snap.to_dict()
         job = sale["posInvoice"]
         guard = self.w.anchor(snap).get().to_dict() or {}
-        if (sale["sourceRef"] != b["orderNo"] or sale["orderKey"] != snap.id or
+        if (sale.get("posVoidPending") or sale["sourceRef"] != b["orderNo"] or sale["orderKey"] != snap.id or
                 sale.get("shippingOrigin",b["key"]) != b["key"] or
                 guard.get("shippingOrigin") != sale.get("shippingOrigin") or
                 guard.get("accepted") != manual.seal(sale,job) or sale.get("invoicePending") is not False or
@@ -214,6 +254,33 @@ class InvoiceDesk:
                 any(h["code"]!="00000" or not h["receipt"] for h in job["history"])):
             raise Review("原單、買方或平台回執未通過核對，請查原紀錄")
         return sale
+
+    def void_online(self):
+        status = self.w.status.get().to_dict() or {}
+        return (status.get("manualVoidProtocol")==1 and type(status.get("manualVoidUntil")) is int
+                and status["manualVoidUntil"]>int(time.time()*1000))
+
+    def void_detail(self,snap,b):
+        sale = snap.to_dict()
+        job = sale["posInvoice"]
+        if (sale.get("sourceRef")!=b["orderNo"] or sale.get("shippingOrigin")!=b["key"]
+                or sale.get("orderKey")!=snap.id or job.get("environment")!="production"):
+            raise Review("請重新核對原訂單及發票")
+        history = job.get("history") or []
+        state,message = "review","作廢結果待核對，請勿重送。"
+        if job.get("state")=="voided":
+            guard = self.w.anchor(snap).get().to_dict() or {}
+            if (not sale.get("posVoidPending") and sale.get("invoicePending") is False and history
+                    and history[-1].get("action")=="voidOnly" and history[-1].get("code")=="00000"
+                    and history[-1].get("receipt") and history[-1].get("number")==job["number"]
+                    and guard.get("shippingOrigin")==b["key"] and guard.get("voided")==manual.seal(sale,job)):
+                state,message = "voided","已作廢，未重開。"
+        elif job.get("state")=="pending" and sale.get("posVoidPending") is True:
+            state,message = "pending","作廢處理中，請勿重送。"
+        elif job.get("state")=="failed":
+            state,message = "failed","作廢失敗，請核對原發票。"
+        return dict(state=state,action="voidOnly",number=job["number"],total=sale["total"],
+                    message="發票 "+job["number"]+" "+message)
 
     def packing_fields(self,snap,b,*,pending_number=None):
         """Only expose a sealed or dispatched agreement, never the operator's draft."""
@@ -304,6 +371,10 @@ class InvoiceDesk:
                 return dict(state="pending",message=detail or "貨運單已送印，主機正在核對開票資料，請勿重送。")
             return dict(state="missing",message=detail or "未找到相符發票，請查原開票紀錄。")
         job = snap.to_dict()["posInvoice"]
+        if job["action"]=="voidOnly":
+            if action=="detail":
+                return self.void_detail(snap,b)
+            raise Review("發票已進入作廢流程，請查詢原單，勿重送或補印")
         if (action=="detail" and job["action"]=="issue" and job["state"]!="accepted"
                 and snap.to_dict().get("shippingOrigin")==key and snap.to_dict().get("sourceRef")==ref):
             record = self.w.sql.execute("SELECT number FROM outbox WHERE id=? AND kind='F0401' AND dispatched=1",
@@ -351,13 +422,26 @@ class InvoiceDesk:
                 except ValueError:
                     can_correct=False
                     alert+="。跨期更正請交由會計核對。"
+            eligible = (delivery not in ("reserved","uncertain") and void_eligible(sale,key,datetime.now(TZ)))
+            can_void = eligible and self.void_online()
             return dict(number=job["number"],date=job["date"],revision=job["revision"],state="accepted",
                 kind="company" if company else "personal",buyer=job["buyer"] if company else "",
                 title=job["buyerName"] if company else "",total=sale["total"],paper=paper,printed=log.exists,
+                canVoid=can_void,voidOffline=eligible and not can_void,
                 canCorrect=can_correct,canReturn=any(i["value"] and i["qty"] for i in items),
                 items=items,message=alert,**extra)
         if (job["number"],job["revision"]) != (b["number"],b["revision"]):
             raise Review("發票版本已變更，請重新核對")
+        if action=="voidOnly":
+            if not uid or uid.startswith("packing-") or not self.void_online():
+                raise Review("請由管理者登入並確認作廢服務已連線")
+            log = doc.collection("invoiceProofs").document(job["number"]+"-opened").get().to_dict() or {}
+            if log.get("delivery") in ("reserved","uncertain"):
+                raise Review("請先核對副機送印結果與紙本收回狀態")
+            update = void_request(sale,b,operator)
+            # This is a separate queue. Never pass a void through the cancel-and-reissue path.
+            doc.update(update,option=self.w.db.write_option(last_update_time=snap.update_time))
+            return {"message":"已送出作廢，等待確認。不重開、不退款、不回補庫存。"}
         if action in ("reprint","retry") and b["confirm"] is True and paper:
             return self.print_one(snap,job,sale["total"],action=="reprint",operator,channel=channel)
         if action=="correct" and self.w.buyer_corrections_enabled:

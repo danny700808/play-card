@@ -117,6 +117,7 @@ test('packing endpoint rejects malformed invoice choices and manager-only comman
   const invoice={...shopee,number:'ZZ00000001',revision:1};
   for(const [action,body] of [['search',{query:shopee.orderNo}],
       ['reprint',{...invoice,confirm:true}],['retry',{...invoice,confirm:true}],
+      ['voidOnly',{...invoice,total:3384,reason:'誤開發票',paperCollected:true,confirm:true}],
       ['return',{...invoice,ref:'R1',quantities:[1],reason:'退貨',evidence:'已收回',consent:true,refund:3384}],
       ['correct',{...invoice,buyer:company.buyer,title:company.title,reason:'統編漏填',evidence:'已收回',
         consent:true,paperRecovered:true,neverDelivered:false,queueClear:false,unreported:true}]]){

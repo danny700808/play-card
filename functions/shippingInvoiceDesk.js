@@ -10,6 +10,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
 const fields = {
   detail: [], quote: [], select: ['kind','buyer','title','adjustment'], reprint: ['confirm'], retry: ['confirm'],
   correct: ['buyer','title','reason','evidence','paperRecovered','neverDelivered','queueClear','consent','unreported'],
+  voidOnly: ['reason','paperCollected','confirm','total'],
   return: ['quantities','ref','reason','evidence','consent','refund'],
 };
 const invalid = message => {throw new HttpsError('invalid-argument',message||'請核對發票操作資料。');};
@@ -102,8 +103,12 @@ function validateCommand(data) {
   if (body.version!==undefined) text(body.version,160);
   if (body.number!==undefined) text(body.number,10,/^[A-Z]{2}\d{8}$/);
   if (body.revision!==undefined && (!Number.isSafeInteger(body.revision)||body.revision<1)) invalid();
-  if (['return','correct','retry','reprint'].includes(action) && (!body.number || !body.revision))
+  if (['return','correct','voidOnly','retry','reprint'].includes(action) && (!body.number || !body.revision))
     invalid('請先更新原發票號碼與狀態。');
+  if (action==='voidOnly' && (body.confirm!==true || typeof body.paperCollected!=='boolean' ||
+      !bounded(body.total) || ![1,3].includes(body.revision) || body.version!==undefined ||
+      !['誤開發票','未成交誤開','重複開立','統編或抬頭錯誤','品項或金額錯誤'].includes(body.reason)))
+    invalid('請核對原發票、作廢原因與紙本收回狀態。');
   if (action==='select') {
     if(Object.hasOwn(body,'adjustment'))validateAdjustment(body.adjustment);
     if (!['personal','company'].includes(body.kind)) invalid();
@@ -173,6 +178,9 @@ function createDesk({db,auth,now=Date.now}) {
       if (status?.shippingDeskEnabled!==true || !Number.isSafeInteger(status.shippingDeskAvailableUntil) ||
           status.shippingDeskAvailableUntil<=createdAtMs)
         return {status:'error',error:'出貨發票服務尚未啟用或主機未連線，未送出本次發票操作。'};
+      if (action==='voidOnly' && (status.manualVoidProtocol!==1 || !Number.isSafeInteger(status.manualVoidUntil) ||
+          status.manualVoidUntil<=createdAtMs))
+        return {status:'error',error:'作廢服務未連線，未送出作廢。'};
       if(action==='quote'||body?.adjustment){
         const state=await tx.get(db.collection('shippingDeskPrivate').doc('state'));
         const error=orderError(state.data(),action,body,createdAtMs);
