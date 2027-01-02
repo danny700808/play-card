@@ -21,6 +21,7 @@
     if (!isMobile()) return;
     const section = document.querySelector('.ops-v8-sales-history');
     if (!section) return;
+    const platform = section.classList.contains('ops-order-history');
     const tbody = section.querySelector('.ops-v8-sales-history-table tbody');
     if (!tbody) return;
 
@@ -36,7 +37,7 @@
 
     rows.forEach(function (row) {
       const cells = Array.from(row.children);
-      if (cells.length < 8) return;
+      if (cells.length < (platform ? 10 : 8)) return;
       const card = document.createElement('article');
       card.className = 'ops-mobile-history-card';
 
@@ -62,7 +63,7 @@
       const owner = document.createElement('div');
       owner.className = 'ops-mobile-history-owner';
       const ownerLabel = document.createElement('span');
-      ownerLabel.textContent = '客戶／用途';
+      ownerLabel.textContent = platform ? '客戶' : '客戶／用途';
       const ownerValue = document.createElement('b');
       ownerValue.textContent = cloneText(cells[2], '—');
       owner.append(ownerLabel, ownerValue);
@@ -97,7 +98,8 @@
 
       const values = document.createElement('div');
       values.className = 'ops-mobile-history-money';
-      ['金額', '成本', '毛利'].forEach(function (label, index) {
+      const labels = platform ? ['成交金額', '平台費＋發票稅', '成本', '預估毛利'] : ['金額', '成本', '毛利'];
+      labels.forEach(function (label, index) {
         const cell = cells[5 + index];
         if (!cell) return;
         const box = document.createElement('div');
@@ -111,7 +113,10 @@
       card.append(values);
 
       const actionSource = cells[8] && cells[8].querySelector('button, a');
-      if (actionSource) {
+      if (platform) {
+        const actions = cells[9].querySelector('.ops-order-row-actions');
+        if (actions) card.append(actions.cloneNode(true));
+      } else if (actionSource) {
         const action = actionSource.cloneNode(true);
         action.classList.add('wide');
         card.append(action);

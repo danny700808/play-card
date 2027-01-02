@@ -22,7 +22,7 @@ test('registry only receives a business ID and returns a verified match with no 
  assert.equal(await findName(id,async()=>({status:404})),null);
  await assert.rejects(findName(id,async()=>({status:503})));
 });
-function desk(t,lookup){
+function desk(t,lookup,history=[]){
  const dom=new JSDOM('<main></main>',{url:'https://danny700808.github.io/play-card/portal.html#other-invoices',runScripts:'outside-only'});
  const w=dom.window;t.after(()=>w.close());
  w.HTMLDialogElement.prototype.close=function(){this.open=false};
@@ -31,7 +31,10 @@ function desk(t,lookup){
    assert.equal(region,'asia-east1');assert.equal(name,'invoiceBusinessName');return lookup(args);
  }})})};
  const db={collection:k=>{assert.equal(k,'opsSettings');return {doc:key=>{
-   assert.equal(key,'posInvoiceTransport');return {onSnapshot:()=>()=>{}};
+   assert.equal(key,'posInvoiceTransport');return {onSnapshot:()=>()=>{},collection:n=>{
+     assert.equal(n,'manualInvoices');
+     return {orderBy:()=>({limit:()=>({get:async()=>({docs:history,size:history.length})})})};
+   }};
  }}}};
  w.eval(read('operations-invoice-live.js'));w.eval(read('operations-other-invoices.js'));
  w.YouziOtherInvoices.mount(w.document.querySelector('main'),{operator:'test',db});
@@ -44,11 +47,43 @@ function desk(t,lookup){
  };
  return {$,act,input};
 }
+test('issue and history tabs keep the draft, query and preview, leaving lookup between VAT and title',async t=>{
+ const doc={id:'manual-id-qa',data:()=>({
+   orderKey:'manual-id-qa',requestId:'qa',source:'manual',sourceRef:'',method:0,total:235,
+   items:[{name:'吉他琴弦',unitPrice:235,lineTotal:235,lineId:'1',qty:1}],invoicePending:true,
+   posInvoice:{environment:'production',history:[],buyer:'0000000000',action:'issue',state:'pending'}
+ })};
+ const {$,act,input}=desk(t,async()=>({data}),[doc]);
+ assert.equal($('.desk-tabs [aria-pressed="true"]').textContent,'新增發票');
+ assert.equal($('.desk-tabs').children.length,2);
+ assert.doesNotMatch($('#page').textContent,/單獨開立電子發票|不登記收款|來源單號|無須印三張/);
+ assert.equal($('#ref'),null);
+ input('method','1');input('code','/ABC1234');
+ act('company');
+ assert.equal($('#code'),null);assert.equal($('#method'),null);
+ const [vat,lookup,title]=$('.vat-fields').children;
+ assert.equal(vat.querySelector('input').id,'vat');
+ assert.equal(lookup.dataset.act,'lookupName');
+ assert.equal(title.querySelector('input').id,'title');
+ input('vat',id);assert.equal($('#lookupStatus').textContent,'');
+ act('lookupName');await tick();
+ input('name0','維修');input('price0','400');act('add');input('name1','耗材');input('price1','50');
+ act('history');await tick();
+ assert.equal($('.desk-tabs [aria-pressed="true"]').textContent,'開立紀錄');
+ input('search','琴弦');assert.match($('.rec').textContent,/琴弦/);
+ input('search','月琴');assert.equal($('.rec'),null);
+ act('new');assert.equal($('#title').value,data.name);assert.equal($('#vat').value,id);
+ assert.equal($('#name1').value,'耗材');assert.equal($('#name0').value,'維修');
+ assert.match($('#paper').textContent,/450/);
+ act('history');await tick();assert.equal($('#search').value,'月琴');assert.equal($('.rec'),null);
+ input('search','');assert.match($('.rec').textContent,/琴弦/);
+});
 test('personal help follows delivery selection, customer only needs to supply the ID for lookup',async t=>{
  let calls=0;
  const {$,act,input}=desk(t,args=>{calls++;assert.deepEqual({...args},{ban:id});return {data}});
  assert.deepEqual([...$('#method').options].map(el=>el.textContent),['紙本發票','載具條碼','自然人憑證','捐贈']);
- for(const [k,text] of ['列印','存載具','不用插卡','不會多收錢'].entries()){
+ assert.equal($('.field-help'),null);
+ for(const [k,text] of [[1,'載具條碼'],[2,'不用插卡'],[3,'查詢受贈團體']]){
    input('method',k);assert.ok($('.field-help').textContent.includes(text));
  }
  assert.equal($('.field-help a').hostname,'www.einvoice.nat.gov.tw');

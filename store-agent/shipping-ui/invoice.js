@@ -16,6 +16,7 @@ const field=(label,name,max=80,placeholder='',value='')=>`<label>${label}<input 
 const confirmBox=(name,msg)=>`<label class="si-check"><input type="checkbox" name="${name}">${msg}</label>`;
 const formValue=(root,k)=>root.querySelector('[name="'+k+'"]')?.value.trim()||'';
 const checked=(root,k)=>!!root.querySelector('[name="'+k+'"]')?.checked;
+const voidReasons=['誤開發票','未成交誤開','重複開立','統編或抬頭錯誤','品項或金額錯誤'];
 function msg(root,text,bad=false){
  const p=root.querySelector('.si-msg');
  if(p){p.textContent=text;p.classList.toggle('si-error',bad)}
@@ -277,11 +278,16 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{},overview=false,packin
  }
  const ready=(d)=>d?.state==='accepted'&&d.number;
  function actions(d){
-   if(!ready(d))return button('detail','查看發票狀態');
-   if(overview)return (d.canReturn?button('return','發票退貨／折讓','si-risk'):'')+button('detail','更新狀態','si-link');
-   return [d.paper?button(d.printed?'reprint':'retry',d.printed?'補印發票':'列印原發票','si-main'):'',
-     d.canCorrect?button('correct','作廢改開三聯'):'',
-     d.canReturn?button('return','退貨／折讓'):'',button('detail','更新狀態','si-link')].join('');
+   const refresh=button('detail','更新狀態','si-link');
+   if(!ready(d)||packingOnly)return refresh;
+   const credit=d.canReturn?button('return','退貨／折讓','si-main'):'';
+   const cancel=d.canVoid===true?button('voidOnly','作廢發票','si-void'):
+     d.voidOffline?'<button type="button" disabled>作廢服務離線</button>':'';
+   const main=credit||cancel?'<div class="si-primary-actions">'+credit+cancel+'</div>':'';
+   if(overview)return main+refresh;
+   const print=d.paper?button(d.printed?'reprint':'retry',d.printed?'補印發票':'列印原發票'):'';
+   const correct=d.canCorrect?button('correct','作廢並改開三聯'):'';
+   return main+(print||correct?'<details class="si-secondary"><summary>列印與更正</summary>'+print+correct+'</details>':'')+refresh;
  }
  function summary(d){
    if(!d)return '正在讀取發票…';
@@ -319,7 +325,8 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{},overview=false,packin
      const paint=d=>{
        if(!box.isConnected)return;
        if(packingOnly){
-         box.innerHTML='<div class="si-row"><div>'+summary(d)+'</div>'+button('refresh','更新狀態','si-link')+'</div>';
+         box.innerHTML='<div class="si-row"><div>'+summary(d)+'</div>'+button('refresh','更新狀態','si-link')+'</div>'+
+           (ready(d)?'<div class="si-help">發票異動請由管理者至出貨工作台辦理。</div>':'');
          const refresh=box.querySelector('[data-si=refresh]');
          refresh.onclick=async()=>{
            refresh.disabled=true;
@@ -536,7 +543,7 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{},overview=false,packin
  }
 
  async function openOrder(orderId){
-   if(pending||!/^\d{1,26}$/.test(orderId))return;
+   if(packingOnly||pending||!/^\d{1,26}$/.test(orderId))return;
    const active=frame('訂單發票',null,'<p>正在核對原訂單與發票…</p>');
    try{
      check(available(),'開票主機尚未連線，請稍後重新查詢。');
@@ -548,6 +555,7 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{},overview=false,packin
    }catch(e){if(active())frame('訂單發票',null,'<p class="si-caution">'+esc(e.message)+'</p>')}
  }
  async function open(r,act='detail',back){
+   if(packingOnly||pending)return;
    const active=frame('發票處理',r,'<p>核對原發票中…</p>',back);
    try{
      const d=await fetchDetail(r,true);
@@ -555,12 +563,18 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{},overview=false,packin
      refreshPanel(r,d);
      const goBack=()=>open(r,'detail',back);
      if(act==='detail'||!ready(d)){
-       frame('發票處理',r,`<div class="si-summary">${summary(d)}</div>${(d.items||[]).map(i=>`<div class="si-line"><span>${esc(i.name)}</span><span>可退 ${i.qty} 件</span></div>`).join('')}<div class="si-actions">${actions(d)}</div>`,back);
+       frame('發票與退貨',r,`<div class="si-summary">${summary(d)}</div><div class="si-actions">${actions(d)}</div>${(d.items||[]).map(i=>`<div class="si-line"><span>${esc(i.name)}</span><span>可退 ${i.qty} 件</span></div>`).join('')}`,back);
        for(const b of dialog.querySelectorAll('.si-actions button'))b.onclick=()=>open(r,b.dataset.si,back);
        return;
      }
      let body='',label='';
-     if(act==='correct'){
+     if(act==='voidOnly'){
+       check(d.canVoid===true,'這張發票目前無法作廢，請核對最新狀態。');
+       label='核對整張作廢';
+       body=`<p class="si-caution">整張作廢，不重開。退款與商品入庫請另行辦理。</p>
+         <label>作廢原因<select name="reason" required><option value="">請選擇</option>${voidReasons.map(s=>'<option>'+s+'</option>').join('')}</select></label>
+         ${d.paper?confirmBox('paperCollected','紙本發票已收回'):''}`;
+     }else if(act==='correct'){
        check(d.canCorrect,'請先核對原單、申報期別與更正資格。');
        label='確認作廢並改開三聯';
        body=`<p class="si-caution">原二聯作廢成功後才會開新發票。商品與含稅總額不變。</p>${companyFields()}
@@ -582,8 +596,8 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{},overview=false,packin
        body=`<p class="si-caution">${d.printed?'使用同一張發票號碼，紙本標示「補印」。':'只列印已開立的原發票。'}不會重新開票或重印貨運單。</p>
         <p>副機 YOUZI-2　／　發票機 Q90EC</p>${confirmBox('confirm','已檢查印表機與待印工作，確定需要列印')}`;
      }
-     const current=frame(({correct:'二聯改開三聯',return:'退貨／折讓',reprint:'補印發票',retry:'列印原發票'})[act],r,
-       `<div class="si-summary">${summary(d)}</div><form class="si-form">${body}<button type="submit" class="${['return','correct'].includes(act)?'si-risk':'si-main'}">${label}</button></form>`,goBack);
+     const current=frame(({voidOnly:'作廢發票',correct:'二聯改開三聯',return:'退貨／折讓',reprint:'補印發票',retry:'列印原發票'})[act],r,
+       `<div class="si-summary">${summary(d)}</div><form class="si-form">${body}<button type="submit" class="${['return','correct','voidOnly'].includes(act)?'si-risk':'si-main'}">${label}</button></form>`,goBack);
      const f=dialog.querySelector('form'),val=k=>formValue(f,k),has=k=>checked(f,k);
      if(act==='correct')bindCompany(dialog,{});
      function quote(){
@@ -607,10 +621,15 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{},overview=false,packin
        catch(e){f.querySelector('#si-refund').textContent='—';msg(dialog,e.message,true)}
      };
      f.onsubmit=async e=>{
-       e.preventDefault();if(pending)return;
+       e.preventDefault();if(pending||!current()||!f.isConnected)return;
        try{
          const data={...identity(r),number:d.number,revision:d.revision};
-         if(['correct','return'].includes(act)){
+         if(act==='voidOnly'){
+           check(voidReasons.includes(val('reason')),'請選擇作廢原因。');
+           check(!d.paper||has('paperCollected'),'請先確認紙本發票已收回。');
+           if(!W.confirm(r.channel+' '+r.orderNo+'　'+d.number+'　'+dollars(d.total)+'\n'+val('reason')+'，確定整張作廢？\n不重開、不退款、不回補庫存。'))return;
+           Object.assign(data,{reason:val('reason'),paperCollected:has('paperCollected'),total:d.total,confirm:true});
+         }else if(['correct','return'].includes(act)){
            if(act==='correct'){
              Object.assign(data,readCompany(f));
              check(val('paper')&&has('unreported'),'請核對紙本狀態及申報情況。');
@@ -628,6 +647,7 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{},overview=false,packin
          const result=await api(act,data);
          if(!current())return;
          forget(id(r));
+         if(act==='voidOnly')refreshPanel(r,{message:result.message});
          frame('處理結果',r,`<div class="si-summary">${esc(result.message)}</div>${button('again','查看發票狀態','si-main')}`,back);
          dialog.querySelector('[data-si=again]').onclick=goBack;
          fetchDetail(r).then(x=>refreshPanel(r,x)).catch(()=>{});

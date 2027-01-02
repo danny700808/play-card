@@ -5,7 +5,7 @@ function harness({desktop=true,preorder=false,member=false,ready=true}={}){
  const customer=member?{id:'member1',name:'測試會員',customerType:'member',pointBalance:20}:null;
  const values={orderType:preorder?'preorder':'sale',customerId:member?'member1':'',paymentMethod:'轉帳',paymentStatus:preorder?'partial':'paid',discount:'50',pointsToRedeem:'0',earnPointsEnabled:'false',receivedAmount:'200'};
  let drawer;
- const ctx={state:{cart:[{productId:'p1',name:'測試琴弦',qty:2,unitPrice:300}],checkoutOrderType:values.orderType,posCustomerMode:member?'member':'walkin',checkoutPaymentMethod:'轉帳',checkoutPaymentStatus:'unpaid',checkoutPoints:0,checkoutDiscount:50,checkoutReceived:'200',checkoutActualCash:''},global:{matchMedia:()=>({matches:desktop}),YouziPosInvoice:{ready:()=>ready}},sum:(a,f)=>a.reduce((n,x)=>n+f(x),0),selectedCustomer:()=>customer,membershipRuleForDate:()=>({}),maxRedeemablePoints:()=>20,pointDiscount:n=>n,catalogById:()=>({}),calculatePreparedRewardPoints:()=>0,clean:v=>String(v??'').trim(),attr:v=>String(v??''),escapeHtml:v=>String(v??''),formatNumber:v=>v,money:v=>'NT$ '+v,byId:()=>({reportValidity:()=>true}),FormData:class {get(k){return values[k]??null;}entries(){return Object.entries(values);}},openDrawer:(title,subtitle,html)=>{drawer={title,subtitle,html};}};
+ const ctx={state:{cart:[{productId:'p1',name:'測試琴弦',qty:2,unitPrice:300}],checkoutOrderType:values.orderType,posCustomerMode:member?'member':'walkin',checkoutPaymentMethod:'轉帳',checkoutPaymentStatus:'unpaid',checkoutPoints:0,checkoutDiscount:50,checkoutReceived:'200',checkoutActualCash:''},global:{matchMedia:()=>({matches:desktop}),YouziPosInvoice:{ready:()=>ready}},sum:(a,f)=>a.reduce((n,x)=>n+f(x),0),selectedCustomer:()=>customer,membershipRuleForDate:()=>({}),maxRedeemablePoints:()=>20,pointDiscount:n=>n,catalogById:()=>({}),calculatePreparedRewardPoints:()=>0,clean:v=>String(v??'').trim(),attr:v=>String(v??''),escapeHtml:v=>String(v??''),formatNumber:v=>v,money:v=>'NT$ '+v,byId:()=>({reportValidity:()=>true}),FormData:class {get(k){return values[k]??null;}entries(){return Object.entries(values);}},openDrawer:(title,subtitle,html,centered)=>{drawer={title,subtitle,html,centered};}};
  vm.createContext(ctx);vm.runInContext(['selectCheckoutType','checkoutAmounts','checkoutBalanceText','desktopSalesCheckout','desktopCheckoutActions','openDesktopCheckoutReview','invoiceSandbox','invoiceCheckoutFields',
    'checkoutBuyerFields','updateCheckoutBuyer','lookupCheckoutBuyer','stopInvoiceScanSubmit',
    'posChoiceButtons','posPaymentMethods','posPaymentButtons','selectCheckoutPaymentMethod','renderInlineCheckout'].map(code).join('\n'),ctx);
@@ -18,6 +18,76 @@ test('desktop sale has clearly labelled no-invoice and invoice choices without i
  for(const mode of ['none','personal','company'])assert.match(html,new RegExp('data-mode="'+mode+'"'));
  assert.match(html,/僅結帳<\/button>.*二聯發票<\/button>.*三聯發票<\/button>/);assert.doesNotMatch(html,/個人發票|公司發票/);
  assert.match(html,/實際收到的現金/);assert.match(html,/額外折扣/);
+ assert.doesNotMatch(html,/「僅結帳」會直接完成交易|二聯免統編，三聯請填統編/);
+});
+
+function counter(mode,desktop=true){
+ const h=harness({desktop,member:true}),ctx=h.ctx;
+ Object.assign(ctx.state,{salesMode:mode,sales:[],incomes:[],directIncomeAmount:'1280',directIncomeItemName:null,
+   directIncomeNote:'測試備註',stockUsageNote:'測試耗用',stockUsageReason:'報廢',posSearch:''});
+ Object.assign(ctx,{todayRows:()=>[],kpi:()=>'',posCustomerBarV5:()=>'<div id="customer"></div>',
+   posSearchResultsHtml:()=>'',posNumberPadHtml:()=>'',renderOpenPreorderTrackingV1:()=>'',renderSalesHistoryV7:()=>'',
+   estimateCartCost:()=>175,inputDateTime:()=>'2027-01-02T10:00'});
+ vm.runInContext(['renderSalesV7','directIncomeLabel','renderDirectIncomeV5','renderStockUsageForm'].map(code).join('\n'),ctx);
+ const {JSDOM}=require('jsdom');
+ const root=JSDOM.fragment(ctx.renderSalesV7());
+ const $=s=>root.querySelector(s);
+ return {ctx,root,$};
+}
+test('all counter modes put entry before the confirmation panel; internal usage never offers payment',()=>{
+ for(const desktop of [true,false]){
+   for(const mode of ['product','repair','other','instrumentRental','lightingSound','usage']){
+     const {root,$}=counter(mode,desktop),confirm=$('.ops-counter-confirm');
+     assert.ok(confirm,mode);
+     const entry=$('.ops-counter-fields,.ops-counter-income');
+     assert.ok(entry.compareDocumentPosition(confirm)&4,mode);
+     assert.equal(root.querySelectorAll('form').length,1);
+     assert.equal(confirm.querySelector('textarea,input[type="number"],[data-cart-qty],[data-cart-price]'),null);
+     assert.equal(!!confirm.querySelector('[data-name="paymentMethod"]'),mode!=='usage');
+     if(mode==='product'||mode==='usage'){
+       const search=$('.ops-counter-search');
+       assert.doesNotMatch(search.textContent,/主要操作/);
+       for(const field of ['#posSearch','[data-cart-qty]','[data-cart-price]'])assert.ok(search.querySelector(field),field);
+       assert.equal($('#posSearch').form,null);
+     }
+     if(mode==='usage'){
+       assert.equal($('#customer'),null);assert.equal($('[name="paymentMethod"]'),null);
+       assert.equal(entry.querySelector('[name="usageReason"]').value,'報廢');
+       assert.equal(entry.querySelector('#stockUsageNote').value,'測試耗用');
+       assert.equal(confirm.querySelector('#stockUsageResult').textContent,'NT$ 425');
+       assert.match(confirm.querySelector('[type="submit"]').textContent,/扣除庫存/);
+     }else if(mode==='product'){
+       assert.ok(entry.querySelector('#checkoutCash'));assert.ok(entry.querySelector('#checkoutDiscount'));
+       assert.ok(confirm.querySelector('#inlineCheckoutTotal'));
+     }else{
+       for(const key of ['itemName','amount','note'])assert.ok(entry.querySelector('[name="'+key+'"]'),key);
+       assert.equal($('[name="paymentStatus"],[name="receivedAmount"],[data-name="paymentStatus"]'),null);
+       assert.doesNotMatch(root.textContent,/已收清|收款狀態|部分收款|未收款/);
+       assert.equal(confirm.querySelector('#directIncomeTotal').textContent,'NT$ 1280');
+       assert.equal(confirm.querySelector('[type="submit"]').form,$('#quickIncomeForm'));
+     }
+   }
+ }
+});
+test('new member income saves in full even with a stale unpaid state and never creates a receivable',async t=>{
+ const {JSDOM}=require('jsdom');
+ for(const [mode,category] of [['repair','維修收入'],['other','其他收入'],['instrumentRental','樂器租用收入'],['lightingSound','燈光音響收入']]){
+   const {ctx,$}=counter(mode);
+   const {window:w}=new JSDOM($('#quickIncomeForm').outerHTML);
+   t.after(()=>w.close());
+   const form=w.document.querySelector('form'),writes=[];
+   if(!form.elements.itemName.value)form.elements.itemName.value='測試項目';
+   Object.assign(ctx,{FormData:w.FormData,numberOrNull:v=>v===null?null:Number(v),uid:()=>'QA',serverTimestamp:()=>0,
+     COLLECTIONS:{incomes:'incomes',receivables:'receivables'},userLabel:()=>'測試',VERSION:'test',
+     writeAudit:async()=>{},closeDrawer:()=>{},toast:()=>{},loadAll:async()=>{}});
+   ctx.state.customers=[ctx.selectedCustomer()];
+   ctx.state.db={collection:k=>({doc:()=>({id:k})}),runTransaction:fn=>fn({set:(ref,data)=>writes.push([ref.id,data])})};
+   vm.runInContext(code('saveQuickIncome'),ctx);await ctx.saveQuickIncome(form);
+   assert.equal(writes.length,1);assert.equal(writes[0][0],'incomes');
+   const saved=writes[0][1];assert.equal(saved.category,category);
+   assert.equal(saved.paymentStatus,'paid');assert.equal(saved.receivedAmount,1280);
+   assert.equal(saved.customerId,'member1');assert.equal(saved.paymentMethod,'轉帳');
+ }
 });
 test('preorder blocks payment fields until a member is selected, and offers both member entry paths',()=>{
  const h=harness({preorder:true}),html=h.ctx.renderInlineCheckout();
@@ -28,7 +98,7 @@ test('preorder blocks payment fields until a member is selected, and offers both
 test('member preorder retains customer and deposit and review shows outstanding balance',()=>{
  const h=harness({preorder:true,member:true}),html=h.ctx.renderInlineCheckout();
  assert.match(html,/name="receivedAmount"/);assert.doesNotMatch(html,/預購成交、收款、交貨會分開追蹤/);
- h.ctx.openDesktopCheckoutReview('preorder');const review=h.drawer().html;
+ h.ctx.openDesktopCheckoutReview('preorder');assert.equal(h.drawer().centered,false);const review=h.drawer().html;
  assert.match(review,/name="customerId" value="member1"/);assert.match(review,/name="receivedAmount" value="200"/);assert.match(review,/待收尾款<\/span><b>NT\$ 350/);
 });
 test('company next step carries payment amounts and requires company details; no checkout is submitted',()=>{
@@ -228,7 +298,7 @@ test('installment without invoice validates the partial receipt then skips the d
 test('both invoice choices keep explicit review and carrier scanner Enter cannot submit',()=>{
  const h=harness();
  for(const [mode,label] of [['personal','二聯發票'],['company','三聯發票']]){
-   h.ctx.openDesktopCheckoutReview(mode);assert.equal(h.drawer().title,label);
+   h.ctx.openDesktopCheckoutReview(mode);assert.equal(h.drawer().title,label);assert.equal(h.drawer().centered,true);
    assert.match(h.drawer().html,/載具條碼/);assert.equal(h.drawer().html.includes('name="invoiceDonation"'),mode==='personal');
  }
  const {JSDOM}=require('jsdom'),dom=new JSDOM('<form id="desktopCheckoutReviewForm"><input name="invoiceCarrier"><input name="invoiceDonation"><button>完成</button></form>');

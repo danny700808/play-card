@@ -29,6 +29,13 @@
 .si-standby button[aria-pressed=true]:disabled{background:#526e65}
 .si-msg.si-error{color:#a82b22}
 .si-actions{justify-content:flex-start;margin:12px 0 0;gap:8px}
+.si .si-primary-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(126px,100%),1fr));gap:10px;width:100%}
+.si .si-primary-actions button{min-height:56px;font-size:17px;font-weight:750;padding:10px 6px}
+.si .si-void{color:#8e3723;background:#fff8f2;border-color:#e6ae99}
+.si .si-void:hover{background:#ffecdf}
+.si .si-secondary{flex:1;min-width:120px}
+.si .si-secondary summary{cursor:pointer;padding:9px 0;font-weight:650}
+.si .si-secondary button{margin:0 5px 6px 0}
 .si .si-link{border-color:transparent;background:transparent;color:#15684f;padding:6px}
 .si-history{display:block;color:#105e4a;border:1px solid #b2cfc3;background:#eef8f3;width:calc(100% - 32px);margin:12px 16px 0;min-height:42px;padding:8px}
 .si.si-dialog{padding:0;width:min(560px,94vw);max-width:94vw;max-height:90dvh;border:0;border-radius:16px;box-shadow:0 24px 90px #0e312c44;overflow-y:auto;background:#fff}

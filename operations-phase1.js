@@ -3718,7 +3718,7 @@ function posCustomerBarV5(){
       if(!current())return;
       title.value=name;
       if(form.id==='checkoutFormInline')state.checkoutInvoiceName=name;
-      info.textContent='已帶入財政部稅籍名稱，請與客人核對。';
+      info.textContent='已帶入稅籍名稱。';
     };
     button.disabled=true;
     info.textContent='正在查詢財政部稅籍…';
@@ -3753,7 +3753,7 @@ function posCustomerBarV5(){
       const choices=[...(!sandbox?[['none','僅結帳']]:[]),['personal','二聯發票'],['company','三聯發票']];
       const options=choices.map(([value,label])=>'<label class="ops-radio-tile"><input type="radio" name="invoiceMode" value="'+value+'" '+(mode===value?'checked ':'')+(!ready&&value!=='none'?'disabled':'')+'><span>'+label+'</span></label>').join('');
       const buyer=mode==='company'?checkoutBuyerFields('inlineBuyer'):'';
-      const delivery=ready&&mode!=='none'?'<div class="ops-checkout-fields"><label>載具條碼（選填）<input class="ops-input" name="invoiceCarrier" autocapitalize="characters" maxlength="16" autocomplete="off" value="'+attr(state.invoiceDelivery?.carrier||'')+'" placeholder="掃描或輸入載具條碼"></label>'+(mode==='personal'?'<label>捐贈碼（選填）<input class="ops-input" name="invoiceDonation" inputmode="numeric" pattern="[0-9]{3,8}" maxlength="8" value="'+attr(state.invoiceDelivery?.donation||'')+'"></label>':'')+'</div><p class="ops-payment-hint">'+(mode==='personal'?'留白開紙本發票。存載具和捐贈請擇一填寫，捐贈碼由客人指定。':'公司報帳要印紙本時，載具請留空。')+'</p>':'';
+      const delivery=ready&&mode!=='none'?'<div class="ops-checkout-fields"><label>載具條碼（選填）<input class="ops-input" name="invoiceCarrier" autocapitalize="characters" maxlength="16" autocomplete="off" value="'+attr(state.invoiceDelivery?.carrier||'')+'" placeholder="掃描或輸入載具條碼"></label>'+(mode==='personal'?'<label>捐贈碼（選填）<input class="ops-input" name="invoiceDonation" inputmode="numeric" pattern="[0-9]{3,8}" maxlength="8" value="'+attr(state.invoiceDelivery?.donation||'')+'"></label>':'')+'</div><p class="ops-payment-hint">'+(mode==='personal'?'紙本請留空。載具、捐贈擇一。':'印紙本，載具請留空。')+'</p>':'';
       const audit=state.invoiceTransport?.audit;
       const auditMessage=!sandbox&&audit&&(audit.review||audit.missing)?'<p role="alert">發票對帳待核對：逐批回執或日彙總 '+Number(audit.review||0)+' 批，昨日尚未傳出的單據 '+Number(audit.missing||0)+' 筆。請查看 Turnkey 傳輸紀錄。</p>':'';
       return (sandbox?'<input type="hidden" name="invoiceTest" value="yes">':'')+'<div class="ops-checkout-block" role="group" aria-label="電子發票"><b>結帳與電子發票</b><div class="ops-choice-grid ops-invoice-options">'+options+'</div>'+buyer+delivery+auditMessage+(!ready?'<p>正式開票服務尚未啟用或已離線，目前僅能結帳。</p>':'')+'</div>';
@@ -3812,12 +3812,12 @@ function posCustomerBarV5(){
       '<div class="pos-ticket"><div class="pos-line"><strong>'+escapeHtml(inv.number)+'</strong><b>'+money(sale.total)+'</b></div>'+
       '</div>'+
       '<label>作廢原因<select class="ops-select" name="voidReason" required><option value="">請選擇</option>'+reasons.map(r=>'<option>'+r+'</option>').join('')+'</select></label>'+
-      '<label class="pos-check"><input type="checkbox" name="cancelSale" '+(restorable?'checked':'disabled')+'><strong>同時取消這筆銷售</strong></label>'+
-      '<p id="voidEffect" aria-live="polite">'+(restorable?'取消勾選就保留銷售與庫存。':'分期或未收清訂單僅可作廢發票，請另行核對帳款。')+'</p>'+
+      '<label class="pos-check"><input type="checkbox" name="cancelSale" '+(restorable?'':'disabled')+'><strong>同時取消這筆銷售</strong></label>'+
+      '<p id="voidEffect" aria-live="polite">'+(restorable?'':'此單只可作廢發票，請另行核對帳款。')+'</p>'+
       '<div id="voidStocks">'+sale.items.map((it,i)=>'<div class="pos-void-item"><div class="pos-line"><b>'+escapeHtml(it.name)+'</b><span>原購 '+formatNumber(it.qty)+' 件</span></div>'+stockFields(i,it.qty)+'</div>').join('')+'</div>'+
       (!inv.carrier?'<label class="pos-check"><input type="checkbox" name="paperCollected" required>紙本發票已收回</label>':'')+
-      '<p>作廢後不會自動重開，也不會自動退款。</p>'+
-      '<div class="ops-drawer-footer"><button type="button" class="ops-button ghost" data-action="invoice-test-refresh" data-id="'+attr(id)+'">返回發票明細</button><button type="submit" class="ops-button danger-outline">核對作廢</button></div></form>');
+      '<p>整張作廢，不重開，也不會自動退款。</p>'+
+      '<div class="ops-drawer-footer"><button type="button" class="ops-button ghost" data-action="invoice-test-refresh" data-id="'+attr(id)+'">返回</button><button type="submit" class="ops-button danger-outline">核對作廢</button></div></form>');
     const form=byId('posVoidForm');
     form.dataset.items=JSON.stringify(voidItems(sale));
     form.dataset.amount=String(sale.total);
@@ -3827,7 +3827,7 @@ function posCustomerBarV5(){
     function effect(){
       choices.hidden=!stock.checked;
       queryAll('input',choices).forEach(input=>input.disabled=!stock.checked);
-      if(restorable)setText('voidEffect',stock.checked?'逐項設定回補數量，未回補的商品不入庫。':'只作廢發票，保留原銷售和庫存。');
+      if(restorable)setText('voidEffect',stock.checked?'可逐項修改回補數量。':'保留原銷售和庫存。');
     }
     stock.addEventListener('change',effect);
     effect();
@@ -3933,7 +3933,7 @@ function posCustomerBarV5(){
     const items=sale.items.map(item=>'<div class="pos-line"><span>'+escapeHtml(item.name)+' × '+formatNumber(item.qty)+'</span><b>'+money(item.lineTotal)+'</b></div>').join('');
     const canVoid=live&&ok&&!returned&&!inv.donation&&inv.action!=='allowance';
     const choices=ok&&available>0?'<div class="pos-choice">'+
-      button('sale-return','<b>退貨／折讓</b><span>選數量，保留原號</span>','pos-choice-return')+
+      button('sale-return','<b>退貨／折讓</b><span>全部或部分退貨，保留原號</span>','pos-choice-return')+
       (canVoid?button('invoice-only-void','<b>作廢發票</b><span>整張作廢，不重開</span>','pos-choice-void'):'')+'</div>':'';
     const restocked=sum(inv.stockChoices||[],row=>row.restock);
     const review=inv.stockReview||(inv.cancelSale&&!inv.stockProcessed);
@@ -3941,16 +3941,17 @@ function posCustomerBarV5(){
       '已取消銷售，回補 '+restocked+' 件，不入庫 '+(voidCount(sale)-restocked)+' 件。':'銷售和庫存已保留。';
     openInvoiceWindow(live?'發票與退貨':'測試發票與退貨',sale.saleNo,
       '<section class="pos-invoice"><div class="pos-ticket"><div class="pos-line"><strong>'+number+'</strong><span role="status" class="pos-status '+(ok||(voided&&!review)?'good':'')+'">'+escapeHtml(status)+'</span></div>'+
-      '<div class="pos-basket">'+items+'</div>'+
-      (sale.subtotal>sale.total?'<div class="pos-line"><span>折扣與折抵</span><b>− '+money(sale.subtotal-sale.total)+'</b></div>':'')+
       '<div class="pos-line"><span>原單金額</span><b>'+money(sale.total)+'</b></div>'+
       (returned?'<div class="pos-line"><span>已登記退貨</span><b>− '+money(returned)+'</b></div><div class="pos-line"><span>剩餘金額</span><b>'+money(available)+'</b></div>':'')+
       (inv.error||inv.printError?'<p role="alert">'+escapeHtml(inv.error||inv.printError)+'</p>':'')+
       (voided?'<p role="status">'+platform+'已確認作廢。'+result+'</p>':
         waiting?'<p>等候'+platform+'確認，結果會自動顯示。請勿重複送出。</p>':!ok?'<p>請先核對處理紀錄，勿重複送出。</p>':'')+
-      '<div class="pos-actions">'+proofButtons+button('invoice-test-refresh','查看最新狀態')+'</div></div>'+
+      '</div>'+
       choices+(ok&&returned&&!available?'<p>已全額退貨，請確認已退款或退刷。</p>':'')+
-      '<details><summary>處理紀錄與列印</summary><ol>'+history+'</ol><div class="pos-actions">'+printButtons+printLink+'</div></details></section>');
+      '<details><summary>明細與列印</summary><div class="pos-ticket"><div class="pos-basket">'+items+'</div>'+
+      (sale.subtotal>sale.total?'<div class="pos-line"><span>折扣與折抵</span><b>− '+money(sale.subtotal-sale.total)+'</b></div>':'')+
+      '<div class="pos-actions">'+proofButtons+printButtons+'</div>'+(history?'<ol>'+history+'</ol>':'')+
+      '<div class="pos-actions">'+button('invoice-test-refresh','更新狀態')+printLink+'</div></div></details></section>');
     byId('opsDrawerBody').scrollTop=0;
     if(waiting)watchInvoice(sale,inv);
   }
@@ -4015,8 +4016,8 @@ function posCustomerBarV5(){
       return '<button type="button" data-action="pos-checkout-next" data-mode="'+mode+'" '+(disabled?'disabled':'')+'>'+label+'</button>';
     }).join('');
     return '<section class="ops-desktop-checkout-next" aria-label="結帳與電子發票"><h3>結帳與電子發票</h3>'+
-      '<div class="ops-choice-grid ops-invoice-options">'+buttons+'</div><small>「僅結帳」會直接完成交易，不開發票。'+
-      (ready?'二聯免統編，三聯請填統編。':'開票服務尚未就緒。')+'</small></section>';
+      '<div class="ops-choice-grid ops-invoice-options">'+buttons+'</div>'+
+      (ready?'':'<p role="status">開票服務尚未就緒。</p>')+'</section>';
   }
   function openDesktopCheckoutReview(mode){
     if(state.processingPayment||!['none','personal','company','preorder'].includes(mode))return;
@@ -4041,10 +4042,16 @@ function posCustomerBarV5(){
       '<div class="ops-summary-line"><span>'+(preorder?'待收尾款':'剩餘應收')+'</span><b>'+money(due)+'</b></div>'+
       '<p class="ops-payment-hint">'+(preorder?'預購待交貨，交貨時才扣庫存。':'本次交貨並扣庫存。')+(due>0?'餘額將列入這位會員的應收帳款。':'已收清，不另建應收帳款。')+'</p>':'';
     const buyer=mode==='company'?checkoutBuyerFields('reviewBuyer'):'';
-    const delivery=mode==='personal'||mode==='company'?'<div class="ops-checkout-fields"><div class="ops-field"><label for="reviewCarrier">載具條碼（選填）</label><input id="reviewCarrier" placeholder="掃描或輸入載具條碼" class="ops-input" name="invoiceCarrier" autocapitalize="characters" maxlength="16" autocomplete="off" value="'+attr(state.invoiceDelivery?.carrier||'')+'"></div>'+(mode==='personal'?'<div class="ops-field"><label for="reviewDonation">捐贈碼（選填）</label><input id="reviewDonation" placeholder="客人指定的團體代碼" class="ops-input" name="invoiceDonation" inputmode="numeric" pattern="[0-9]{3,8}" maxlength="8" value="'+attr(state.invoiceDelivery?.donation||'')+'"></div>':'')+'</div><p class="ops-payment-hint">'+(mode==='personal'?'留白開紙本發票。存載具和捐贈請擇一填寫，捐贈碼由客人指定。':'公司報帳要印紙本時，載具請留空。')+'</p>':'';
+    const delivery=mode==='personal'||mode==='company'?'<div class="ops-checkout-fields"><div class="ops-field"><label for="reviewCarrier">載具條碼（選填）</label><input id="reviewCarrier" placeholder="掃描或輸入載具條碼" class="ops-input" name="invoiceCarrier" autocapitalize="characters" maxlength="16" autocomplete="off" value="'+attr(state.invoiceDelivery?.carrier||'')+'"></div>'+(mode==='personal'?'<div class="ops-field"><label for="reviewDonation">捐贈碼（選填）</label><input id="reviewDonation" placeholder="客人指定的團體代碼" class="ops-input" name="invoiceDonation" inputmode="numeric" pattern="[0-9]{3,8}" maxlength="8" value="'+attr(state.invoiceDelivery?.donation||'')+'"></div>':'')+'</div><p class="ops-payment-hint">'+(mode==='personal'?'紙本請留空。載具、捐贈擇一。':'印紙本，載具請留空。')+'</p>':'';
     const items=state.cart.map(function(item){return '<div class="ops-summary-line"><span>'+escapeHtml(item.name)+' × '+formatNumber(item.qty)+'</span><b>'+money(item.qty*item.unitPrice)+'</b></div>';}).join('');
     const title=preorder?'核對預購與訂金':installment?'核對會員分期':mode==='company'?'三聯發票':'二聯發票';
-    openDrawer(title,'核對資料後按完成，才會建立這筆交易。','<form id="desktopCheckoutReviewForm">'+hidden+'<input type="hidden" name="reviewTotal" value="'+total+'"><input type="hidden" name="invoiceMode" value="'+(preorder?'none':mode)+'">'+(invoiceSandbox()&&mode!=='none'&&!preorder?'<input type="hidden" name="invoiceTest" value="yes">':'')+'<div class="ops-summary-list"><div class="ops-summary-line"><span>客戶</span><b>'+escapeHtml(c&&state.posCustomerMode==='member'?c.name:'門市散客')+'</b></div><div class="ops-summary-line"><span>付款方式</span><b>'+escapeHtml(data.get('paymentMethod'))+'</b></div>'+items+'<div class="ops-summary-line"><span>折扣</span><b>'+money(discount)+'</b></div><div class="ops-summary-line total"><span>'+(preorder||installment?'訂單總額':'應收金額')+'</span><b>'+money(total)+'</b></div>'+balance+'</div>'+buyer+delivery+'<div class="ops-drawer-footer"><button type="button" class="ops-button ghost" data-action="drawer-close">返回修改</button><button type="submit" class="ops-button primary">'+(preorder?'完成預購':'完成並開立發票')+'</button></div></form>');
+    openDrawer(title,preorder?'核對資料後按完成，才會建立這筆交易。':'','<form id="desktopCheckoutReviewForm">'+hidden+'<input type="hidden" name="reviewTotal" value="'+total+'"><input type="hidden" name="invoiceMode" value="'+(preorder?'none':mode)+'">'+(invoiceSandbox()&&mode!=='none'&&!preorder?'<input type="hidden" name="invoiceTest" value="yes">':'')+'<div class="ops-summary-list"><div class="ops-summary-line"><span>客戶</span><b>'+escapeHtml(c&&state.posCustomerMode==='member'?c.name:'門市散客')+'</b></div><div class="ops-summary-line"><span>付款方式</span><b>'+escapeHtml(data.get('paymentMethod'))+'</b></div>'+items+'<div class="ops-summary-line"><span>折扣</span><b>'+money(discount)+'</b></div><div class="ops-summary-line total"><span>'+(preorder||installment?'訂單總額':'應收金額')+'</span><b>'+money(total)+'</b></div>'+balance+'</div>'+buyer+delivery+'<div class="ops-drawer-footer"><button type="button" class="ops-button ghost" data-action="drawer-close">返回修改</button><button type="submit" class="ops-button primary">'+(preorder?'完成預購':'完成並開立發票')+'</button></div></form>',!preorder);
+    if(!preorder){
+      const review=byId('desktopCheckoutReviewForm');
+      const pane=byId('opsDrawerBody');
+      if(pane)pane.scrollTop=0;
+      review?.elements?.[mode==='company'?'invoiceBuyer':'invoiceCarrier']?.focus();
+    }
   }
   function selectCheckoutType(value){
     const next=['installment','preorder'].includes(value)?value:'sale';
@@ -4084,10 +4091,12 @@ function posCustomerBarV5(){
     ])+'</div>';
     const hint=preorder?'今天先記整筆成交，交貨時才扣庫存。尾款列入應收帳款，收款與交貨可分開辦理。':'今天交貨並扣庫存。餘額自動列入會員的應收帳款，之後可分次收款。';
     if(deferred&&!member){
-      return '<section class="ops-inline-checkout"><h3>'+heading+'</h3>'+orderTypeBlock+
+      return '<section class="ops-card ops-inline-checkout ops-counter-fields">'+orderTypeBlock+
         '<div class="ops-preorder-member-gate"><b>請先選擇或新增會員</b><p>'+hint+'</p>'+
         '<div class="ops-choice-grid two"><button type="button" data-action="pos-preorder-member">選擇會員</button>'+
-        '<button type="button" data-action="pos-customer-new">新增會員</button></div></div></section>';
+        '<button type="button" data-action="pos-customer-new">新增會員</button></div></div></section>'+
+        '<section class="ops-card ops-v8-sales-cart-card ops-counter-confirm"><h3>'+heading+'</h3>'+
+        '<div class="ops-summary-line total"><span>商品金額</span><b id="cartSubtotal">'+money(sum(state.cart,x=>x.qty*x.unitPrice))+'</b></div></section>';
     }
     const subtotal=sum(state.cart,function(x){return x.qty*x.unitPrice;});
     const status=deferred?'partial':'paid';
@@ -4113,10 +4122,13 @@ function posCustomerBarV5(){
     const invoice=state.checkoutInvoiceMode?state.checkoutInvoiceMode!=='none':global.YouziPosInvoice?.ready(state.invoiceTransport);
     const submitText=preorder?'確認建立預購單':invoiceSandbox()?'結帳並開測試發票':(installment?'確認分期':'確認結帳')+(invoice?'並開立發票':'');
     const actions=desktop?desktopCheckoutActions(preorder):invoiceCheckoutFields(preorder)+'<button class="ops-button primary wide" type="submit">'+submitText+'</button>';
-    return '<form id="checkoutFormInline" class="ops-inline-checkout"><h3>'+heading+'</h3>'+
+    return '<form id="checkoutFormInline" class="ops-inline-checkout ops-counter-form">'+
       '<input type="hidden" name="orderType" value="'+orderType+'"><input type="hidden" name="customerId" value="'+attr(linked?c.id:'')+'">'+
       '<input type="hidden" name="paymentMethod" value="'+attr(state.checkoutPaymentMethod)+'"><input type="hidden" name="paymentStatus" value="'+status+'">'+
-      orderTypeBlock+how+selected+method+mobileStatus+'<div class="ops-checkout-fields">'+cashField+discountField+'</div>'+summary+balance+actions+'</form>';
+      '<section class="ops-card ops-counter-fields">'+orderTypeBlock+how+selected+
+      '<div class="ops-checkout-fields">'+cashField+discountField+'</div>'+balance+'</section>'+
+      '<section class="ops-card ops-v8-sales-cart-card ops-counter-confirm"><h3>'+heading+'</h3>'+
+      summary+method+mobileStatus+actions+'</section></form>';
   }
 
   function directIncomeLabel(category){
@@ -4126,9 +4138,28 @@ function posCustomerBarV5(){
     const repair=mode==='repair',instrumentRental=mode==='instrumentRental',lightingSound=mode==='lightingSound';
     const category={repair:'維修收入',instrumentRental:'樂器租用收入',lightingSound:'燈光音響收入'}[mode]||'其他收入';
     const itemName=state.directIncomeItemName??(lightingSound?'燈光音響':'');
-    const c=selectedCustomer(),walkin=!c||state.posCustomerMode==='walkin',status=walkin?'paid':state.checkoutPaymentStatus;
-    if(walkin)state.checkoutPaymentStatus='paid';
-    return '<section class="ops-card ops-direct-income ops-v10-direct-income"><div class="ops-v8-section-head"><div><h2>'+category+'</h2></div></div><form id="quickIncomeForm"><input type="hidden" name="occurredAt" value="'+inputDateTime(new Date())+'"><input type="hidden" name="customerId" value="'+attr(walkin?'':c.id)+'"><input type="hidden" name="category" value="'+attr(category)+'"><input type="hidden" name="paymentMethod" value="'+attr(state.checkoutPaymentMethod)+'"><input type="hidden" name="paymentStatus" value="'+attr(status)+'"><div class="ops-form-grid"><div class="ops-field full"><label class="ops-required">'+(repair?'維修項目':instrumentRental?'租用內容':'收入項目')+'</label><input class="ops-input" name="itemName" value="'+attr(itemName)+'" placeholder="'+(repair?'例如：吉他換弦、導線維修':instrumentRental?'例如：電子鼓、吉他租用':lightingSound?'例如：歌唱比賽音響服務':'例如：搬運費、場地費、其他收入內容')+'" required></div><div class="ops-field full"><label class="ops-required">'+(lightingSound?'總額':'金額')+'</label><input class="ops-input ops-number-clean" type="number" inputmode="decimal" min="0" step="1" name="amount" value="'+attr(state.directIncomeAmount)+'" required></div><div class="ops-field full"><label>備註</label><textarea class="ops-textarea" name="note" placeholder="可補充客戶需求、處理內容或其他說明">'+escapeHtml(state.directIncomeNote)+'</textarea></div></div><div class="ops-checkout-block"><label>付款方式</label>'+posPaymentButtons()+'</div><div class="ops-checkout-block"><label>收款狀態</label>'+posChoiceButtons('paymentStatus',status,walkin?[{value:'paid',label:'已收清'}]:[{value:'paid',label:'已收清'},{value:'partial',label:'部分收款'},{value:'unpaid',label:'未收款'}])+'</div>'+(status==='partial'?'<div class="ops-field"><label>本次已收</label><input class="ops-input ops-number-clean" type="number" inputmode="decimal" min="0" step="1" name="receivedAmount" value="'+attr(state.checkoutReceived)+'"></div>':'')+'<button class="ops-button primary wide" type="submit">確認</button></form></section>';
+    const c=selectedCustomer(),walkin=!c||state.posCustomerMode==='walkin';
+    const label=repair?'維修項目':instrumentRental?'租用內容':'收入項目';
+    const example=repair?'例如：吉他換弦、導線維修':instrumentRental?'例如：電子鼓、吉他租用':lightingSound?'例如：歌唱比賽音響服務':'例如：搬運費、場地費、其他收入內容';
+    return '<form id="quickIncomeForm" class="ops-counter-form ops-inline-checkout">'+
+      '<input type="hidden" name="occurredAt" value="'+inputDateTime(new Date())+'">'+
+      '<input type="hidden" name="customerId" value="'+attr(walkin?'':c.id)+'">'+
+      '<input type="hidden" name="category" value="'+attr(category)+'">'+
+      '<input type="hidden" name="paymentMethod" value="'+attr(state.checkoutPaymentMethod)+'">'+
+      '<section class="ops-card ops-direct-income ops-v10-direct-income ops-counter-income">'+
+      '<div class="ops-v8-section-head"><h2>'+category+'</h2></div>'+
+      '<div class="ops-form-grid">'+
+      '<div class="ops-field full"><label class="ops-required" for="incomeItemName">'+label+'</label>'+
+      '<input id="incomeItemName" class="ops-input" name="itemName" value="'+attr(itemName)+'" placeholder="'+example+'" required></div>'+
+      '<div class="ops-field full"><label class="ops-required" for="incomeAmount">'+(lightingSound?'總額':'金額')+'</label>'+
+      '<input id="incomeAmount" class="ops-input ops-number-clean" type="number" inputmode="decimal" min="0" step="1" name="amount" value="'+attr(state.directIncomeAmount)+'" required></div>'+
+      '<div class="ops-field full"><label for="incomeNote">備註</label>'+
+      '<textarea class="ops-textarea" id="incomeNote" name="note" placeholder="可補充客戶需求、處理內容或其他說明">'+escapeHtml(state.directIncomeNote)+'</textarea></div>'+
+      '</div></section>'+
+      '<section class="ops-card ops-v8-sales-cart-card ops-counter-confirm"><h3>收款確認</h3>'+
+      '<div class="ops-summary-line total"><span>應收金額</span><b id="directIncomeTotal" aria-live="polite">'+money(state.directIncomeAmount||0)+'</b></div>'+
+      '<div class="ops-checkout-block"><label>付款方式</label>'+posPaymentButtons()+'</div>'+
+      '<button class="ops-button primary wide" type="submit">確認</button></section></form>';
   }
 
 function renderTodayInvoices(){
@@ -4206,7 +4237,15 @@ function renderSalesV5(){
     if(!state.cart.length)return '';
     const reason=state.stockUsageReason||'店內自用',recordedAmount=sum(state.cart,function(item){return Math.max(1,Number(item.qty||1))*Math.max(0,Number(item.unitPrice||0));}),estimatedCost=estimateCartCost(),estimatedResult=recordedAmount-estimatedCost,reasonOptions=['店內自用','消耗品','報廢','其他'];
     const reasonButtons=reasonOptions.map(function(value){return '<button type="button" class="'+(reason===value?'active':'')+'" data-action="stock-usage-reason" data-value="'+attr(value)+'">'+escapeHtml(value)+'</button>';}).join('');
-    return '<form id="stockUsageForm" class="ops-inline-checkout ops-stock-usage-form"><h3>內部耗用／報廢</h3><div class="ops-callout"><b>記錄金額預設為 0 元，但可以修改。</b><br>無論金額多少，都會依數量扣除中央庫存，並在下一次同步時更新到各平台。</div><div class="ops-checkout-block"><label>處理原因</label><div class="ops-choice-grid ops-stock-usage-reasons">'+reasonButtons+'</div><input type="hidden" name="usageReason" value="'+attr(reason)+'"></div><div class="ops-field"><label>備註</label><textarea class="ops-textarea" id="stockUsageNote" name="usageNote" placeholder="例如：門市展示使用、包裝耗材、損壞報廢">'+escapeHtml(state.stockUsageNote)+'</textarea></div><div class="ops-summary-list"><div class="ops-summary-line"><span>記錄金額</span><b id="stockUsageAmount">'+money(recordedAmount)+'</b></div><div class="ops-summary-line"><span>預估庫存成本</span><b>'+money(estimatedCost)+'</b></div><div class="ops-summary-line total"><span>預估損益</span><b id="stockUsageResult">'+money(estimatedResult)+'</b></div></div><button class="ops-button primary wide" type="submit">確認扣除庫存</button></form>';
+    return '<form id="stockUsageForm" class="ops-inline-checkout ops-stock-usage-form ops-counter-form">'+
+      '<section class="ops-card ops-counter-fields"><div class="ops-checkout-block"><label>處理原因</label>'+
+      '<div class="ops-choice-grid ops-stock-usage-reasons">'+reasonButtons+'</div><input type="hidden" name="usageReason" value="'+attr(reason)+'"></div>'+
+      '<div class="ops-field"><label for="stockUsageNote">備註</label><textarea class="ops-textarea" id="stockUsageNote" name="usageNote" placeholder="例如：門市展示使用、包裝耗材、損壞報廢">'+escapeHtml(state.stockUsageNote)+'</textarea></div></section>'+
+      '<section class="ops-card ops-v8-sales-cart-card ops-counter-confirm"><h3>確認耗用／報廢</h3>'+
+      '<div class="ops-summary-list"><div class="ops-summary-line"><span>記錄金額</span><b id="stockUsageAmount">'+money(recordedAmount)+'</b></div>'+
+      '<div class="ops-summary-line"><span>預估庫存成本</span><b id="stockUsageCost">'+money(estimatedCost)+'</b></div>'+
+      '<div class="ops-summary-line total"><span>預估損益</span><b id="stockUsageResult">'+money(estimatedResult)+'</b></div></div>'+
+      '<button class="ops-button primary wide" type="submit">確認扣除庫存</button></section></form>';
   }
   function posSearchResultsHtml(){
     const term=lower(state.posSearch).trim(),usageMode=state.salesMode==='usage';
@@ -4218,23 +4257,30 @@ function renderSalesV5(){
   }
 
   function renderSalesV7(){
-    const usageMode=state.salesMode==='usage',cartSubtotal=sum(state.cart,function(item){return item.qty*item.unitPrice;}),todaySales=todayRows(state.sales,function(sale){return sale.soldAt;}),regularSales=todaySales.filter(function(sale){return sale.saleType!=='internalUse';}),usageSales=todaySales.filter(function(sale){return sale.saleType==='internalUse';}),todayIncome=todayRows(state.incomes,function(income){return income.occurredAt;}),repairIncome=todayIncome.filter(function(income){return income.category==='維修收入';}),instrumentRentalIncome=todayIncome.filter(function(income){return income.category==='樂器租用收入';}),lightingIncome=todayIncome.filter(function(income){return income.category==='燈光音響收入';}),
+    const usageMode=state.salesMode==='usage',todaySales=todayRows(state.sales,function(sale){return sale.soldAt;}),regularSales=todaySales.filter(function(sale){return sale.saleType!=='internalUse';}),usageSales=todaySales.filter(function(sale){return sale.saleType==='internalUse';}),todayIncome=todayRows(state.incomes,function(income){return income.occurredAt;}),repairIncome=todayIncome.filter(function(income){return income.category==='維修收入';}),instrumentRentalIncome=todayIncome.filter(function(income){return income.category==='樂器租用收入';}),lightingIncome=todayIncome.filter(function(income){return income.category==='燈光音響收入';}),
       otherIncome=todayIncome.filter(function(income){return directIncomeLabel(income.category)==='其他收入';});
     let main='';
     if(state.salesMode==='product'||usageMode){
       const productHtml=posSearchResultsHtml();
       const cartHtml=state.cart.length?state.cart.map(function(item,index){const product=catalogById(item.productId),lineTotal=Math.max(1,Number(item.qty||1))*Math.max(0,Number(item.unitPrice||0));return '<div class="ops-cart-row ops-cart-row-detailed"><div class="ops-cart-product-info"><b>'+escapeHtml(item.name)+'</b><small>編號 '+escapeHtml(item.sku||'')+'・庫存 '+formatNumber(product?product.currentStock:item.currentStock)+'</small></div><label class="ops-cart-value-field"><span>數量</span><input class="ops-quantity-spinner" aria-label="數量" title="使用上下箭頭調整數量" type="number" inputmode="numeric" min="1" step="1" value="'+item.qty+'" data-cart-qty="'+index+'"></label><label class="ops-cart-value-field"><span>單價</span><input class="ops-cart-price-editor" aria-label="本次成交單價" title="只修改本次交易，不會改變商品主檔售價" type="number" inputmode="decimal" min="0" step="1" value="'+item.unitPrice+'" data-cart-price="'+index+'"></label><div class="ops-cart-line-total"><span>小計</span><strong data-cart-line-total="'+index+'">'+money(lineTotal)+'</strong></div><button class="ops-icon-button" aria-label="移除商品" data-action="cart-remove" data-index="'+index+'">×</button></div>';}).join(''):'<div class="ops-v8-cart-empty" role="status"><b>'+(!usageMode&&state.lastCheckoutNote?escapeHtml(state.lastCheckoutNote):'尚未選商品')+'</b></div>';
-      main='<div class="ops-v8-sales-workspace"><section class="ops-card ops-v8-sales-search-card"><div class="ops-v8-section-head"><div><h2>商品搜尋</h2></div><span class="ops-tag '+(usageMode?'yellow':'green')+'">'+(usageMode?'扣庫存':'主要操作')+'</span></div><div class="ops-toolbar ops-v8-sales-searchbar"><input class="ops-input grow ops-pos-search" id="posSearch" type="search" inputmode="search" autocomplete="off" autocapitalize="off" enterkeyhint="search" spellcheck="false" placeholder="商品編號／名稱" value="'+attr(state.posSearch)+'"><button class="ops-button ghost" data-action="pos-clear-search">清除</button></div><div class="ops-v8-sales-search-grid">'+posNumberPadHtml()+'<div class="ops-pos-products" id="posSearchResults">'+productHtml+'</div></div></section><section class="ops-card ops-v8-sales-cart-card"><div class="ops-v8-section-head"><div><h2>'+(usageMode?'本次內部耗用／報廢':'本次銷售')+'</h2></div><button class="ops-button small ghost" data-action="cart-clear">清空</button></div><div class="ops-cart">'+cartHtml+'</div>'+(state.cart.length?'<div class="ops-summary-line total ops-v8-cart-subtotal"><span>'+(usageMode?'帳面收入':'商品金額')+'</span><b id="cartSubtotal">'+money(cartSubtotal)+'</b></div>':'')+(usageMode?renderStockUsageForm():renderInlineCheckout())+'</section></div>';
+      const cartTitle=usageMode?'本次內部耗用／報廢':'本次銷售';
+      const entries=state.cart.length?'<div class="ops-counter-cart"><div class="ops-v8-section-head"><h2>'+cartTitle+'</h2>'+
+        '<button class="ops-button small ghost" data-action="cart-clear">清空</button></div><div class="ops-cart">'+cartHtml+'</div></div>':'';
+      const confirm=state.cart.length?(usageMode?renderStockUsageForm():renderInlineCheckout()):
+        '<section class="ops-card ops-v8-sales-cart-card ops-counter-confirm"><h3>'+cartTitle+'</h3>'+cartHtml+'</section>';
+      main='<div class="ops-v8-sales-workspace"><section class="ops-card ops-v8-sales-search-card ops-counter-search">'+
+        '<div class="ops-v8-section-head"><h2>商品搜尋</h2>'+(usageMode?'<span class="ops-tag yellow">扣庫存</span>':'')+'</div>'+
+        '<div class="ops-toolbar ops-v8-sales-searchbar"><input class="ops-input grow ops-pos-search" id="posSearch" type="search" inputmode="search" autocomplete="off" autocapitalize="off" enterkeyhint="search" spellcheck="false" placeholder="商品編號／名稱" value="'+attr(state.posSearch)+'"><button class="ops-button ghost" data-action="pos-clear-search">清除</button></div><div class="ops-v8-sales-search-grid">'+posNumberPadHtml()+'<div class="ops-pos-products" id="posSearchResults">'+productHtml+'</div></div>'+entries+'</section>'+confirm+'</div>';
     }else{
-      main='<div class="ops-v8-sales-income-mode">'+renderDirectIncomeV5(state.salesMode)+'</div>';
+      main='<div class="ops-v8-sales-workspace">'+renderDirectIncomeV5(state.salesMode)+'</div>';
     }
     const productRevenue=sum(regularSales,function(sale){return Math.max(0,Number(sale.total||sale.orderTotal||0));}),usageRevenue=sum(usageSales,function(sale){return sale.total;}),usageCost=sum(usageSales,function(sale){return sale.costTotal;}),repairRevenue=sum(repairIncome,function(income){return income.amount;}),instrumentRentalRevenue=sum(instrumentRentalIncome,function(income){return income.amount;}),otherRevenue=sum(otherIncome,function(income){return income.amount;}),lightingRevenue=sum(lightingIncome,function(income){return income.amount;}),
       totalRevenue=productRevenue+usageRevenue+repairRevenue+instrumentRentalRevenue+lightingRevenue+otherRevenue;
-    const customerBlock='<div class="ops-v10-sales-customer-block"><span class="ops-v10-sales-label">選擇客戶</span>'+posCustomerBarV5()+(usageMode?'<small class="ops-v10-usage-note">內部耗用／報廢不會連結客戶。</small>':'')+'</div>';
+    const customerBlock=usageMode?'':'<div class="ops-v10-sales-customer-block"><span class="ops-v10-sales-label">選擇客戶</span>'+posCustomerBarV5()+'</div>';
     const modes='<div class="ops-v10-sales-type-block"><span class="ops-v10-sales-label">選擇交易類型</span><div class="ops-sales-modes ops-v8-sales-modes"><button data-action="sales-mode" data-mode="product" class="'+(state.salesMode==='product'?'active':'')+'">商品銷售</button><button data-action="sales-mode" data-mode="repair" class="'+(state.salesMode==='repair'?'active':'')+'">維修收入</button><button data-action="sales-mode" data-mode="other" class="'+(state.salesMode==='other'?'active':'')+'">其他收入</button><button data-action="sales-mode" data-mode="instrumentRental" class="'+(state.salesMode==='instrumentRental'?'active':'')+'">樂器租用收入</button><button data-action="sales-mode" data-mode="lightingSound" class="'+(state.salesMode==='lightingSound'?'active':'')+'">燈光音響</button><button data-action="sales-mode" data-mode="usage" class="'+(usageMode?'active':'')+'">內部耗用／報廢</button></div></div>';
     const salesTop='<div class="ops-v10-sales-top"><div class="ops-v10-sales-top-grid">'+customerBlock+modes+'</div></div>';
     const totals='<section class="ops-v8-sales-totals"><div class="ops-kpi-grid">'+kpi('今日商品成交',money(productRevenue),regularSales.length+' 筆／不受收款與交貨日影響','＄')+kpi('維修收入',money(repairRevenue),repairIncome.length+' 筆','修')+kpi('其他收入',money(otherRevenue),otherIncome.length+' 筆','＋')+kpi('樂器租用收入',money(instrumentRentalRevenue),instrumentRentalIncome.length+' 筆','租')+kpi('燈光音響收入',money(lightingRevenue),lightingIncome.length+' 筆','光')+kpi('內部耗用／報廢',money(usageRevenue),usageSales.length+' 筆／成本 '+money(usageCost),'耗')+kpi('今日成交與收入',money(totalRevenue),'商品依成交日認列','合')+'</div></section>';
-    return '<div class="ops-v8-sales-page">'+'<section class="ops-v10-sales-zone">'+salesTop+'<div class="ops-v10-sales-body">'+main+totals+'</div></section>'+renderOpenPreorderTrackingV1()+renderSalesHistoryV7()+'</div>';
+    return '<div class="ops-v8-sales-page">'+'<section class="ops-v10-sales-zone ops-counter-zone">'+salesTop+'<div class="ops-v10-sales-body">'+main+totals+'</div></section>'+renderOpenPreorderTrackingV1()+renderSalesHistoryV7()+'</div>';
   }
   function renderCustomersV4(){
     const term=lower(state.customerSearch),rows=state.customers.filter(function(x){return !term||lower([x.name,x.phone,x.email,x.memberNo,x.customerType].join(' ')).includes(term);}).sort(function(a,b){return a.name.localeCompare(b.name,'zh-Hant');}),table=rows.length?'<div class="ops-table-wrap"><table class="ops-table"><thead><tr><th>客戶</th><th>身分</th><th>電話</th><th class="num">點數</th><th class="num">購買</th><th class="num">未收款</th><th></th></tr></thead><tbody>'+rows.map(function(x){const sales=state.sales.filter(function(s){return s.customerId===x.id;}),incomes=state.incomes.filter(function(i){return i.customerId===x.id;}),due=sum(state.receivables.filter(function(r){return r.customerId===x.id&&r.status!=='paid';}),function(r){return r.outstandingAmount;});return '<tr><td><b>'+escapeHtml(x.name)+'</b><br><small>'+escapeHtml(x.memberNo||'—')+'</small></td><td>'+statusTag(customerTypeName(x.customerType),x.customerType==='teacher'?'yellow':'green')+'</td><td>'+escapeHtml(x.phone||'—')+'</td><td class="num">'+formatNumber(x.pointBalance)+'</td><td class="num">'+formatNumber(sales.length+incomes.length)+'</td><td class="num">'+money(due)+'</td><td><div class="ops-card-actions"><button class="ops-button small ghost" data-action="customer-history" data-id="'+attr(x.id)+'">紀錄</button><button class="ops-button small ghost" data-action="customer-edit" data-id="'+attr(x.id)+'">編輯</button></div></td></tr>';}).join('')+'</tbody></table></div>':emptyHtml('尚無客戶','','<button class="ops-button primary" data-action="customer-new">新增客戶</button>');
@@ -4507,7 +4553,7 @@ function renderSalesV5(){
   }
   function purchaseRangeControlsHtml(){
     const monthValue=/^\d{4}-(0[1-9]|1[0-2])$/.test(clean(state.purchaseMonth))?state.purchaseMonth:dateText(new Date()).slice(0,7),year=Number(monthValue.slice(0,4))||new Date().getFullYear();
-    const monthOptions=Array.from({length:12},function(_,index){const month=index+1,key=year+'-'+String(month).padStart(2,'0');return '<option value="'+attr(key)+'" '+(key===monthValue?'selected':'')+'>'+year+' 年 '+month+' 月</option>';}).join('');
+    const monthOptions=Array.from({length:12},function(_,index){const month=index+1,key=year+'-'+String(month).padStart(2,'0');return '<option value="'+attr(key)+'" '+(key===monthValue&&state.platformOrderRange==='month'?'selected':'')+'>'+year+' 年 '+month+' 月</option>';}).join('');
     const tools='<div class="ops-platform-date-tools ops-inventory-date-tools"><button type="button" class="ops-platform-quick-button '+(state.purchaseRange==='today'&&purchaseDateKey()===todayDateKey()?'active':'')+'" data-action="purchase-range" data-range="today">今天</button><button type="button" class="ops-platform-quick-button" data-action="purchase-day-shift" data-step="-1">前一天</button><label class="ops-platform-date-input '+(state.purchaseRange==='today'?'active':'')+'"><span>查詢日期</span><input id="purchaseDate" type="date" value="'+attr(purchaseDateKey())+'"></label><button type="button" class="ops-platform-quick-button" data-action="purchase-day-shift" data-step="1">後一天</button><label class="ops-platform-month-select '+(state.purchaseRange==='month'?'active':'')+'"><span>月份</span><select id="purchaseMonth">'+monthOptions+'</select></label><button type="button" class="ops-platform-quick-button '+(state.purchaseRange==='all'?'active':'')+'" data-action="purchase-range" data-range="all">全部</button><button type="button" class="ops-platform-quick-button '+(state.purchaseRange==='custom'?'active':'')+'" data-action="purchase-range" data-range="custom">自訂區間</button></div>';
     const custom=state.purchaseRange==='custom'?'<div class="ops-platform-custom-range"><label>開始日期<input class="ops-input" id="purchaseFrom" type="date" value="'+attr(state.purchaseFrom)+'"></label><span>至</span><label>結束日期<input class="ops-input" id="purchaseTo" type="date" value="'+attr(state.purchaseTo)+'"></label><button type="button" class="ops-button primary" data-action="purchase-custom-apply">套用區間</button></div>':'';
     return '<section class="ops-card ops-inventory-range-card"><div class="ops-inventory-range-title"><h2>庫存日期查詢</h2><p>進貨金額、進貨單與庫存異動依實際發生日期計算。</p></div>'+tools+custom+'</section>';
@@ -4872,33 +4918,58 @@ function platformOrderStatusLabel(rows){
 }
 function platformOrderDetailDate(label,value,dateOnly){return '<div class="ops-order-timeline-row"><span>'+escapeHtml(label)+'</span><b>'+(value?escapeHtml(dateOnly?dateText(value)+'（MOMO 訂單編號日期）':dateTimeText(value)):'尚無資料')+'</b></div>';}
 function platformOrderCanReturn(row){
-  return !!row&&!platformOrderIsCancelledState(row)&&row.inventoryApplied===true&&!!row.productId&&!platformOrderSkipsInventory(row)&&row.reversalApplied!==true&&row.inventoryReversed!==true&&row.processingStatus!=='cancellation-review'&&clean(row.returnHandlingStatus)!=='completed'&&Number(row.quantity||0)>Number(row.cancellationRestockedQuantity||0);
+  return !!row&&!platformOrderIsCancelledState(row)&&row.inventoryApplied===true&&!!row.productId&&!platformOrderSkipsInventory(row)&&
+    row.reversalApplied!==true&&row.inventoryReversed!==true&&row.returnQueueArchived!==true&&
+    !row.returnedReceivedAt&&row.returnInventoryApplied!==true&&clean(row.returnHandlingStatus)!=='completed'&&
+    !['cancellation-review','return-processed'].includes(clean(row.processingStatus))&&
+    Number(row.quantity||0)>Number(row.cancellationRestockedQuantity||0);
 }
-function openPlatformOrderReturn(groupKey){
-  const rows=platformOrderRowsByGroupKey(groupKey).filter(platformOrderCanReturn);
-  if(rows.length===1)return openPlatformReturn(rows[0].id);
-  return openPlatformOrderDetail(groupKey);
+function platformOrderInvoiceId(rows){
+  const id=clean(rows[0]?.externalOrderId);
+  return /^\d{1,26}$/.test(id)&&rows.every(row=>row.platform==='EasyStore'&&clean(row.externalOrderId)===id)?id:'';
 }
-function openPlatformOrderDetail(groupKey){
-  const rows=platformOrderRowsByGroupKey(groupKey);if(!rows.length)return toast('找不到訂單','請重新整理後再試。','warning');
+function openPlatformOrderReturn(groupKey,expectedId){
+  const group=state.platformOrders.filter(row=>platformOrderGroupKey(row)===groupKey);
+  if(expectedId&&expectedId!==platformOrderInvoiceId(group))
+    return toast('訂單發票','訂單資料已更新，請重新核對原單。','warning');
+  if(group[0]?.platform!=='EasyStore'&&!state.platformReturnArchiveView){
+    const rows=platformOrderRowsByGroupKey(groupKey).filter(platformOrderCanReturn);
+    if(rows.length===1)return openPlatformReturn(rows[0].id);
+  }
+  return openPlatformOrderDetail(groupKey,true);
+}
+function openPlatformOrderDetail(groupKey,returnView=false){
+  // Search and SKU de-duplication may hide conflicting source IDs. Match the whole order.
+  const group=state.platformOrders.filter(row=>platformOrderGroupKey(row)===groupKey);
+  const invoiceId=platformOrderInvoiceId(group),visible=platformOrderRowsByGroupKey(groupKey);
+  const rows=visible.length?visible:dedupePlatformOrders(group).filter(row=>row.returnQueueArchived||platformOrderHasReturn(row)||platformOrderIsCustomerCancelled(row));
+  if(!rows.length)return toast('找不到訂單','請重新整理後再試。','warning');
   const first=rows[0],effective=rows.filter(platformOrderIsEffective),metrics=platformFeeMetrics(effective),gross=metrics.gross,estimatedNet=metrics.net,qty=sum(rows,function(row){return row.quantity;});
+  const webOrder=first.platform==='EasyStore';
+  const invoice=webOrder?'<section class="ops-order-detail-section ops-order-invoice"><h3>出貨發票</h3>'+
+    (invoiceId?'<button class="ops-button small soft" type="button" data-action="order-invoice-return" data-key="'+attr(groupKey)+'" data-order-id="'+attr(invoiceId)+'">查詢原發票／作廢或折讓</button>':
+      '<p class="ops-callout">無法核對唯一的原訂單編號，請先查明出貨及開票紀錄。</p>')+
+    '<p class="ops-order-detail-note">發票與入庫分開處理，不會自動退款。</p></section>':
+    (['MOMO','Coupang'].includes(first.platform)?'<div class="ops-callout">發票作廢與折讓由平台辦理。</div>':'');
   const statusText=rows.every(platformOrderIsCustomerCancelled)?'客戶取消（未出貨）':platformOrderStatusLabel(rows);
   const timeline='<div class="ops-order-detail-section"><h3>下單日期</h3><div class="ops-order-timeline">'+platformOrderDetailDate('下單日期',platformOrderFirstDate(rows,'orderedAt',false),rows.some(function(row){return row.orderTimeEstimated===true;}))+'</div></div>';
   const finance='<div class="ops-order-detail-section"><h3>金額</h3><div class="ops-order-money-grid"><div><span>商品成交金額</span><b>'+money(gross)+'</b></div><div><span>預估平台費</span><b>'+money(metrics.platformFees)+'</b></div><div><span>預估發票稅</span><b>'+money(metrics.invoiceFees)+'</b></div><div><span>預估可收金額</span><b>'+money(estimatedNet)+'</b></div><div><span>商品成本</span><b>'+money(metrics.cost)+'</b></div><div><span>預估毛利</span><b>'+money(metrics.profit)+'</b></div></div></div>';
   const itemHtml=rows.map(function(row){
     const returnState=clean(row.returnHandlingStatus),returnText=returnState?(returnState==='waiting-return'?'等待商品退回':platformReturnDispositionLabel(row.returnDisposition)):(platformOrderHasReturn(row)?'退貨待處理':'無退貨');
-    const canHandle=platformOrderCanReturn(row),cancelled=platformOrderIsCustomerCancelled(row);
-    return '<article class="ops-order-item-detail"><div class="ops-order-item-main"><div><b>'+escapeHtml(row.productName)+'</b><small>'+escapeHtml((row.sku?'SKU '+row.sku:'缺少 SKU')+(row.variantName?'・'+row.variantName:''))+'</small></div><div class="ops-order-item-numbers"><span>'+formatNumber(row.quantity)+' 件</span><b>'+money(platformOrderGross(row))+'</b></div></div><div class="ops-order-item-status">'+(cancelled?statusTag('客戶取消','blue'):'')+statusTag(platformOrderProcessingLabel(row),platformOrderProcessingColor(row))+(platformOrderHasReturn(row)?statusTag(returnText,returnState==='completed'?'green':'yellow'):'')+'</div>'+(row.returnNote?'<p>'+escapeHtml(row.returnNote)+'</p>':'')+(canHandle?'<button class="ops-button small primary" type="button" data-action="platform-return-open" data-id="'+attr(row.id)+'">退貨</button>':'')+'</article>';
+    const canHandle=visible.length&&!state.platformReturnArchiveView&&platformOrderCanReturn(row),cancelled=platformOrderIsCustomerCancelled(row);
+    return '<article class="ops-order-item-detail"><div class="ops-order-item-main"><div><b>'+escapeHtml(row.productName)+'</b><small>'+escapeHtml((row.sku?'SKU '+row.sku:'缺少 SKU')+(row.variantName?'・'+row.variantName:''))+'</small></div><div class="ops-order-item-numbers"><span>'+formatNumber(row.quantity)+' 件</span><b>'+money(platformOrderGross(row))+'</b></div></div><div class="ops-order-item-status">'+(cancelled?statusTag('客戶取消','blue'):'')+statusTag(platformOrderProcessingLabel(row),platformOrderProcessingColor(row))+(platformOrderHasReturn(row)?statusTag(returnText,returnState==='completed'?'green':'yellow'):'')+'</div>'+(row.returnNote?'<p>'+escapeHtml(row.returnNote)+'</p>':'')+(canHandle?'<button class="ops-button small primary" type="button" data-action="platform-return-open" data-id="'+attr(row.id)+'">'+(webOrder?'處理收貨與庫存':'退貨')+'</button>':'')+'</article>';
   }).join('');
-  const basic='<div class="ops-order-detail-section"><h3>訂單基本資料</h3><div class="ops-order-basic-grid"><div><span>平台</span><b>'+escapeHtml(first.platform||'—')+'</b></div><div><span>訂單編號</span><b>'+escapeHtml(first.externalOrderNo||'—')+'</b></div><div><span>客戶</span><b>'+escapeHtml(first.customerName||'尚無資料')+'</b></div><div><span>目前狀態</span><b>'+escapeHtml(statusText)+'</b></div><div><span>商品項目</span><b>'+formatNumber(rows.length)+' 項</b></div><div><span>總件數</span><b>'+formatNumber(qty)+' 件</b></div></div></div>';
-  openDrawer('網路訂單細項',first.platform+'｜'+(first.externalOrderNo||'未提供訂單編號'),basic+timeline+finance+'<div class="ops-order-detail-section"><h3>成交商品</h3><div class="ops-order-items">'+itemHtml+'</div></div><div class="ops-drawer-footer"><button class="ops-button ghost" type="button" data-action="drawer-close">關閉</button></div>');
+  const basic='<div class="ops-order-detail-section"><h3>訂單基本資料</h3><div class="ops-order-basic-grid ops-web-buyer"><div><span>平台</span><b>'+escapeHtml(first.platform||'—')+'</b></div><div><span>訂單編號</span><b>'+escapeHtml(first.externalOrderNo||'—')+'</b></div><div><span>客戶</span><b>'+escapeHtml(first.customerName||'尚無資料')+'</b></div><div><span>目前狀態</span><b>'+escapeHtml(statusText)+'</b></div><div><span>商品項目</span><b>'+formatNumber(rows.length)+' 項</b></div><div><span>總件數</span><b>'+formatNumber(qty)+' 件</b></div></div></div>';
+  const items='<div class="ops-order-detail-section"><h3>'+(webOrder?'商品收回與庫存處理':'成交商品')+'</h3><div class="ops-order-items">'+itemHtml+'</div></div>';
+  openDrawer(returnView&&webOrder?'發票與退貨':'網路訂單細項',first.platform+'｜'+(first.externalOrderNo||'未提供訂單編號'),
+    basic+invoice+(returnView?items+timeline+finance:timeline+finance+items)+'<div class="ops-drawer-footer"><button class="ops-button ghost" type="button" data-action="drawer-close">關閉</button></div>');
 }
 function openPlatformReturn(rowId){
   const row=state.platformOrders.find(function(item){return item.id===rowId;});if(!row)return toast('找不到退貨商品','請重新整理後再試。','warning');
   if(!platformOrderCanReturn(row))return toast('此商品目前無法退貨','請確認扣庫存、商品配對及退貨處理狀態。','warning');
   const maxQty=Math.max(1,Math.round(Number(row.quantity||1)-Number(row.cancellationRestockedQuantity||0))),manual=!platformOrderHasReturn(row),current=clean(row.returnDisposition)||(manual?'restock':'waiting');
   const options=[['waiting','尚未收到商品'],['restock','恢復正常庫存'],['defective','瑕疵品／展示品'],['inspect','待檢查／送修'],['scrap','報廢'],['supplier','退回供應商']].map(function(item){return '<option value="'+item[0]+'"'+(current===item[0]?' selected':'')+'>'+item[1]+'</option>';}).join('');
-  openDrawer('處理網路退貨',row.platform+'｜'+(row.externalOrderNo||'未提供訂單編號'),'<form id="platformReturnForm" data-id="'+attr(row.id)+'"><div class="ops-callout"><b>'+escapeHtml(row.productName)+'</b><br><span>'+escapeHtml((row.sku?'SKU '+row.sku:'缺少 SKU')+'・原訂單 '+formatNumber(row.quantity)+' 件')+'</span></div><div class="ops-form-grid"><div class="ops-field"><label>退貨數量</label><input class="ops-input" type="number" min="1" max="'+maxQty+'" step="1" name="quantity" '+(manual?'readonly ':'')+'value="'+attr(manual?maxQty:(row.returnQuantity||maxQty))+'" required></div><div class="ops-field"><label>處理方式</label><select class="ops-select" name="disposition">'+options+'</select></div><div class="ops-field full"><label>備註</label><textarea class="ops-textarea" name="note" placeholder="可留空；例如外盒損傷、等待物流退回">'+escapeHtml(row.returnNote||'')+'</textarea></div></div><div class="ops-callout yellow">請確認商品已實際退回再選「恢復正常庫存」。本次會將此商品明細移出有效成交統計，恢復的庫存會排入平台同步；同張訂單其他商品不受影響。選「尚未收到商品」不會增加庫存。</div><div class="ops-drawer-footer"><button class="ops-button ghost" type="button" data-action="platform-order-detail" data-key="'+attr(platformOrderGroupKey(row))+'">返回訂單</button><button class="ops-button primary" type="submit">確認處理</button></div></form>');
+  openDrawer('處理網路退貨',row.platform+'｜'+(row.externalOrderNo||'未提供訂單編號'),'<form id="platformReturnForm" data-id="'+attr(row.id)+'"><div class="ops-callout"><b>'+escapeHtml(row.productName)+'</b><br><span>'+escapeHtml((row.sku?'SKU '+row.sku:'缺少 SKU')+'・原訂單 '+formatNumber(row.quantity)+' 件')+'</span></div><div class="ops-form-grid"><div class="ops-field"><label>退貨數量</label><input class="ops-input" type="number" min="1" max="'+maxQty+'" step="1" name="quantity" '+(manual?'readonly ':'')+'value="'+attr(manual?maxQty:(row.returnQuantity||maxQty))+'" required></div><div class="ops-field"><label>處理方式</label><select class="ops-select" name="disposition">'+options+'</select></div><div class="ops-field full"><label>備註</label><textarea class="ops-textarea" name="note" placeholder="可留空；例如外盒損傷、等待物流退回">'+escapeHtml(row.returnNote||'')+'</textarea></div></div><div class="ops-callout yellow">'+(['MOMO','Coupang'].includes(row.platform)?'發票作廢與折讓由平台辦理。':'發票與入庫分開處理。')+'收到退貨後再恢復庫存，這項商品會移出成交統計。</div><div class="ops-drawer-footer"><button class="ops-button ghost" type="button" data-action="platform-order-detail" data-key="'+attr(platformOrderGroupKey(row))+'">返回訂單</button><button class="ops-button primary" type="submit">確認處理</button></div></form>');
 }
 async function savePlatformReturn(form){
   const id=clean(form.dataset.id),row=state.platformOrders.find(function(item){return item.id===id;});if(!row)throw new Error('找不到原始平台訂單');
@@ -4985,23 +5056,71 @@ function renderSync(){
   },new Map()).values()).sort(function(a,b){return (dateFrom(platformOrderFirstDate(b.rows,'orderedAt',false))||0)-(dateFrom(platformOrderFirstDate(a.rows,'orderedAt',false))||0);});
   if(state.db&&!state.platformSyncRestored)resumePlatformOrderSync();
   const monthValue=/^\d{4}-(0[1-9]|1[0-2])$/.test(clean(state.platformOrderMonth))?state.platformOrderMonth:dateText(new Date()).slice(0,7),monthYear=Number(monthValue.slice(0,4))||new Date().getFullYear();
-  const monthOptions=Array.from({length:12},function(_,index){const month=index+1,key=monthYear+'-'+String(month).padStart(2,'0');return '<option value="'+attr(key)+'" '+(key===monthValue?'selected':'')+'>'+monthYear+' 年 '+month+' 月</option>';}).join('');
-  const quickDate='<div class="ops-platform-date-tools"><button type="button" class="ops-platform-quick-button" data-action="platform-order-day-shift" data-step="-1">前一天</button><button type="button" class="ops-platform-quick-button '+(state.platformOrderRange==='today'&&platformOrderDateKey()===todayDateKey()?'active':'')+'" data-action="platform-order-range" data-range="today">今天</button><button type="button" class="ops-platform-quick-button" data-action="platform-order-day-shift" data-step="1">後一天</button><label class="ops-platform-date-input '+(state.platformOrderRange==='today'?'active':'')+'"><span>查詢日期</span><input id="platformOrderDate" type="date" value="'+attr(platformOrderDateKey())+'"></label><button type="button" class="ops-platform-quick-button '+(state.platformOrderRange==='month'&&monthValue===todayDateKey().slice(0,7)?'active':'')+'" data-action="platform-order-range" data-range="month">本月</button><label class="ops-platform-month-select '+(state.platformOrderRange==='month'?'active':'')+'"><span>月份</span><select id="platformOrderMonth">'+monthOptions+'</select></label><button type="button" class="ops-platform-quick-button '+(state.platformOrderRange==='custom'?'active':'')+'" data-action="platform-order-range" data-range="custom">自訂區間</button></div>';
+  const monthOptions=Array.from({length:12},function(_,index){const month=index+1,key=monthYear+'-'+String(month).padStart(2,'0');return '<option value="'+attr(key)+'" '+(key===monthValue&&state.platformOrderRange==='month'?'selected':'')+'>'+monthYear+' 年 '+month+' 月</option>';}).join('');
+  const range=state.platformOrderRange,day=platformOrderDateKey(),today=todayDateKey();
+  const quickDate='<div class="ops-sales-history-quick"><span>快速日期</span>'+
+    '<button type="button" class="'+(range==='today'&&day===today?'active':'')+'" data-action="platform-order-range" data-range="today">今天</button>'+
+    '<button type="button" data-action="platform-order-day-shift" data-step="-1">← 前一天</button>'+
+    '<button type="button" data-action="platform-order-day-shift" data-step="1">後一天 →</button>'+
+    '<button type="button" class="'+(range==='month'&&monthValue===today.slice(0,7)?'active':'')+'" data-action="platform-order-range" data-range="month">本月</button>'+
+    '<button type="button" class="'+(range==='all'?'active':'')+'" data-action="platform-order-range" data-range="all">全部</button>'+
+    '<button type="button" class="'+(range==='custom'?'active':'')+'" data-action="platform-order-range" data-range="custom">自訂區間</button></div>';
+  const dateFields=range==='custom'
+    ?'<label>開始日期<input class="ops-input" id="platformOrderFrom" type="date" value="'+attr(state.platformOrderFrom)+'"></label>'+
+      '<label>結束日期<input class="ops-input" id="platformOrderTo" type="date" value="'+attr(state.platformOrderTo)+'"></label>'+
+      '<button type="button" class="ops-button small primary" data-action="platform-order-custom-apply">套用區間</button>'
+    :'<label>查詢日期<input class="ops-input" id="platformOrderDate" type="date" value="'+attr(range==='today'?day:'')+'"></label>'+
+      '<label>月份<select class="ops-select" id="platformOrderMonth">'+(range!=='month'?'<option value="" selected disabled>選擇月份</option>':'')+monthOptions+'</select></label>';
+  const filters='<div class="ops-v8-sales-history-tools ops-order-history-tools">'+(showingReturns?'':quickDate)+
+    '<div class="ops-sales-history-fields ops-platform-search"><input class="ops-input grow" type="search" id="platformOrderSearch" aria-label="搜尋平台訂單" placeholder="搜尋訂單編號、SKU、商品、客戶或狀態" value="'+attr(state.platformOrderSearch)+'">'+
+    (showingReturns?'':dateFields+'<button type="button" class="ops-button small ghost" data-action="platform-order-clear-range">清除區間</button>')+'</div></div>';
   const syncTools=platformOrderSyncTools();
-  const customPanel=state.platformOrderRange==='custom'?'<div class="ops-platform-custom-range"><label>開始日期<input class="ops-input" id="platformOrderFrom" type="date" value="'+attr(state.platformOrderFrom)+'"></label><span>至</span><label>結束日期<input class="ops-input" id="platformOrderTo" type="date" value="'+attr(state.platformOrderTo)+'"></label><button class="ops-button primary" data-action="platform-order-custom-apply">套用區間</button></div>':'';
   const allReturnRows=platformReturnRows(state.platformOrders).filter(function(row){return clean(row.returnHandlingStatus)!=='completed';}),returnOrderCount=new Set(allReturnRows.map(platformOrderGroupKey)).size;
   const platformTabs='<div class="ops-platform-tabs ops-platform-tabs-compact"><button class="'+(state.platformOrderPlatform==='all'&&state.platformOrderIssueFilter!=='returns'?'active':'')+'" data-action="platform-order-platform" data-platform="all">全部平台</button><button class="'+(state.platformOrderPlatform==='EasyStore'&&state.platformOrderIssueFilter!=='returns'?'active':'')+'" data-action="platform-order-platform" data-platform="EasyStore">EASY STORE</button><button class="'+(state.platformOrderPlatform==='MOMO'&&state.platformOrderIssueFilter!=='returns'?'active':'')+'" data-action="platform-order-platform" data-platform="MOMO">MOMO</button><button class="'+(state.platformOrderPlatform==='Coupang'&&state.platformOrderIssueFilter!=='returns'?'active':'')+'" data-action="platform-order-platform" data-platform="Coupang">Coupang／酷澎</button><button class="ops-platform-return-tab '+(state.platformOrderIssueFilter==='returns'?'active':'')+'" data-action="platform-return-filter">查看退貨'+(returnOrderCount?' '+formatNumber(returnOrderCount):'')+'</button></div>';
   const returnTools=showingReturns?'<div class="ops-toolbar"><span>僅列已確認出貨、平台已通知退貨／退款，且尚未完成收貨處理的商品。</span><button class="ops-button ghost" data-action="platform-return-archive-view">'+(state.platformReturnArchiveView?'返回待處理':'已封存')+'</button><button class="ops-button ghost" data-action="platform-return-archive" '+(state.platformReturnArchiveView?'data-restore="true"':'')+'>'+(state.platformReturnArchiveView?'恢復封存退貨':'清空待處理舊退貨')+'</button></div>':'';
-  const orderTable=groupedOrders.length?'<div class="ops-table-wrap ops-platform-orders-table"><table class="ops-table"><thead><tr><th>平台／下單時間</th><th>訂單</th><th>商品</th><th class="num">數量</th><th class="num">成交</th><th class="num">平台費＋發票稅</th><th class="num">成本</th><th class="num">預估毛利</th><th>中央庫存</th><th>細項</th></tr></thead><tbody>'+groupedOrders.slice(0,500).map(function(group){
-    const groupRows=group.rows,first=groupRows[0],effectiveRows=groupRows.filter(platformOrderIsEffective),effective=effectiveRows.length>0,allCancelled=groupRows.every(platformOrderIsCustomerCancelled),someCancelled=groupRows.some(platformOrderIsCustomerCancelled),metrics=groupRows.reduce(function(total,row){const item=fees.perRow.get(row.id)||(showingReturns?{gross:platformOrderGross(row),variableFee:0,cost:platformOrderCost(row),profit:0}:{gross:0,variableFee:0,cost:0,profit:0});total.gross+=Number(item.gross||0);total.variableFee+=Number(item.variableFee||0);total.cost+=Number(item.cost||0);total.profit+=Number(item.profit||0);return total;},{gross:0,variableFee:0,cost:0,profit:0}),groupQty=sum(groupRows,function(row){return row.quantity;}),hasEstimatedCost=groupRows.some(function(row){return row.costEstimated;}),costNote=hasEstimatedCost?'<br><small>含目前成本估算</small>':'',profitHtml=effective?'<b>'+money(metrics.profit)+'</b>':'<small>不列入有效成交</small>',productHtml=groupRows.slice(0,3).map(function(row){return '<small>'+escapeHtml(row.productName)+' × '+formatNumber(row.quantity)+(row.variantName?'・'+escapeHtml(row.variantName):'')+'</small>';}).join('<br>')+(groupRows.length>3?'<br><small>另有 '+formatNumber(groupRows.length-3)+' 項商品</small>':''),historicalNoStock=groupRows.every(platformOrderSkipsInventory),allApplied=groupRows.every(function(row){return row.inventoryApplied===true;});let stockHtml=historicalNoStock?statusTag('歷史補登／未扣庫存','blue'):allApplied?statusTag(groupRows.every(function(row){return row.returnInventoryApplied===true;})?'退貨已回補庫存':'已扣中央庫存','green'):statusTag(platformOrderProcessingLabel(first),platformOrderProcessingColor(first));
+  // Always match the entire original order, even when a search only shows one SKU.
+  const sourceOrders=new Map();
+  for(const row of state.platformOrders){
+    if(row.platform!=='EasyStore')continue;
+    const key=platformOrderGroupKey(row);
+    if(!sourceOrders.has(key))sourceOrders.set(key,[]);
+    sourceOrders.get(key).push(row);
+  }
+  const orderTable=groupedOrders.length?'<div class="ops-table-wrap ops-platform-orders-table"><table class="ops-table ops-v8-sales-history-table"><thead><tr>'+
+    '<th>下單時間</th><th>平台／單號</th><th>客戶</th><th>商品與成本明細</th><th>中央庫存</th>'+
+    '<th class="num">成交金額</th><th class="num">平台費＋發票稅</th><th class="num">成本</th><th class="num">預估毛利</th><th>操作</th></tr></thead><tbody>'+
+    groupedOrders.slice(0,500).map(function(group){
+    const groupRows=group.rows,first=groupRows[0],effectiveRows=groupRows.filter(platformOrderIsEffective),effective=effectiveRows.length>0,allCancelled=groupRows.every(platformOrderIsCustomerCancelled),someCancelled=groupRows.some(platformOrderIsCustomerCancelled),metrics=groupRows.reduce(function(total,row){const item=fees.perRow.get(row.id)||(showingReturns?{gross:platformOrderGross(row),variableFee:0,cost:platformOrderCost(row),profit:0}:{gross:0,variableFee:0,cost:0,profit:0});total.gross+=Number(item.gross||0);total.variableFee+=Number(item.variableFee||0);total.cost+=Number(item.cost||0);total.profit+=Number(item.profit||0);return total;},{gross:0,variableFee:0,cost:0,profit:0}),groupQty=sum(groupRows,function(row){return row.quantity;}),hasEstimatedCost=groupRows.some(function(row){return row.costEstimated;}),costNote=hasEstimatedCost?'<br><small>含目前成本估算</small>':'',profitHtml=effective?'<b>'+money(metrics.profit)+'</b>':'<small>不列入有效成交</small>';
+    const productHtml=groupRows.slice(0,3).map(function(row){
+      const item=fees.perRow.get(row.id),subtotal=item?.gross??platformOrderGross(row),cost=item?.cost??platformOrderCost(row);
+      const details=(row.sku||'未設定編號')+' × '+formatNumber(row.quantity)+'｜小計 '+money(subtotal)+'｜成本 '+money(cost)+(row.costEstimated?'（估算）':'');
+      return '<div class="ops-sales-item-analysis"><b>'+escapeHtml((row.productName||'商品')+(row.variantName?'・'+row.variantName:''))+'</b>'+
+        '<small>'+escapeHtml(details)+(platformOrderIsCustomerCancelled(row)?'｜已取消':'')+'</small></div>';
+    }).join('')+(groupRows.length>3?'<div class="ops-sales-item-analysis"><b>另有 '+formatNumber(groupRows.length-3)+' 項商品</b><small>按「查看」展開整張訂單</small></div>':'');
+    const historicalNoStock=groupRows.every(platformOrderSkipsInventory),allApplied=groupRows.every(function(row){return row.inventoryApplied===true;});let stockHtml=historicalNoStock?statusTag('歷史補登／未扣庫存','blue'):allApplied?statusTag(groupRows.every(function(row){return row.returnInventoryApplied===true;})?'退貨已回補庫存':'已扣中央庫存','green'):statusTag(platformOrderProcessingLabel(first),platformOrderProcessingColor(first));
     if(allCancelled)stockHtml=statusTag(groupRows.some(function(row){return row.reversalApplied===true||row.inventoryReversed===true;})?'取消已回補庫存':'取消／未扣庫存','blue');
     if(showingReturns)stockHtml+='<br><small class="ops-text-danger">'+escapeHtml(state.platformReturnArchiveView?'舊退貨已封存':first.returnHandlingStatus==='completed'?'退貨已處理':'退貨待處理')+'</small>';
-    const fiscalId=clean(first.externalOrderId);
-    const invoiceLink=first.platform==='EasyStore'&&/^\d{1,26}$/.test(fiscalId)&&groupRows.every(row=>row.platform==='EasyStore'&&clean(row.externalOrderId)===fiscalId)
-      ?'<button type="button" class="ops-button small ghost" data-action="order-invoice-return" data-key="'+attr(group.key)+'" data-order-id="'+attr(fiscalId)+'" title="查詢原發票，辦理整筆或部分折讓">發票退貨</button>':'';
-    return '<tr><td>'+statusTag(first.platform,first.platform==='EasyStore'?'green':first.platform==='MOMO'?'blue':'yellow')+'<br><small>'+escapeHtml(platformOrderPlacedAtText(first))+'</small></td><td><b>'+escapeHtml(first.externalOrderNo||'—')+'</b><br><small>'+escapeHtml(first.customerName||'')+'・'+formatNumber(groupRows.length)+' 項商品</small></td><td>'+productHtml+'</td><td class="num">'+formatNumber(groupQty)+'</td><td class="num">'+money(metrics.gross)+'</td><td class="num">'+money(metrics.variableFee)+'</td><td class="num">'+money(metrics.cost)+costNote+'</td><td class="num">'+profitHtml+'</td><td>'+stockHtml+'</td><td><button class="ops-button small ghost" data-action="platform-order-detail" data-key="'+attr(group.key)+'">查看</button>'+invoiceLink+(allCancelled?statusTag('客戶取消','blue'):someCancelled?statusTag('部分商品已取消','blue'):'')+(!allCancelled&&!state.platformReturnArchiveView&&groupRows.some(platformOrderCanReturn)?'<button class="ops-button small primary" data-action="platform-order-return" data-key="'+attr(group.key)+'">退貨</button>':'')+'</td></tr>';
+    const fiscalId=platformOrderInvoiceId(sourceOrders.get(group.key)||[]);
+    const canReceive=!allCancelled&&!state.platformReturnArchiveView&&groupRows.some(platformOrderCanReturn);
+    const action=fiscalId||canReceive?'<button type="button" class="ops-button small soft" data-action="platform-order-return" data-key="'+attr(group.key)+'" data-order-id="'+attr(fiscalId)+'">'+(fiscalId?'發票與退貨':'退貨')+'</button>':'';
+    const cancelled=allCancelled?'客戶取消':someCancelled?'部分商品已取消':'';
+    return '<tr><td><b>'+escapeHtml(platformOrderPlacedAtText(first))+'</b></td>'+
+      '<td><b>'+escapeHtml(first.platform)+'</b><br><small>'+escapeHtml(first.externalOrderNo||'—')+'<br>\n'+formatNumber(groupRows.length)+' 項商品・'+formatNumber(groupQty)+' 件</small></td>'+
+      '<td>'+escapeHtml(first.customerName||'—')+'</td><td>'+productHtml+'</td><td>'+stockHtml+(cancelled?'<br>'+statusTag(cancelled,'blue'):'')+'</td>'+
+      '<td class="num"><b>'+money(metrics.gross)+'</b></td><td class="num">'+money(metrics.variableFee)+'</td><td class="num">'+money(metrics.cost)+costNote+'</td><td class="num">'+profitHtml+'</td>'+
+      '<td><div class="ops-order-row-actions"><button type="button" class="ops-button small ghost" data-action="platform-order-detail" data-key="'+attr(group.key)+'">查看</button>'+action+'</div></td></tr>';
   }).join('')+'</tbody></table></div>':emptyHtml('目前沒有符合條件的平台訂單','請更換日期、平台或搜尋條件。');
-  return '<section class="ops-card ops-platform-control-card"><div class="ops-platform-control-title"><h2>平台訂單</h2></div><div class="ops-platform-control-row">'+quickDate+'<span class="ops-platform-control-divider" aria-hidden="true"></span>'+syncTools+'</div>'+customPanel+'<div data-platform-sync-progress role="status" aria-live="polite" aria-atomic="true">'+platformOrderSyncFeedback()+'</div></section><section class="ops-card ops-platform-order-list ops-platform-order-list-compact">'+platformTabs+returnTools+'<div class="ops-kpi-grid ops-platform-kpis">'+kpi('成交金額',money(fees.gross),orderCount+' 筆訂單','＄')+kpi('平台費＋發票稅',money(fees.variableFees),'依各平台設定','費')+kpi('商品成本',money(fees.cost),'商品平均成本／估算成本','成本')+kpi('預估毛利',money(fees.profit),'成交－全部費用－成本','利')+kpi('銷售件數',formatNumber(qty),'有效成交數量','件')+'</div><div class="ops-toolbar ops-platform-search"><input class="ops-input grow" id="platformOrderSearch" placeholder="搜尋訂單編號、SKU、商品、客戶或狀態" value="'+attr(state.platformOrderSearch)+'"></div>'+orderTable+'</section>';
+  const summary='<div class="ops-kpi-grid ops-platform-kpis">'+kpi('成交金額',money(fees.gross),orderCount+' 筆訂單','＄')+kpi('平台費＋發票稅',money(fees.variableFees),'依各平台設定','費')+kpi('商品成本',money(fees.cost),'商品平均成本／估算成本','成本')+kpi('預估毛利',money(fees.profit),'成交－全部費用－成本','利')+kpi('銷售件數',formatNumber(qty),'有效成交數量','件')+'</div>';
+  const period=showingReturns?'':escapeHtml(bounds.label||'');
+  const description=showingReturns?'依退貨狀態列出，不限原下單日期。':'依下單日期排列。已取消的訂單不計入成交金額。';
+  const heading=showingReturns?(state.platformReturnArchiveView?'已封存退貨':'待處理退貨'):'平台銷售紀錄';
+  return '<section class="ops-card ops-platform-control-card ops-order-summary"><div class="ops-platform-control-row">'+
+    '<div class="ops-platform-control-title"><h2>平台訂單</h2><span>'+period+'</span></div>'+syncTools+'</div>'+
+    '<div data-platform-sync-progress role="status" aria-live="polite" aria-atomic="true">'+platformOrderSyncFeedback()+'</div>'+
+    platformTabs+(showingReturns?returnTools:summary)+'</section>'+
+    '<section class="ops-card ops-platform-order-list ops-platform-order-list-compact ops-v8-sales-history ops-order-history">'+
+    '<div class="ops-v8-section-head"><div><h2>'+heading+'</h2><p>'+description+'</p></div>'+
+    '<span class="ops-order-count">'+(groupedOrders.length>500?'顯示前 500 筆，共 ':'共 ')+formatNumber(groupedOrders.length)+' 筆</span></div>'+filters+orderTable+'</section>';
 }
 
 function platformOrderSyncStamp(value){
@@ -8144,15 +8263,15 @@ executionPolicy:{workflowVersion:PRODUCT_LISTING_WORKFLOW_VERSION,imageStandardV
     const methods=[...new Set([sale.paymentMethod||'現金','現金','信用卡','轉帳'])].map(method=>'<option>'+escapeHtml(method)+'</option>').join('');
     openInvoiceWindow('退貨／折讓',[sale.saleNo,inv?.number].filter(Boolean).join(' · '),
       '<form id="saleReturnForm" data-id="'+attr(sale.id)+'" data-number="'+attr(inv?.number||'')+'" data-revision="'+attr(inv?.revision||'')+'">'+
-      '<div class="pos-line"><b>選擇退貨商品</b><div class="pos-actions"><button type="button" class="ops-button small soft" data-action="return-qty" data-fill="all">全部退</button><button type="button" class="ops-button small ghost" data-action="return-qty" data-fill="none">清零</button></div></div>'+
-      '<p>已填入可退數量，不退的商品改成 0。</p>'+rows+memberFields+
+      '<div class="pos-line"><b>退貨商品</b><div class="pos-actions"><button type="button" class="ops-button small soft" data-action="return-qty" data-fill="all">全部退貨</button><button type="button" class="ops-button small ghost" data-action="return-qty" data-fill="none">清空數量</button></div></div>'+
+      '<p>預設全部退貨。部分退貨請直接改數量，不退填 0。</p>'+rows+memberFields+
       (sale.subtotal>sale.total?'<p>原單已折抵 '+money(sale.subtotal-sale.total)+'，退款按折抵後金額比例計算。</p>':'')+
       '<label>退款方式<select class="ops-select" name="refundMethod">'+methods+'</select></label>'+
       (sale.posInvoice?'<label class="pos-agree"><input type="checkbox" name="invoiceAgreed" required>客人已同意退貨及折讓金額</label>'+
       '<label>客人同意退貨的紀錄<input class="ops-input" name="invoiceEvidence" maxlength="80" required pattern=".*&#92;S.*" placeholder="例：簽收單編號、LINE 確認日期"></label>':'')+
       '<div class="pos-return-total" aria-live="polite"><span id="returnCount"></span><span>應退 <b id="returnRefundAmount"></b></span></div>'+
-      '<p>'+(inv?'送出後登記退貨並申請折讓。':'')+'請另外退款或退刷。</p>'+
-      '<div class="ops-drawer-footer"><button class="ops-button ghost" type="button" data-id="'+attr(sale.id)+'" data-action="'+(inv?'invoice-test-refresh':'drawer-close')+'">'+(inv?'返回發票明細':'取消')+'</button><button class="ops-button primary" type="submit">核對退貨明細</button></div></form>');
+      '<p>'+(inv?'送出後申請折讓，':'')+'請另外退款或退刷。</p>'+
+      '<div class="ops-drawer-footer"><button class="ops-button ghost" type="button" data-id="'+attr(sale.id)+'" data-action="'+(inv?'invoice-test-refresh':'drawer-close')+'">'+(inv?'返回':'取消')+'</button><button class="ops-button primary" type="submit">核對退貨</button></div></form>');
     byId('opsDrawerBody').scrollTop=0;
     bindStockFields(byId('saleReturnForm'));
     returnPreview(byId('saleReturnForm'));
@@ -9394,6 +9513,7 @@ async function finishPlatformOrderSync(task){
     if(action==='platform-sync-now') return syncPlatformOrdersNow();
     if(action==='platform-fee-settings') return openPlatformFeeSettings();
     if(action==='platform-order-range'){const range=el.dataset.range||'today';state.platformOrderRange=range;if(range==='today')state.platformOrderDate=todayDateKey();if(range==='month')state.platformOrderMonth=todayDateKey().slice(0,7);if(range==='custom'){if(!state.platformOrderFrom)state.platformOrderFrom=dateText(new Date(new Date().getFullYear(),new Date().getMonth(),1));if(!state.platformOrderTo)state.platformOrderTo=todayDateKey();}return renderKeepingViewport();}
+    if(action==='platform-order-clear-range'){state.platformOrderFrom='';state.platformOrderTo='';state.platformOrderDate=todayDateKey();state.platformOrderMonth=todayDateKey().slice(0,7);state.platformOrderRange='all';return renderKeepingViewport();}
     if(action==='platform-order-day-shift'){state.platformOrderDate=dateKeyShift(platformOrderDateKey(),Number(el.dataset.step||0));state.platformOrderRange='today';return renderKeepingViewport();}
     if(action==='platform-order-custom-apply'){if(!state.platformOrderFrom||!state.platformOrderTo){toast('請選擇完整日期','開始日期與結束日期都需要選擇。','warning');return;}if(state.platformOrderFrom>state.platformOrderTo){toast('日期範圍不正確','開始日期不能晚於結束日期。','warning');return;}state.platformOrderRange='custom';return renderKeepingViewport();}
     if(action==='platform-order-platform'){state.platformReturnArchiveView=false;state.platformOrderPlatform=el.dataset.platform||'all';state.platformOrderIssueFilter='all';return renderKeepingViewport();}
@@ -9403,15 +9523,16 @@ async function finishPlatformOrderSync(task){
     if(action==='platform-return-filter'){state.platformReturnArchiveView=false;state.platformOrderIssueFilter=state.platformOrderIssueFilter==='returns'?'all':'returns';state.platformOrderPlatform='all';if(state.platformOrderIssueFilter==='returns')state.platformOrderRange='all';return renderKeepingViewport();}
     if(action==='order-invoice-return'){
       const key=clean(el.dataset.key),id=clean(el.dataset.orderId);
-      const rows=dedupePlatformOrders(state.platformOrders).filter(row=>platformOrderGroupKey(row)===key);
-      if(!/^\d{1,26}$/.test(id)||!rows.length||rows.some(row=>row.platform!=='EasyStore'||clean(row.externalOrderId)!==id))
+      const rows=state.platformOrders.filter(row=>platformOrderGroupKey(row)===key);
+      if(!id||platformOrderInvoiceId(rows)!==id)
         return toast('訂單發票','訂單資料已更新，請重新核對原單。','warning');
-      if(!window.YouziShippingInvoice?.openOrder)return toast('訂單發票','發票功能尚未就緒，請重新整理後再試。','warning');
-      if(!window.YouziShippingInvoice.available())return toast('訂單發票',window.YouziShippingInvoice.statusText()+'，請稍後再查。','warning');
-      return window.YouziShippingInvoice.openOrder(id);
+      const desk=window.YouziShippingInvoice;
+      if(!desk?.openOrder||!desk.available)return toast('訂單發票','發票功能尚未就緒，請重新整理後再試。','warning');
+      if(!desk.available())return toast('訂單發票',(desk.statusText?.()||'開票主機尚未連線')+'，請稍後再查。','warning');
+      return desk.openOrder(id);
     }
     if(action==='platform-order-detail')return openPlatformOrderDetail(clean(el.dataset.key));
-    if(action==='platform-order-return')return openPlatformOrderReturn(clean(el.dataset.key));
+    if(action==='platform-order-return')return openPlatformOrderReturn(clean(el.dataset.key),clean(el.dataset.orderId));
     if(action==='platform-return-open')return openPlatformReturn(clean(el.dataset.id));
     if(action==='platform-sync-panel'){const panel=el.dataset.panel||'';state.platformSyncPanel=state.platformSyncPanel===panel?'':panel;return renderKeepingViewport();}
     if(action==='overview-sync-errors'){state.platformSyncPanel='errors';location.hash='sync';return;}
@@ -9832,6 +9953,12 @@ function rerenderKeepingFocus(id,value){
     queryAll('[data-cart-line-total]').forEach(function(output){const item=state.cart[Number(output.dataset.cartLineTotal)];if(item)output.textContent=money(Math.max(1,Number(item.qty||1))*Math.max(0,Number(item.unitPrice||0)));});
     const subtotal=sum(state.cart,function(x){return x.qty*x.unitPrice;});
     setText('cartSubtotal',money(subtotal));
+    if(state.salesMode==='usage'){
+      const cost=estimateCartCost();
+      setText('stockUsageAmount',money(subtotal));
+      setText('stockUsageCost',money(cost));
+      setText('stockUsageResult',money(subtotal-cost));
+    }
   }
   function updateInlineCheckoutTotals(){
     const form=byId('checkoutFormInline');
@@ -9992,8 +10119,8 @@ function rerenderKeepingFocus(id,value){
       else if(event.target.matches('#productListingCaseForm [name="variantGroupSearch"]'))renderProductVariantGroupSearch(event.target.closest('#productListingCaseForm'));
       else if(event.target.closest('#productListingCaseForm')&&['referenceImageUrls','listingImageUrls'].includes(event.target.name)){refreshProductListingImagePreviews(event.target.closest('#productListingCaseForm'));}
       else if(event.target.closest('#productListingCaseForm')&&['packageLengthCm','packageWidthCm','packageHeightCm','packageWeightKg'].includes(event.target.name)){updateProductShippingSummary(event.target.closest('#productListingCaseForm'));}
-      else if(event.target.matches('[data-cart-qty]')){const item=state.cart[Number(event.target.dataset.cartQty)];if(item){item.qty=Math.max(1,Math.round(Number(event.target.value||1)));updateCartTotals();updateInlineCheckoutTotals();if(state.salesMode==='usage'){const amount=sum(state.cart,function(row){return row.qty*row.unitPrice;}),cost=estimateCartCost();setText('stockUsageAmount',money(amount));setText('stockUsageResult',money(amount-cost));}}}
-      else if(event.target.matches('[data-cart-price]')){const item=state.cart[Number(event.target.dataset.cartPrice)];if(item){item.unitPrice=Math.max(0,Number(event.target.value||0));updateCartTotals();updateInlineCheckoutTotals();if(state.salesMode==='usage'){const amount=sum(state.cart,function(row){return row.qty*row.unitPrice;}),cost=estimateCartCost();setText('stockUsageAmount',money(amount));setText('stockUsageResult',money(amount-cost));}}}
+      else if(event.target.matches('[data-cart-qty]')){const item=state.cart[Number(event.target.dataset.cartQty)];if(item){item.qty=Math.max(1,Math.round(Number(event.target.value||1)));updateCartTotals();updateInlineCheckoutTotals();}}
+      else if(event.target.matches('[data-cart-price]')){const item=state.cart[Number(event.target.dataset.cartPrice)];if(item){item.unitPrice=Math.max(0,Number(event.target.value||0));updateCartTotals();updateInlineCheckoutTotals();}}
       else if(event.target.closest('#checkoutFormInline')&&event.target.name==='actualCashReceived'){
         state.checkoutActualCash=event.target.value;
         state.checkoutCashAutoDiscount=!!event.target.value;
@@ -10013,7 +10140,10 @@ function rerenderKeepingFocus(id,value){
       else if(event.target.closest('#saleEditForm')&&event.target.name==='discount'&&Number(event.target.value||0)>0){const noEarn=query('[name="earnPointsEnabled"][value="false"]',event.target.closest('#saleEditForm'));if(noEarn)noEarn.checked=true;}
       else if(event.target.closest('#checkoutFormInline')&&event.target.name==='receivedAmount'){state.checkoutReceived=event.target.value;updateInlineCheckoutTotals();}
       else if(event.target.closest('#quickIncomeForm')&&event.target.name==='receivedAmount'){state.checkoutReceived=event.target.value;}
-      else if(event.target.closest('#quickIncomeForm')&&event.target.name==='amount'){state.directIncomeAmount=event.target.value;}
+      else if(event.target.closest('#quickIncomeForm')&&event.target.name==='amount'){
+        state.directIncomeAmount=event.target.value;
+        setText('directIncomeTotal',money(state.directIncomeAmount||0));
+      }
       else if(event.target.closest('#quickIncomeForm')&&event.target.name==='itemName'){state.directIncomeItemName=event.target.value;}
       else if(event.target.closest('#quickIncomeForm')&&event.target.name==='note'){state.directIncomeNote=event.target.value;}
       else if(event.target.id==='stockUsageNote'){state.stockUsageNote=event.target.value;}
@@ -10032,7 +10162,7 @@ function rerenderKeepingFocus(id,value){
     document.addEventListener('change',function(event){
       if(event.target.matches('#checkoutFormInline [name="invoiceMode"]')){
         state.checkoutInvoiceMode=event.target.value;
-        state.invoiceDelivery={}; // Do not carry a different buyer's barcode into a new invoice mode.
+        state.invoiceDelivery={}; // Clear the previous carrier when switching invoice modes.
         if(event.target.value!=='company'){state.checkoutInvoiceBuyer='';state.checkoutInvoiceName='';}
         renderKeepingViewport();
         if(event.target.value==='company')query('#checkoutFormInline [name="invoiceBuyer"]')?.focus();

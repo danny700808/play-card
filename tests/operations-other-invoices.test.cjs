@@ -4,7 +4,7 @@ const fs=require('node:fs'), vm=require('node:vm'), path=require('node:path');
 const ctx=vm.createContext({window:{},HTMLElement:class{}});
 function read(file){return fs.readFileSync(path.resolve(__dirname,'..',file),'utf8')}
 vm.runInContext(read('operations-invoice-live.js'),ctx);
-vm.runInContext(read('operations-other-invoices.js').replace('global.YouziOtherInvoices={mount}', 'global.test={blank,makeIssue,submitIssue,submitCredit,makeCredit,ready,unpack,balance,used,validate}'),ctx);
+vm.runInContext(read('operations-other-invoices.js').replace('global.YouziOtherInvoices={mount}', 'global.test={blank,makeVoid,canVoid,submitVoid,makeIssue,submitIssue,submitCredit,makeCredit,ready,unpack,balance,used,validate}'),ctx);
 const m=ctx.window.test;
 const key='eec7bb60-63a6-4301-8d8a-9679ad5f2b02';
 const draft=()=>({...m.blank(),ref:'TEST-102',items:[{name:'琴弦',qty:'2',price:'250'},{name:'調音',qty:'1',price:'450'}]});
@@ -65,4 +65,100 @@ test('both entry pages link after POS and before platform, no synthetic receipts
    assert.ok(data.indexOf('operations-phase1.js')>data.indexOf('operations-other-invoices.js'));
  }
  assert.doesNotMatch(read('operations-other-invoices.js'),/模擬開立|模擬送出|opsStoreSales|opsQuickIncomes|opsInternalProducts|state\s*=\s*['"]accepted/);
+});
+
+async function sampleDesk(t){
+ const {JSDOM}=require('jsdom');
+ const dom=new JSDOM('<main></main>',{url:'https://example.test/',runScripts:'outside-only'});
+ const w=dom.window;t.after(()=>w.close());
+ w.HTMLDialogElement.prototype.close=function(){this.open=false};
+ w.HTMLDialogElement.prototype.showModal=function(){this.open=true};
+ const s=m.makeIssue({...draft(),ref:''},'op',key);
+ accept(s,'ZZ00000001');s.posInvoice.date=s.posInvoice.history[0].date=today();
+ s.posInvoice.printFormats=['thermal'];
+ let writes=0;
+ const row={exists:true,id:s.orderKey,data:()=>s};
+ const status={...iso,manualVoidProtocol:1,manualVoidUntil:Date.now()+60000,manualAvailableUntil:Date.now()+60000,availableUntil:Date.now()+60000};
+ const transport={onSnapshot:(options,callback)=>{
+   callback({data:()=>({...status}),metadata:{fromCache:false}});return ()=>{};
+ },collection:n=>{
+   assert.equal(n,'manualInvoices');
+   return {orderBy:()=>({limit:()=>({get:async()=>({docs:[row],size:1})})}),
+           doc:id=>{assert.equal(id,row.id);return {id,get:async()=>row}}};
+ }};
+ const db={collection:n=>{assert.equal(n,'opsSettings');return {doc:()=>transport}},
+   runTransaction:fn=>fn({get:async ref=>ref===transport?{exists:true,data:()=>status}:row,
+     update:(doc,changes)=>{assert.equal(doc.id,row.id);writes++;Object.assign(s,changes)}})};
+ w.eval(read('operations-invoice-live.js'));w.eval(read('operations-other-invoices.js'));
+ w.YouziOtherInvoices.mount(w.document.querySelector('main'),{operator:'op',db,stamp:()=>new Date()});
+ const root=w.document.querySelector('youzi-other-invoices').shadowRoot;
+ const $=sel=>root.querySelector(sel);
+ const act=async a=>{$('[data-act="'+a+'"]').click();await new Promise(r=>setImmediate(r))};
+ const input=(id,value)=>{const el=$('#'+id);el.value=value;el.dispatchEvent(new w.Event('input',{bubbles:true}))};
+ assert.equal($('#transport').textContent,'');
+ await act('history');await act('detail');
+ return {s,$,act,input,status,writes:()=>writes};
+}
+test('ordinary record offers credit and full void immediately, with no accidental write or print',async t=>{
+ const {$,act,writes}=await sampleDesk(t);
+ assert.equal($('.invoice-actions').children.length,2);
+ assert.match($('[data-act="return"]').textContent,/部分退貨／折讓/);
+ assert.match($('[data-act="voidOnly"]').textContent,/整張作廢/);
+ assert.doesNotMatch($('#modal').textContent,/查看平台回執|更新回執|發票資料開錯了/);
+ assert.ok($('[data-act="proof"]'));
+ await act('voidOnly');
+ assert.match($('#modal').textContent,/ZZ00000001/);assert.match($('#modal').textContent,/950/);
+ assert.equal($('#voidReason').options.length,5);
+ assert.equal($('#voidPaper').checked,false);assert.equal($('#voidConfirmed').checked,false);
+ await act('back');assert.ok($('[data-act="return"]'));assert.equal(writes(),0);
+});
+test('partial credit starts with original lines, generates a reference and never writes before final confirmation',async t=>{
+ const {s,$,act,input,writes}=await sampleDesk(t);
+ await act('return');
+ assert.match($('#modal').textContent,/琴弦/);assert.match($('#modal').textContent,/調音/);
+ assert.equal($('#returnRef'),null);
+ await act('all');assert.match($('#calc').textContent,/950/);
+ input('r0','1');input('r1','0');assert.match($('#calc').textContent,/250/);
+ await act('discount');input('r0','95');assert.match($('#calc').textContent,/95/);
+ await act('checkCredit');assert.match($('#dialogError').textContent,/合意|確認/);
+ input('evidence','雙方簽收記錄');$('#agree').click();input('r0','100');assert.equal($('#agree').checked,false);
+ $('#agree').click();await act('checkCredit');
+ assert.ok($('[data-act="submitCredit"]'));assert.equal(writes(),0);
+ await act('creditEdit');await act('checkCredit');await act('submitCredit');
+ assert.equal(writes(),1);assert.equal(s.posInvoice.change.kind,'price');
+ assert.equal(s.posInvoice.refund,100);assert.match(s.posInvoice.change.ref,/^R-[A-F0-9-]{36}$/);
+ assert.equal(s.posInvoice.returnId,s.posInvoice.change.ref);
+ assert.equal($('[data-act="return"]'),null);assert.equal($('[data-act="voidOnly"]'),null);
+});
+
+function today(){return new Date(Date.now()+8*3600000).toISOString().slice(0,10).replace(/-/g,'')}
+const voidForm={confirm:true,reason:'誤開發票',paperCollected:true};
+test('void only requires confirmations and live service and does not touch sale, stock or issue queue',async t=>{
+ const {s,$,act,writes,status}=await sampleDesk(t);
+ const seen=m.unpack(s);
+ await act('voidOnly');await act('submitVoid');assert.equal(writes(),0);
+ $('#voidConfirmed').checked=true;await act('submitVoid');assert.equal(writes(),0);
+ $('#voidPaper').checked=true;status.manualVoidProtocol=0;await act('submitVoid');assert.equal(writes(),0);
+ status.manualVoidProtocol=1;await act('submitVoid');assert.equal(writes(),1);
+ assert.equal(s.posVoidPending,true);assert.equal(s.invoicePending,false);
+ const j=s.posInvoice;
+ assert.equal(j.action,'voidOnly');assert.equal(j.cancelSale,false);assert.equal(j.stockChoices.length,0);
+ assert.equal(j.revision,2);assert.equal(j.voidBy,'op');assert.equal(j.voidConfirmed,true);
+ assert.ok(!('newBuyer' in j)&&!('change' in j)&&!('refund' in j));
+ assert.equal(m.unpack(s).pending,true);assert.throws(()=>m.makeVoid(s,seen,voidForm,'op'));
+ assert.equal($('[data-act="return"]'),null);assert.equal($('[data-act="proof"]'),null);
+ s.posVoidPending=false;j.state='voided';j.history.push({number:j.number,date:today(),action:j.action,receipt:'SIM',code:'00000'});
+ await act('receipt');assert.match($('#modal').textContent,/已作廢/);
+ assert.equal(m.unpack(s).voided,true);assert.throws(()=>m.makeCredit(s,request({revision:2}),'op'));
+ j.history[1].number='ZZ00000002';assert.throws(()=>m.unpack(s));
+});
+test('void rejects stale amounts, past periods, donations, pending and credited documents',async t=>{
+ const {s}=await sampleDesk(t),d=m.unpack(s);
+ for(const patch of [{invoicePending:true},{posVoidPending:true},{requestId:'other'},{method:3},{reported:true},{total:85}])
+   assert.throws(()=>m.makeVoid({...s,...patch},d,voidForm,'op'));
+ const old=structuredClone(s);old.posInvoice.date=old.posInvoice.history[0].date='20000101';
+ assert.equal(m.canVoid(m.unpack(old)),false);
+ const other=structuredClone(s);other.items[0].name='other';assert.throws(()=>m.makeVoid(other,d,voidForm,'op'));
+ const credit=m.makeCredit(s,request(),'op');Object.assign(s,credit);accept(s,'AB00000001');
+ assert.equal(m.canVoid(m.unpack(s)),false);assert.throws(()=>m.makeVoid(s,d,voidForm,'op'));
 });

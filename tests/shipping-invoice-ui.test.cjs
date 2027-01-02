@@ -37,7 +37,7 @@ function fixture(t,options={}) {
   },async ban=>{
     lookups.push(ban);
     return options.lookup?options.lookup(ban):{ban,name:company.title};
-  },options.mode,undefined,options.overview===true);
+  },options.mode,undefined,options.overview===true,options.packingOnly===true);
   const $=s=>doc.querySelector(s);
   function mount(r,done=false,locked=false) {
     $('#detail').innerHTML='<div class="actions"><button>列印貨運單</button></div>';
@@ -232,6 +232,44 @@ test('correction requires new business information, original disposition, eviden
     paperRecovered:false,neverDelivered:true,queueClear:true}]);
 });
 
+for(const overview of [true,false]){
+  test((overview?'order overview':'shipping desk')+' offers full void separately, requires confirmation and never reissues',async t=>{
+    let status={...receipt,canVoid:true,revision:overview?3:1},finish;
+    const row=overview?web:shopee;
+    const {w,$,desk,mount,click,input,submit,sent,calls}=fixture(t,{overview,detail:()=>status,
+      voidOnly:()=>new Promise(resolve=>{finish=resolve})});
+    if(overview)await desk.openOrder('42');else{mount(row,true);await tick()}
+    const root=overview?'dialog':'#detail';
+    assert.ok($(root+' .si-primary-actions [data-si=return]'));
+    assert.equal($(root+' .si-primary-actions [data-si=voidOnly]').textContent,'作廢發票');
+    await click('voidOnly',root);
+    await submit();assert.equal(sent('voidOnly').length,0);
+    input('reason','未成交誤開','dialog');await submit();assert.equal(sent('voidOnly').length,0);
+    input('paperCollected',true,'dialog');w.confirm=()=>false;await submit();
+    assert.equal(sent('voidOnly').length,0);
+    w.confirm=message=>{assert.ok(message.includes(receipt.number));assert.match(message,/不重開/);return true};
+    await Promise.all([submit(),submit()]);
+    assert.deepEqual(sent('voidOnly'),[{...identity(row),number:receipt.number,revision:status.revision,total:1050,
+      reason:'未成交誤開',paperCollected:true,confirm:true}]);
+    status={state:'voided',action:'voidOnly',message:'已作廢，未重開。'};
+    finish({message:'作廢處理中'});await tick();await click('again','dialog');
+    assert.match($('dialog').textContent,/已作廢/);
+    assert.equal($('dialog [data-si=return],dialog [data-si=voidOnly],dialog [data-si=reprint]'),null);
+    assert.ok(calls.every(x=>['detail','search','voidOnly'].includes(x.action)));
+  });
+}
+test('packing remains status-only, a stale or offline invoice cannot open a void form',async t=>{
+  const packing=fixture(t,{packingOnly:true,detail:()=>({...receipt,canVoid:true})});
+  packing.mount(web,true);await tick();
+  assert.equal(packing.$('[data-si=return],[data-si=voidOnly]'),null);
+  await packing.desk.openOrder('42');assert.equal(packing.sent('search').length,0);
+  let info={...receipt,canVoid:true};
+  const {$,mount,click,sent}=fixture(t,{detail:()=>info});
+  mount(web,true);await tick();
+  info={...receipt,voidOffline:true};await click('voidOnly');
+  assert.equal($('dialog form'),null);assert.equal(sent('voidOnly').length,0);
+  assert.match($('.si-panel').textContent,/作廢服務離線/);
+});
 test('return shows the prorated amount and disallows excessive quantity or missing evidence',async t=>{
   const {$,mount,input,submit,sent,click}=fixture(t);
   mount(web,true);await tick();await click('return');

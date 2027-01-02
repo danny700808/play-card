@@ -59,3 +59,123 @@ test('confirmed unshipped cancellations remain visible but never count as effect
  assert.deepEqual(Array.from(ctx.platformOrderListRows([active,cancelled,beforeSync,shipped,pending]),r=>r.id),['active','cancelled','never-deducted']);
  assert.equal(ctx.platformOrderIsEffective(cancelled),false);assert.equal(ctx.platformOrderIsEffective(beforeSync),false);
 });
+
+function orderDesk(...changes){
+ const {JSDOM}=require('jsdom');
+ const rows=changes.map((patch,i)=>({platform:'EasyStore',externalOrderNo:'#123',externalOrderId:'00042',
+   id:'line'+i,sku:'sku'+i,quantity:1,unitPrice:250,productId:'product'+i,productName:'商品'+i,
+   inventoryApplied:true,processingStatus:'inventory-applied',orderDateSource:'easystore-created-at',
+   orderedAt:'2027-01-02',customerName:'買家甲',...patch}));
+ const calls=[],warnings=[];
+ const host={available:()=>true,statusText:()=>'主機離線',openOrder:id=>calls.push(id)};
+ const ctx={window:{YouziShippingInvoice:host},DEFAULT_PLATFORM_FEE_SETTINGS:{},
+   state:{platformOrders:rows,platformOrderIssueFilter:'all',platformOrderPlatform:'all',platformOrderSearch:'',
+     platformSyncRuns:[],platformOrderMonth:'2027-01',platformOrderRange:'all',platformFeeSettings:{}},
+   clean:v=>String(v??'').trim(),lower:v=>String(v??'').toLowerCase(),dateFrom:v=>v?new Date(v):null,
+   platformOrderBounds:()=>({}),dateText:()=> '2027-01-02',dateTimeText:String,platformOrderDateKey:()=> '2027-01-02',
+   todayDateKey:()=> '2027-01-02',sum:(r,f)=>r.reduce((a,x)=>a+Number(f(x)||0),0),money:String,
+   attr:String,escapeHtml:String,formatNumber:String,statusTag:String,kpi:()=>'',emptyHtml:()=>'',
+   openDrawer:(title,subtitle,html)=>{ctx.drawer={title,subtitle,body:JSDOM.fragment(html)}},
+   toast:(title,message)=>warnings.push(message)};
+ const handlers=source.slice(source.indexOf('  function handleAction('),source.indexOf('  async function handleSubmit('));
+ vm.runInNewContext([source.slice(source.indexOf('function platformOrderGross('),start),
+   source.slice(source.indexOf('function renderSync(){'),source.indexOf('  function renderConnection(){')),handlers].join('\n'),ctx);
+ const key=ctx.platformOrderGroupKey(rows[0]);
+ const act=button=>ctx.handleAction(button.dataset.action,button);
+ const open=()=>ctx.handleAction('platform-order-return',{dataset:{key,orderId:ctx.platformOrderInvoiceId(rows)}});
+ return {ctx,host,rows,key,calls,warnings,act,open,view:()=>JSDOM.fragment(ctx.renderSync())};
+}
+
+test('overview has one combined return entry, separate from viewing the order',()=>{
+ const {ctx,view,act,calls}=orderDesk({});
+ const list=view(),entries=list.querySelectorAll('[data-action="platform-order-return"]');
+ assert.equal(entries.length,1);assert.equal(entries[0].dataset.orderId,'00042');
+ assert.match(entries[0].textContent,/發票與退貨/);
+ assert.equal(list.querySelector('[data-action="order-invoice-return"]'),null);
+ act(entries[0]);
+ assert.equal(ctx.drawer.title,'發票與退貨');assert.match(ctx.drawer.subtitle,/#123/);
+ const {body}=ctx.drawer;
+ assert.match(body.textContent,/買家甲/);assert.match(body.textContent,/不會自動退款/);
+ assert.equal(body.querySelector('form'),null);
+ assert.deepEqual(calls,[]);
+ act(body.querySelector('[data-action="order-invoice-return"]'));
+ assert.deepEqual(calls,['00042']);assert.equal(ctx.drawer.body,body);
+ act(body.querySelector('[data-action="platform-return-open"]'));
+ assert.equal(ctx.drawer.body.querySelector('#platformReturnForm').dataset.id,'line0');
+ assert.deepEqual(calls,['00042']);
+ act(list.querySelector('[data-action="platform-order-detail"]'));
+ assert.ok(ctx.drawer.body.querySelector('[data-action="order-invoice-return"]'));
+});
+
+test('invoice lookup checks every source row including conflicting hidden SKU duplicates and stale buttons',()=>{
+ const {ctx,rows,open,act,warnings,calls,key,view}=orderDesk({});
+ const idOf=ctx.platformOrderInvoiceId;
+ assert.equal(idOf([]),'');
+ for(const externalOrderId of ['','12x','1'.repeat(27)])assert.equal(idOf([{...rows[0],externalOrderId}]),'');
+ assert.equal(idOf([rows[0],{...rows[0],platform:'MOMO'}]),'');
+ open();const check=ctx.drawer.body.querySelector('[data-action="order-invoice-return"]');
+ rows.push({...rows[0],id:'duplicate',externalOrderId:'00043'});
+ const listAction=view().querySelector('[data-action="platform-order-return"]');
+ assert.equal(listAction.dataset.orderId,'');assert.equal(listAction.textContent,'退貨');
+ act(check);
+ ctx.handleAction('platform-order-return',{dataset:{key,orderId:'00042'}});
+ assert.equal(warnings.length,2);
+ ctx.openPlatformOrderDetail(key);
+ assert.equal(ctx.drawer.body.querySelector('[data-action="order-invoice-return"]'),null);
+ assert.match(ctx.drawer.body.textContent,/無法核對/);
+ rows.pop();rows[0].externalOrderId='00043';act(check);
+ assert.equal(warnings.length,3);assert.deepEqual(calls,[]);
+});
+
+test('a filtered item cannot select the wrong invoice and archived orders expose only the original invoice',()=>{
+ const {ctx,view,act,calls}=orderDesk({},{externalOrderId:'00088'});
+ ctx.state.platformOrderSearch='sku0';
+ const filtered=view().querySelector('[data-action="platform-order-return"]');
+ assert.equal(filtered.dataset.orderId,'');
+ act(filtered);assert.equal(ctx.drawer.body.querySelector('[data-action="order-invoice-return"]'),null);
+ assert.deepEqual(calls,[]);
+ const archived=orderDesk({returnQueueArchived:true,processingStatus:'manual-return-review',orderedAt:''});
+ Object.assign(archived.ctx.state,{platformOrderIssueFilter:'returns',platformReturnArchiveView:true});
+ archived.act(archived.view().querySelector('[data-action="platform-order-return"]'));
+ const body=archived.ctx.drawer.body;
+ assert.equal(body.querySelector('[data-action="platform-return-open"]'),null);
+ archived.act(body.querySelector('[data-action="order-invoice-return"]'));
+ assert.deepEqual(archived.calls,['00042']);
+});
+
+test('disconnected or unavailable invoice service leaves merchandise handling independent',()=>{
+ const {ctx,host,open,act,calls,warnings}=orderDesk({});
+ open();const body=ctx.drawer.body,check=body.querySelector('[data-action="order-invoice-return"]');
+ host.available=()=>false;act(check);assert.match(warnings[0],/離線/);
+ delete ctx.window.YouziShippingInvoice;act(check);assert.match(warnings[1],/尚未就緒/);
+ assert.deepEqual(calls,[]);assert.equal(ctx.drawer.body,body);
+ act(body.querySelector('[data-action="platform-return-open"]'));
+ assert.ok(ctx.drawer.body.querySelector('#platformReturnForm'));
+});
+
+test('cancelled, archived or already received lines cannot restock again, but retain invoice lookup',()=>{
+ for(const patch of [{processingStatus:'ignored-cancelled'},{returnQueueArchived:true},{inventoryApplied:false},
+    {returnHandlingStatus:'completed',processingStatus:'return-processed'},{returnInventoryApplied:true},
+    {returnedReceivedAt:'2027-01-02'},{processingStatus:'return-processed'},{cancellationRestockedQuantity:1}]){
+   const {ctx,open,act,calls,rows,key}=orderDesk(patch);
+   open();
+   assert.equal(ctx.drawer.body.querySelector('[data-action="platform-return-open"]'),null);
+   assert.equal(ctx.platformOrderCanReturn(rows[0]),false);
+   ctx.openPlatformOrderDetail(key);
+   act(ctx.drawer.body.querySelector('[data-action="order-invoice-return"]'));
+   assert.deepEqual(calls,['00042']);
+ }
+});
+
+test('only eligible merchandise remains actionable and other platforms retain direct single-line returns',()=>{
+ const {ctx,open,act,rows}=orderDesk({returnHandlingStatus:'completed'},{},{returnQueueArchived:true});
+ open();
+ const actions=ctx.drawer.body.querySelectorAll('[data-action="platform-return-open"]');
+ assert.deepEqual([...actions].map(b=>b.dataset.id),['line1']);
+ rows[1].returnHandlingStatus='completed';act(actions[0]);
+ assert.equal(ctx.drawer.body.querySelector('#platformReturnForm'),null);
+ const other=orderDesk({platform:'MOMO'});
+ other.open();assert.ok(other.ctx.drawer.body.querySelector('#platformReturnForm'));
+ assert.match(other.ctx.drawer.body.textContent,/發票作廢與折讓由平台辦理/);
+ assert.equal(other.ctx.drawer.body.querySelector('[data-action="order-invoice-return"]'),null);
+});

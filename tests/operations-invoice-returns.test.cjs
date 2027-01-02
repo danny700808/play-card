@@ -38,6 +38,40 @@ test('invoice details show the return action and keep corrections separate',()=>
   sale.invoicePending=false;sale.returnedAmount=sale.total; w.invoiceDetail(sale);
   assert.equal(d.querySelector('[data-action="sale-return"]'),null);
 });
+test('an accepted sale offers just return and void before the collapsed item list, print and status controls',t=>{
+  const w=mock(),d=w.document,sale=w.state.sales[0];
+  t.after(()=>w.close());
+  Object.assign(sale,{returnedAmount:0,invoicePending:false,saleType:'sale',status:'completed',paymentStatus:'paid'});
+  Object.assign(sale.posInvoice,{action:'issue',revision:1,printFormats:['thermal','a4']});
+  w.state.salesReturns=[];
+  w.invoiceDetail(sale);
+  const panel=d.querySelector('#opsDrawerBody .pos-invoice'),more=panel.querySelector('details');
+  const main=[...panel.querySelectorAll('button')].filter(b=>!b.closest('details'));
+  assert.deepEqual(main.map(b=>b.querySelector('b').textContent),['退貨／折讓','作廢發票']);
+  assert.match(main[0].textContent,/全部或部分/);assert.match(main[1].textContent,/整張作廢，不重開/);
+  assert.match(panel.querySelector(':scope > .pos-ticket').textContent,/ZZ12345678.*NT\$ 360/);
+  assert.equal(more.open,false);assert.equal(more.querySelector('summary').textContent,'明細與列印');
+  assert.ok(more.previousElementSibling.classList.contains('pos-choice'));
+  assert.match(more.textContent,/A & B.*折扣與折抵.*NT\$ 40/);
+  assert.equal(more.querySelectorAll('[data-action="invoice-preview"]').length,2);
+  assert.equal(more.querySelectorAll('[data-action="invoice-proof"]').length,2);
+  assert.ok(more.querySelector('[data-action="invoice-test-refresh"]'));
+  w.handleAction(main[0].dataset.action,main[0]);
+  const form=d.querySelector('#saleReturnForm');
+  assert.equal(form.querySelector('[data-fill="all"]').textContent,'全部退貨');
+  assert.equal(form.querySelector('[data-fill="none"]').textContent,'清空數量');
+  assert.match(form.textContent,/部分退貨/);
+  assert.equal(form.querySelector('#returnRefundAmount').textContent,'NT$ 360');
+  assert.equal(form.checkValidity(),false);
+  w.invoiceDetail(sale);
+  const cancel=d.querySelector('[data-action="invoice-only-void"]');
+  w.handleAction(cancel.dataset.action,cancel);
+  const voidForm=d.querySelector('#posVoidForm');
+  assert.match(voidForm.textContent,/整張作廢，不重開/);
+  assert.ok(voidForm.elements.voidReason.required&&voidForm.elements.paperCollected.required);
+  assert.equal(voidForm.elements.cancelSale.checked,false);assert.equal(d.querySelector('#voidStocks').hidden,true);
+  assert.equal(voidForm.checkValidity(),false);
+});
 test('remaining quantities, full, partial, invalid, consent and cancelled review',async()=>{
   const w=mock(),d=w.document;
   w.openSaleReturn('s');
@@ -87,7 +121,7 @@ test('correction requests cancellation first, return creates an allowance, both 
   assert.equal(sale.posInvoice.state,'accepted');
 });
 
-test('five lines default to full stock, cancel one, split one, and never request reissue',async()=>{
+test('opt into cancelling the sale, default to full stock, cancel one, split one and never request reissue',async()=>{
   const w=mock(),sale=w.state.sales[0],d=w.document;
   Object.assign(sale,{returnedAmount:0,invoicePending:false,saleType:'sale',status:'completed',paymentStatus:'paid',
     items:Array.from({length:5},(_,i)=>({name:'P'+i,qty:i+1,productId:'p'+i,lineTotal:24}))});
@@ -96,6 +130,9 @@ test('five lines default to full stock, cancel one, split one, and never request
   assert.ok(d.querySelector('#opsDrawer.pos-window'));
   w.showVoidSale('s');
   const form=d.querySelector('#posVoidForm');
+  assert.equal(form.elements.cancelSale.checked,false);
+  form.elements.cancelSale.click();
+  assert.equal(d.querySelector('#voidStocks').hidden,false);
   const toggles=form.querySelectorAll('[data-stock-toggle]');
   const fields=[...form.querySelectorAll('[data-stock-count]')];
   assert.deepEqual(fields.map(f=>f.value),['1','2','3','4','5']);
