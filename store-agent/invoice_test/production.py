@@ -207,6 +207,11 @@ class ProductionWorker(Worker):
                 if not saved.get("payload"):
                     raise ValueError("無原發票可供核對")
                 allowance_name = original_buyer(saved["payload"], job, self.seller["Identifier"])
+                if not other and kind == "G0401" and ("lines" in (job.get("change") or {}) or
+                        (job.get("change") or {}).get("kind") in ("price","mixed") or
+                        (job.get("change") or {}).get("printSlip") is True):
+                    from pos_credit_guard import validate
+                    validate(current,job,saved["payload"])
                 if correction:
                     root = ET.fromstring(saved["payload"])
                     if (root.findtext("./{*}Main/{*}PrintMark") != "Y" or

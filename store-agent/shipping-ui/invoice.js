@@ -248,13 +248,16 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{},overview=false,packin
  let pending=false;
  dialog.addEventListener('cancel',e=>{if(pending)e.preventDefault()});
  dialog.addEventListener('close',()=>{version++;dialog.replaceChildren()});
- function frame(title,r,body,back){
+ function frame(title,r,body,back,footer=''){
    const epoch=++version;
-   dialog.innerHTML=`<header>${back?button('back','← 返回','si-link'):''}<h2 id="si-title">${esc(title)}</h2>${button('close','關閉','si-link')}</header>
-    ${r?`<div class="si-id"><b>${esc(r.channel)}</b>${esc(r.orderNo)}</div>`:''}
-    <div class="si-body">${body}${hint}</div>`;
-   dialog.querySelector('[data-si=close]').onclick=()=>dialog.close();
-   if(back)dialog.querySelector('[data-si=back]').onclick=back;
+   const link=back&&!footer?button('back','← 返回','si-link'):'';
+   const order=r?'<div class="si-id"><b>'+esc(r.channel)+'</b>'+esc(r.orderNo)+'</div>':'';
+   dialog.innerHTML='<header>'+link+'<div><h2 id="si-title">'+esc(title)+'</h2>'+order+'</div>'+
+     '<button type="button" data-si="close" aria-label="關閉" class="si-close">×</button></header>'+
+     '<div class="si-body">'+body+(footer?'':hint)+'</div>'+
+     (footer?'<footer class="si-foot">'+hint+footer+'</footer>':'');
+   dialog.querySelector('[data-si=close]').onclick=()=>{if(!pending)dialog.close()};
+   if(back)dialog.querySelector('[data-si=back]').onclick=()=>{if(!pending)back()};
    if(!dialog.open)dialog.showModal();
    return ()=>epoch===version&&dialog.open;
  }
@@ -277,11 +280,11 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{},overview=false,packin
    };
  }
  const ready=(d)=>d?.state==='accepted'&&d.number;
- function actions(d){
-   const refresh=button('detail','更新狀態','si-link');
+ function actions(d,detail=false){
+   const refresh=detail?'':button('detail','更新狀態','si-link');
    if(!ready(d)||packingOnly)return refresh;
-   const credit=d.canReturn?button('return','退貨／折讓','si-main'):'';
-   const cancel=d.canVoid===true?button('voidOnly','作廢發票','si-void'):
+   const credit=d.canReturn?button('return',detail?'部分退貨／折讓':'退貨／折讓','si-main'):'';
+   const cancel=d.canVoid===true?button('voidOnly',detail?'整張作廢':'作廢發票','si-void'):
      d.voidOffline?'<button type="button" disabled>作廢服務離線</button>':'';
    const main=credit||cancel?'<div class="si-primary-actions">'+credit+cancel+'</div>':'';
    if(overview)return main+refresh;
@@ -563,8 +566,20 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{},overview=false,packin
      refreshPanel(r,d);
      const goBack=()=>open(r,'detail',back);
      if(act==='detail'||!ready(d)){
-       frame('發票與退貨',r,`<div class="si-summary">${summary(d)}</div><div class="si-actions">${actions(d)}</div>${(d.items||[]).map(i=>`<div class="si-line"><span>${esc(i.name)}</span><span>可退 ${i.qty} 件</span></div>`).join('')}`,back);
-       for(const b of dialog.querySelectorAll('.si-actions button'))b.onclick=()=>open(r,b.dataset.si,back);
+       const slips=ready(d)?(d.credits||[]).map((c,i)=>`<div class="si-line si-slip"><span><b>第 ${i+1} 次折讓　− ${dollars(c.amount)}</b><small>折讓單 ${esc(c.number)}</small></span><button type="button" data-slip="${i}">列印折讓單</button></div>`).join(''):'';
+       const items=(d.items||[]).map(i=>`<div class="si-line"><div>${esc(i.name)}<small>${i.value?'可退 '+esc(i.qty)+' 件':'已全額折讓'}</small></div><b>${dollars(i.value)}</b></div>`).join('');
+       const controls=actions(d,true);
+       frame('發票明細'+(ready(d)?' · '+d.number:''),r,
+         (controls?'<div class="si-actions">'+controls+'</div>':'')+
+         '<div class="si-summary">'+summary(d)+'</div>'+(items?'<div>'+items+'</div>':'')+slips,back,
+         (back?button('back','返回清單'):'')+button('detail','更新狀態','si-link')+button('done','關閉'));
+       dialog.querySelector('[data-si=done]').onclick=()=>{if(!pending)dialog.close()};
+       for(const b of dialog.querySelectorAll('.si-actions [data-si],[data-si=detail]'))b.onclick=()=>open(r,b.dataset.si,back);
+       for(const b of dialog.querySelectorAll('[data-slip]'))b.onclick=async()=>{
+         const c=d.credits[Number(b.dataset.slip)];
+         try{await printAllowance('manual',c.id,d.number,c.number)}
+         catch(e){msg(dialog,e.message,true)}
+       };
        return;
      }
      let body='',label='';
@@ -583,51 +598,140 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{},overview=false,packin
        ${field('合意紀錄','evidence',80,'例如聯繫日期及對話紀錄編號')}
        ${confirmBox('unreported','已確認原發票尚未申報') }${confirmBox('consent','已與買方確認更正，並核對新統編及抬頭')}`;
      }else if(act==='return'){
-       check(d.canReturn,'此發票目前無可退明細。');
-       label='確認送出退貨折讓';
-       body=`<p class="si-caution">只處理發票折讓，平台退款及商品入庫須另行核對。</p><div class="si-actions">${button('all','全部退貨')}${button('clear','清除數量','si-link')}</div>
-        ${d.items.map((i,n)=>`<label class="si-line"><span>${esc(i.name)}<small>可退 ${i.qty} 件 ・ ${dollars(i.value)}</small></span><input aria-label="第 ${n+1} 項退貨件數" name="qty${n}" type="number" value="0" min="0" max="${i.qty}" step="1" ${i.qty?'':'disabled'}></label>`).join('')}
-        <div class="si-total">本次折讓 <strong id="si-refund">NT$0</strong></div>
-        ${field('退貨單號','ref')}${field('退貨原因','reason',80,'','商品退貨')}${field('合意紀錄','evidence',80,'例如平台退貨紀錄編號')}
-        ${confirmBox('consent','已確認退貨明細、折讓金額及買方同意紀錄')}`;
+       check(d.canReturn&&Array.isArray(d.items)&&d.items.length&&d.items.every(i=>
+         validText(i.name,100)&&whole(i.qty)&&whole(i.value)&&(!i.value||i.qty))&&whole(d.total,1)&&
+         d.items.reduce((sum,i)=>sum+i.value,0)<=d.total,'此發票目前無可退明細，請重新查詢原單。');
+       label='核對折讓';
+       body=`<div><div class="si-actions si-return-tools"><b>可折讓 ${dollars(d.items.reduce((sum,i)=>sum+i.value,0))}</b>${button('clear','清空','si-link')}${button('all','全部退貨','si-link')}</div>
+        ${d.items.map((i,n)=>!i.qty||!i.value?`<div class="si-line"><span>${esc(i.name)}</span>已全額折讓</div>`:
+          `<div class="si-return-line"><div><b>${esc(i.name)}</b><small>可退 ${i.qty} 件 · ${dollars(i.value)}</small></div>
+          <div class="si-amounts"><label>退貨數量（件）<input aria-label="第 ${n+1} 項退貨件數" name="qty${n}" type="number" inputmode="numeric" placeholder="0" min="0" max="${i.qty}" step="1"></label><span>或</span>
+            <label>折讓金額（元）<input aria-label="第 ${n+1} 項折讓金額" name="discount${n}" type="number" inputmode="numeric" placeholder="0" min="0" max="${i.value}" step="1"></label></div></div>`).join('')}</div>
+        <div class="si-credit-totals" aria-live="polite"><div class="si-total">本次折讓金額 <strong id="si-refund">NT$0</strong></div>
+        <div class="si-row">折讓後餘額 <b id="si-balance">${dollars(d.items.reduce((sum,i)=>sum+i.value,0))}</b></div></div>
+        <div class="si-credit-info">${field('退貨／折讓原因','reason',80)}${field('買方同意紀錄','evidence',80,'平台訊息日期或退款紀錄編號')}</div>
+        ${field('平台單號（選填）','ref',80,'退貨或退款單號')}
+        ${confirmBox('consent','已與買方確認內容與金額')}`;
      }else{
        check(d.paper&&act===(d.printed?'reprint':'retry'),'列印狀態已更新，請重新核對。');
        label=d.printed?'確認補印發票':'確認列印原發票';
        body=`<p class="si-caution">${d.printed?'使用同一張發票號碼，紙本標示「補印」。':'只列印已開立的原發票。'}不會重新開票或重印貨運單。</p>
         <p>副機 YOUZI-2　／　發票機 Q90EC</p>${confirmBox('confirm','已檢查印表機與待印工作，確定需要列印')}`;
      }
-     const current=frame(({voidOnly:'作廢發票',correct:'二聯改開三聯',return:'退貨／折讓',reprint:'補印發票',retry:'列印原發票'})[act],r,
-       `<div class="si-summary">${summary(d)}</div><form class="si-form">${body}<button type="submit" class="${['return','correct','voidOnly'].includes(act)?'si-risk':'si-main'}">${label}</button></form>`,goBack);
+     const adjustment=act==='return'||act==='voidOnly';
+     const title=({voidOnly:'整張作廢',correct:'二聯改開三聯',return:'退貨／折讓',reprint:'補印發票',retry:'列印原發票'})[act];
+     const submit=`<button type="submit" ${adjustment?'form="si-adjust-form"':''} class="${['correct','voidOnly'].includes(act)?'si-risk':'si-main'}">${label}</button>`;
+     const current=frame(title+(adjustment?' · '+d.number:''),r,
+       (act==='return'?'':'<div class="si-summary">'+summary(d)+'</div>')+
+       `<form class="si-form" ${adjustment?'id="si-adjust-form"':''}>${body}${adjustment?'':submit}</form>`,goBack,
+       adjustment?button('back','回原單')+submit:'');
      const f=dialog.querySelector('form'),val=k=>formValue(f,k),has=k=>checked(f,k);
      if(act==='correct')bindCompany(dialog,{});
+     const balance=act==='return'?d.items.reduce((sum,i)=>sum+i.value,0):0;
+     // Use the original revision as a stable fallback for a negotiated
+     // reduction that has no separate platform return document.
+     const defaultRef='R-'+d.number+'-'+d.revision;
+     const lineCredit=(i,q,off)=>q?Number((2n*BigInt(i.value)*BigInt(q)+BigInt(i.qty))/(2n*BigInt(i.qty))):off;
      function quote(){
-       const quantities=d.items.map((i,n)=>Number(val('qty'+n)));
+       const read=name=>{
+         const val=f.elements[name];
+         check(!val?.validity.badInput&&/^[0-9]*$/.test(val?.value||''),'請輸入整數。');
+         return Number(val?.value||0);
+       };
+       const quantities=d.items.map((i,n)=>read('qty'+n)),discounts=d.items.map((i,n)=>read('discount'+n));
        let refund=0;
        d.items.forEach((i,n)=>{
-         const q=quantities[n];check(Number.isInteger(q)&&q>=0&&q<=i.qty,'請核對每個品項可退的件數。');
-         if(q)refund+=Number((2n*BigInt(i.value)*BigInt(q)+BigInt(i.qty))/(2n*BigInt(i.qty)));
+         const q=quantities[n],off=discounts[n];
+         check(whole(q)&&q<=i.qty,'請核對每個品項可退的件數。');
+         check(whole(off)&&off<=i.value,'折讓金額不可超過該品項餘額。');
+         check(!q||!off,'第 '+(n+1)+' 項請擇一填寫退貨數量或折讓金額。');
+         const amount=lineCredit(i,q,off);
+         check(!q||amount>0,'該數量可退金額為零，請核對數量。');
+         refund+=amount;
        });
-       return {quantities,refund};
+       return discounts.some(Boolean)?{quantities,discounts,refund}:{quantities,refund};
      }
      if(act==='return'){
+       let customReason=false;
        for(const action of ['all','clear'])f.querySelector('[data-si='+action+']').onclick=()=>{
-         d.items.forEach((item,n)=>{f.elements['qty'+n].value=action==='all'?item.qty:0});
+         d.items.forEach((item,n)=>{
+           if(!f.elements['qty'+n])return;
+           f.elements['qty'+n].value=action==='all'?item.qty:'';
+           f.elements['discount'+n].value='';
+         });
          f.dispatchEvent(new W.Event('input',{bubbles:true}));
        };
+       f.oninput=e=>{
+         if(e.target===f.elements.reason)customReason=true;
+         if(e.target!==f.elements.consent)f.elements.consent.checked=false;
+         d.items.forEach((item,n)=>{
+           const qty=f.elements['qty'+n],off=f.elements['discount'+n];
+           if(!qty)return;
+           qty.disabled=Number(off.value)>0&&!Number(qty.value);
+           off.disabled=Number(qty.value)>0&&!Number(off.value);
+         });
+         const refund=f.querySelector('#si-refund'),left=f.querySelector('#si-balance');
+         try{
+           const q=quote();
+           if(!customReason)f.elements.reason.value=!q.refund?'':!q.discounts?'商品退貨':q.quantities.some(Boolean)?'商品退貨及退差價':'協議退差價';
+           refund.textContent=dollars(q.refund);left.textContent=dollars(balance-q.refund);msg(dialog,'');
+         }catch(e){refund.textContent=left.textContent='—';msg(dialog,e.message,true)}
+       };
      }
-     if(act==='return')f.oninput=e=>{
-       if(e.target!==f.elements.consent)f.elements.consent.checked=false;
-       try{f.querySelector('#si-refund').textContent=dollars(quote().refund);msg(dialog,'')}
-       catch(e){f.querySelector('#si-refund').textContent='—';msg(dialog,e.message,true)}
-     };
+     let printSlip=false;
+     function review(data){
+       const isReturn=act==='return';
+       const before=dialog.querySelector('.si-body'),foot=dialog.querySelector('.si-foot');
+       const heading=dialog.querySelector('#si-title'),oldTitle=heading.textContent;
+       const state=JSON.stringify([...new W.FormData(f)]);
+       const pane=document.createElement('div'),buttons=document.createElement('footer');
+       pane.className='si-body si-review';buttons.className='si-foot si-review-buttons';
+       const row=(name,value)=>'<div class="si-row"><span>'+esc(name)+'</span><b>'+esc(value)+'</b></div>';
+       const lines=isReturn?d.items.map((i,n)=>{
+         const qty=data.quantities[n],off=data.discounts?.[n]||0;
+         return qty||off?row(i.name+(qty?' × '+qty:'（退差價）'),'− '+dollars(lineCredit(i,qty,off))):'';
+       }).join(''):'';
+       const buyer=[d.buyer,d.title].filter(Boolean).join('　')||'消費者';
+       pane.innerHTML='<div><b>原單　'+esc(d.number)+'</b> · '+esc(buyer)+'</div>'+
+         (isReturn?'<div class="si-review-lines">'+lines+'</div>'+
+          '<div class="si-summary">'+row('原單可折金額',dollars(balance))+row('本次折讓',dollars(data.refund))+row('折讓後餘額',dollars(balance-data.refund))+'</div>'+
+          '<div>'+esc(data.reason)+'<small>買方同意紀錄　'+esc(data.evidence)+'</small>'+
+          (val('ref')?'<small>平台單號　'+esc(data.ref)+'</small>':'')+'</div>'+
+          confirmBox('printSlip','列印折讓單')+
+          '<p class="si-caution">只送出折讓，平台退款與商品入庫另行辦理。</p>':
+          '<div class="si-summary">'+row('發票總額',dollars(data.total))+row('作廢原因',data.reason)+
+            (d.paper?row('紙本發票','已收回'):'')+'</div><p class="si-caution">整張作廢，不重開、不退款、不回補庫存。</p>');
+       buttons.innerHTML=hint+button('edit','返回修改')+button('commit',isReturn?'確認送出折讓':'確認整張作廢',isReturn?'si-main':'si-risk');
+       if(isReturn)pane.querySelector('[name=printSlip]').checked=printSlip;
+       before.hidden=foot.hidden=true;
+       heading.textContent=isReturn?'核對本次折讓':'確認整張作廢？';
+       before.before(pane,buttons);
+       const edit=buttons.querySelector('[data-si=edit]');
+       edit.onclick=()=>{
+         if(pending||!current()||!pane.isConnected)return;
+         printSlip=checked(pane,'printSlip');
+         pane.remove();buttons.remove();heading.textContent=oldTitle;
+         before.hidden=foot.hidden=false;
+         foot.querySelector('[type=submit]').focus();
+       };
+       buttons.querySelector('[data-si=commit]').onclick=async()=>{
+         if(pending||!current()||!pane.isConnected)return;
+         if(!available()||data.number!==d.number||data.revision!==d.revision||id(r)!==id(data)||
+            state!==JSON.stringify([...new W.FormData(f)])){
+           msg(buttons,'原單、連線或填寫內容已變動，請返回核對。',true);return;
+         }
+         const submit=isReturn&&checked(pane,'printSlip')?{...data,printSlip:true}:data;
+         await send(submit);
+       };
+       edit.focus({preventScroll:true});
+     }
      f.onsubmit=async e=>{
-       e.preventDefault();if(pending||!current()||!f.isConnected)return;
+       e.preventDefault();if(pending||!current()||!f.isConnected||f.closest('[hidden]'))return;
        try{
          const data={...identity(r),number:d.number,revision:d.revision};
          if(act==='voidOnly'){
            check(voidReasons.includes(val('reason')),'請選擇作廢原因。');
            check(!d.paper||has('paperCollected'),'請先確認紙本發票已收回。');
-           if(!W.confirm(r.channel+' '+r.orderNo+'　'+d.number+'　'+dollars(d.total)+'\n'+val('reason')+'，確定整張作廢？\n不重開、不退款、不回補庫存。'))return;
            Object.assign(data,{reason:val('reason'),paperCollected:has('paperCollected'),total:d.total,confirm:true});
          }else if(['correct','return'].includes(act)){
            if(act==='correct'){
@@ -635,14 +739,24 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{},overview=false,packin
              check(val('paper')&&has('unreported'),'請核對紙本狀態及申報情況。');
              Object.assign(data,{paperRecovered:val('paper')==='back',neverDelivered:val('paper')==='none',queueClear:val('paper')==='none',unreported:true});
            }else{
-             Object.assign(data,quote(),{ref:val('ref')});
-             check(data.ref&&data.refund>0,'請選擇退貨數量並填入退貨單號。');
+             Object.assign(data,quote(),{ref:val('ref')||defaultRef});
+             check(data.refund>0,'請填入退貨數量或折讓金額。');
            }
            check(val('reason')&&val('evidence')&&has('consent'),'請填寫原因、合意紀錄並勾選確認。');
            Object.assign(data,{reason:val('reason'),evidence:val('evidence'),consent:true});
          }else{check(has('confirm'),'請先檢查副機佇列及出紙情況。');data.confirm=true}
-         if(overview&&act==='return'&&!W.confirm(r.channel+' '+r.orderNo+'　發票 '+d.number+'\n確認送出 '+dollars(data.refund)+' 的退貨折讓？\n不會自動退款或回補庫存。'))return;
-         pending=true;dialog.querySelectorAll('button').forEach(b=>b.disabled=true);
+         if(adjustment){
+           msg(dialog,'');
+           return review(data);
+         }
+         await send(data);
+       }catch(e){if(current())msg(dialog,e.message,true)}
+     };
+     async function send(data){
+       if(pending||!current())return;
+       const controls=[...dialog.querySelectorAll('button:not(:disabled),input:not(:disabled),select:not(:disabled)')];
+       try{
+         pending=true;controls.forEach(el=>el.disabled=true);
          msg(dialog,'主機核對中，請勿重複操作。');
          const result=await api(act,data);
          if(!current())return;
@@ -659,8 +773,8 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{},overview=false,packin
            dialog.querySelector('[data-si=again]').onclick=goBack;
          }else if(current())msg(dialog,e.message,true);
        }
-       finally{pending=false;if(current())dialog.querySelectorAll('button').forEach(b=>b.disabled=false)}
-     };
+       finally{pending=false;if(current())controls.forEach(el=>el.disabled=false)}
+     }
    }catch(e){if(active())msg(dialog,e.message,true)}
  }
  function refreshPanel(r,d){
@@ -681,7 +795,21 @@ function install(api,lookup,mode=()=>'live',recheck=()=>{},overview=false,packin
    document.querySelectorAll('#detail .si-price').forEach(el=>el.remove());
    document.querySelector('#detail .si-panel')?.remove();document.getElementById('si-history')?.remove();
  }
- return {openOrder,eligible:validSource,historyButton,mount,prepare,reprintPacking,submitted,reset,available,statusText,
+ async function printAllowance(scope,id,number,allowanceNumber){
+   check(!packingOnly&&!pending&&available(),'請先確認開票主機連線與權限。');
+   if(!W.confirm('列印折讓單 '+allowanceNumber+'？\n原發票 '+number+'　副機 Q90EC'))return;
+   pending=true;
+   try{
+     const body={scope,id,number,allowanceNumber,copy:false};
+     let result=await api('printAllowance',body);
+     if(result.confirmCopy){
+       if(!W.confirm(result.message))return;
+       result=await api('printAllowance',{...body,copy:true});
+     }
+     W.alert(result.message);
+   }finally{pending=false}
+ }
+ return {openOrder,printAllowance,eligible:validSource,historyButton,mount,prepare,reprintPacking,submitted,reset,available,statusText,
    needsCheck:r=>mode()!=='waiting'||!!(r&&(drafts.get(id(r))?.edit||needsRestore(r))),
    invalidate:()=>{cache.clear();reads.clear();for(const s of drafts.values())delete s.quote;if(!pending&&dialog.open)dialog.close()},
    destroy:()=>{reset();dialog.remove()}};

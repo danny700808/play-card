@@ -2984,6 +2984,13 @@ html,body.ops-body{max-width:100%;overflow-x:hidden}
 #saleReturnForm label{font-size:14px;font-weight:650}
 #saleReturnForm .pos-stepper{display:grid;grid-template-columns:40px minmax(0,1fr) 40px;border:1px solid #b7c9d0;border-radius:10px;overflow:hidden;margin-top:4px}
 .pos-stepper button,.pos-stepper input{border:0;height:42px;min-width:0;padding:0;background:white;text-align:center;font-weight:600;color:var(--ops-navy)}
+#saleReturnForm .pos-controls:not([hidden])>div{min-width:0}
+#saleReturnForm .pos-return-row{margin-top:10px}
+#opsDrawer #saleReturnForm .pos-stepper :is(input,button){min-height:42px!important;height:42px!important}
+#saleReturnForm .pos-controls input[name=price]{height:44px;font-size:17px;font-weight:700;text-align:right;border:1px solid #b7c9d0;border-radius:10px}
+#saleReturnForm .pos-controls input:disabled{background:#f4f6f7;color:#93a2ac;cursor:default}
+#saleReturnForm .pos-return-row .pos-line b{overflow-wrap:anywhere}
+#saleReturnForm .pos-return-total>span:first-child{flex-basis:100%}
 #saleReturnForm .pos-stepper input{width:100%;font-size:17px;font-weight:700;outline-offset:-3px}
 .pos-stepper button{background:var(--ops-green-soft);cursor:pointer;color:var(--ops-green-2);font-size:19px}
 .pos-stepper button:disabled{background:#f4f6f7;color:#9faeb6;cursor:default}
@@ -2995,7 +3002,10 @@ html,body.ops-body{max-width:100%;overflow-x:hidden}
 #opsConfirmMessage{max-height:48vh;overflow:auto;overflow-wrap:anywhere}
 @media(max-width:480px){
   #saleReturnForm .pos-return-row,.pos-invoice .pos-ticket{padding:12px}
-  #saleReturnForm .pos-controls:not([hidden]){grid-template-columns:minmax(124px,1fr) minmax(108px,1fr);gap:10px}
+  #saleReturnForm .pos-controls:not([hidden]){grid-template-columns:minmax(104px,1fr) minmax(0,1fr);gap:8px}
+  #saleReturnForm .pos-stepper{grid-template-columns:30px minmax(0,1fr) 30px}
+  #saleReturnForm .pos-controls input[name=price]{padding-inline:6px}
+  #saleReturnForm .pos-controls label{font-size:13px}
   #saleReturnForm .ops-select{padding-inline:6px}
 }
 @media(max-width:780px){
@@ -3025,9 +3035,6 @@ html,body.ops-body{max-width:100%;overflow-x:hidden}
 .pos-stock:not([hidden]){display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;background:#f1f7f5;padding:9px 12px;border-radius:10px;margin-top:10px;font-size:14px}
 .pos-stock [data-stock-count]{width:74px;min-width:0;height:40px;background:#fff;border:1px solid #aac3b9;border-radius:9px;text-align:center;color:var(--ops-navy);font-size:17px}
 .pos-stock [data-skip]{margin-left:auto;color:#536876;font-size:14px}
-#saleReturnForm .pos-controls:not([hidden]){display:block}
-#saleReturnForm .pos-controls>div{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
-#saleReturnForm .pos-stepper{width:154px}
 @media(max-width:480px){
  #opsDrawer.pos-window>header p{font-size:12px!important}
  #opsDrawer.pos-window>header h2{font-size:18px!important}
@@ -3050,19 +3057,84 @@ html,body.ops-body{max-width:100%;overflow-x:hidden}
 .ops-order-history-tools .ops-platform-search{margin:0}
 .ops-order-history-tools .ops-platform-search :is(.ops-input,.ops-select,.ops-button){min-height:41px}
 .ops-order-history-tools .ops-platform-search select{min-width:147px}
-.ops-order-history .ops-platform-orders-table .ops-table{min-width:1080px}
+.ops-order-history .ops-platform-orders-table .ops-table{min-width:930px}
+.ops-order-history .ops-table :is(th,td){padding:9px 7px}
 .ops-order-history .ops-table :is(th,td):last-child{position:sticky;right:0;box-shadow:-1px 0 #ebdfcf}
 .ops-order-history .ops-table th:last-child{z-index:3;text-align:center}
-.ops-order-history .ops-table td:last-child{background:#fff;width:112px}
+.ops-order-history .ops-table td:last-child{background:#fff;width:152px}
 .ops-order-history .ops-table tr:hover td{background:#fffbf4}
-.ops-order-history .ops-table td:nth-child(1){min-width:100px;max-width:130px}
-.ops-order-history .ops-table td:nth-child(2){min-width:112px;max-width:162px;overflow-wrap:anywhere}
-.ops-order-history .ops-table td:nth-child(3){min-width:74px;max-width:124px;overflow-wrap:anywhere}
-.ops-order-history .ops-table td:nth-child(4){min-width:212px;overflow-wrap:anywhere}
+.ops-order-history .ops-table td:nth-child(1){width:114px;min-width:84px}
+.ops-order-history .ops-table td:nth-child(2){width:123px;min-width:96px;overflow-wrap:anywhere}
+.ops-order-history .ops-table td:nth-child(3){width:74px;min-width:64px;overflow-wrap:anywhere}
+.ops-order-history .ops-table td:nth-child(4){min-width:265px;overflow-wrap:anywhere}
+.ops-order-history .ops-order-mobile-stock{display:none}
+.ops-order-product-line{display:grid;grid-template-columns:88px minmax(0,1fr);align-items:center;gap:7px}
+.ops-order-product-line+.ops-order-product-line{margin-top:6px;padding-top:6px;border-top:1px dashed #ead8c1}
+.ops-order-product-line .ops-sales-item-analysis{min-width:0;padding:0}
+.ops-order-line-stock .ops-tag{max-width:100%;white-space:normal;line-height:1.4}
 .ops-order-history .ops-table td.num{white-space:nowrap}
 .ops-order-history .ops-table td.num small{white-space:normal}
-.ops-order-row-actions{display:grid;gap:6px}
-.ops-order-row-actions button{width:100%}
+.ops-order-row-actions{display:grid;grid-template-columns:auto 1fr;gap:6px}
+.ops-order-row-actions button{width:100%;white-space:nowrap}
+.ops-order-row-actions button:only-child{grid-column:1/-1}
+.ops-order-history .ops-table .ops-order-row-actions button{padding-inline:9px}
+.ops-order-return-buyer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:14px;font-size:15px}
+.ops-order-return-buyer span{color:var(--ops-muted);font-size:13px}
+.ops-order-return-window .ops-order-invoice{border:1px solid #c6e6d7;border-radius:12px;padding:12px;background:#f0faf6}
+.ops-order-return-window .ops-order-invoice h3{display:none}
+#opsDrawer .ops-order-return-window .ops-order-invoice .ops-button{width:100%;background:#107755;color:white;border:1px solid #107755;font-size:16px}
+.ops-order-return-window .ops-order-detail-note{text-align:center;font-size:13px}
+.ops-order-return-window .ops-order-item-main>div:first-child,.ops-order-return-buyer b,#platformReturnForm .ops-callout{min-width:0;overflow-wrap:anywhere}
+.ops-order-return-window details{padding:12px;border:1px solid var(--ops-line);border-radius:12px}
+.ops-order-return-window summary{cursor:pointer;color:#10664c;font-size:14px;font-weight:700}
+.ops-order-return-window details[open] summary{margin-bottom:10px}
+.ops-order-return-window details .ops-order-detail-section:last-child{margin-bottom:0}
+@media(min-width:781px){
+  .ops-order-history .ops-platform-orders-table{container:platform-orders / inline-size}
+  @container platform-orders (max-width:1060px){
+    .ops-order-history .ops-table :is(th,td){padding-inline:5px}
+    .ops-order-history .ops-table td:nth-child(1){width:88px}
+    .ops-order-history .ops-table td:nth-child(2){width:105px}
+    .ops-order-history .ops-table td:nth-child(3){width:66px}
+    .ops-order-history .ops-table td:last-child{width:145px}
+    .ops-order-history .ops-table .ops-order-row-actions button{padding-inline:8px}
+  }
+  /* With the sidebar open, keep the four amounts together under the order. */
+  @container platform-orders (max-width:929px){
+    .ops-order-history .ops-platform-orders-table .ops-table{display:block;min-width:0}
+    .ops-order-history .ops-table :is(thead,tbody){display:block}
+    .ops-order-history .ops-table thead{position:sticky;top:0;z-index:4}
+    .ops-order-history .ops-table tr{display:grid;grid-template-columns:repeat(16,minmax(0,1fr));align-items:center}
+    .ops-order-history .ops-table thead tr{background:#fff8ed}
+    .ops-order-history .ops-table tbody tr+tr{border-top:1px solid #e3c9a7}
+    .ops-order-history .ops-table tr>:is(th,td):nth-child(n){min-width:0;width:auto;position:static;box-shadow:none;border:0}
+    .ops-order-history .ops-table tr>:nth-child(1){grid-column:span 2}
+    .ops-order-history .ops-table tr>:nth-child(2){grid-column:span 3}
+    .ops-order-history .ops-table tr>:nth-child(3){grid-column:span 2}
+    .ops-order-history .ops-table tr>:nth-child(4){grid-column:span 5}
+    .ops-order-history .ops-table tr>:last-child{grid-column:13/-1;grid-row:1}
+    .ops-order-history .ops-table th.num{display:none}
+    .ops-order-history .ops-table tr>td.num{grid-row:2;grid-column:span 4;background:#fffbf4;text-align:center;white-space:normal;overflow-wrap:anywhere;padding:6px 3px}
+    .ops-order-history .ops-table td.num:before{display:block;color:var(--ops-muted);font-size:11px}
+    .ops-order-history .ops-table td:nth-child(6):before{content:'成交金額'}
+    .ops-order-history .ops-table td:nth-child(7):before{content:'平台費＋發票稅'}
+    .ops-order-history .ops-table td:nth-child(8):before{content:'成本'}
+    .ops-order-history .ops-table td:nth-child(9):before{content:'預估毛利'}
+    .ops-order-product-line{grid-template-columns:79px minmax(0,1fr);gap:5px}
+    .ops-order-history .ops-table .ops-order-row-actions button{padding-inline:5px}
+  }
+  @container platform-orders (max-width:659px){
+    .ops-order-history .ops-table tr>:nth-child(1){grid-column:span 3}
+    .ops-order-history .ops-table tr>:nth-child(2){grid-column:span 5}
+    .ops-order-history .ops-table tr>:nth-child(3){grid-column:span 3}
+    .ops-order-history .ops-table tr>:last-child{grid-column:12/-1}
+    .ops-order-history .ops-table tr>:nth-child(4){grid-column:1/-1;grid-row:2;padding-top:0}
+    .ops-order-history .ops-table tr>td.num{grid-row:3}
+  }
+  .ops-order-return-window .ops-order-item-detail{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px 14px}
+  .ops-order-return-window .ops-order-item-detail>.ops-button{grid-column:2;grid-row:1/3;margin-top:0;min-height:40px}
+  .ops-order-return-window .ops-order-item-status,.ops-order-return-window .ops-order-item-detail>p{grid-column:1;margin:0}
+}
 .ops-order-history button:focus-visible{outline:3px solid #a87031;outline-offset:2px}
 @media(min-width:781px) and (max-width:1180px){
   .ops-order-summary .ops-platform-control-row{flex-direction:row;align-items:center}

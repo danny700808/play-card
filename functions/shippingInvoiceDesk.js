@@ -11,7 +11,7 @@ const fields = {
   detail: [], quote: [], select: ['kind','buyer','title','adjustment'], reprint: ['confirm'], retry: ['confirm'],
   correct: ['buyer','title','reason','evidence','paperRecovered','neverDelivered','queueClear','consent','unreported'],
   voidOnly: ['reason','paperCollected','confirm','total'],
-  return: ['quantities','ref','reason','evidence','consent','refund'],
+  return: ['quantities','discounts','ref','reason','evidence','consent','refund','printSlip'],
 };
 const invalid = message => {throw new HttpsError('invalid-argument',message||'請核對發票操作資料。');};
 function keys(value, allowed) {
@@ -85,6 +85,17 @@ function validateCommand(data) {
     if (body!==undefined) keys(body,[]);
     return;
   }
+  // Manager-only reprints use immutable G0401 identifiers. No caller-supplied
+  // amount, recipient, printer, printable bytes or database path.
+  if (action==='printAllowance') {
+    keys(body,['scope','id','number','allowanceNumber','copy']);
+    if(!['pos','manual'].includes(body.scope)||typeof body.copy!=='boolean')invalid();
+    text(body.id,512,/^[^/\\]+$/);
+    if(['.','..'].includes(body.id)||body.id.startsWith('manual-')!==(body.scope==='manual'))invalid();
+    text(body.number,10,/^[A-Z]{2}\d{8}$/);
+    text(body.allowanceNumber,16,/^A[A-F0-9]{15}$/);
+    return;
+  }
   if (action==='search') {
     keys(body,['query']);
     text(body.query,100);
@@ -134,10 +145,21 @@ function validateCommand(data) {
     invalid('請核對原發票收回、送印及申報狀態。');
   if (action==='return') {
     text(body.ref,80);
-    if (!Array.isArray(body.quantities) || body.quantities.length>999 ||
-        !body.quantities.every(n=>Number.isSafeInteger(n)&&n>=0&&n<=999999999) ||
-        !body.quantities.some(n=>n>0) || !Number.isSafeInteger(body.refund) ||
-        body.refund<1 || body.refund>999999999) invalid('請核對退貨數量與金額。');
+    if (Object.hasOwn(body,'printSlip') && typeof body.printSlip!=='boolean') invalid('請核對列印選擇。');
+    // Existing quantity-only clients remain valid. Never interpret a price
+    // reduction as a returned item, even if the two totals happen to match.
+    const {quantities,discounts,refund}=body;
+    if (!Array.isArray(quantities) || !quantities.length || quantities.length>999 ||
+        !quantities.every(n=>bounded(n,0)) || !bounded(refund))
+      invalid('請核對退貨數量與金額。');
+    const hasItems=quantities.some(n=>n>0);
+    if (discounts!==undefined) {
+      if (!Array.isArray(discounts) || discounts.length!==quantities.length ||
+          !discounts.every((n,i)=>bounded(n,0)&&(!n||!quantities[i])))
+        invalid('同一品項只能填退貨數量或折讓金額。');
+      const sum=discounts.reduce((a,n)=>a+n,0);
+      if (hasItems ? sum>=refund : sum!==refund) invalid('請核對折讓金額。');
+    } else if (!hasItems) invalid('請填退貨數量或折讓金額。');
   }
 }
 function answer(row,uid,now) {

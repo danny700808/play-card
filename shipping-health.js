@@ -43,11 +43,24 @@
     const layout = window.YouziDeskLayout;
     if (!layout || !logout) return;
     const header = app.querySelector('header');
+    // The embedded desk hides its own heading. Put the control beside the actual
+    // portal title, keeping the original live rows in this document for probes.
+    const frame = window.frameElement;
+    const title = frame?.id === 'opsShippingFrame' && frame.ownerDocument.getElementById('opsPageTitle') ||
+      header.querySelector('.page-title h1');
+    const outer = title.ownerDocument !== document;
+    const panel = outer ? strip.cloneNode(false) : strip;
+    if (outer && !title.ownerDocument.querySelector('link[data-shipping-health]')) {
+      const css = document.querySelector('link[data-shipping-health]').cloneNode();
+      css.href = new URL(css.getAttribute('href'),document.baseURI).href;
+      title.ownerDocument.head.append(css);
+    }
     const menu = document.createElement('div');
     menu.className = 'desk-health-menu';
     const button = document.createElement('button');
     button.id = 'deskHealthToggle';
     button.type = 'button';
+    button.textContent = '出貨狀態';
     button.setAttribute('aria-controls', strip.id);
     const hostRow = document.createElement('span');
     hostRow.textContent = '出貨主機 ';
@@ -58,20 +71,34 @@
 
     function expand(open) {
       button.setAttribute('aria-expanded', String(open));
-      strip.hidden = !open;
+      panel.hidden = !open;
     }
-    button.addEventListener('click', () => expand(strip.hidden));
+    button.addEventListener('click', () => expand(panel.hidden));
     menu.addEventListener('keydown', event => {
-      if (event.key === 'Escape' && !strip.hidden) {
+      if (event.key === 'Escape' && !panel.hidden) {
         expand(false);
         button.focus();
       }
     });
     function dismiss(event) {
-      if (menu.isConnected && !strip.hidden && !menu.contains(event.target)) expand(false);
+      if (menu.isConnected && !panel.hidden && !menu.contains(event.target)) expand(false);
     }
     document.addEventListener('click', dismiss);
     document.addEventListener('focusin', dismiss);
+    if (outer) {
+      const parent = title.ownerDocument;
+      parent.addEventListener('click',dismiss);
+      parent.addEventListener('focusin',dismiss);
+      const cleanup = () => {
+        menu.remove();
+        parent.removeEventListener('click',dismiss);
+        parent.removeEventListener('focusin',dismiss);
+        observer.disconnect();
+      };
+      const observer = new MutationObserver(()=>{if(!frame.isConnected)cleanup()});
+      observer.observe(frame.closest('#opsContent') || frame.parentNode,{childList:true});
+      window.addEventListener('pagehide',cleanup,{once:true});
+    }
 
     function sync() {
       if (!layout.compact() || !active) {
@@ -86,15 +113,25 @@
       if (!menu.isConnected) {
         expand(false);
         strip.prepend(hostRow);
-        menu.append(strip);
-        logout.before(menu);
+        if (outer) strip.hidden = true;
+        menu.append(panel);
+        title.after(menu);
       }
       display('healthHost', hostOnline === true ? 'ready' : hostOnline === false ? 'offline' : 'unknown', '已連線');
       const checks = strip.querySelectorAll('b');
       const ready = Array.from(checks).every(el => el.parentElement.hidden || el.dataset.state === 'ready');
       button.dataset.state = ready ? 'ready' : 'warning';
-      button.title = ready ? '連線狀態正常，查看明細' : '連線狀態需確認，查看明細';
+      button.title = ready ? '出貨狀態正常，查看連線明細' : '出貨狀態需確認，查看連線明細';
       button.setAttribute('aria-label', button.title);
+      if (outer && !panel.isEqualNode(strip)) {
+        // Preserve focus on links when a periodic check has not changed any row.
+        const rows = Array.from(strip.children);
+        rows.forEach((row,index) => {
+          const old = panel.children[index];
+          if (!old) panel.append(row.cloneNode(true));
+          else if (!old.isEqualNode(row)) old.replaceWith(row.cloneNode(true));
+        });
+      }
     }
     layout.onChange(sync);
     window.addEventListener('youzi-shopee-helper-ready', sync);

@@ -56,6 +56,9 @@ test('transaction checks readiness again, deduplicates across counters, writes o
  const doc=await m.submitIssue(ops,draft(),key);await m.submitIssue(ops,draft(),key);
  await assert.rejects(m.submitIssue(ops,{...draft(),ref:'test-102'},key.slice(0,-1)+'1'));assert.equal(writes,1);
  const s=store.get(doc.id);accept(s,'ZZ00000001');const d=m.unpack(s);
+ s.items[0].unitPrice=251;s.items[0].lineTotal=502;s.total=952;
+ await assert.rejects(m.submitCredit(ops,d,request()),/重新核對/);assert.equal(writes,1);
+ s.items[0].unitPrice=250;s.items[0].lineTotal=500;s.total=950;
  await m.submitCredit(ops,d,request());await assert.rejects(m.submitCredit(ops,d,request()));assert.equal(writes,2);
 });
 test('both entry pages link after POS and before platform, no synthetic receipts',()=>{
@@ -67,13 +70,13 @@ test('both entry pages link after POS and before platform, no synthetic receipts
  assert.doesNotMatch(read('operations-other-invoices.js'),/模擬開立|模擬送出|opsStoreSales|opsQuickIncomes|opsInternalProducts|state\s*=\s*['"]accepted/);
 });
 
-async function sampleDesk(t,{pending=false,company=false}={}){
+async function sampleDesk(t,{pending=false,company=false,items=draft().items}={}){
  const {JSDOM}=require('jsdom');
  const dom=new JSDOM('<main></main>',{url:'https://example.test/',runScripts:'outside-only'});
  const w=dom.window;t.after(()=>w.close());
  w.HTMLDialogElement.prototype.close=function(){this.open=false};
  w.HTMLDialogElement.prototype.showModal=function(){this.open=true};
- const s=m.makeIssue({...draft(),ref:'',company,vat:company?'01234567':'',title:company?'琴行 & 公司':''},'op',key);
+ const s=m.makeIssue({...draft(),items,ref:'',company,vat:company?'01234567':'',title:company?'琴行 & 公司':''},'op',key);
  if(!pending){accept(s,'ZZ00000001');s.posInvoice.date=s.posInvoice.history[0].date=today()}
  s.posInvoice.printFormats=['thermal'];
  let writes=0;
@@ -157,6 +160,7 @@ test('ordinary record offers credit and full void immediately, with no accidenta
  assert.doesNotMatch($('#modal').textContent,/查看平台回執|更新回執|發票資料開錯了/);
  assert.ok($('[data-act="proof"]'));
  await act('voidOnly');
+ assert.match($('#modalTitle').textContent,/確認整張作廢/);assert.equal(writes(),0);
  assert.match($('#modal').textContent,/ZZ00000001/);assert.match($('#modal').textContent,/950/);
  assert.equal($('#voidReason').options.length,5);
  assert.equal($('#voidPaper').checked,false);assert.equal($('#voidConfirmed').checked,false);
@@ -169,18 +173,52 @@ test('partial credit starts with original lines, generates a reference and never
  assert.equal($('#returnRef'),null);
  await act('all');assert.match($('#calc').textContent,/950/);
  input('r0','1');input('r1','0');assert.match($('#calc').textContent,/250/);
- await act('discount');input('r0','95');assert.match($('#calc').textContent,/95/);
+ assert.equal($('#p0').disabled,true);assert.equal($('[data-act="discount"]'),null);
+ await act('clearCredit');input('p0','95');assert.match($('#calc').textContent,/95/);
+ assert.equal($('#r0').disabled,true);assert.equal($('#reason').value,'退還差價');
  await act('checkCredit');assert.match($('#dialogError').textContent,/合意|確認/);
- input('evidence','雙方簽收記錄');$('#agree').click();input('r0','100');assert.equal($('#agree').checked,false);
+ input('evidence','雙方簽收記錄');$('#agree').click();input('p0','100');assert.equal($('#agree').checked,false);
  $('#agree').click();await act('checkCredit');
  assert.ok($('[data-act="submitCredit"]'));assert.equal(writes(),0);
- await act('creditEdit');await act('checkCredit');await act('submitCredit');
+ assert.ok($('#printSlip').checked);$('#printSlip').click();
+ await act('creditEdit');await act('checkCredit');assert.equal($('#printSlip').checked,false);await act('submitCredit');
+ assert.equal(s.posInvoice.change.printSlip,false);
  assert.equal(writes(),1);assert.equal(s.posInvoice.change.kind,'price');
  assert.equal(s.posInvoice.refund,100);assert.match(s.posInvoice.change.ref,/^R-[A-F0-9-]{36}$/);
  assert.equal(s.posInvoice.returnId,s.posInvoice.change.ref);
  assert.equal($('[data-act="return"]'),null);assert.equal($('[data-act="voidOnly"]'),null);
 });
 
+test('manual credit 5000 → 4000 keeps the item, original invoice and order identity',async t=>{
+ const {s,$,act,input,writes}=await sampleDesk(t,{items:[{name:'吉他',qty:'1',price:'5000'}]});
+ await act('return');
+ assert.equal($('#r0').value,'');assert.equal($('#p0').value,'');
+ input('p0','1000');input('evidence','雙方議價紀錄');$('#agree').click();
+ await act('checkCredit');
+ assert.equal(writes(),0);assert.match($('#modal').textContent,/本次折讓NT\$ 1,000折讓後餘額NT\$ 4,000/);
+ await act('submitCredit');
+ assert.equal(writes(),1);assert.equal(s.posInvoice.change.printSlip,true);
+ assert.equal(s.posInvoice.number,'ZZ00000001');assert.equal(s.posInvoice.refund,1000);
+ assert.equal(s.posInvoice.items[0].returnedQty,0);assert.equal(s.items[0].qty,1);
+ accept(s,'A1');const d=m.unpack(s);
+ assert.equal(m.balance(d,0).qty,1);assert.equal(m.balance(d,0).value,4000);
+});
+test('two different lines can be returned and discounted together, then remaining balances can be returned',async t=>{
+ const {s,$,act,input,writes}=await sampleDesk(t);
+ await act('return');input('r0','1');input('p1','100');
+ assert.equal($('#reason').value,'商品退貨及退還差價');
+ assert.match($('#calc').textContent,/350.*600/);
+ input('evidence','簽收單');$('#agree').click();await act('checkCredit');
+ assert.equal(writes(),0);await act('submitCredit');
+ assert.equal(s.posInvoice.change.kind,'mixed');accept(s,'A1');
+ const d=m.unpack(s);
+ assert.equal(m.balance(d,0).qty,1);assert.equal(m.balance(d,1).qty,1);
+ const again=request({requestId:s.requestId,revision:2,ref:'R2'});
+ for(const bad of [[{qty:1,price:10}],[{price:251}],[{qty:2}],[{price:0},{price:351}]])
+   assert.throws(()=>m.makeCredit(s,{...again,kind:'mixed',inputs:bad},'op'));
+ Object.assign(s,m.makeCredit(s,{...again,inputs:[1,1]},'op'));
+ assert.equal(s.posInvoice.refund,600);accept(s,'A2');assert.equal(m.used(m.unpack(s)),950);
+});
 function today(){return new Date(Date.now()+8*3600000).toISOString().slice(0,10).replace(/-/g,'')}
 const voidForm={confirm:true,reason:'誤開發票',paperCollected:true};
 test('void only requires confirmations and live service and does not touch sale, stock or issue queue',async t=>{

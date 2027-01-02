@@ -30,6 +30,28 @@ def credit(inv, kind="return", qty=1, refund=250, ref="R1"):
 
 
 class ManualTest(unittest.TestCase):
+    def test_mixed_credit_requires_separate_lines_and_valid_modes(self):
+        s=make_sale()
+        inv=s["posInvoice"]
+        inv.update(number="ZZ00000001",date="20261226",state="accepted")
+        inv["history"].append(dict(action="issue",number=inv["number"],date=inv["date"],code="00000",receipt="SIMULATED"))
+        anchor={"accepted":manual.seal(s,inv)}
+        j=s["posInvoice"]=credit(inv)
+        c=j["change"]
+        c.update(kind="mixed",printSlip=True)
+        with self.assertRaises(ValueError): manual.validate(ID,s,anchor)
+        c["lines"].append(dict(lineId="2",name="調音",qty=1,returnedQty=0,lineAmount=100))
+        c["refund"]=j["refund"]=350
+        manual.validate(ID,s,anchor)
+        for kind in ("price","return"):
+            c["kind"]=kind
+            with self.assertRaises(ValueError): manual.validate(ID,s,anchor)
+        c.update(kind="mixed",printSlip="false")
+        with self.assertRaises(ValueError): manual.validate(ID,s,anchor)
+        c.update(printSlip=False)
+        c["lines"][1]["returnedQty"]=1
+        with self.assertRaises(ValueError): manual.validate(ID,s,anchor)
+
     def test_replay_and_changed_original(self):
         s=make_sale()
         manual.validate(ID,s,None)

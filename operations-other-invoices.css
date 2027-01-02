@@ -150,11 +150,17 @@ details>p{margin-top:9px}
 #transport{margin-bottom:14px}
 #transport:empty,#lookupStatus:empty{display:none}
 .desk-tabs,.invoice-actions,.credit-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-.desk-tabs{margin-bottom:18px}
-.desk-tabs button,.invoice-actions button{border:1px solid #bdd5cb;border-radius:14px;min-height:66px;font-size:19px;font-weight:700;gap:10px}
+.desk-tabs{width:min(100%,288px);gap:8px;margin-bottom:14px}
+.desk-tabs button,.invoice-actions button{border:1px solid #bdd5cb;border-radius:11px;min-height:44px;font-size:16px;font-weight:700;gap:8px}
 .desk-tabs button[aria-pressed=true]{background:var(--green);border-color:var(--green);color:white}
 .desk-tabs button[aria-pressed=true]:hover{background:#005c41;color:#fff}
-.desk-tabs svg{width:23px;height:23px}
+.desk-tabs svg{width:19px;height:19px}
+.credit-line{display:grid;grid-template-columns:minmax(0,1fr) 280px;align-items:center}
+.credit-amounts{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:end;gap:9px}
+.credit-amounts>span{color:var(--sub);margin-bottom:11px}
+.credit-amounts input{padding:8px;text-align:right}
+.credit-amounts input:disabled{background:#f0f3f2;color:var(--sub);border-color:#e0e7e4}
+.dialogTotal>.between+.between{font-size:14px;color:#365f51}
 .invoice-actions button{font-size:17px;padding:10px 6px;min-height:60px}
 .invoice-actions button:only-child{grid-column:1/-1}
 .void-summary{display:grid;gap:8px}
@@ -206,7 +212,11 @@ dialog{max-height:90dvh}
 @media(max-width:560px){
   .desk-tabs,.invoice-actions{gap:8px}
   .desk-tabs{margin-bottom:12px}
-  .desk-tabs button,.invoice-actions button{font-size:16px;padding:9px 5px;gap:6px;min-height:54px}
+  .desk-tabs button,.invoice-actions button{font-size:16px;padding:9px 5px;gap:6px;min-height:44px}
+  .credit-line{grid-template-columns:1fr}
+  .credit-amounts{gap:6px}
+  .credit-amounts .field{font-size:13px}
+  .credit-amounts .field input{font-size:16px}
   .desk-tabs svg{width:19px;height:19px}
   .invoice-actions button{font-size:15px}
   .invoice-actions svg{display:none}

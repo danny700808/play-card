@@ -241,14 +241,19 @@ for(const overview of [true,false]){
     if(overview)await desk.openOrder('42');else{mount(row,true);await tick()}
     const root=overview?'dialog':'#detail';
     assert.ok($(root+' .si-primary-actions [data-si=return]'));
-    assert.equal($(root+' .si-primary-actions [data-si=voidOnly]').textContent,'作廢發票');
+    assert.equal($(root+' .si-primary-actions [data-si=voidOnly]').textContent,overview?'整張作廢':'作廢發票');
     await click('voidOnly',root);
     await submit();assert.equal(sent('voidOnly').length,0);
     input('reason','未成交誤開','dialog');await submit();assert.equal(sent('voidOnly').length,0);
-    input('paperCollected',true,'dialog');w.confirm=()=>false;await submit();
+    input('paperCollected',true,'dialog');w.confirm=()=>assert.fail('native popup');await submit();
     assert.equal(sent('voidOnly').length,0);
-    w.confirm=message=>{assert.ok(message.includes(receipt.number));assert.match(message,/不重開/);return true};
-    await Promise.all([submit(),submit()]);
+    assert.match($('.si-review').textContent,/ZZ00000008.*未成交誤開.*不重開/);
+    assert.equal($('[data-si=commit]').textContent,'確認整張作廢');
+    await click('edit','dialog');
+    assert.equal($('[name=reason]').value,'未成交誤開');
+    assert.equal(sent('voidOnly').length,0);
+    await submit();
+    await Promise.all([click('commit','dialog'),click('commit','dialog')]);
     assert.deepEqual(sent('voidOnly'),[{...identity(row),number:receipt.number,revision:status.revision,total:1050,
       reason:'未成交誤開',paperCollected:true,confirm:true}]);
     status={state:'voided',action:'voidOnly',message:'已作廢，未重開。'};
@@ -271,7 +276,8 @@ test('packing remains status-only, a stale or offline invoice cannot open a void
   assert.match($('.si-panel').textContent,/作廢服務離線/);
 });
 test('return shows the prorated amount and disallows excessive quantity or missing evidence',async t=>{
-  const {$,mount,input,submit,sent,click}=fixture(t);
+  const {w,$,mount,input,submit,sent,click}=fixture(t);
+  w.confirm=()=>true;
   mount(web,true);await tick();await click('return');
   input('qty0','4');input('ref','R-001');input('consent',true);await submit();
   assert.deepEqual(sent('return'),[]);assert.equal($('#si-refund').textContent,'—');
@@ -279,6 +285,9 @@ test('return shows the prorated amount and disallows excessive quantity or missi
   assert.equal($('#si-refund').textContent,'NT$717');
   await submit();assert.deepEqual(sent('return'),[]);
   input('evidence','退回物品已點收');assert.equal($('[name=consent]').checked,false);input('consent',true);await submit();
+  assert.equal(sent('return').length,0);
+  assert.match($('.si-review').textContent,/試用琴弦 × 2.*667.*試用琴袋 × 1.*50/);
+  await click('commit','dialog');
   assert.deepEqual(sent('return'),[{...identity(web),number:receipt.number,revision:1,quantities:[2,1],
     refund:717,reason:'商品退貨',ref:'R-001',consent:true,evidence:'退回物品已點收'}]);
 });
@@ -386,11 +395,17 @@ test('overview matches the exact host key and asks before sending the full remai
   assert.equal($('#si-refund').textContent,'NT$1,050');
   input('ref','R-113','dialog');input('evidence','已核對','dialog');input('consent',true,'dialog');
   const w=$('dialog').ownerDocument.defaultView;
-  w.confirm=()=>false;
+  w.confirm=()=>assert.fail('native popup');
   await submit();
   assert.equal(sent('return').length,0);
-  w.confirm=()=>true;
+  assert.equal($('#si-title').textContent,'核對本次折讓');
+  assert.equal($('[data-si=commit]').textContent,'確認送出折讓');
+  assert.match($('.si-review').textContent,/R-113.*平台退款/);
+  await click('edit','dialog');
+  assert.equal($('[name=ref]').value,'R-113');
+  assert.equal($('[name=qty0]').value,'3');
   await submit();
+  await click('commit','dialog');
   assert.equal(sent('return').length,1);
   assert.deepEqual(sent('return')[0].quantities,[3,1]);
   assert.equal(sent('return')[0].refund,1050);
@@ -684,4 +699,139 @@ test('ordinary labels, legacy orders and inactive invoice service keep the stand
   await local.print(editable,packing);
   assert.equal(local.requests[0].packingFooter.paidAmount,960);
   assert.equal(local.requests[0].packingSheet.items.length,2);
+});
+
+for(const overview of [false,true]){
+  test((overview?'overview':'shipping desk')+' discounts NT$1,000 against NT$5,000 without returning a unit',async t=>{
+    const r=overview?web:shopee;
+    const detail=()=>({...receipt,total:5000,items:[{name:'木吉他',qty:1,value:5000}]});
+    const {w,$,desk,mount,input,click,submit,sent}=fixture(t,{overview,detail});
+    if(overview)await desk.openOrder('42');else {mount(r,true);await tick()}
+    await click('return',overview?'dialog':'#detail');
+    input('discount0',1000);
+    assert.equal($('#si-refund').textContent,'NT$1,000');
+    assert.equal($('#si-balance').textContent,'NT$4,000');
+    assert.equal($('[name=reason]').value,'協議退差價');
+    input('evidence','模擬合意');input('consent',true);
+    assert.equal($('[name=qty0]').disabled,true);
+    w.confirm=()=>assert.fail('native popup');
+    await Promise.all([submit(),submit()]);
+    assert.equal($('dialog').querySelectorAll('.si-review').length,1);
+    assert.equal($('[name=printSlip]').checked,false);
+    if(overview)input('printSlip',true);
+    assert.match($('.si-review').textContent,/木吉他（退差價）.*1,000.*折讓後餘額NT\$4,000/);
+    assert.equal(sent('return').length,0);
+    await click('edit','dialog');
+    assert.equal($('[name=discount0]').value,'1000');
+    assert.equal($('[name=evidence]').value,'模擬合意');
+    assert.equal($('[name=consent]').checked,true);
+    await submit();
+    assert.equal($('[name=printSlip]').checked,overview);
+    await Promise.all([click('commit','dialog'),click('commit','dialog')]);
+    assert.deepEqual(sent('return'),[{...identity(r),number:receipt.number,revision:1,
+      ref:'R-'+receipt.number+'-1',quantities:[0],discounts:[1000],refund:1000,
+      consent:true,evidence:'模擬合意',reason:'協議退差價',...(overview?{printSlip:true}:{})}]);
+  });
+}
+test('multiple lines can mix a return and a discount, but not on the same line',async t=>{
+  const {w,$,mount,input,click,submit,sent}=fixture(t);
+  mount(web,true);await tick();await click('return');w.confirm=()=>true;
+  for(const d of [1001,-1,1.5]){
+    input('discount0',d);assert.equal($('#si-refund').textContent,'—');
+  }
+  input('qty0',1);input('discount0',45);input('evidence','模擬同意');input('consent',true);
+  await submit();assert.equal(sent('return').length,0);
+  input('discount0','');input('discount1',10);
+  assert.equal($('#si-refund').textContent,'NT$343');
+  assert.equal($('#si-balance').textContent,'NT$707');
+  await click('all','dialog');
+  assert.equal($('#si-refund').textContent,'NT$1,050');
+  await click('clear','dialog');
+  assert.equal($('#si-refund').textContent,'NT$0');
+  input('qty0',1);input('discount1',10);
+  assert.equal($('[name=consent]').checked,false);
+  input('consent',true);await submit();
+  assert.equal(sent('return').length,0);
+  await click('commit','dialog');
+  const [cmd]=sent('return');
+  assert.deepEqual(cmd.quantities,[1,0]);assert.deepEqual(cmd.discounts,[0,10]);
+  assert.equal(cmd.refund,343);
+});
+test('fully credited lines are excluded from the full-return shortcut',async t=>{
+  const detail=()=>({...receipt,items:[{name:'已折完',qty:1,value:0},{name:'仍可退',qty:2,value:41}]});
+  const {w,$,mount,input,click,submit,sent}=fixture(t,{detail});
+  mount(web,true);await tick();await click('return');w.confirm=()=>true;
+  assert.equal($('[name=qty0]'),null);
+  await click('all','dialog');assert.equal($('#si-refund').textContent,'NT$41');
+  input('evidence','模擬退貨');input('consent',true);await submit();
+  await click('commit','dialog');
+  assert.deepEqual(sent('return')[0].quantities,[0,2]);
+});
+
+test('order overview review can be closed or edited without sending; stale confirmations do not replay',async t=>{
+  const f=fixture(t,{overview:true});
+  await f.desk.openOrder('42');await f.click('return','dialog');
+  f.input('qty0',1);f.input('evidence','old');f.input('consent',true);
+  assert.ok(f.$('[name=discount0]').disabled);
+  await f.submit();
+  const stale=f.$('[data-si=commit]');
+  await f.click('edit','dialog');
+  f.input('qty0','');f.input('discount0',300);
+  assert.equal(f.$('[name=consent]').checked,false);
+  f.input('consent',true);await f.submit();
+  stale.click();assert.equal(f.sent('return').length,0);
+  f.input('discount0',301);await f.click('commit','dialog');
+  assert.match(f.$('.si-review-buttons').textContent,/已變動/);
+  assert.equal(f.sent('return').length,0);
+  await f.click('close','dialog');
+  assert.equal(f.sent('return').length,0);
+});
+test('uncertain review submission replaces the form with a read-only status action',async t=>{
+  const f=fixture(t,{overview:true,return:()=>{throw Object.assign(Error('主機待核對'),{uncertain:true})}});
+  await f.desk.openOrder('42');await f.click('return','dialog');
+  f.input('discount0',200);f.input('evidence','合意');f.input('consent',true);
+  await f.submit();
+  const commit=f.$('[data-si=commit]');
+  await f.click('commit','dialog');commit.click();
+  assert.equal(f.sent('return').length,1);
+  assert.equal(f.$('dialog form'),null);
+  assert.equal(f.$('[data-si=commit]'),null);
+  assert.match(f.$('dialog').textContent,/主機待核對/);
+  await f.click('again','dialog');assert.equal(f.sent('return').length,1);
+});
+test('confirmed credit history still offers a separate print without resubmitting any invoice',async t=>{
+  const f=fixture(t,{overview:true,detail:()=>({...receipt,credits:[{amount:255,number:'CR001',id:'manual-x'}]}),
+    printAllowance:()=>({message:'模擬印出'})});
+  f.w.confirm=()=>true;f.w.alert=()=>{};
+  await f.desk.openOrder('42');
+  assert.match(f.$('[data-slip]').parentElement.textContent,/255.*CR001/);
+  f.$('[data-slip]').click();await tick();
+  assert.deepEqual(f.sent('printAllowance'),[{scope:'manual',id:'manual-x',number:receipt.number,allowanceNumber:'CR001',copy:false}]);
+  assert.equal(f.sent('return').length,0);
+});
+
+test('列印折讓單按原發票及折讓單號送出，補印再確認，包貨帳號不能操作',async t=>{
+  const number='ZZ00000008',allowanceNumber='A0123456789ABCDE',id='manual-ref-%231042';
+  const f=fixture(t,{overview:true,detail:()=>({...receipt,credits:[{id,number:allowanceNumber,amount:1000}]}),
+    printAllowance:b=>b.copy?{message:'送出成功'}:{confirmCopy:true,message:'已送印，確認補印？'}});
+  const prompts=[],alerts=[];
+  f.w.confirm=s=>{prompts.push(s);return true};
+  f.w.alert=s=>alerts.push(s);
+  await f.desk.openOrder('42');
+  assert.match(f.$('dialog [data-slip]').textContent,/列印折讓單/);
+  f.$('dialog [data-slip]').click();await tick();
+  assert.deepEqual(f.sent('printAllowance'),[false,true].map(copy=>({scope:'manual',id,number,allowanceNumber,copy})));
+  assert.equal(prompts.length,2);
+  assert.deepEqual(alerts,['送出成功']);
+  assert.deepEqual(f.sent('return'),[]);
+  const g=fixture(t,{packingOnly:true});
+  await assert.rejects(g.desk.printAllowance('pos','sale',number,allowanceNumber));
+  assert.deepEqual(g.calls,[]);
+  const h=fixture(t,{printAllowance:()=>({message:'已送印'})});
+  h.w.confirm=()=>false;
+  await h.desk.printAllowance('pos','sale',number,allowanceNumber);
+  assert.deepEqual(h.calls,[]);
+  h.w.confirm=()=>true;h.w.alert=()=>{};
+  await h.desk.printAllowance('pos','sale',number,allowanceNumber);
+  assert.deepEqual(h.sent('printAllowance'),[{scope:'pos',id:'sale',number,allowanceNumber,copy:false}]);
 });

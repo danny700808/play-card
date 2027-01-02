@@ -79,6 +79,9 @@ test('desktop shows one print option, keeps company entry, and groups other sour
 test('desktop light tracks problems while collapsed and retains the repair links',async t=>{
   const {w,find,snapshot}=await station(t);
   const light=find('#deskHealthToggle');
+  assert.equal(light.textContent,'出貨狀態');
+  assert.equal(light.closest('.desk-health-menu').previousElementSibling,find('#packingApp .page-title h1'));
+  assert.equal(find('.packing-session #deskHealthToggle'),null);
   assert.equal(light.dataset.state,'ready');
   assert.ok(find('#deskHealth').hidden);
   snapshot.deskHealth.easy='login';
@@ -99,6 +102,38 @@ test('first disconnected read has a red indicator and leaves the failure visible
   assert.equal(find('#deskHealthToggle').dataset.state,'warning');
   assert.equal(find('#healthHost').textContent,'未連線');
   assert.match(find('#notice').textContent,/讀取失敗/);
+});
+test('embedded desktop uses the visible parent title, preserves live diagnostics and cleans up on exit',async t=>{
+  const {window:portal}=new JSDOM('<div><h1 id="opsPageTitle">出貨工作台</h1></div><section id="opsContent"><div><iframe id="opsShippingFrame"></iframe></div></section>',{
+    runScripts:'outside-only',url:'https://fixture.invalid/portal.html#shipping',pretendToBeVisual:true
+  });
+  t.after(()=>portal.close());
+  const find=sel=>portal.document.querySelector(sel);
+  const w=find('iframe').contentWindow;
+  w.document.open();w.document.write(read('shipping-desk.html'));w.document.close();
+  w.setInterval=()=>0;
+  w.AbortSignal=AbortSignal;
+  w.fetch=async()=>({ok:true,json:async()=>({service:'youzi-shipping-print'})});
+  w.ShippingTransport={loggedIn:()=>true};
+  w.YouziDeskLayout={compact:()=>true,onChange(){}};
+  w.document.querySelector('#packingApp').hidden=false;
+  w.eval(read('shipping-health.js'));
+  const now=new Date().toISOString();
+  const data={agentOnline:true,deskHealth:{seller:'ready',easy:'ready',momo:'ready',coupang:'ready',printer:'ready',
+    sellerAt:now,easyAt:now,printerAt:now,checkedAt:now}};
+  w.YouziHealth.update(data);await settle();
+  const light=find('#opsPageTitle + .desk-health-menu #deskHealthToggle');
+  assert.equal(light.dataset.state,'ready');
+  assert.equal(w.document.querySelector('#deskHealthToggle'),null);
+  assert.equal(w.document.querySelector('#deskHealth').hidden,true);
+  light.click();assert.equal(find('#deskHealth').hidden,false);
+  data.agentOnline=false;w.YouziHealth.update(data);
+  assert.equal(light.dataset.state,'warning');
+  assert.equal(find('#healthHost').textContent,'未連線');
+  assert.ok(find('#healthEasy').closest('a[href]'));
+  find('#opsPageTitle').click();assert.equal(find('#deskHealth').hidden,true);
+  find('#opsContent').replaceChildren();await settle();
+  assert.equal(find('#deskHealthToggle'),null);
 });
 test('phone keeps the separate sources, original progress tabs and read-only picker',async t=>{
   const {find,all,calls}=await station(t,{phone:true});

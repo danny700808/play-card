@@ -343,6 +343,19 @@ class Worker:
                 try: tmp.rename(src)
                 except FileExistsError: pass
             with self.sql:self.sql.execute("UPDATE outbox SET dispatched=1 WHERE id=?",(key,))
+        # Print a separate document, not the invoice, only after durable G0401
+        # dispatch. Retry an interrupted first attempt through a persistent ledger.
+        if (kind=="G0401" and self.invoice_field=="posInvoice" and
+                (job.get("change") or {}).get("printSlip") is True):
+            seen = self.__dict__.setdefault("_credits_checked",set())
+            if key not in seen:
+                try:
+                    import allowance_delivery
+                    allowance_delivery.send(self,snap,number,"折讓單自動列印",early=True)
+                except Exception as exc:
+                    # Do not fail or repeat the fiscal operation over a spool error.
+                    print("折讓單待核對，請檢查出紙",number,type(exc).__name__,flush=True)
+                seen.add(key)
         sent=self.sent_batch(filename,kind,payload)
         if not sent:return
         token=sent.name.split("_")[-2]
@@ -365,6 +378,9 @@ class Worker:
         history=job.get("history",[])+[dict(action=action,number=number,date=date,code=code,receipt=receipt.name)]
         if action in ("cancel","allowance") and job.get("change"):
             history[-1]["change"]=job["change"]
+            # A still-open older counter UI sends its return lines only in items.
+            if action=="allowance" and "lines" not in job["change"] and job.get("items"):
+                history[-1]["change"]=dict(job["change"],lines=job["items"])
         new=dict(job,history=history)
         if action=="cancel":
             new.update(action="reissue",state="pending")

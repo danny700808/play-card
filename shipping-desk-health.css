@@ -3,26 +3,31 @@
   html.compact-desk #hostStatus,
   .desk-health-menu #deskHealth > strong { display:none }
 
-  .desk-health-menu { position:relative }
+  .desk-health-menu { position:relative;flex:none }
   #deskHealthToggle {
-    display:grid;
-    place-items:center;
-    width:36px;
-    height:36px;
-    padding:0;
-    border:0;
-    border-radius:50%;
-    --light:#bc352b;
+    display:inline-flex;
+    align-items:center;
+    gap:9px;
+    min-height:40px;
+    padding:7px 13px;
+    border:1px solid var(--outline);
+    border-radius:10px;
+    color:var(--light);
+    background:var(--wash);
+    font:700 16px/1.4 "Microsoft JhengHei",system-ui,sans-serif;
+    cursor:pointer;
+    --light:#a92b23; --outline:#e6b3a7; --wash:#fff1ed;
   }
-  #deskHealthToggle[data-state="ready"] { --light:#117b59 }
+  #deskHealthToggle[data-state="ready"] { --light:#096646; --outline:#9acdb6; --wash:#e7f7ed }
   #deskHealthToggle:hover,
-  #deskHealthToggle[aria-expanded="true"] { background:#fff }
+  #deskHealthToggle[aria-expanded="true"] { background:#fff; border-color:var(--light) }
+  #deskHealthToggle:focus-visible { outline:3px solid var(--outline); outline-offset:2px }
   #deskHealthToggle::before {
     content:"!";
     display:grid;
     place-items:center;
-    width:17px;
-    height:17px;
+    width:20px;
+    height:20px;
     color:white;
     font:bold 13px/1 system-ui,sans-serif;
     border-radius:50%;
@@ -36,8 +41,13 @@
     position:absolute;
     z-index:20;
     top:calc(100% + 6px);
-    right:0;
+    left:0;
     width:300px;
+    font-size:15px;
+    line-height:1.55;
+    color:#25403a;
+    background:white;
+    border:1px solid #cfddd6;
     max-height:calc(100dvh - 90px);
     overflow:auto;
     margin:0;
@@ -46,6 +56,10 @@
     border-radius:12px;
     box-shadow:0 8px 28px #17324726;
   }
+  .desk-health-menu #deskHealth[hidden] { display:none }
+  .desk-health-menu #deskHealth a { color:#1d546b;text-underline-offset:3px }
+  .desk-health-menu #deskHealth b[data-state="ready"] { color:#096646 }
+  .desk-health-menu #deskHealth b[data-state="ready"]::before { content:"✓ ";font-weight:bold }
   .desk-health-menu #deskHealth > :is(a, span, div):not([hidden]) {
     display:flex;
     align-items:center;

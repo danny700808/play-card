@@ -75,7 +75,9 @@ function orderDesk(...changes){
    platformOrderBounds:()=>({}),dateText:()=> '2027-01-02',dateTimeText:String,platformOrderDateKey:()=> '2027-01-02',
    todayDateKey:()=> '2027-01-02',sum:(r,f)=>r.reduce((a,x)=>a+Number(f(x)||0),0),money:String,
    attr:String,escapeHtml:String,formatNumber:String,statusTag:String,kpi:()=>'',emptyHtml:()=>'',
-   openDrawer:(title,subtitle,html)=>{ctx.drawer={title,subtitle,body:JSDOM.fragment(html)}},
+   openDrawer:(title,subtitle,html)=>{ctx.drawer={title,subtitle,body:JSDOM.fragment(html),centered:false}},
+   openInvoiceWindow:(title,subtitle,html)=>{ctx.drawer={title,subtitle,body:JSDOM.fragment(html),centered:true}},
+   closeDrawer:()=>{ctx.drawer.closed=true},
    toast:(title,message)=>warnings.push(message)};
  const handlers=source.slice(source.indexOf('  function handleAction('),source.indexOf('  async function handleSubmit('));
  vm.runInNewContext([source.slice(source.indexOf('function platformOrderGross('),start),
@@ -87,24 +89,44 @@ function orderDesk(...changes){
 }
 
 test('overview has one combined return entry, separate from viewing the order',()=>{
- const {ctx,view,act,calls}=orderDesk({});
+ const {ctx,view,act,calls,open}=orderDesk({});
  const list=view(),entries=list.querySelectorAll('[data-action="platform-order-return"]');
  assert.equal(entries.length,1);assert.equal(entries[0].dataset.orderId,'00042');
  assert.match(entries[0].textContent,/發票與退貨/);
  assert.equal(list.querySelector('[data-action="order-invoice-return"]'),null);
  act(entries[0]);
+ assert.equal(ctx.drawer.centered,true);
  assert.equal(ctx.drawer.title,'發票與退貨');assert.match(ctx.drawer.subtitle,/#123/);
  const {body}=ctx.drawer;
  assert.match(body.textContent,/買家甲/);assert.match(body.textContent,/不會自動退款/);
  assert.equal(body.querySelector('form'),null);
  assert.deepEqual(calls,[]);
+ assert.equal(body.querySelector('[data-action="order-invoice-return"]').textContent,'查看發票與折讓');
  act(body.querySelector('[data-action="order-invoice-return"]'));
- assert.deepEqual(calls,['00042']);assert.equal(ctx.drawer.body,body);
- act(body.querySelector('[data-action="platform-return-open"]'));
+ assert.deepEqual(calls,['00042']);assert.equal(ctx.drawer.closed,true);
+ open();act(ctx.drawer.body.querySelector('[data-action="platform-return-open"]'));
+ assert.equal(ctx.drawer.centered,true);
  assert.equal(ctx.drawer.body.querySelector('#platformReturnForm').dataset.id,'line0');
+ act(ctx.drawer.body.querySelector('[data-action="platform-order-detail"]'));
+ assert.equal(ctx.drawer.centered,true);
+ assert.ok(ctx.drawer.body.querySelector('.ops-order-return-window [data-action="drawer-close"]'));
  assert.deepEqual(calls,['00042']);
  act(list.querySelector('[data-action="platform-order-detail"]'));
+ assert.equal(ctx.drawer.centered,false);
  assert.ok(ctx.drawer.body.querySelector('[data-action="order-invoice-return"]'));
+});
+
+test('one stock state per item, all items shown, one pair of actions and a single order total',()=>{
+ const {view}=orderDesk({},{returnInventoryApplied:true},{},{},{});
+ const table=view().querySelector('.ops-platform-orders-table'),rows=table.querySelectorAll('tbody tr');
+ assert.equal(rows.length,1);
+ const lines=rows[0].querySelectorAll('.ops-order-product-line');
+ assert.equal(lines.length,5);
+ assert.match(lines[0].firstElementChild.textContent,/已扣中央庫存/);
+ assert.match(lines[1].firstElementChild.textContent,/退貨已回補庫存/);
+ assert.match(lines[4].lastElementChild.textContent,/商品4/);
+ assert.deepEqual([...rows[0].querySelectorAll('.ops-order-row-actions button')].map(b=>b.textContent),['查看','發票與退貨']);
+ assert.equal(rows[0].children[5].textContent,'1250');
 });
 
 test('invoice lookup checks every source row including conflicting hidden SKU duplicates and stale buttons',()=>{
@@ -147,6 +169,7 @@ test('disconnected or unavailable invoice service leaves merchandise handling in
  const {ctx,host,open,act,calls,warnings}=orderDesk({});
  open();const body=ctx.drawer.body,check=body.querySelector('[data-action="order-invoice-return"]');
  host.available=()=>false;act(check);assert.match(warnings[0],/離線/);
+ assert.ok(!ctx.drawer.closed);
  delete ctx.window.YouziShippingInvoice;act(check);assert.match(warnings[1],/尚未就緒/);
  assert.deepEqual(calls,[]);assert.equal(ctx.drawer.body,body);
  act(body.querySelector('[data-action="platform-return-open"]'));
@@ -176,6 +199,7 @@ test('only eligible merchandise remains actionable and other platforms retain di
  assert.equal(ctx.drawer.body.querySelector('#platformReturnForm'),null);
  const other=orderDesk({platform:'MOMO'});
  other.open();assert.ok(other.ctx.drawer.body.querySelector('#platformReturnForm'));
+ assert.equal(other.ctx.drawer.centered,true);
  assert.match(other.ctx.drawer.body.textContent,/發票作廢與折讓由平台辦理/);
  assert.equal(other.ctx.drawer.body.querySelector('[data-action="order-invoice-return"]'),null);
 });

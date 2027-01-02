@@ -69,23 +69,36 @@ def returned(sale, b, operator):
     job = sale["posInvoice"]
     available = remaining(sale)
     lines = []
-    if b["consent"] is not True or len(b["quantities"]) != len(available):
-        raise Review("請核對買方合意及退貨品項")
-    for i,(n,line) in enumerate(zip(b["quantities"],available),1):
-        left = line["qty"]
+    quantities = b.get("quantities")
+    discounts = b.get("discounts", [0]*len(available))
+    if (b.get("consent") is not True or type(b.get("refund")) is not int
+            or type(b.get("printSlip", False)) is not bool
+            or any(not isinstance(data,list) or len(data)!=len(available)
+                   for data in (quantities,discounts))):
+        raise Review("請核對買方合意及折讓品項")
+    for i,(n,price,line) in enumerate(zip(quantities,discounts,available),1):
+        left, balance = line["qty"], line["value"]
         if type(n) is not int or not 0 <= n <= left:
             raise Review("退貨數量超出可退範圍")
-        if n:
-            amount = (2*line["value"]*n+left)//(2*left)
-            if not amount:
-                raise Review("折讓金額必須大於零")
-            lines.append(dict(lineId=str(i),name=line["name"],qty=n,returnedQty=n,lineAmount=amount))
+        if type(price) is not int or not 0 <= price <= balance or (n and price):
+            raise Review("請核對折讓金額，同一品項只能退貨或折價")
+        if not n and not price:
+            continue
+        # A price reduction applies to the remaining units but returns none.
+        # Future returns use the reduced, uncredited balance and round only once.
+        amount = price or (2*balance*n+left)//(2*left)
+        if not left or not amount:
+            raise Review("此品項沒有可折讓金額")
+        lines.append(dict(lineId=str(i),name=line["name"],qty=n or left,returnedQty=n,lineAmount=amount))
     refund = sum(i["lineAmount"] for i in lines)
     if not refund or refund != b["refund"]:
-        raise Review("退貨額與可退明細不符")
-    c = dict(kind="return",number=job["number"],date=job["date"],revision=job["revision"],
+        raise Review("折讓金額與可退明細不符")
+    kind = ("mixed" if any(quantities) else "price") if any(discounts) else "return"
+    c = dict(kind=kind,number=job["number"],date=job["date"],revision=job["revision"],
              operator=operator,reason=b["reason"],at=datetime.now(TZ).isoformat(timespec="seconds"),
              evidence=b["evidence"],ref=b["ref"],lines=lines,refund=refund)
+    if b.get("printSlip") is True:
+        c["printSlip"] = True
     return dict(invoicePending=True,posInvoice=dict(job,state="pending",revision=job["revision"]+1,
                 action="allowance",refund=refund,items=lines,returnId=c["ref"],change=c))
 
@@ -343,6 +356,9 @@ class InvoiceDesk:
         return {"message":("補印聯" if copy else "發票原聯")+"已送交副機 Q90EC，請確認出紙。"}
 
     def handle(self,action,b,operator,uid=None):
+        if action=="printAllowance":
+            import allowance_delivery
+            return allowance_delivery.handle(self.w,b,operator,uid)
         if action=="search":
             return dict(rows=self.search(b["query"],resolve=True))
         ref,channel,key = b["orderNo"],b["channel"],b["key"]
@@ -429,7 +445,11 @@ class InvoiceDesk:
                 title=job["buyerName"] if company else "",total=sale["total"],paper=paper,printed=log.exists,
                 canVoid=can_void,voidOffline=eligible and not can_void,
                 canCorrect=can_correct,canReturn=any(i["value"] and i["qty"] for i in items),
-                items=items,message=alert,**extra)
+                items=items,message=alert,
+                credits=[dict(id=snap.id,number=h["number"],amount=sum(
+                             row["lineAmount"] for row in h["change"]["lines"]))
+                         for h in job["history"] if h["action"]=="allowance"] if uid and not uid.startswith("packing-") else [],
+                **extra)
         if (job["number"],job["revision"]) != (b["number"],b["revision"]):
             raise Review("發票版本已變更，請重新核對")
         if action=="voidOnly":

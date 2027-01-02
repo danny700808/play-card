@@ -38,17 +38,68 @@
 .si .si-secondary button{margin:0 5px 6px 0}
 .si .si-link{border-color:transparent;background:transparent;color:#15684f;padding:6px}
 .si-history{display:block;color:#105e4a;border:1px solid #b2cfc3;background:#eef8f3;width:calc(100% - 32px);margin:12px 16px 0;min-height:42px;padding:8px}
-.si.si-dialog{padding:0;width:min(560px,94vw);max-width:94vw;max-height:90dvh;border:0;border-radius:16px;box-shadow:0 24px 90px #0e312c44;overflow-y:auto;background:#fff}
-.si-dialog::backdrop{background:#0c2626a0}
-.si-dialog header{position:sticky;top:0;z-index:2;background:white;margin:0;padding:12px 20px;border-bottom:1px solid var(--border);justify-content:flex-start}
-.si-dialog h2{font-size:20px;letter-spacing:0;margin:0;flex:1}
-.si-dialog .si-id{background:var(--soft);font-weight:650;font-variant-numeric:tabular-nums;justify-content:flex-start;padding:10px 22px}
-.si-body{padding:20px 22px 24px}
-.si-form{display:grid;gap:13px}
+.si.si-dialog{--ink:#193732;--accent:#067452;--border:#dce6e2;--soft:#e8f6ee;box-sizing:border-box;position:fixed;inset:0;margin:auto;padding:0;width:min(595px,94vw);max-width:94vw;max-height:90vh;max-height:90dvh;border:0;border-radius:18px;box-shadow:0 18px 90px #071e1840;overflow:hidden;background:#fff}
+.si.si-dialog[open]{display:flex;flex-direction:column}
+.si-dialog [hidden]{display:none!important}
+.si-dialog *{box-sizing:border-box}
+.si-dialog::backdrop{background:#09271f66;backdrop-filter:blur(3px)}
+.si-dialog header,.si-dialog .si-foot{position:static;flex:none;background:white;margin:0;padding:16px 24px;display:flex;align-items:center;gap:10px}
+.si-dialog header{border-bottom:1px solid var(--border);flex-wrap:nowrap}
+.si-dialog header>div{min-width:0;flex:1;overflow-wrap:anywhere}
+.si-dialog h2{font-size:20px;letter-spacing:0;margin:0;color:var(--ink)}
+.si-dialog .si-close{height:36px;width:36px;min-height:0;border:0;border-radius:50%;font-size:24px;font-weight:400;background:#f1f5f3;padding:0}
+.si-dialog .si-id{font-size:13px;color:#60766f;font-variant-numeric:tabular-nums;justify-content:flex-start;gap:6px}
+.si-dialog .si-foot{border-top:1px solid var(--border);justify-content:flex-end;flex-wrap:wrap}
+.si-dialog .si-foot .si-msg{margin:0;flex-basis:100%}
+.si-dialog .si-foot button{min-height:44px}
+.si-dialog button{cursor:pointer}
+.si-dialog button:disabled{cursor:default;opacity:.6}
+.si-dialog .si-body{display:grid;grid-template-columns:minmax(0,1fr);gap:15px;overflow:auto;overscroll-behavior:contain;min-height:0;padding:20px 24px}
+.si-dialog .si-body>*,.si-form>*{min-width:0;overflow-wrap:anywhere}
+.si-dialog .si-body .si-actions{margin:0}
+.si-dialog .si-primary-actions{gap:12px}
+.si-dialog .si-primary-actions button{border-radius:11px;min-height:60px}
+.si-dialog .si-primary-actions .si-main{background:var(--soft);border-color:#9dcdb6;color:var(--accent)}
+.si-dialog .si-primary-actions .si-main:hover{background:#d8f2e5;border-color:var(--accent)}
+.si-dialog .si-primary-actions .si-void{background:#fff5e7;border-color:#efc692;color:#88470a}
+.si-dialog .si-primary-actions .si-void:hover{background:#ffedcd;border-color:#c58239}
+.si-dialog .si-slip{padding:4px 12px;border:0;border-left:3px solid #92bdab;font-size:14px}
+.si-dialog .si-review-lines .si-row{padding:11px 0;border-bottom:1px solid var(--border)}
+.si-dialog .si-row b{font-variant-numeric:tabular-nums}
+.si-dialog .si-review-lines .si-row span,.si-dialog .si-line>div{min-width:0;flex:1 1 100px}
+.si-dialog .si-review-lines .si-row b{white-space:nowrap}
+.si-dialog .si-review .si-summary .si-row+.si-row{margin-top:6px}
+.si-form{display:grid;gap:15px;grid-template-columns:minmax(0,1fr)}
 .si-form .si-fields{margin:0}
 .si-line{border-bottom:1px solid #d9e3e0;padding:10px 0;font-size:15px;overflow-wrap:anywhere}
 .si label.si-line{display:grid;grid-template-columns:1fr 82px;align-items:center}
-.si-summary{padding:12px 14px;border:1px solid var(--border);border-radius:10px;margin-bottom:14px;overflow-wrap:anywhere}
+.si-return-line,.si-credit-info{display:grid;grid-template-columns:minmax(0,1fr) 280px;align-items:center;gap:14px;overflow-wrap:anywhere}
+.si-return-line{padding:11px 0;border-bottom:1px solid var(--border)}
+.si-return-line:last-child{padding-bottom:0;border-bottom:0}
+.si-return-line input{text-align:right;font-variant-numeric:tabular-nums;padding-inline:8px}
+.si-return-line input:disabled{background:#f0f3f2;color:#60766f;border-color:#e0e7e4}
+.si-amounts{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:end;gap:9px}
+.si-amounts span{color:#60766f;margin-bottom:11px}
+.si-credit-info{grid-template-columns:repeat(2,minmax(0,1fr))}
+.si-return-tools b{margin-right:auto}
+.si-credit-totals{padding:12px 15px;border-radius:12px;background:#e9f6ef;font-variant-numeric:tabular-nums}
+.si-credit-totals strong{font-size:20px;color:var(--accent)}
+.si-credit-totals .si-row{font-size:14px;color:#365f51;margin-top:5px}
+.si-dialog .si-summary{background:#f5f8f7;padding:14px 16px;border-radius:12px;overflow-wrap:anywhere}
+@media(max-width:560px){
+ .si-return-line{grid-template-columns:minmax(0,1fr);gap:6px}
+ .si-amounts{gap:6px}
+ .si-amounts label{font-size:13px}
+ .si-return-line small{margin:2px 0}
+ .si-dialog .si-return-tools button{flex:none;padding:4px}
+ .si-return-tools b{font-size:14px}
+ .si-credit-info{grid-template-columns:minmax(0,1fr)}
+ .si-dialog .si-primary-actions{gap:8px;grid-template-columns:repeat(2,minmax(0,1fr))}
+ .si-dialog .si-primary-actions button{font-size:clamp(13px,3.8vw,15px);padding-inline:4px;min-height:46px}
+ .si-dialog .si-primary-actions button:only-child{grid-column:1/-1}
+ .si-dialog .si-foot{padding:12px 14px;gap:8px}
+ .si-dialog .si-foot button{font-size:14px;padding-inline:10px}
+}
 .si-total{font-weight:700;font-size:17px}
 .si-caution{color:#864407;background:#fff5e2;padding:10px 12px;border-radius:8px;margin:0;line-height:1.6}
 .si .si-check{display:flex;align-items:flex-start;gap:9px;cursor:pointer}
@@ -67,7 +118,7 @@
  .si .si-fields{grid-template-columns:1fr max-content}
  .si-fields label:last-child{grid-column:1/-1}
  .si-dialog header{padding:10px 14px;gap:6px}.si-dialog h2{font-size:17px}
- .si-body{padding:14px}.si input,.si select{font-size:16px}
+ .si-dialog .si-body{padding:14px}.si input,.si select{font-size:16px}
  .si-actions button{flex:auto}
 }
 .si-price{display:flex;gap:4px 18px;flex-wrap:wrap;font-size:15px;color:#4e6760;margin-top:8px;font-variant-numeric:tabular-nums}

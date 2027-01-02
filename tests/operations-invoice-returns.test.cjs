@@ -13,7 +13,7 @@ function block(a,b){
 const core=['clean','money','sum','formatNumber','setText','query','queryAll','attr','html','byId','isCompactMobile'].map(n=>block('  function '+n+'(','\n')).join('\n')+
   block('  function escapeHtml(','  function attr(')+block('  function enhanceMobileNumberInputs(','  function recentActivity(')+
   block('  function openDrawer(','  function closeDrawer(')+block('  function closeDrawer(','\n')+'\n'+block('  function openInvoiceWindow(','  async function loadInvoiceCounter(')+
-  block('  function returnedQtyForItem(','  function returnLedgerVersion(')+block('  function handleAction(','  async function handleSubmit(');
+  block('  function returnParts(','  function returnLedgerVersion(')+block('  function handleAction(','  async function handleSubmit(');
 const markup=read('operations-hub.html').split('<aside class="ops-drawer"')[1].split('</aside>')[0];
 function mock(){
   const dom=new JSDOM('<div id="opsDrawerBackdrop"></div><aside class="ops-drawer"'+markup+'</aside>',{runScripts:'outside-only'});
@@ -59,8 +59,12 @@ test('an accepted sale offers just return and void before the collapsed item lis
   w.handleAction(main[0].dataset.action,main[0]);
   const form=d.querySelector('#saleReturnForm');
   assert.equal(form.querySelector('[data-fill="all"]').textContent,'全部退貨');
-  assert.equal(form.querySelector('[data-fill="none"]').textContent,'清空數量');
-  assert.match(form.textContent,/部分退貨/);
+  assert.equal(form.querySelector('[data-fill="none"]').textContent,'清空');
+  assert.match(form.textContent,/退貨數量.*折讓金額/);
+  assert.equal(form.querySelector('#returnRefundAmount').textContent,'NT$ 0');
+  assert.equal(form.elements.printSlip.checked,true);
+  assert.equal(form.querySelector('[type="submit"]').disabled,true);
+  w.handleAction('return-qty',form.querySelector('[data-fill="all"]'));
   assert.equal(form.querySelector('#returnRefundAmount').textContent,'NT$ 360');
   assert.equal(form.checkValidity(),false);
   w.invoiceDetail(sale);
@@ -77,6 +81,8 @@ test('remaining quantities, full, partial, invalid, consent and cancelled review
   w.openSaleReturn('s');
   const form=d.querySelector('form'),inputs=[...form.querySelectorAll('[name="qty"]')];
   const click=sel=>w.handleAction('return-qty',form.querySelector(sel));
+  assert.deepEqual(inputs.map(i=>i.value),['0','0']);
+  click('[data-fill="all"]');
   assert.deepEqual(inputs.map(i=>i.value),['2','1']);
   assert.equal(d.querySelector('#returnRefundAmount').textContent,'NT$ 270');
   assert.equal(form.querySelector('[name="note"]'),null);
@@ -162,6 +168,7 @@ test('opt into cancelling the sale, default to full stock, cancel one, split one
 test('return qty and stock qty are independent',()=>{
   const w=mock();w.openSaleReturn('s');
   const form=w.document.querySelector('form'),f=form.elements.restock0;
+  w.handleAction('return-qty',form.querySelector('[data-fill="all"]'));
   f.value=1;f.dispatchEvent(new w.Event('input'));
   assert.equal(w.returnPreview(form).refund,270);
   assert.equal(f.value,'1');
@@ -332,4 +339,66 @@ test('if the subscription stops, a read-only server check picks up the result',a
   await retry();
   assert.match(t.w.document.body.textContent,/作廢完成.*銷售和庫存已保留/);
   assert.equal(t.stops,1);
+});
+
+test('one item 5000 → 4000 is price only, confirm or cancel without returning stock',async()=>{
+  const w=mock(),sale=w.state.sales[0];
+  Object.assign(sale,{items:[{name:'吉他',qty:1,lineTotal:5000,productId:'g'}],total:5000,subtotal:5000,returnedAmount:0});
+  w.state.salesReturns=[];
+  w.openSaleReturn('s');
+  const form=w.document.querySelector('#saleReturnForm'),price=form.elements.price;
+  const fill=value=>{price.value=value;price.dispatchEvent(new w.Event('input'));};
+  fill(1000);
+  const q=w.returnPreview(form);
+  assert.ok(q.valid);
+  assert.deepEqual([q.kind,q.refund,q.remaining,q.count,q.items[0].qty,q.items[0].returnedQty],['price',1000,4000,0,1,0]);
+  assert.ok(form.querySelector('.pos-stock').hidden);
+  assert.ok(form.elements.restock0.disabled&&form.elements.qty.disabled);
+  assert.match(form.textContent,/不動庫存.*1,000.*4,000/);
+  form.elements.invoiceAgreed.checked=true;
+  form.elements.invoiceEvidence.value='訊息 01-02';
+  assert.ok(form.checkValidity());
+  w.confirmAction=async(_,m)=>{assert.match(m,/吉他.*1,000.*不動庫存.*4,000.*列印折讓單/);return false;};
+  let saved;w.saveSaleReturn=(_,q)=>saved=q;
+  await w.confirmSaleReturn(form);assert.equal(saved,undefined);
+  form.elements.printSlip.checked=false;
+  w.confirmAction=async(_,m)=>{assert.doesNotMatch(m,/列印折讓單/);return true;};
+  await w.confirmSaleReturn(form);assert.equal(saved.refund,1000);
+  for(const n of [1000.5,5001,-1]){
+    fill(n);assert.equal(w.returnPreview(form).valid,false);assert.ok(form.querySelector('[type="submit"]').disabled);
+  }
+  fill(1000);form.elements.qty.value='1';assert.equal(w.returnPreview(form).valid,false);
+  w.handleAction('return-qty',form.querySelector('[data-fill="all"]'));
+  assert.equal(w.returnPreview(form).refund,5000);
+  assert.equal(form.elements.price.value,'');assert.equal(form.elements.restock0.value,'1');
+});
+test('different items support a single mixed adjustment, never two modes per item',()=>{
+  const w=mock();w.openSaleReturn('s');
+  const form=w.document.querySelector('#saleReturnForm');
+  form.elements.qty[0].value='1';form.elements.price[1].value='50';
+  const q=w.returnPreview(form);
+  assert.deepEqual([q.kind,q.refund,q.remaining,q.count,q.items[1].returnedQty],['mixed',140,130,1,0]);
+  assert.deepEqual([...form.querySelectorAll('.pos-stock')].map(box=>box.hidden),[false,true]);
+  form.elements.price[1].value='91';assert.equal(w.returnPreview(form).valid,false);
+  form.elements.price[1].value='';form.elements.qty[0].value='';assert.equal(w.returnPreview(form).refund,0);
+});
+test('a price cut uses remaining gross values and a later return drains the exact balance with points',()=>{
+  const w=mock(),sale={items:[{productId:'p',qty:3,lineTotal:6020,name:'甲'},{productId:'t',qty:1,lineTotal:6020,name:'乙'}],
+    total:10001,subtotal:12040,pointsEarned:100,pointsRedeemed:200},previous=[];
+  assert.deepEqual(Array.from(w.returnParts(10001,[6020,6020])),[5001,5000]);
+  const credit=(index,qty,price)=>w.returnQuote(sale,previous,[{index,qty,price,item:sale.items[index]}]);
+  const record=q=>{
+    previous.push({refundAmount:q.refund,pointsReversed:q.reverse,pointsRestored:q.restore,items:q.items.map(i=>({...i,qty:i.returnedQty}))});
+    sale.returnedAmount=(sale.returnedAmount||0)+q.refund;
+  };
+  const p=credit(0,0,1000);record(p);
+  assert.deepEqual([p.refund,p.reverse,p.restore,p.items[0].qty,p.items[0].returnedQty],[1000,10,20,3,0]);
+  assert.throws(()=>credit(0,0,4002),/餘額/);
+  const r=credit(0,1,0);record(r);assert.equal(r.refund,1334);
+  const next=credit(0,2,0);record(next);assert.equal(next.refund,2667);
+  assert.throws(()=>credit(0,1,0));assert.throws(()=>credit(0,0,1));
+  const last=credit(1,1,0);record(last);assert.equal(last.remaining,0);
+  assert.equal(sale.returnedAmount,sale.total);
+  assert.equal(previous.reduce((n,r)=>n+r.pointsRestored,0),sale.pointsRedeemed);
+  assert.equal(previous.reduce((n,r)=>n+r.pointsReversed,0),sale.pointsEarned);
 });

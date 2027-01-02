@@ -91,13 +91,15 @@ def _validate(doc_id, sale, anchor):
     for revision, entry in enumerate(h[base+1:] + [j], base+1):
         c = entry["change"]
         ref = checked_text(c["ref"], 80, "退貨單號").upper()
-        if (entry["action"] != "allowance" or c["kind"] not in ("return", "price") or ref in seen
+        if (entry["action"] != "allowance" or c["kind"] not in ("return", "price", "mixed") or ref in seen
                 or c["revision"] != revision or c["number"] != j["number"] or c["date"] != j["date"]):
             raise ValueError("重複折讓或原單版本不符")
         seen.add(ref)
+        if "printSlip" in c and type(c["printSlip"]) is not bool:
+            raise ValueError("請核對折讓單列印選項")
         for field, limit in [("operator", 180), ("evidence", 80), ("reason", 80), ("at", 40)]:
             checked_text(c[field], limit, "退貨與合意紀錄")
-        subtotal, touched = 0, set()
+        subtotal, touched, modes = 0, set(), set()
         for item in c["lines"]:
             lid = item["lineId"]
             name, left, balance = lines[lid]
@@ -105,14 +107,19 @@ def _validate(doc_id, sale, anchor):
             if (lid in touched or item["name"] != name or type(qty) is not int or type(amount) is not int
                     or type(returned) is not int or not 0 < qty <= left or not 0 < amount <= balance):
                 raise ValueError("超過原品項可退數量或金額")
-            if c["kind"] == "return":
+            if returned:
+                modes.add("return")
                 if returned != qty or amount != (2 * balance * qty + left) // (2 * left):
                     raise ValueError("實退數量或退貨金額不符")
-            elif returned != 0 or qty != left:
-                raise ValueError("退差價不可扣減商品數量")
+            else:
+                modes.add("price")
+                if qty != left:
+                    raise ValueError("退差價不可扣減商品數量")
             touched.add(lid)
             lines[lid] = [name, left - returned, balance - amount]
             subtotal += amount
+        if modes != ({"return", "price"} if c["kind"] == "mixed" else {c["kind"]}):
+            raise ValueError("請核對折讓方式和退貨數量")
         if not subtotal or subtotal != c["refund"]:
             raise ValueError("折讓明細合計不符")
     if j["refund"] != subtotal or j["returnId"] != c["ref"] or j["items"] != c["lines"]:

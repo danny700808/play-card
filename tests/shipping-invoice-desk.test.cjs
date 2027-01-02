@@ -224,3 +224,32 @@ test('only identity is accepted for a quote and only a complete bounded adjustme
   }
   for(const cmd of bad)assert.throws(()=>validateCommand(cmd),{code:'invalid-argument'});
 });
+
+test('manager-only discount and mixed returns validate one entry per line and refuse replay changes',async()=>{
+  const {call,rows}=fixture();
+  const body={...base,number:'ZZ00000001',revision:1,ref:'R-1',consent:true,evidence:'測試同意',
+    reason:'退差價',quantities:[0,0],discounts:[1000,0],refund:1000,printSlip:true};
+  const req=request('return',body);
+  await assert.rejects(call(req,'staff'),{code:'permission-denied'});
+  assert.deepEqual(await call(req),pending);
+  assert.deepEqual(await call(req),pending);
+  assert.deepEqual(rows.get(queue+req.requestId).body,body);
+  await assert.rejects(call({...req,body:{...body,discounts:[0,1000]}}),{code:'already-exists'});
+  for(const patch of [{quantities:[1,0]},{discounts:[0]},{discounts:[true,0]},{discounts:[1.1,0]},
+                      {discounts:[-1,1001]},{discounts:[0,0]},{discounts:[1001,0]},
+                      {quantities:[0,1]},{discounts:null},{discounts:'1000'},
+                      {refund:999},{printSlip:1},{printSlip:'true'},{consent:false},{channel:'MOMO'},{channel:'Coupang'},{restock:1}]){
+    await assert.rejects(call(request('return',{...body,...patch})),{code:'invalid-argument'});
+  }
+  const mixed=request('return',{...body,...web,quantities:[0,1],refund:1001});
+  assert.deepEqual(await call(mixed),pending);
+  assert.equal([...rows.keys()].filter(k=>k.startsWith(queue)).length,2);
+});
+
+test('折讓單列印只接受原單和折讓識別，禁止檔案、路徑或跨來源',()=>{
+  const body={scope:'pos',id:'desk123',number:'ZZ00000000',allowanceNumber:'A0123456789ABCDE',copy:false};
+  const send=patch=>validateCommand(request('printAllowance',{...body,...patch}));
+  send({});send({scope:'manual',id:'manual-ref-%23123',copy:true});
+  for(const patch of [{scope:'manual'},{id:'abc/test'},{scope:'../'},{pdf:'anything'},{copy:'true'},
+    {number:'wrong'},{allowanceNumber:'ZZ00000099'},{refund:1000}])assert.throws(()=>send(patch));
+});
