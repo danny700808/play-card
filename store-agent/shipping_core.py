@@ -23,7 +23,7 @@ from urllib.parse import urlparse
 
 import re
 import requests
-from shipping_images import match_product_image
+from shipping_images import display_item, image_url, match_product_image
 from shipping_delivery import DeliveryBridge
 from shipping_deadlines import deadline_fields
 from shipping_momo_deadlines import lookup as lookup_momo_deadlines
@@ -450,7 +450,7 @@ class Workbench:
             return
         with self.lock:
             skus = {i["sku"] for row in self.queue_rows(list(self.rows.values()), pending_only=True) for i in row["items"]
-                    if i["sku"] and not i.get("image")}
+                    if i["sku"] and not image_url(i.get("image"))}
             if not skus:
                 return
             # Only pictures can finish late. Readers share one bounded pool,
@@ -493,7 +493,7 @@ class Workbench:
                                 continue
                             try:
                                 picture = json.loads(cached["payload"])
-                                if not isinstance(picture, dict) or picture.get("image") and not safe_image(picture["image"]):
+                                if not isinstance(picture, dict) or picture.get("image") and not image_url(picture["image"]):
                                     continue
                                 hits[sku] = {k: picture[k] for k in ("image", "imageSource", "imageProductId") if k in picture}
                                 if str(cached["updated"])[:10] == now()[:10]:
@@ -983,8 +983,7 @@ class Workbench:
                     row["handlingAction"] = row["stage"]
                     row["handlingSource"] = "平台"
                     row["handledAt"] = ""
-                row["items"] = [dict(i, **self.images.get(i["sku"], {})) if not i.get("image")
-                                else dict(i) for i in row["items"]]
+                row["items"] = [display_item(i, self.images) for i in row["items"]]
                 if row['platform'] == 'MOMO':
                     row['canSelectMomoBoxes'] = bool(self.can_select_boxes(row) and not job and
                         not row['stale'] and not row['handled'] and not row['handlingChanged'])

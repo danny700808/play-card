@@ -126,6 +126,65 @@ class ImageTests(unittest.TestCase):
         self.assertEqual(match_product_image(payload, "1020109"), {})
 
 
+
+class ShippingPhotoTests(unittest.TestCase):
+    placeholder = "https://s3.dualstack.ap-southeast-1.amazonaws.com/eesb.public/images/products/no_image.png"
+    variant = "https://example.com/yellow.jpg"
+    main = "https://example.com/main.jpg"
+
+    def test_placeholder_variant_and_gallery_do_not_block_valid_photos(self):
+        row = {"sku": "2040930-4", "image_url": self.placeholder + "?v=1", "image_id": 2}
+        product = {"variants": [row], "images": [
+            {"id": 1, "position": 1, "url": self.placeholder},
+            {"id": 2, "position": 2, "url": self.variant}]}
+        payload = {"products": [product]}
+        found = match_product_image(payload, row["sku"])
+        self.assertEqual((found["image"], found["imageSource"]), (self.variant, "規格圖"))
+        row["image_id"] = 0
+        product["images"][1]["url"] = self.main
+        found = match_product_image(payload, row["sku"])
+        self.assertEqual((found["image"], found["imageSource"]), (self.main, "商品主圖"))
+        product["images"][1]["url"] = self.placeholder
+        self.assertEqual(match_product_image(payload, row["sku"])["image"], "")
+
+    def test_recover_order_and_same_day_cache_without_changing_print_bindings(self):
+        from shipping_core import normalize_es, now
+        from shipping_remote import packing_snapshot
+        with tempfile.TemporaryDirectory() as folder:
+            config = Path(folder) / "config.json"
+            config.write_text(json.dumps({"easystore": {"access_token":"test", "store_url":"https://shop.test"}}))
+            work = Workbench(config, Path(folder) / "data")
+            raw = normalize_es({"id":7, "name":"test", "source_name":"shopee-taiwan",
+                "fulfillment_status":"unfulfilled", "line_items":[
+                    {"id":1, "sku":"2040930-4", "quantity":1, "image_url":self.placeholder},
+                    {"id":2, "sku":"2380224", "quantity":1, "image_url":self.placeholder},
+                    {"id":3, "sku":"2040930-1", "quantity":1, "image_url":"https://example.com/black.jpg"}]})
+            work.rows[raw["key"]] = raw
+            work.save_queue()
+            original = work.document_binding(raw), work.fingerprint(raw, {})
+            with work.connect() as db:
+                db.execute("INSERT INTO product_images VALUES (?,?,?)",
+                           ("2040930-4", json.dumps({"image":self.placeholder}), now()))
+            work = Workbench(config, Path(folder) / "data")
+            self.assertEqual(work.snapshot()["orders"][0]["items"][0]["image"], "")
+            def products(method, url, token, **opts):
+                sku = opts["params"]["skus"]
+                return {"products":[{"variants":[{"sku":sku, "image_url":self.variant if sku=="2040930-4" else ""}],
+                                     "images":[{"url":self.main}]}]}
+            with patch("shipping_core.source.es_request", side_effect=products) as read:
+                work.refresh_images()
+                worker = work.image_worker
+                if worker:
+                    worker.join(2)
+                self.assertEqual(sorted(call.kwargs["params"]["skus"] for call in read.call_args_list),
+                                 ["2040930-4", "2380224"])
+            items = packing_snapshot(work)["orders"][0]["items"]
+            self.assertEqual([i["image"] for i in items], [self.variant, self.main, "https://example.com/black.jpg"])
+            self.assertEqual([i["imageSource"] for i in items], ["規格圖", "商品主圖", "訂單規格圖片"])
+            saved = work.rows[raw["key"]]
+            self.assertEqual((work.document_binding(saved), work.fingerprint(saved, {})), original)
+            self.assertEqual(saved, raw)
+
+
 if __name__ == "__main__":
     unittest.main()
-

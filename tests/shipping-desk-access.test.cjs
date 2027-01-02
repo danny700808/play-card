@@ -122,3 +122,82 @@ test('a current manager identity also supports the same narrow Shopee invoice co
   await assert.rejects(api.enqueue(token,invoice),/denied/);
   await assert.rejects(api.result(token,jobId),/denied/);
 });
+
+const placeholder='https://s3.dualstack.ap-southeast-1.amazonaws.com/eesb.public/images/products/no_image.png';
+function photoFixture(products) {
+  const f=fixture(), queries=[];
+  const collection=f.db.collection;
+  f.db.collection=name=>name!=='opsInternalProducts'?collection(name):{
+    where(field,op,skus) {
+      queries.push({field,op,skus});
+      return {select(...fields) {
+        return {async get() {
+          const rows=products().filter(row=>skus.includes(row[field]));
+          return {docs:rows.map(row=>({data:()=>Object.fromEntries(fields.map(k=>[k,row[k]]))}))};
+        }};
+      }};
+    }
+  };
+  return {...f,queries};
+}
+
+test('orders and refresh recover exact variant then labeled main without modifying saved data',async()=>{
+  const variant='https://shop.test/yellow.jpg', main='https://shop.test/mallet.jpg';
+  const f=photoFixture(()=>[
+    {internalSku:'2040930-1',variantImageUrls:['https://shop.test/black.jpg']},
+    {internalSku:'2040930-4',variantImageUrls:[placeholder,variant],imageUrl:main,averageCost:99},
+    {internalSku:'2380224',variantImageUrl:placeholder,parentImageUrls:[placeholder,main]}
+  ]);
+  const snapshot={updated:'before',orders:[
+    {key:'EasyStore:11',items:[{sku:'2040930-4',image:placeholder+'?x=1',quantity:1}]},
+    {key:'EasyStore:12',handled:true,items:[{sku:'2380224',image:placeholder}]},
+    {key:'EasyStore:13',items:[{sku:'2040930-1',image:'https://shop.test/order.jpg'}]}
+  ]};
+  await f.api.updateSnapshot(f.agent,snapshot);
+  await assert.rejects(f.api.orders('invalid'));
+  assert.equal(f.queries.length,0);
+  const {token}=await f.api.login('test-only-password','ip');
+  const first=await f.api.orders(token);
+  assert.deepEqual(f.queries,[{field:'internalSku',op:'in',skus:['2040930-4','2380224']}]);
+  assert.deepEqual(first.orders[0].items[0],{sku:'2040930-4',image:variant,imageSource:'規格圖',quantity:1});
+  assert.deepEqual(first.orders[1].items[0],{sku:'2380224',image:main,imageSource:'商品主圖'});
+  assert.deepEqual(first.orders[2],snapshot.orders[2]);
+  const {jobId}=await f.api.enqueue(token,{command:'refresh',requestId:'test-photos-refresh-1'});
+  const {job}=await f.api.poll(f.agent);
+  await f.api.complete(f.agent,jobId,job.claim,snapshot);
+  assert.deepEqual((await f.api.result(token,jobId)).result.orders,first.orders);
+  assert.equal(f.queries.length,1);
+  assert.deepEqual(f.rows.get('shippingDeskPrivate/state').snapshot,snapshot);
+  assert.deepEqual(f.rows.get('shippingDeskJobs/'+jobId).result,snapshot);
+});
+
+test('no guessed sibling, duplicate, disabled, archived or unsafe image on the packing desk',async()=>{
+  const picture='https://shop.test/image.jpg';
+  const f=photoFixture(()=>[
+    {internalSku:'2040930-1',imageUrl:picture},
+    {internalSku:'A',imageUrl:picture},{internalSku:'A',imageUrl:picture},
+    {internalSku:'B',imageUrl:picture,easyStoreMatchStatus:'duplicate-sku'},
+    {internalSku:'C',enabled:false,imageUrl:picture},
+    {internalSku:'D',archivedProductImageUrls:[picture],variantImageUrls:[picture],imageUrl:picture},
+    {internalSku:'E',variantImageUrl:'javascript:alert(1)',imageUrls:['http://shop.test/x.jpg',placeholder]}
+  ]);
+  const items=['2040930-4','A','B','C','D','E',''].map(sku=>({sku,image:placeholder.toUpperCase()}));
+  await f.api.updateSnapshot(f.agent,{orders:[{items}]});
+  const {token}=await f.api.login('test-only-password','ip');
+  const result=await f.api.orders(token);
+  assert.ok(result.orders[0].items.every(item=>item.image===''&&item.imageSource===''));
+});
+
+test('catalog outage does not block orders or cache failed lookups',async()=>{
+  let failed=true;
+  const f=photoFixture(()=>{
+    if(failed)throw Error('offline');
+    return [{internalSku:'2380224',imageUrl:'https://shop.test/valid.jpg'}];
+  });
+  await f.api.updateSnapshot(f.agent,{orders:[{key:'EasyStore:1',items:[{sku:'2380224',image:placeholder}]}]});
+  const {token}=await f.api.login('test-only-password','ip');
+  const read=async()=>(await f.api.orders(token)).orders[0].items[0].image;
+  assert.equal(await read(),'');
+  failed=false;
+  assert.equal(await read(),'https://shop.test/valid.jpg');
+});

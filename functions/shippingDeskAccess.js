@@ -1,5 +1,6 @@
 'use strict';
 const crypto = require('node:crypto');
+const {createShippingImages} = require('./shippingImages');
 const hash = value => crypto.createHash('sha256').update(String(value)).digest('hex');
 const equal = (a,b) => /^[a-f0-9]{64}$/.test(a||'') && /^[a-f0-9]{64}$/.test(b||'') &&
   crypto.timingSafeEqual(Buffer.from(a,'hex'),Buffer.from(b,'hex'));
@@ -72,6 +73,7 @@ function validateCommand(action,body={}) {
 }
 
 function createAccess({db,now=Date.now,requireManager}){
+  const withImages=createShippingImages(db,now);
   const cfgRef=db.collection('shippingDeskPrivate').doc('config');
   const stateRef=db.collection('shippingDeskPrivate').doc('state');
   const sessionRef=token=>db.collection('shippingDeskSessions').doc(hash(token));
@@ -133,7 +135,8 @@ function createAccess({db,now=Date.now,requireManager}){
     const online=time-(r.agentSeenAt||0)<90000;
     const invoiceReadyMs=online&&cfg?.shippingDeskEnabled===true&&Number.isSafeInteger(cfg.shippingDeskAvailableUntil)?
       Math.max(0,Math.min(125000,cfg.shippingDeskAvailableUntil-time)):0;
-    return {...(r.snapshot||{orders:[],errors:{},connectors:[],days:3}),agentOnline:online,remote:true,invoiceReadyMs};
+    const snapshot=await withImages(r.snapshot||{orders:[],errors:{},connectors:[],days:3});
+    return {...snapshot,agentOnline:online,remote:true,invoiceReadyMs};
   }
   async function enqueue(token,data){
     const owner=await session(token);
@@ -161,7 +164,8 @@ function createAccess({db,now=Date.now,requireManager}){
     const r=(await jobRef(id).get()).data();
     if(!r||r.owner!==owner.id)fail('工作不存在。',404);
     if(r.expiresAtMs<=now())fail('操作逾時，請重新讀取訂單確認結果。',409);
-    return {status:r.status,result:r.result,error:r.error};
+    const result=r.status==='done'&&r.command==='refresh'?await withImages(r.result):r.result;
+    return {status:r.status,result,error:r.error};
   }
   async function poll(key){
     await agent(key);

@@ -1,13 +1,34 @@
 """Exact-SKU image lookup. Never guess another variant from a product name."""
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlsplit
 
 
 def image_url(value):
     value = str(value or "").strip()
-    return value if urlparse(value).scheme == "https" else ""
+    try:
+        url = urlsplit(value)
+        if url.scheme != "https" or not url.hostname or url.username is not None:
+            return ""
+        # EasyStore returns a real, loadable PNG when a line has no photo.
+        if unquote(url.path).rsplit("/", 1)[-1].lower() == "no_image.png":
+            return ""
+        return value
+    except ValueError:
+        return ""
+
+
+def display_item(item, pictures):
+    # Keep the original line intact: saved documents and reviews hash it.
+    if image_url(item.get("image")):
+        return dict(item)
+    fallback = pictures.get(item["sku"], {})
+    if image_url(fallback.get("image")):
+        return {**item, **fallback}
+    return {**item, "image": "", "imageSource": ""}
 
 
 def match_product_image(payload, sku):
+    if not sku.strip():
+        return {}
     matches = []
     for product in payload.get("products") or []:
         for variant in product.get("variants") or []:
