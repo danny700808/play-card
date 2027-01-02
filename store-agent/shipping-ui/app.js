@@ -499,6 +499,14 @@ async function verifySellerOrder(row){
   ShippingModel.packingLabel(fresh);
   return sellerContactFor(fresh);
 }
+function orderIssueText(row) {
+  if(row.stale)return '資料尚未更新，請重新讀取。';
+  const message=row.jobError||(row.platform==='EasyStore'?'':row.blockReason)||'';
+  // The host can append this reminder to a real error. Keep the error and all pickup results.
+  return row.platform==='MOMO'
+    ? String(message).replace(/(?:^| )新竹貨運｜首次列印取號會一併叫件，即使未出紙也可能通知物流。補印不重叫。$/u,'')
+    : message;
+}
 function renderDetail() {
   if(window.YouziMobilePicking?.active())return;
   const row=data.orders.find(r=>r.key===selected);
@@ -546,6 +554,7 @@ function renderDetail() {
   const items=row.channel==='蝦皮'&&row.stage==='pending'&&!ShippingModel.isHandled(row)?
     row.items.filter(i=>i.quantity>0):packingItems(row);
   const quantity=items.reduce((n,i)=>n+Number(i.quantity),0);
+  const issue=orderIssueText(row);
   const packingNote=(row.note||'').split('\n').filter(line=>!/^買家帳號[：:]/.test(line.trim())).join('\n').trim();
   $('detail').innerHTML=`<div class="detail-header"><div>${badge(row)}<span class="status ${ShippingModel.isHandled(row)?'done':'pending'}">${escapeHtml(ShippingModel.status(row))}</span>${websiteStatusHtml(row)}</div><div class="packing-total">共 <strong>${quantity}</strong> 件</div></div>
     ${ShippingModel.isHandled(row)?`<div class="handling-summary">✓ 已處理 · ${escapeHtml(ShippingModel.status(row))}${row.handledAt?' · '+escapeHtml(new Date(row.handledAt).toLocaleString('zh-TW',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})):''}<span>${escapeHtml(row.handlingSource)}</span></div>`:''}
@@ -557,7 +566,7 @@ function renderDetail() {
     ${seller?sellerPreview(row):''}
     ${shippingNote?`<p class="muted shipping-note">${escapeHtml(shippingNote)}</p>`:''}
     ${ShippingModel.isHandled(row)&&!originalOnly&&!['shipped','cancelled'].includes(row.stage)?'<div class="handling-actions"><button id="reopen" class="quiet">移回未處理</button></div>':''}
-    ${row.jobError||row.stale||row.blockReason&&row.platform!=='EasyStore'?`<div class="block-note">${escapeHtml(row.stale?'資料尚未更新，請重新讀取。':row.jobError||row.blockReason)}</div>`:''}
+    ${issue?`<div class="block-note">${escapeHtml(issue)}</div>`:''}
     ${expired?'<p class="block-note">已超過平台出貨期限，仍可嘗試取得及列印貨運單；不需繼續追蹤時，可標記管理人已處理。</p>':''}
     ${row.momoTwoBoxes?'<div class="block-note"><strong>這筆訂單保留了先前的兩箱設定。</strong> 請按「恢復逐單列印」後勾選要印的訂單。</div>':''}
     <div class="actions">${row.momoTwoBoxes&&row.canSelectMomoBoxes?`<button id="momoBoxes" class="quiet" ${busy||batchRun?'disabled':''}>恢復逐單列印</button>`:''}${row.momoTwoBoxes?'':shippingAction}${shopeeViaEasyStore&&row.handled&&shopeePrintUrl?`<a class="action-link" target="_blank" rel="noopener noreferrer" href="${escapeHtml(shopeePrintUrl)}">查看平台原單</a>`:''}<button id="packing" ${row.momoTwoBoxes?'hidden disabled':''} title="包貨明細與同筆訂單的貨運單合併列印" ${busy||sellerBlocked||originalOnly&&!savedDocument||['cancelled','review'].includes(row.stage)?'disabled':''}>列印包貨明細</button>${savedDocument?'<button id="showDocument" '+(busy?'disabled':'')+'>預覽正式貨運單</button>':''}${!seller&&!remote&&row.platform==='EasyStore'&&!ShippingModel.websiteOriginal(row)?'<button id="provideDocument">提供貨運單給副機</button>':''}${expired?`<button id="resolveExpired" ${busy?'disabled':''}>管理人已處理</button>`:''}</div><p id="printActionHint" class="print-action-hint" role="alert" hidden></p><div id="directShipmentOptions"></div>`;

@@ -6,7 +6,7 @@ const {JSDOM}=require('jsdom');
 const read=path=>fs.readFileSync(path,'utf8');
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
 
-async function station(t,{phone=false,offline=false}={}){
+async function station(t,{phone=false,offline=false,momo}={}){
   const {window:w}=new JSDOM(read('shipping-desk.html'),{
     runScripts:'outside-only',url:'https://fixture.invalid/shipping-desk.html',pretendToBeVisual:true
   });
@@ -22,6 +22,9 @@ async function station(t,{phone=false,offline=false}={}){
     ...(i===2?{shippingDeadlineAt:past,shippingDeadlineText:past,shippingDeadlinePrecision:'minute',
       shippingDeadlineSource:'測試',shippingDeadlineVerifiedAt:now}:{})
   }));
+  if(momo)Object.assign(orders.find(row=>row.channel==='MOMO'),{
+    key:'MOMO:TEST0000000004:1',platform:'MOMO',shippingMethod:'third',carrier:'新竹貨運',deliveryMethod:'新竹貨運',...momo
+  });
   const deskHealth={seller:'ready',easy:'ready',momo:'ready',coupang:'ready',printer:'ready',
     sellerAt:now,easyAt:now,checkedAt:now,printerAt:now};
   const snapshot={orders,updated:now,errors:{},agentOnline:true,deskHealth};
@@ -75,6 +78,25 @@ test('desktop shows one print option, keeps company entry, and groups other sour
   assert.equal(find('[data-channel].active').textContent,'全部');
   assert.ok(find('[data-work=expired]'));
   assert.deepEqual(calls,['/api/orders']);
+});
+test('MOMO hides only the first-print pickup reminder, never the error or pickup result',async t=>{
+  const hint='新竹貨運｜首次列印取號會一併叫件，即使未出紙也可能通知物流。補印不重叫。';
+  const pending='新竹貨運｜叫件結果待確認，請查 momo 店＋「未安排取件」。補印不會重叫。';
+  for(const [momo,expected] of [
+    [{blockReason:hint},null],
+    [{jobError:'列印失敗 <請核對> '+hint},'列印失敗 <請核對>'],
+    [{blockReason:'地址有異動 '+hint},'地址有異動'],
+    [{blockReason:pending},pending],
+    [{stale:true,blockReason:hint},'資料尚未更新，請重新讀取。']
+  ]){
+    const {find,calls}=await station(t,{momo});
+    find('[data-channel="MOMO"]').click();
+    assert.equal(find('#detail .badge').textContent,'MOMO');
+    assert.equal(find('#detail .block-note')?.textContent??null,expected);
+    assert.doesNotMatch(find('#detail').textContent,/首次列印取號/);
+    if(!expected)assert.equal(find('#prepare:not(:disabled)').textContent,'列印貨運單');
+    assert.deepEqual(calls,['/api/orders']);
+  }
 });
 test('desktop light tracks problems while collapsed and retains the repair links',async t=>{
   const {w,find,snapshot}=await station(t);
